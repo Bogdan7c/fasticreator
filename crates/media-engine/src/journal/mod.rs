@@ -155,9 +155,11 @@ fn error_code(error: &EngineError) -> Value {
         EngineError::FilmBusy(_) => 17,
         EngineError::FilmDamaged(_) => 18,
         EngineError::NotCutOut { .. } => 19,
-        EngineError::SourceChanged(_) => 20,
+        // Числом 20 его называли, пока оно не оказалось занято физикой.
+        EngineError::SourceChanged(_) => 23,
         EngineError::NotCovered { .. } => 21,
         EngineError::NotSteadied { .. } => 22,
+        EngineError::VideoBlockSpent => 24,
         EngineError::Neural(_) | EngineError::Gpu(_) | EngineError::Shader { .. } => {
             // Сеть отказывает и сама по себе: тогда вида отказа у видеокарты нет.
             error

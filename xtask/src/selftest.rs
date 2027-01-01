@@ -65,6 +65,14 @@ const CASES: &[Case] = &[
         expected: &[],
     },
     Case {
+        title: "в стенде забыли задержку с пометкой отладки",
+        changes: &[Change::Append(
+            "crates/document/src/model/ids.rs",
+            "\n#[cfg(test)]\nfn wait() {} /\u{2f} ПРОБА\n",
+        )],
+        expected: &["забытое после отладки: ПРОБА"],
+    },
+    Case {
         title: "новая запрещённая зависимость крейта",
         changes: &[Change::After(
             "crates/property/Cargo.toml",

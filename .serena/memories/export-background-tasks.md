@@ -24,3 +24,4 @@ Human-readable: `docs/media-engine.md`, section "Экспорт".
 
 ## Tests
 - `export::*::tests`, `crates/engine/src/export/process_tests.rs` (shell scripts act as the helper), `app::export_tests`, `tests/export_helper.rs` (whole program; encoder cases are `#[ignore]`, one per process, only with the owner's consent).
+- `export/helper.rs::perform`: improvements first (other processes), then `ExportCoder::open`, then the montage with physics (`Backstage::trusted`), then `export_for`. The order is in the types: `Backstage::with_falls` asks for an `&ExportCoder`. On a software card the whole helper runs with `ExportCoder::ready_picture()` (`export/order_tests.rs`).

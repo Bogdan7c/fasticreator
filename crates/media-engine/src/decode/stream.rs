@@ -7,6 +7,7 @@ use crate::{
         hardware::{self, GpuDevice},
         shader_codecs,
         stream_header::hidden_edge,
+        video_block::VideoBlock,
     },
     time::MediaTime,
 };
@@ -82,6 +83,8 @@ pub(super) struct FrameStream {
     hidden_edge: (u32, u32),
     /// Декодер открыт для видеокарты, но она ещё может отказаться от файла.
     expects_gpu: bool,
+    /// Чей видеоблок читает этот файл. `None` — его читают шейдеры или процессор.
+    video_block: Option<&'static VideoBlock>,
     /// Куда вставали в последний раз, в единицах потока.
     sought: i64,
 }
@@ -112,6 +115,7 @@ impl FrameStream {
         let OpenDecoder {
             decoder,
             expects_gpu,
+            video_block,
         } = open_decoder(path, footage, stream.parameters(), time_base, kept_frames)?;
         Ok(Self {
             path: path.to_owned(),
@@ -125,6 +129,7 @@ impl FrameStream {
             presentation,
             hidden_edge,
             expects_gpu,
+            video_block,
             sought: origin_pts,
         })
     }
@@ -237,9 +242,23 @@ impl FrameStream {
                 kind: StreamKind::Video,
             })?
             .parameters();
-        self.decoder = open_on_processor(&self.path, parameters, self.time_base)?;
-        self.expects_gpu = false;
+        let decoder = open_on_processor(&self.path, parameters, self.time_base)?;
+        self.leaves_video_block();
+        self.decoder = decoder;
+        (self.expects_gpu, self.video_block) = (false, stand_for(&self.path));
         self.seek_to_pts(self.sought)
+    }
+
+    /// Декодер сейчас закроют. Сторожу говорят об этом, только если он и вправду работал на видеоблоке: открытый, но ничего не прочитавший ему не страшен.
+    fn leaves_video_block(&self) {
+        let Some(block) = self.video_block else {
+            return;
+        };
+        // SAFETY: декодер открыт, и читается одно поле. Поверхности у него есть ровно столько, сколько живёт его место на видеоблоке: FFmpeg заводит их вместе с ним и вместе с ним убирает.
+        let has_surfaces = unsafe { !(*self.decoder.as_ptr()).hw_frames_ctx.is_null() };
+        if has_surfaces || !self.expects_gpu {
+            block.decoder_closes();
+        }
     }
 
     fn feed_packet(&mut self) -> Result<()> {
@@ -267,9 +286,24 @@ impl FrameStream {
     }
 }
 
+impl Drop for FrameStream {
+    fn drop(&mut self) {
+        self.leaves_video_block();
+    }
+}
+
 struct OpenDecoder {
     decoder: codec::decoder::Video,
     expects_gpu: bool,
+    video_block: Option<&'static VideoBlock>,
+}
+
+/// Чей видеоблок занимает файл, который читают шейдеры или процессор: в проверках — подставной.
+fn stand_for(_path: &Path) -> Option<&'static VideoBlock> {
+    #[cfg(any(test, feature = "test-support"))]
+    return crate::ff::video_block::stand::of_file(_path);
+    #[cfg(not(any(test, feature = "test-support")))]
+    None
 }
 
 /// Открывает декодер на видеокарте. Чего она не умеет — кодек, 4:2:2, 4:4:4, 12 бит, —
@@ -299,13 +333,15 @@ fn open_decoder(
         return Ok(OpenDecoder {
             decoder: open_on_processor(path, parameters, time_base)?,
             expects_gpu: false,
+            video_block: stand_for(path),
         });
     };
+    let is_by_video_block = video_block.is_some();
     let mut context = codec::context::Context::from_parameters(parameters)
         .map_err(|error| EngineError::open(path, error))?;
     // SAFETY: контекст ещё не открыт, кодек получен из реестра FFmpeg.
     unsafe {
-        if video_block.is_some() {
+        if is_by_video_block {
             hardware::attach_decoder(context.as_mut_ptr(), GpuDevice::shared()?, kept_frames)?;
         } else {
             shader_codecs::attach_decoder(context.as_mut_ptr(), kept_frames)?;
@@ -322,6 +358,9 @@ fn open_decoder(
     Ok(OpenDecoder {
         decoder,
         expects_gpu: true,
+        video_block: is_by_video_block
+            .then(VideoBlock::of_process)
+            .or_else(|| stand_for(path)),
     })
 }
 

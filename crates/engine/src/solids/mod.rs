@@ -133,7 +133,7 @@ mod hit_tests;
 #[cfg(test)]
 mod kept_life_tests;
 #[cfg(test)]
-mod kept_tests;
+pub(crate) mod kept_tests;
 #[cfg(test)]
 mod lead_tests;
 #[cfg(test)]

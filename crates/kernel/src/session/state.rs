@@ -24,9 +24,10 @@ use document::{
         Author, DocumentOrigin, DocumentRevision, EditorController, HistoryLimits, SaveState,
         SaveTicket, Standpoint,
     },
-    model::project::Project,
+    model::{ids::ClipId, project::Project},
     project_file::Variants,
 };
+use operations::wire::ids::Numbered as _;
 use protocol::{
     ClientId, Decision, EventBody, EventNumber, FileState, OperationId, ProjectId, ProjectOpened,
     Refusal, RefusalCode, ResourceId, Revision, Right, VariantId,
@@ -97,6 +98,8 @@ pub(super) struct Writing {
 pub(super) struct Planted {
     pub variants: Variants,
     pub origin: DocumentOrigin,
+    /// Клипы, которых пришлось отпустить: в файле они держались друг за друга по кругу.
+    pub untied: Arc<[ClipId]>,
 }
 
 /// Открытый проект. После смены это уже другой мир, даже если файл открыли тот же самый: номера объектов и версий прежнего к
@@ -110,6 +113,8 @@ pub(super) struct World {
     pub first: Released,
     /// Когда его открыли, по ровному счёту ядра.
     pub opened_at: Duration,
+    /// Чьи связи сняли, открывая: в файле они шли по кругу.
+    pub untied: Arc<[ClipId]>,
 }
 
 /// Имя вместо проекта у дел самой программы: настройки не принадлежат ни одному.
@@ -282,6 +287,7 @@ impl Inside {
                 number: FIRST_WORLD,
                 first,
                 opened_at: Duration::ZERO,
+                untied: Arc::default(),
             },
             successors: Vec::new(),
             people: People::default(),
@@ -709,7 +715,11 @@ impl Inside {
         let event = self.hub.replace_project(&project, now);
         let former = self.branches.main_mut().starts_again(event);
         self.spent.leave(former);
-        let Planted { variants, origin } = planted;
+        let Planted {
+            variants,
+            origin,
+            untied,
+        } = planted;
         let (former, recent) = self.branches.plant(variants, origin, event);
         self.spent.leave_all(former);
         self.spent.leave(recent);
@@ -718,11 +728,13 @@ impl Inside {
             number: self.world.number + 1,
             first: self.branches.main().first,
             opened_at: now.running,
+            untied,
         };
         self.successors.push(ProjectOpened {
             event,
             project: self.world.project.clone(),
             kept_copy: None,
+            untied: self.world.untied.iter().map(|clip| clip.name()).collect(),
         });
         self.chosen.clear();
         self.spent.leave(std::mem::take(&mut self.awaited));

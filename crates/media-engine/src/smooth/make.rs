@@ -54,7 +54,7 @@ pub fn make_smooth(
 }
 
 /// То же, но чем писать ролик, решает `open`: проверкам кодер видеокарты недоступен.
-pub(super) fn paint_part(
+pub(crate) fn paint_part(
     gpu: &Gpu,
     neural: &Neural,
     (shelf, ready): (&SmoothShelf, RetouchShelves<'_>),
@@ -74,7 +74,6 @@ pub(super) fn paint_part(
     let mut order = part.frames.clone();
     order.sort_by_key(|wanted| wanted.opens());
     let first = order.first().ok_or(EngineError::NothingToTrack)?;
-    // Читатель открыт раньше кодера и закрывается последним: иначе видеоблок виснет.
     let retouch = ready.retouch(part.retouch);
     let strip = Strip::open(
         gpu,
@@ -92,8 +91,13 @@ pub(super) fn paint_part(
         smear: None,
         part,
     };
-    // Если рисовать нечего, ролика и нет.
-    let mut film: Option<Box<dyn Film>> = None;
+    // Кодер — сразу за первым кадром, и раньше, чем станет ясно, пригодится ли он. Дальше по дороге открывают и закрывают готовые ролики, а после закрытого декодера кодер не открыть
+    // (`ff::video_block`). Сам файл закрывается последним.
+    let mut film = open(
+        &unfinished.path().join(FILM),
+        artist.strip.size(),
+        FRAME_RATE,
+    )?;
     let mut drawn = 0;
     let mut frames = Vec::with_capacity(order.len());
     for (done, wanted) in order.iter().enumerate() {
@@ -104,14 +108,6 @@ pub(super) fn paint_part(
         let filled = match artist.paint(*wanted)? {
             Painted::Real(from) => Filled::Real(from.ticks()),
             Painted::Drawn(picture) => {
-                let film = match &mut film {
-                    Some(film) => film,
-                    None => film.insert(open(
-                        &unfinished.path().join(FILM),
-                        artist.strip.size(),
-                        FRAME_RATE,
-                    )?),
-                };
                 film.add(&picture)?;
                 drawn += 1;
                 Filled::Drawn(drawn - 1)
@@ -119,8 +115,11 @@ pub(super) fn paint_part(
         };
         frames.push((*wanted, filled));
     }
-    if let Some(film) = film {
+    // Рисовать могло быть и нечего: тогда ролика нет.
+    if drawn > 0 {
         film.finish()?;
+    } else {
+        drop(film);
     }
     let about = About {
         original: artist.strip.original(),

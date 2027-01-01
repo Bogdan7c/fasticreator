@@ -2,6 +2,10 @@
 //! Чтение видеопамяти процессором существует только здесь; рабочий код его не делает.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use crate::effect_cost::EffectCost;
+pub use crate::ff::video_block::{
+    VideoBlock,
+    stand::{has_opened as has_opened_video, of_folder as video_block_of},
+};
 use crate::{
     render::RenderedFrame,
     time::{FrameRate, MediaRange, MediaTime},

@@ -235,7 +235,12 @@
             "description": "Где лежит копия прежней работы, если её просили отложить (`unsaved = keep_copy`) и было что откладывать.",
             "type": ["string","null"]
           },
-          "project": {"$ref":"#/$defs/ProjectId"}
+          "project": {"$ref":"#/$defs/ProjectId"},
+          "untied": {
+            "description": "Клипы главной ветки, которые в файле держались друг за друга по кругу: родитель, сосед или маска. Такую связь не удержать, и её сняли: клипы стоят,\nгде их нарисовали. До конца работы с проектом о них помнит и `project.problems`.",
+            "items": {"type":"string"},
+            "type": "array"
+          }
         },
         "required": ["event","project"],
         "title": "ProjectOpened",
@@ -310,7 +315,12 @@
             "description": "Где лежит копия прежней работы, если её просили отложить (`unsaved = keep_copy`) и было что откладывать.",
             "type": ["string","null"]
           },
-          "project": {"$ref":"#/$defs/ProjectId"}
+          "project": {"$ref":"#/$defs/ProjectId"},
+          "untied": {
+            "description": "Клипы главной ветки, которые в файле держались друг за друга по кругу: родитель, сосед или маска. Такую связь не удержать, и её сняли: клипы стоят,\nгде их нарисовали. До конца работы с проектом о них помнит и `project.problems`.",
+            "items": {"type":"string"},
+            "type": "array"
+          }
         },
         "required": ["event","project"],
         "title": "ProjectOpened",
@@ -11752,6 +11762,12 @@
                 "problem": {"const":"waits_in_circle","type":"string"}
               },
               "required": ["problem","circle"],
+              "type": "object"
+            },
+            {
+              "description": "В файле этот клип держался за другие по кругу: за родителя, соседа или маску. Такую связь не удержать, и при открытии её сняли. Сказано об\nэтом, пока проект открыт; привязать клип заново можно сразу.",
+              "properties": {"problem":{"const":"tie_let_go","type":"string"}},
+              "required": ["problem"],
               "type": "object"
             },
             {

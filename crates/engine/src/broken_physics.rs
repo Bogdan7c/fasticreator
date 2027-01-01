@@ -8,12 +8,21 @@ use media_engine::{
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Бросает долгую работу, как только сорвётся физика, на которой она стоит. Останавливает её та же отмена, что и просьба человека, поэтому
+/// Почему работу, которая стоит на физике, пришлось бросить.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Halt {
+    /// Расчёт сорвался, и предметы повисли.
+    Broke,
+    /// Файл с готовым падением подвёл посреди дела, и падение считают заново. Начало уже нарисовано по прежнему, и продолжать его новым нельзя.
+    Recounted,
+}
+
+/// Бросает долгую работу, как только физика, на которой она стоит, сорвётся или начнётся заново. Останавливает её та же отмена, что и просьба человека, поэтому
 /// недописанное убирают и на место не ставят.
 pub(crate) struct PhysicsGuard<'a> {
     physics: &'a PhysicsWatch,
     cancel: &'a AtomicBool,
-    has_stopped: bool,
+    halted: Option<Halt>,
 }
 
 impl<'a> PhysicsGuard<'a> {
@@ -21,22 +30,24 @@ impl<'a> PhysicsGuard<'a> {
         Self {
             physics,
             cancel,
-            has_stopped: false,
+            halted: None,
         }
     }
 
     /// Можно ли работать дальше. Кадр ждёт расчёта, поэтому, дорисованный, он уже знает, можно ли ему верить.
     pub(crate) fn may_go_on(&mut self) -> bool {
-        if self.physics.has_broken() {
-            self.has_stopped = true;
+        if self.halted.is_none() {
+            self.halted = self.physics.halts();
+        }
+        if self.halted.is_some() {
             self.cancel.store(true, Ordering::Relaxed);
         }
-        !self.has_stopped
+        self.halted.is_none()
     }
 
-    /// Бросил ли работу он сам: человек этого не просил, и отменой такой конец не называют.
-    pub(crate) const fn has_stopped(&self) -> bool {
-        self.has_stopped
+    /// Почему он бросил работу сам. Человек этого не просил, и отменой такой конец не называют.
+    pub(crate) const fn halted(&self) -> Option<Halt> {
+        self.halted
     }
 }
 
@@ -89,5 +100,26 @@ impl PhysicsWatch {
     /// Сорвался ли расчёт в то самое время, которое нужно.
     pub(crate) fn has_broken(&self) -> bool {
         self.breaks().next().is_some()
+    }
+
+    /// Начинали ли какой-нибудь из этих расчётов заново. Монтаж собран по прежнему: и места предметов, и удары, на которые отвечают звук и пыль.
+    pub(crate) fn is_recounted(&self) -> bool {
+        self.0.iter().any(|leaning| leaning.recounted() > 0)
+    }
+
+    fn halts(&self) -> Option<Halt> {
+        if self.has_broken() {
+            Some(Halt::Broke)
+        } else {
+            self.is_recounted().then_some(Halt::Recounted)
+        }
+    }
+
+    /// Сверяет до конца файлы, из которых взяты готовые падения, пока `go_on` отвечает «да». `false` — хоть один подвёл, и монтаж собирают снова.
+    pub(crate) fn has_whole_sources(&self, go_on: &dyn Fn() -> bool) -> bool {
+        // Спрашивают всех: подвести могли и два файла сразу.
+        let is_whole = |leaning: &Leaning| leaning.is_source_whole(go_on);
+        let let_down = self.0.iter().filter(|leaning| !is_whole(leaning)).count();
+        let_down == 0
     }
 }

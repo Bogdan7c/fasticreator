@@ -38,6 +38,8 @@ pub enum EngineRefusal {
     GraphicsCard,
     /// Физика не посчиталась: предметы, которые падают, остались бы стоять.
     Physics,
+    /// Файл с готовой физикой пропал или испортился, пока по нему писали видео.
+    PhysicsLost,
     NeuralNetwork,
     Filter,
     NotWritten,
@@ -73,6 +75,8 @@ pub enum EngineRefusal {
         clip: String,
         number: Option<u64>,
     },
+    /// Помощник просил кодер уже после закрытого декодера: открой он его, зависла бы видеокарта.
+    VideoBlockSpent,
     Cancelled,
 }
 
@@ -94,6 +98,7 @@ impl EngineRefusal {
             Self::BrokenEffect { .. } => "broken_effect",
             Self::GraphicsCard => "graphics_card",
             Self::Physics => "physics",
+            Self::PhysicsLost => "physics_lost",
             Self::NeuralNetwork => "neural_network",
             Self::Filter => "filter",
             Self::NotWritten => "not_written",
@@ -109,6 +114,7 @@ impl EngineRefusal {
             Self::NotCutOut { .. } => "not_cut_out",
             Self::NotCovered { .. } => "not_covered",
             Self::NotSteadied { .. } => "not_steadied",
+            Self::VideoBlockSpent => "video_block_spent",
             Self::Cancelled => "cancelled",
         }
     }
@@ -132,6 +138,7 @@ impl EngineRefusal {
             "no_microphone" => Self::NoMicrophone,
             "graphics_card" => Self::GraphicsCard,
             "physics" => Self::Physics,
+            "physics_lost" => Self::PhysicsLost,
             "neural_network" => Self::NeuralNetwork,
             "filter" => Self::Filter,
             "not_written" => Self::NotWritten,
@@ -146,6 +153,7 @@ impl EngineRefusal {
             "not_cut_out" => about_file(|clip| Self::NotCutOut { clip, number: None })?,
             "not_covered" => about_file(|clip| Self::NotCovered { clip, number: None })?,
             "not_steadied" => about_file(|clip| Self::NotSteadied { clip, number: None })?,
+            "video_block_spent" => Self::VideoBlockSpent,
             "cancelled" => Self::Cancelled,
             _ => return None,
         })
@@ -199,6 +207,7 @@ impl From<&EngineError> for EngineRefusal {
                 clip: format!("clip {clip}"),
                 number: Some(*clip),
             },
+            EngineError::VideoBlockSpent => Self::VideoBlockSpent,
             EngineError::Cancelled => Self::Cancelled,
         }
     }
@@ -224,6 +233,7 @@ mod tests {
             EngineRefusal::BrokenEffect { effect: file() },
             EngineRefusal::GraphicsCard,
             EngineRefusal::Physics,
+            EngineRefusal::PhysicsLost,
             EngineRefusal::NeuralNetwork,
             EngineRefusal::Filter,
             EngineRefusal::NotWritten,
@@ -247,6 +257,7 @@ mod tests {
                 clip: file(),
                 number: None,
             },
+            EngineRefusal::VideoBlockSpent,
             EngineRefusal::Cancelled,
         ];
         for refusal in all {

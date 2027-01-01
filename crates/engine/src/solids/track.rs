@@ -597,6 +597,7 @@ impl Course {
         let ready = ready.unwrap_or_else(|| (Vec::new(), Tape::blank(), None));
         if ready.0.len() < progress.steps.len() {
             progress.round += 1;
+            self.answers.starts_again(progress.round);
         }
         (progress.steps, progress.tape, progress.kept) = ready;
         self.advanced.notify_all();
@@ -646,6 +647,7 @@ impl Course {
             progress.wanted.clear();
             progress.is_over = false;
             progress.round += 1;
+            self.answers.starts_again(progress.round);
         }
         self.advanced.notify_all();
         is_lost

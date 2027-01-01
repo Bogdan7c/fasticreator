@@ -11,6 +11,8 @@ mod make;
 pub(crate) mod tests;
 
 pub use crate::copies::file_mark;
+#[cfg(test)]
+pub(crate) use make::proxy_part;
 pub use make::{FilePace, file_pace, make_proxy};
 
 use crate::{
