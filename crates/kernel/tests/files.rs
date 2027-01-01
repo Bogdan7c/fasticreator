@@ -429,3 +429,31 @@ fn the_program_learns_whether_a_path_may_be_shown() {
     let access = Access::from(Right::ReadFiles);
     assert!(!desk.host.lets(gone, access));
 }
+
+/// Проба назвала файл, и право читать файлы отобрали. Жест держится и на нём: вернули право — прежний жест это не оживляет.
+#[test]
+fn a_gesture_holds_to_every_right_its_trials_used() {
+    let folder = Folder::new("gesture-files");
+    let film_file = folder.file("film.mp4", "film");
+    let desk = Desk::new();
+    let ann = desk.join("ann", common::desk::everything());
+    let before = desk.revision();
+    ann.begin(1).unwrap();
+    ann.show(1, 1, add(&film_file)).unwrap();
+
+    let connector = common::connector("ann");
+    let mut without = common::desk::everything();
+    without.retain(|own| own.right != Right::ReadFiles);
+    desk.host.set_rights(&connector, common::rights(without));
+    desk.host
+        .set_rights(&connector, common::rights(common::desk::everything()));
+
+    let refusal = ann.commit(1, 1, "add").unwrap_err();
+    assert_eq!(refusal.code, RefusalCode::Forbidden);
+    assert_eq!(desk.revision(), before);
+    // Новый жест идёт как обычно.
+    ann.begin(2).unwrap();
+    ann.show(2, 1, add(&film_file)).unwrap();
+    ann.commit(2, 1, "again").unwrap();
+    assert_eq!(added(&desk), Path::new(&film_file));
+}

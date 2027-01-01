@@ -82,6 +82,32 @@ impl Hub {
         Ok(matches!(found, Found::AllowedForNow(_)))
     }
 
+    /// Разрешение на открытое право, ничего не тратя и не спрашивая. `None` — оно не открыто.
+    pub(super) fn open_permit(
+        &mut self,
+        link: Link,
+        need: &Need,
+        now: Now,
+    ) -> Result<Option<Permit>, Refusal> {
+        let verdict = self.explain(link, need, now)?;
+        let client = self.clients.here(link)?;
+        let basis = match (verdict.because, verdict.decision) {
+            (Because::OwnerAnswered, _) => match client.questions.look(need, self.now.running) {
+                Found::AllowedForNow(id) => Basis::Lasting(id),
+                _ => return Ok(None),
+            },
+            (_, Decision::Allow) => Basis::Grant,
+            _ => return Ok(None),
+        };
+        Ok(Some(Permit {
+            client: link.client,
+            need: need.clone(),
+            basis,
+            given_in: self.accounts.here().clone(),
+            also: Vec::new(),
+        }))
+    }
+
     /// Что ядро ответило бы и почему. Прав не тратит и владельца не спрашивает: «можно» здесь — это и согласие «один раз»,
     /// которого ещё не потратили. Поэтому право, без которого дело не сделать, спрашивают после этого всё равно.
     pub fn explain(&mut self, link: Link, need: &Need, now: Now) -> Result<Verdict, Refusal> {

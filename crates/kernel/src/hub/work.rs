@@ -187,6 +187,24 @@ impl Hub {
         Ok(warrant)
     }
 
+    /// Разрешения на те из этих прав, что открыты прямо сейчас: проба жеста уже опирается на них, называя такой-то файл. Отозвали
+    /// — помечены навсегда, и вернувшееся до подтверждения право пробу не оживляет. О чём ещё надо спрашивать, спросят, когда
+    /// жест подтвердят.
+    pub(crate) fn warrants_for_open(
+        &mut self,
+        link: Link,
+        needs: &[Need],
+        now: Now,
+    ) -> Result<Vec<Warrant>, Refusal> {
+        let mut used = Vec::new();
+        for need in needs {
+            if let Some(permit) = self.open_permit(link, need, now)? {
+                used.push(self.warrant_on(permit, now)?);
+            }
+        }
+        Ok(used)
+    }
+
     /// Чем кончилось разрешение дела. `None` — оно в силе.
     pub(crate) fn lapse_of(&mut self, warrant: &Warrant, now: Now) -> Option<Refusal> {
         let now = self.advance(now);
