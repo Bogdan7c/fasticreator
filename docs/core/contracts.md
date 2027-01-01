@@ -688,7 +688,8 @@ impl Craft for Beats {
 100 мс. Не принимаем: готовый файл экспорта, который встаёт на место после того, как ядро уже ответило программе об отзыве.
 
 - Помощник экспорта, дописав ролик, спрашивает редактор и переименовывает только после его слова; редактор в этот миг сверяет
-  право (`HelperMessage::ReadyToPlace`). Протокол помощника один.
+  право (`HelperMessage::ReadyToPlace`). Протокол помощника один. Слова помощник ждёт не дольше `silent_export_seconds`: живой, но
+  молчащий редактор не оставляет процесс с черновиком навсегда (`editor_silent`).
 - Пока микрофон пишет по просьбе программы, список прав сверяют не реже раза в секунду, даже если новость о перемене на диске
   потерялась (`DoorDesk::watch_closely`).
 
@@ -700,10 +701,10 @@ impl Craft for Beats {
 <!-- права действий: таблицу читает проверка `rights_table` -->
 | Права | Что это | Действия и чтения |
 | --- | --- | --- |
-| `edit_directly` | расчёт для проекта и его правка | `masks.cut_out`, `masks.pick`, `tracking.surface.cover`, `tracking.attach`, `tracking.object.search`, `tracking.object.repair`, `stabilize.study`, `voice.clean`, `sound.balance`, `project.new` |
+| `edit_directly` | расчёт для проекта и его правка | `masks.cut_out`, `masks.pick`, `tracking.surface.cover`, `tracking.attach`, `tracking.object.search`, `tracking.object.repair`, `tracking.object.track_again`, `stabilize.study`, `voice.clean`, `sound.balance`, `project.new` |
 | `edit_directly`, `read_content` | расчёт, чей итог — содержимое | `speech.transcribe` |
 | `edit_directly`, `read_frames` | расчёт по кадрам, чей итог — правка | `color.match` |
-| `edit_directly`, `read_files` | берут файл в проект | `media.import`, `drawing.import`, `drawing.refresh`, `table.import`, `table.refresh`, `media.source.relink`, `media.source.renew`, `project.open` |
+| `edit_directly`, `read_files` | берут файл в проект | `media.import`, `drawing.import`, `drawing.refresh`, `table.import`, `table.refresh`, `media.source.relink`, `media.source.renew`, `media.source.check`, `project.open` |
 | — | остановка своего | `job.cancel`, `speech.stop`, `voice.stop`, `cache.forget` |
 | `read_content` | услышать самому | `sound.hear` |
 | `engineering` | копии, пробы и кеш | `cache.prepare`, `cache.measure`, `cache.clear`, `cache.tidy`, `proxy.try` |

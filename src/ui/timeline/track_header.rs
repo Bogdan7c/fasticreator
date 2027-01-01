@@ -14,6 +14,7 @@ use crate::state::{UiState, sound_drag::FaderTarget};
 use crate::theme::fonts;
 use crate::theme::shape::{SMALL_ICON, SMALL_RADIUS};
 use crate::widgets::control::{Availability, ControlState, ControlStyle, Selection, focus_stroke};
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::widgets::fader::FaderAxis;
 use crate::widgets::icons::{IconKind, draw_icon};
 use crate::widgets::level_meter::follow_level;
@@ -82,14 +83,15 @@ fn show_sound(
     let is_solo = track.mix().solo;
     let id = Id::new(("track_solo", track.id()));
     let tooltip = format!("Solo {name}");
-    if letter_button(
+    let solo_button = letter_button(
         ui,
         (solo, id),
         "S",
         Selection::of(is_solo),
         &tooltip,
         config,
-    ) {
+    );
+    if solo_button.leads_to(&["track.set_solo"]).clicked() {
         let state = TrackState::Solo(!is_solo);
         let track = track.id();
         actions.push(EditorAction::Command(EditorCommand::SetTrackState { track, state }).into());
@@ -193,13 +195,17 @@ fn show_buttons(ui: &mut Ui, config: &AppConfig, track: &Track, actions: &mut Ve
     if track.kind() == TrackKind::Audio {
         let sounding = Selection::of(!track.muted());
         let icon = TimelineIconKind::Volume;
-        if header_button(ui, icon, sounding, "Mute / unmute track", config) {
+        if deed::leading(ui, &["track.set_muted"], |ui| {
+            header_button(ui, icon, sounding, "Mute / unmute track", config)
+        }) {
             request(TrackState::Muted(!track.muted()));
         }
     } else {
         let visible = Selection::of(track.visible());
         let icon = TimelineIconKind::Eye;
-        if header_button(ui, icon, visible, "Show / hide track", config) {
+        if deed::leading(ui, &["track.set_visible"], |ui| {
+            header_button(ui, icon, visible, "Show / hide track", config)
+        }) {
             request(TrackState::Visibility(!track.visible()));
         }
     }
@@ -209,7 +215,9 @@ fn show_buttons(ui: &mut Ui, config: &AppConfig, track: &Track, actions: &mut Ve
     } else {
         TimelineIconKind::Unlock
     };
-    if header_button(ui, icon, locked, "Lock / unlock track", config) {
+    if deed::leading(ui, &["track.set_locked"], |ui| {
+        header_button(ui, icon, locked, "Lock / unlock track", config)
+    }) {
         request(TrackState::Lock(!track.locked()));
     }
 }

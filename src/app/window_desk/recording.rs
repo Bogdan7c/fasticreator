@@ -55,6 +55,7 @@ impl EditorApp {
         self.start_voice_recording(StartedBy::Program {
             connector: connector.id,
             allowed,
+            watched: self.door.watch_closely(),
         });
         if self.voice.is_none() {
             // Прошлая запись ещё не отпустила микрофон.

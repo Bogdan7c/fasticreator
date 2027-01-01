@@ -369,7 +369,7 @@ pub struct SourceFile {
     /// Примета содержимого: по ней видно, что под прежним именем лежит уже другой файл. В старых проектах её нет.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content: Option<String>,
-    /// Каким содержимое увидели впервые, если с тех пор оно стало другим.
+    /// Каким содержимое увидели впервые, если с тех пор оно стало другим. `other` — каким, уже не узнать.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_content: Option<String>,
 }

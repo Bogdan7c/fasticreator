@@ -36,6 +36,7 @@ pub mod fake;
 mod helpers;
 pub(super) mod known_models;
 pub(super) mod model_draft;
+pub(super) mod of_project;
 mod own_draft;
 #[cfg(test)]
 pub(super) mod proof;

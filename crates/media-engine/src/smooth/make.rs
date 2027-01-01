@@ -115,6 +115,7 @@ pub(crate) fn paint_part(
         };
         frames.push((*wanted, filled));
     }
+    let matrix = film.matrix();
     // Рисовать могло быть и нечего: тогда ролика нет.
     if drawn > 0 {
         film.finish()?;
@@ -124,6 +125,7 @@ pub(crate) fn paint_part(
     let about = About {
         original: artist.strip.original(),
         frames,
+        matrix,
     };
     drop(artist);
     shelf.put(part, &about, unfinished.path())

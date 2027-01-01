@@ -11,6 +11,7 @@ use super::super::{
     },
     selection_view::{InspectorSelection, PropertyValue},
 };
+use crate::widgets::deed;
 use crate::{
     config::AppConfig,
     editor::EditorCommand,
@@ -43,10 +44,42 @@ pub(super) struct TitleRows<'a, 'project> {
     pub(super) usual: TextStyle,
     /// Выделенные буквы единственного титра: шрифт, размер и цвет достаются только им.
     pub(super) part: Option<TextRange>,
+    /// Правка вида достанется всем субтитрам из речи, а не одному выделенному титру.
+    pub(super) is_for_all_captions: bool,
     pub(super) edits: &'a mut Edits,
 }
 
 impl TitleRows<'_, '_> {
+    /// Имена языка, которыми правит ручка вида. У субтитров из речи вид общий, и правят его другим именем.
+    pub(super) const fn led(&self, own: &'static [&'static str]) -> &'static [&'static str] {
+        if self.is_for_all_captions {
+            &["captions.edit"]
+        } else {
+            own
+        }
+    }
+
+    /// То же для правки раскладки: вид у субтитров общий, а на месте удерживают каждый.
+    pub(super) const fn led_in_place(
+        &self,
+        own: &'static [&'static str],
+    ) -> &'static [&'static str] {
+        if self.is_for_all_captions {
+            &["captions.edit", "clip.hold_in_place"]
+        } else {
+            own
+        }
+    }
+
+    /// Шрифт меняют всему титру или только выделенным буквам.
+    pub(super) const fn led_font(&self) -> &'static [&'static str] {
+        if self.part.is_some() {
+            &["title.set_part_font"]
+        } else {
+            self.led(&["title.set_font"])
+        }
+    }
+
     /// Одна и та же правка каждому титру.
     pub(super) fn apply(&mut self, edit: TextEdit) {
         let command = self.selection.edit_titles(|_| Some(edit.clone()));
@@ -106,7 +139,9 @@ impl TitleRows<'_, '_> {
         };
         let shown = PropertyValue::Single(style.size.unwrap_or(SAME_SIZE));
         let drag = &mut self.edits.drag;
-        let row = number_row(ui, self.config, spec, shown, self.availability, drag);
+        let row = deed::leading(ui, &["title.set_part_size"], |ui| {
+            number_row(ui, self.config, spec, shown, self.availability, drag)
+        });
         if let Some(percent) = row.value {
             self.apply(TextEdit::PartSize { range, percent });
         }
@@ -119,7 +154,9 @@ impl TitleRows<'_, '_> {
         let common = self.selection.title_style(|style| style.look.color);
         let color = style.color.or(common.single().copied());
         let color = color.unwrap_or(TextColor::WHITE);
-        if let (Some(color), _) = self.color_row(ui, "Color", color) {
+        if let (Some(color), _) = deed::leading(ui, &["title.set_part_color"], |ui| {
+            self.color_row(ui, "Color", color)
+        }) {
             self.apply(TextEdit::PartColor { range, color });
         }
     }
@@ -138,14 +175,16 @@ impl TitleRows<'_, '_> {
             spec.suffix = "";
         }
         let led = KeyframeParameter::Text(parameter);
-        let row = number_row(
-            ui,
-            self.config,
-            spec,
-            shown,
-            lead::availability(self.selection, led, self.availability),
-            &mut self.edits.drag,
-        );
+        let row = deed::leading(ui, self.led(&["title.set", "key.set"]), |ui| {
+            number_row(
+                ui,
+                self.config,
+                spec,
+                shown,
+                lead::availability(self.selection, led, self.availability),
+                &mut self.edits.drag,
+            )
+        });
         if let Some(value) = row.value {
             let command = self.selection.set_title_knob(parameter, value);
             self.edits.commands.extend(command);
@@ -165,9 +204,13 @@ impl TitleRows<'_, '_> {
         let shown = self.selection.title_style(|style| style.look.ink(ink));
         let color = shown.single().copied().unwrap_or(TextColor::WHITE);
         let usual = self.usual.look.ink(ink);
-        let (mut picked, slot) = self.color_row(ui, label, color);
+        let (mut picked, slot) = deed::leading(ui, self.led(&["title.set_color"]), |ui| {
+            self.color_row(ui, label, color)
+        });
         if shown.single() != Some(&usual)
-            && reset_beside(ui, self.config, slot, label, self.availability)
+            && deed::leading(ui, self.led(&["title.set_color"]), |ui| {
+                reset_beside(ui, self.config, slot, label, self.availability)
+            })
         {
             picked = Some(usual);
         }
@@ -218,7 +261,10 @@ impl TitleRows<'_, '_> {
         if before != Some(Overflow::Free) {
             self.knob(ui, TextParameter::Longest, "Longest line");
         }
-        if let Some(overflow) = self.choice(ui, "If longer", &choices, before) {
+        let overflow = deed::leading(ui, self.led(&["title.set_overflow"]), |ui| {
+            self.choice(ui, "If longer", &choices, before)
+        });
+        if let Some(overflow) = overflow {
             self.apply(TextEdit::Overflow(overflow));
         }
         self.hold(ui);
@@ -241,24 +287,33 @@ impl TitleRows<'_, '_> {
             None => "Mixed",
         };
         let mut chosen = None;
-        let row = combo_row(
+        let row = deed::leading(
             ui,
-            self.config,
-            "Holds to",
-            label,
-            self.availability,
-            |menu| {
-                menu.set_min_width(MENU_WIDTH);
-                let is_auto = current == Some(None);
-                if menu_marked_row(menu, "Auto: by alignment", is_auto, self.config).clicked() {
-                    chosen = Some(None);
-                }
-                if let Some(spot) = spot_grid(menu, self.config, "Hold", current.flatten()) {
-                    chosen = Some(Some(spot));
-                }
-                if chosen.is_some() {
-                    menu.close();
-                }
+            self.led_in_place(&["title.hold_at", "clip.hold_in_place"]),
+            |ui| {
+                combo_row(
+                    ui,
+                    self.config,
+                    "Holds to",
+                    label,
+                    self.availability,
+                    |menu| {
+                        menu.set_min_width(MENU_WIDTH);
+                        let is_auto = current == Some(None);
+                        if menu_marked_row(menu, "Auto: by alignment", is_auto, self.config)
+                            .clicked()
+                        {
+                            chosen = Some(None);
+                        }
+                        if let Some(spot) = spot_grid(menu, self.config, "Hold", current.flatten())
+                        {
+                            chosen = Some(Some(spot));
+                        }
+                        if chosen.is_some() {
+                            menu.close();
+                        }
+                    },
+                )
             },
         );
         let width = label_width(ui, ui.available_width(), self.config);

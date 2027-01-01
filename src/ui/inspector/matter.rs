@@ -6,6 +6,7 @@ use super::{
     rows::{Edits, combo_row, section_header},
     selection_view::InspectorSelection,
 };
+use crate::widgets::deed;
 use crate::{
     config::AppConfig,
     editor::{EditorCommand, PhysicsEdit},
@@ -75,15 +76,17 @@ fn kind_row(
     availability: Availability,
     edits: &mut Edits,
 ) {
-    combo_row(ui, config, "Kind", kind.label(), availability, |menu| {
-        for offered in MatterKind::ALL {
-            let row = menu_marked_row(menu, offered.label(), offered == kind, config);
-            if row.clicked() && offered != kind {
-                let clips = selection.clips();
-                let own = clips.map(|clip| edit(clip.id(), PhysicsEdit::Matter(offered)));
-                edits.commands.push(EditorCommand::Group(own.collect()));
+    deed::leading(ui, &["physics.set_matter"], |ui| {
+        combo_row(ui, config, "Kind", kind.label(), availability, |menu| {
+            for offered in MatterKind::ALL {
+                let row = menu_marked_row(menu, offered.label(), offered == kind, config);
+                if row.clicked() && offered != kind {
+                    let clips = selection.clips();
+                    let own = clips.map(|clip| edit(clip.id(), PhysicsEdit::Matter(offered)));
+                    edits.commands.push(EditorCommand::Group(own.collect()));
+                }
             }
-        }
+        })
     });
 }
 
@@ -113,23 +116,25 @@ fn source_rows(
         .iter()
         .find(|option| from == Some(KnobValue::Choice(option.id)));
     let shown = shown.map_or("", |option| option.name.as_str());
-    combo_row(ui, config, knob.name(), shown, availability, |menu| {
-        for option in options {
-            let value = KnobValue::Choice(option.id);
-            let is_own = from.as_ref() == Some(&value);
-            if !menu_marked_row(menu, &option.name, is_own, config).clicked() || is_own {
-                continue;
+    deed::leading(ui, &["physics.set"], |ui| {
+        combo_row(ui, config, knob.name(), shown, availability, |menu| {
+            for option in options {
+                let value = KnobValue::Choice(option.id);
+                let is_own = from.as_ref() == Some(&value);
+                if !menu_marked_row(menu, &option.name, is_own, config).clicked() || is_own {
+                    continue;
+                }
+                let values = KnobValues::from([(knob.id(), value)]);
+                let mut parts = vec![edit(clip.id(), PhysicsEdit::Values(values))];
+                let needs_object = ComesFrom::named(option.id.as_str()).needs_object();
+                // Ближний предмет берут сразу: результат видно без второго шага.
+                if let Some(nearest) = forms.first().filter(|_| needs_object && held.is_none()) {
+                    let object = PhysicsEdit::MatterObject(Some(nearest.id()));
+                    parts.push(edit(clip.id(), object));
+                }
+                edits.commands.push(EditorCommand::Group(parts));
             }
-            let values = KnobValues::from([(knob.id(), value)]);
-            let mut parts = vec![edit(clip.id(), PhysicsEdit::Values(values))];
-            let needs_object = ComesFrom::named(option.id.as_str()).needs_object();
-            // Ближний предмет берут сразу: результат видно без второго шага.
-            if let Some(nearest) = forms.first().filter(|_| needs_object && held.is_none()) {
-                let object = PhysicsEdit::MatterObject(Some(nearest.id()));
-                parts.push(edit(clip.id(), object));
-            }
-            edits.commands.push(EditorCommand::Group(parts));
-        }
+        })
     });
     if !physics.comes_from().needs_object() {
         return;
@@ -144,17 +149,19 @@ fn source_rows(
     }
     let name = held.and_then(|held| selection.document().clip(held));
     let shown = name.map_or(NOTHING, Clip::title);
-    combo_row(ui, config, "Object", shown, availability, |menu| {
-        for form in &forms {
-            // Клипы с одинаковыми именами не должны нажиматься вместе.
-            menu.push_id(("form", form.id()), |menu| {
-                let is_own = held == Some(form.id());
-                if menu_marked_row(menu, form.title(), is_own, config).clicked() && !is_own {
-                    let object = PhysicsEdit::MatterObject(Some(form.id()));
-                    edits.commands.push(edit(clip.id(), object));
-                }
-            });
-        }
+    deed::leading(ui, &["physics.set_matter_object"], |ui| {
+        combo_row(ui, config, "Object", shown, availability, |menu| {
+            for form in &forms {
+                // Клипы с одинаковыми именами не должны нажиматься вместе.
+                menu.push_id(("form", form.id()), |menu| {
+                    let is_own = held == Some(form.id());
+                    if menu_marked_row(menu, form.title(), is_own, config).clicked() && !is_own {
+                        let object = PhysicsEdit::MatterObject(Some(form.id()));
+                        edits.commands.push(edit(clip.id(), object));
+                    }
+                });
+            }
+        })
     });
     let Some(object) = name.filter(|_| physics.comes_from() == ComesFrom::Object) else {
         return;
@@ -170,7 +177,11 @@ fn source_rows(
         "Show the object itself"
     };
     let look = ButtonLook::Raised;
-    if labelled_button(ui, None, label, look, availability, config).clicked() {
+    if deed::leading(ui, &["clip.set_enabled", "clip.trim"], |ui| {
+        labelled_button(ui, None, label, look, availability, config)
+    })
+    .clicked()
+    {
         edits.commands.push(give_way(object, clip));
     }
 }

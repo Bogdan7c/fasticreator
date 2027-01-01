@@ -9,6 +9,7 @@ use super::{
     },
     selection_view::InspectorSelection,
 };
+use crate::widgets::deed;
 use crate::{
     config::AppConfig,
     editor::EditorCommand,
@@ -57,7 +58,9 @@ pub(super) fn show(
         return;
     };
     let _ = section_header(ui, config, "Instrument", None, availability);
-    name_row(ui, config, (performance, instrument), availability, edits);
+    deed::leading(ui, &["instrument.rename"], |ui| {
+        name_row(ui, config, (performance, instrument), availability, edits)
+    });
     kind_row(ui, config, (performance, instrument), availability, edits);
     let Some(node) = instrument.node() else {
         note(ui, config, UNKNOWN);
@@ -125,17 +128,19 @@ fn kind_row(
     let shown = instrument
         .node()
         .map_or(&*instrument.kind.name, |node| node.name());
-    combo_row(ui, config, "Plays as", shown, availability, |menu| {
-        for node in sound_nodes::offered_instruments() {
-            let kind = InstrumentKind::ours(node.id().as_str());
-            let is_own = kind == instrument.kind;
-            if menu_marked_row(menu, node.name(), is_own, config).clicked() && !is_own {
-                edits.commands.push(EditorCommand::EditInstrument {
-                    instrument: performance.instrument(),
-                    edit: InstrumentEdit::BecomeKind(kind),
-                });
+    deed::leading(ui, &["instrument.set_sound"], |ui| {
+        combo_row(ui, config, "Plays as", shown, availability, |menu| {
+            for node in sound_nodes::offered_instruments() {
+                let kind = InstrumentKind::ours(node.id().as_str());
+                let is_own = kind == instrument.kind;
+                if menu_marked_row(menu, node.name(), is_own, config).clicked() && !is_own {
+                    edits.commands.push(EditorCommand::EditInstrument {
+                        instrument: performance.instrument(),
+                        edit: InstrumentEdit::BecomeKind(kind),
+                    });
+                }
             }
-        }
+        })
     });
 }
 
@@ -159,7 +164,11 @@ fn plays(
         Plays::Hits(_) => Source::Hits,
     };
     let choices = [(Source::Notes, "Notes"), (Source::Hits, "Hits of…")];
-    let wanted = segmented_row(ui, config, "Plays", &choices, own, availability);
+    let wanted = deed::leading(
+        ui,
+        &["instrument.play_hits", "instrument.play_notes"],
+        |ui| segmented_row(ui, config, "Plays", &choices, own, availability),
+    );
     match (own, wanted) {
         (Source::Hits, Source::Notes) => push(PerformanceEdit::PlayNotes),
         // Слушать начинают всех, кто ударяется: лишнего потом снимают в списке.
@@ -172,7 +181,9 @@ fn plays(
     match performance.plays() {
         Plays::Pattern { repeats, .. } => {
             let choices = [(Repeats::Once, "Once"), (Repeats::Round, "In a loop")];
-            let wanted = segmented_row(ui, config, "Notes go", &choices, *repeats, availability);
+            let wanted = deed::leading(ui, &["instrument.set_repeats"], |ui| {
+                segmented_row(ui, config, "Notes go", &choices, *repeats, availability)
+            });
             if wanted != *repeats {
                 push(PerformanceEdit::SetRepeats(wanted));
             }
@@ -212,23 +223,25 @@ fn struck_row(
         [one] => one.title().to_owned(),
         many => format!("{} clips", many.len()),
     };
-    combo_row(ui, config, "Hits of", &shown, availability, |menu| {
-        for clip in struck {
-            // Клипы с одинаковыми именами не должны нажиматься вместе.
-            menu.push_id(clip.id(), |menu| {
-                let is_own = is_heard(clip.id());
-                if menu_marked_row(menu, clip.title(), is_own, config).clicked() {
-                    let mut of = hits.of.clone();
-                    if is_own {
-                        of.retain(|known| *known != clip.id());
-                    } else {
-                        of.push(clip.id());
+    deed::leading(ui, &["instrument.play_hits"], |ui| {
+        combo_row(ui, config, "Hits of", &shown, availability, |menu| {
+            for clip in struck {
+                // Клипы с одинаковыми именами не должны нажиматься вместе.
+                menu.push_id(clip.id(), |menu| {
+                    let is_own = is_heard(clip.id());
+                    if menu_marked_row(menu, clip.title(), is_own, config).clicked() {
+                        let mut of = hits.of.clone();
+                        if is_own {
+                            of.retain(|known| *known != clip.id());
+                        } else {
+                            of.push(clip.id());
+                        }
+                        // Последний клип не снимают: слушать было бы некого, а для нот есть свой выбор.
+                        *changed = (!of.is_empty()).then(|| Hits { of, ..hits.clone() });
                     }
-                    // Последний клип не снимают: слушать было бы некого, а для нот есть свой выбор.
-                    *changed = (!of.is_empty()).then(|| Hits { of, ..hits.clone() });
-                }
-            });
-        }
+                });
+            }
+        })
     });
 }
 
@@ -245,19 +258,21 @@ fn pitch_row(
     let key = selection.document().music().key;
     let shown = hits.pitch.map(|pitch| full_name(pitch.round() as i32));
     let shown = shown.as_deref().unwrap_or(USUAL);
-    combo_row(ui, config, "Note", shown, availability, |menu| {
-        let mut offer = |menu: &mut Ui, label: &str, pitch: Option<f32>| {
-            let is_own = hits.pitch == pitch;
-            if menu_marked_row(menu, label, is_own, config).clicked() && !is_own {
-                *changed = Some(Hits {
-                    pitch,
-                    ..hits.clone()
-                });
+    deed::leading(ui, &["instrument.play_hits"], |ui| {
+        combo_row(ui, config, "Note", shown, availability, |menu| {
+            let mut offer = |menu: &mut Ui, label: &str, pitch: Option<f32>| {
+                let is_own = hits.pitch == pitch;
+                if menu_marked_row(menu, label, is_own, config).clicked() && !is_own {
+                    *changed = Some(Hits {
+                        pitch,
+                        ..hits.clone()
+                    });
+                }
+            };
+            offer(menu, USUAL, None);
+            for pitch in HIT_PITCHES.filter(|pitch| key.holds(*pitch as f32)) {
+                offer(menu, &full_name(pitch), Some(pitch as f32));
             }
-        };
-        offer(menu, USUAL, None);
-        for pitch in HIT_PITCHES.filter(|pitch| key.holds(*pitch as f32)) {
-            offer(menu, &full_name(pitch), Some(pitch as f32));
-        }
+        })
     });
 }

@@ -1,5 +1,6 @@
 //! Что графика показывает снаружи. Список виден внутри открытой графики, пока в ней ничего не выделено:
 //! тогда и правят её саму, а не её части.
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::{
     config::AppConfig,
     editor::EditorCommand,
@@ -112,7 +113,11 @@ impl OutsideList<'_> {
                 selection: Selection::Normal,
                 tooltip: &hint,
             };
-            if icon_button_with(line, remove, self.availability, self.config).clicked() {
+            if deed::leading(line, &["outside_list.hide"], |line| {
+                icon_button_with(line, remove, self.availability, self.config)
+            })
+            .clicked()
+            {
                 edits
                     .commands
                     .push(self.command(OutsideListEdit::Hide(knob.id)));
@@ -208,7 +213,7 @@ impl OutsideList<'_> {
                 name.set_width(room);
                 name.add(egui::Label::new(text).truncate());
             });
-            let show = line.link("Show");
+            let show = line.link("Show").leads_to(&["outside_list.show"]);
             report_button_accessibility(&show, self.availability, &format!("Show {}", knob.name));
             if show.clicked() {
                 edits

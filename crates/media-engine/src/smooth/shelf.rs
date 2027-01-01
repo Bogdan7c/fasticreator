@@ -4,7 +4,7 @@ use super::{SAME_MOMENT, SmoothLook, SmoothNeed, SmoothPart, Wanted};
 use crate::{
     copies::away_from,
     error::{EngineError, Result},
-    films::film_moment,
+    films::{FilmMatrix, film_moment},
     fingerprint::{Fingerprint, SeenFile},
     render::OriginalFrame,
     time::MediaTime,
@@ -45,6 +45,9 @@ pub(super) enum Filled {
 pub(super) struct About {
     pub(super) original: OriginalFrame,
     pub(super) frames: Vec<(Wanted, Filled)>,
+    /// Как лёг цвет ролика. В старых описаниях об этом не сказано: там всегда BT.709.
+    #[serde(default)]
+    pub(super) matrix: FilmMatrix,
 }
 
 /// Кадр, который стоит на месте недостающего.
@@ -62,11 +65,13 @@ pub(crate) struct DrawnFrame {
     /// Момент ролика.
     pub(crate) moment: MediaTime,
     pub(crate) original: OriginalFrame,
+    pub(crate) matrix: FilmMatrix,
 }
 
 struct Film {
     path: Arc<Path>,
     original: OriginalFrame,
+    matrix: FilmMatrix,
 }
 
 /// Всё, что готово для одного файла.
@@ -197,12 +202,17 @@ impl SmoothShelf {
         Some(match filled {
             Filled::Real(from) => Shown::Real(MediaTime::from_ticks(*from)),
             Filled::Drawn(place) => {
-                let Film { path, original } = ready.films.get(*film)?;
+                let Film {
+                    path,
+                    original,
+                    matrix,
+                } = ready.films.get(*film)?;
                 Shown::Drawn(DrawnFrame {
                     film: path.clone(),
                     part: *film as u32,
                     moment: film_moment(*place as usize),
                     original: *original,
+                    matrix: *matrix,
                 })
             }
         })
@@ -329,6 +339,7 @@ impl SmoothShelf {
             frames: frames
                 .map(|wanted| (*wanted, Filled::Real(wanted.at)))
                 .collect(),
+            matrix: FilmMatrix::default(),
         };
         let target = self.home_of(part);
         let target = target.ok_or_else(|| EngineError::SourceMissing(part.source.clone()))?;
@@ -412,6 +423,7 @@ fn read(folder: &Path) -> Option<(Film, Vec<(Wanted, Filled)>)> {
     let film = Film {
         path: film.into(),
         original: known.original,
+        matrix: known.matrix,
     };
     Some((film, known.frames))
 }

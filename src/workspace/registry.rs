@@ -85,6 +85,14 @@ pub fn find(name: &str) -> Option<&'static Setting> {
     })
 }
 
+/// Чем разошлись две записи настроек.
+#[cfg(test)]
+pub fn changed(before: &WorkspaceSettings, now: &WorkspaceSettings) -> Vec<&'static Setting> {
+    let (before, now) = (tree_of(before), tree_of(now));
+    let differs = |own: &&Setting| own.value_in(&before) != own.value_in(&now);
+    settings().iter().filter(differs).collect()
+}
+
 /// Исходные значения деревом.
 pub fn usual() -> &'static Value {
     static USUAL: LazyLock<Value> = LazyLock::new(|| tree_of(&WorkspaceSettings::default()));

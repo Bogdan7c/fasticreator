@@ -265,7 +265,8 @@ Microsoft закрыла для коммерции 11.12.2026.
 | Файл проекта | `crates/document/src/project_file/tracking.rs` | Запись и чтение пути |
 | Подсчёт | `crates/media-engine/src/tracking` | Чтение файла по порядку, работа в фоне, прогресс, отмена |
 | Мост к движку | `crates/engine/src/object_tracking.rs` | Заказ из рамки, путь из ответа, подставной трекер для тестов |
-| Службы поиска | `src/session/services/objects/` | Работы ядра `tracking.object.search` (заводит предмет вместе с привязкой) и `tracking.object.repair` (ищет заново плохой кусок); растущий путь — чтение `tracking.path` |
+| Службы поиска | `src/session/services/objects/` | Работы ядра `tracking.object.search` (заводит предмет вместе с привязкой), `tracking.object.repair` (ищет заново плохой кусок) и `tracking.object.track_again` (ищет весь путь заново, когда видео подменили); растущий путь — чтение `tracking.path` |
+| Посчитанное по прежнему видео | `crates/document/src/model/project/former.rs` | Путь предмета и вырезанный предмет помнят примету содержимого файла (`ObjectSpec::made_from`, `Mask::made_from`), источник — нынешнюю и первую. Разошлись — на клипе знак, в инспекторе и в сообщении кнопки, в экспорте предупреждение. Само ничего не меняется |
 | Стол поисков | `src/app/search_desk.rs`, `src/state/track_tool.rs` | Просит найти обведённое и починить плохое, показывает ход и найденное, останавливает поиск отменённого броска |
 | Рамка на кадре | `src/app/tracking_desk.rs`, `src/app/tracking_repair.rs` | Что обводят и поправляют рукой и какой кусок пути чинят |
 | Правка привязанного | `crates/document/src/editor/follow_edit.rs` | Сдвиг на экране превращает в собственные значения клипа или маски |

@@ -16,6 +16,9 @@ use serde_json::json;
 
 checked! {
     a_forgotten_object_is_gone_for_everyone: FORGOTTEN_CAR,
+    a_path_is_found_again_in_another_video_by_every_way: CAR_IN_ANOTHER_VIDEO,
+    a_path_is_said_to_be_right_by_every_way: RIGHT_CAR,
+    a_cut_out_is_said_to_be_right_by_every_way: RIGHT_CUT_OUT,
     an_object_is_cut_out_again_by_every_way: CUT_AGAIN,
     a_lost_part_is_found_the_same_by_every_way: LOST_CAR,
     a_title_lies_on_a_label_the_same_by_every_way: ON_LABEL,
@@ -166,6 +169,68 @@ const LOST_CAR: Intent = Intent {
         speaker.work("tracking.object.repair", input).map(drop)
     },
     ends: DONE,
+};
+
+fn car_of(start: &Start) -> String {
+    let mut objects = start.project.tracked_objects().iter();
+    let car = objects.next().expect("машина").id();
+    format!("tracked_object:{}", car.value())
+}
+
+/// Видео подменили, а путь машины остался от прежнего: его находят заново целиком.
+const CAR_IN_ANOTHER_VIDEO: Intent = Intent {
+    name: "машина в другом видео",
+    covers: &["tracking.object.track_again"],
+    start: Start::with_a_car_from_the_former_video,
+    hand: |window, _| {
+        click_chip(window, STREET);
+        click_shown(window, "Track again");
+        wait_until(window, "путь найден", |window| {
+            window.app().state.track_tool.searches.is_empty()
+        });
+    },
+    program: |speaker, start| {
+        let input = json!({ "object": car_of(start) });
+        speaker.work("tracking.object.track_again", input).map(drop)
+    },
+    ends: DONE,
+};
+
+/// Видео подменили, а путь машины годится и для нового.
+const RIGHT_CAR: Intent = Intent {
+    name: "путь и так верен",
+    covers: &["tracking.looks_right"],
+    start: Start::with_a_car_from_the_former_video,
+    hand: |window, _| {
+        click_chip(window, STREET);
+        click_shown(window, "Looks right");
+    },
+    program: |speaker, start| {
+        let input = json!({ "object": car_of(start) });
+        speaker.edit(VariantId::MAIN, &[("tracking.looks_right", input)])
+    },
+    ends: DONE,
+};
+
+/// Видео подменили, а вырезан предмет верно и на новом.
+const RIGHT_CUT_OUT: Intent = Intent {
+    name: "вырезано и так верно",
+    covers: &["mask.looks_right"],
+    start: Start::with_an_object_from_the_former_video,
+    hand: |window, _| {
+        click_chip(window, STREET);
+        click_shown(window, "Looks right");
+    },
+    program: |speaker, start| {
+        let (clip, mask) = start.shown_object();
+        let mask = format!("mask:{}", mask.value());
+        let input = json!({ "clip": id(clip), "mask": mask });
+        speaker.edit(VariantId::MAIN, &[("mask.looks_right", input)])
+    },
+    ends: Ends::Done {
+        undo_in: VariantId::MAIN,
+        lacks: &["object_mask"],
+    },
 };
 
 /// За машиной больше не следят.

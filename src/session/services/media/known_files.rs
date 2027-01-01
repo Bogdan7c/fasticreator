@@ -2,11 +2,17 @@
 //!
 //! Сам файл узнаёт наблюдатель ([`Followed`](super::pages::followed::Followed)), а здесь помнят, о каком из его состояний говорит документ. Запись библиотеки узнают по её ревизии: у неё она одна на все
 //! ветки, где запись стоит, и новая после каждого чтения.
+//!
+//! О файлах, с которыми проект только открыли, документ говорит по памяти: их ещё сверяют ([`check`](super::check)).
+use crate::session::works::of_project::{OfProject, Turned};
 use crate::{
     file_watch::{Standing, Stood},
     model::time::Time,
 };
-use document::{file_stamp::FileStamp, model::media::MediaContentKey};
+use document::{
+    file_stamp::{ContentMark, FileStamp},
+    model::media::MediaContentKey,
+};
 use kernel::ProjectTurn;
 use std::{
     collections::{HashMap, HashSet},
@@ -20,12 +26,29 @@ pub struct KnownFiles(Arc<Mutex<Known>>);
 
 #[derive(Default)]
 struct Known {
-    project: Option<ProjectTurn>,
+    project: OfProject,
     files: HashMap<PathBuf, SeenFile>,
     /// После какой перемены файла прочитали то, что сказано в этой записи библиотеки.
-    read: HashMap<(MediaContentKey, PathBuf), u64>,
+    read: HashMap<Record, u64>,
+    /// Записи, с которыми проект открыли. Что за файлы были тогда, помнит он сам.
+    brought: HashSet<Record>,
+    checked: HashMap<Record, Checked>,
     /// Сколько материала в файле на самом деле. В документе его бывает больше: столько, сколько берут клипы.
     lengths: HashMap<MediaContentKey, Time>,
+}
+
+/// Запись библиотеки и файл, о котором она говорит.
+type Record = (MediaContentKey, PathBuf);
+
+/// Тот ли на диске файл, о котором говорит запись.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Checked {
+    /// Тот. Примету допишут и веткам, которые её ещё не знают.
+    Same(ContentMark),
+    /// Под этим именем лежит другой, и его пора прочесть.
+    Other,
+    /// Сказать нечего: файл не читается, а каким он был, проект не помнит.
+    Unclear,
 }
 
 #[derive(Default)]
@@ -58,6 +81,30 @@ impl SeenFile {
     }
 }
 
+impl Known {
+    /// Речь теперь об этом проекте. Номера в другом свои, и прежнее забывают. `false` — спрашивающий опоздал, и не изменилось ничего.
+    #[must_use = "опоздавшему память менять нельзя"]
+    fn is_about<'a>(
+        &mut self,
+        project: ProjectTurn,
+        records: impl Iterator<Item = (MediaContentKey, &'a Path)>,
+    ) -> bool {
+        let mut turned_to = self.project;
+        match turned_to.turn_to(project) {
+            Turned::Same => {}
+            Turned::Late => return false,
+            Turned::First | Turned::Newer => {
+                *self = Self {
+                    project: turned_to,
+                    brought: records.map(|(own, path)| (own, path.to_owned())).collect(),
+                    ..Self::default()
+                };
+            }
+        }
+        true
+    }
+}
+
 impl KnownFiles {
     fn known(&self) -> MutexGuard<'_, Known> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
@@ -72,14 +119,16 @@ impl KnownFiles {
         stood: impl Fn(&'a Path) -> Option<Stood>,
     ) -> Vec<Option<u64>> {
         let mut known = self.known();
-        if known.project != Some(project) {
-            // Номера в другом проекте свои.
-            *known = Known {
-                project: Some(project),
-                ..Known::default()
-            };
+        if !known.is_about(project, sources.iter().copied()) {
+            // Спрашивают о прежнем проекте: перечитывать для него нечего.
+            return vec![None; sources.len()];
         }
-        let Known { files, read, .. } = &mut *known;
+        let Known {
+            files,
+            read,
+            checked,
+            ..
+        } = &mut *known;
         // За остальными следили и до этого проекта или этой записи: каким такой файл стоит сейчас, таким его и прочитали.
         let awaited = sources.iter().map(|(_, path)| *path);
         let awaited = awaited.filter(|path| files.get(*path).is_some_and(SeenFile::is_unheard));
@@ -106,11 +155,55 @@ impl KnownFiles {
         }
         let changed = sources.iter().map(|(content, path)| {
             let changes = files.get(*path)?.changes;
-            let read = *read.get(&(*content, (*path).to_owned()))?;
+            let record = (*content, (*path).to_owned());
+            let is_other = changes > *read.get(&record)?
+                || checked
+                    .get(&record)
+                    .is_some_and(|own| *own == Checked::Other);
             let is_here = matches!(now.get(path), Some(Some(Standing::Here(_))));
-            (is_here && changes > read).then_some(changes)
+            (is_here && is_other).then_some(changes)
         });
         changed.collect()
+    }
+
+    /// Какие записи с их файлами ещё не сверяли. Порядок тот же. Сверяют то, с чем проект открыли, и всё, о чём он не знает приметы.
+    pub(super) fn unchecked(
+        &self,
+        project: ProjectTurn,
+        records: &[((MediaContentKey, &Path), Option<ContentMark>)],
+    ) -> Vec<bool> {
+        let mut known = self.known();
+        if !known.is_about(project, records.iter().map(|(own, _)| *own)) {
+            // Прежнему проекту сверять нечего.
+            return vec![false; records.len()];
+        }
+        let unchecked = records.iter().map(|((content, path), mark)| {
+            let record = (*content, (*path).to_owned());
+            match known.checked.get(&record) {
+                None => mark.is_none() || known.brought.contains(&record),
+                // Сверили для другой ветки, и этой остаётся дописать.
+                Some(Checked::Same(_)) => mark.is_none(),
+                Some(Checked::Other | Checked::Unclear) => false,
+            }
+        });
+        unchecked.collect()
+    }
+
+    pub(super) fn checked(&self, content: MediaContentKey, path: &Path) -> Option<Checked> {
+        let record = (content, path.to_owned());
+        self.known().checked.get(&record).copied()
+    }
+
+    /// `project` — чьи это записи. Открыт уже другой — сказанное к нему не относится, даже если номера и пути те же.
+    pub(super) fn are_checked(
+        &self,
+        project: ProjectTurn,
+        found: impl IntoIterator<Item = ((MediaContentKey, PathBuf), Checked)>,
+    ) {
+        let mut known = self.known();
+        if known.project.is(project) {
+            known.checked.extend(found);
+        }
     }
 
     /// Которая по счёту перемена этого файла была последней.
@@ -126,7 +219,10 @@ impl KnownFiles {
         (changes, length): (u64, Option<Time>),
     ) {
         let mut known = self.known();
-        known.read.insert((content, path.to_owned()), changes);
+        let record = (content, path.to_owned());
+        known.read.insert(record.clone(), changes);
+        // Его только что прочли. Не прочёлся — не прочтётся и при сверке.
+        known.checked.insert(record, Checked::Unclear);
         known.lengths.extend(length.map(|length| (content, length)));
     }
 
@@ -150,7 +246,10 @@ mod tests {
         media::{MediaKind, MediaSourceSpec, MediaStreams},
         project::Project,
     };
-    use crate::test_support::{DirectEdits as _, TempDir};
+    use crate::{
+        session::works::of_project::two_turns,
+        test_support::{DirectEdits as _, TempDir},
+    };
 
     /// Записи об одном файле: одна о прежнем, другую прочитали позже.
     fn records(path: &Path) -> [MediaContentKey; 2] {
@@ -162,6 +261,35 @@ mod tests {
             film.media_source(media.unwrap()).unwrap().content_key()
         };
         [record(), record()]
+    }
+
+    /// Вопрос о прежнем проекте, пришедший после нового, памяти о новом не стирает: перемена, которую в нём ждут, не теряется.
+    #[test]
+    fn a_late_question_about_the_former_project_forgets_nothing() {
+        let (former, newer) = two_turns();
+        let folder = TempDir::new("known-files-late");
+        let path = folder.file("voice.wav");
+        let [record, _] = records(&path);
+        let write = |text: &str| {
+            std::fs::write(&path, text).unwrap();
+            Standing::Here(FileStamp::at(&path).unwrap())
+        };
+        let known = KnownFiles::default();
+        let sources = [(record, path.as_path())];
+        let ask = |project, now| {
+            let stood = Stood { first: now, now };
+            known.changed(project, &sources, |_| Some(stood))
+        };
+        assert_eq!(ask(newer, write("whole")), [None]);
+        let other = write("another one");
+        assert_eq!(ask(newer, other), [Some(1)]);
+        assert_eq!(ask(former, other), [None], "прежнему читать нечего");
+        assert_eq!(
+            known.unchecked(former, &[((record, path.as_path()), None)]),
+            [false],
+            "и сверять прежнему нечего"
+        );
+        assert_eq!(ask(newer, other), [Some(1)]);
     }
 
     #[test]
@@ -200,6 +328,45 @@ mod tests {
         known.is_read(first, &path, (2, None));
         assert_eq!(ask(&[first], Standing::Gone), [None]);
         assert_eq!(ask(&[first], third), [Some(3)]);
+    }
+
+    /// Проект и тот, что открыли после него.
+    /// Сверяют то, с чем проект открыли, и то, о чём приметы нет. Сказанное о прежнем проекте к новому не относится, хотя номера и пути те же.
+    #[test]
+    fn what_was_brought_is_checked_once_in_each_project() {
+        let folder = TempDir::new("known-files-checked");
+        let path = folder.file("voice.wav");
+        std::fs::write(&path, "whole").unwrap();
+        let mark = ContentMark::at(&path);
+        let [first, second] = records(&path);
+        let known = KnownFiles::default();
+        let (former, next) = two_turns();
+        let asks = |project, own: &[(MediaContentKey, Option<ContentMark>)]| {
+            let own: Vec<_> = own
+                .iter()
+                .map(|(content, mark)| ((*content, path.as_path()), *mark))
+                .collect();
+            known.unchecked(project, &own)
+        };
+        assert_eq!(asks(former, &[(first, mark)]), [true]);
+        // Ввезли уже при открытом проекте: его только что прочли.
+        assert_eq!(
+            asks(former, &[(first, mark), (second, mark)]),
+            [true, false]
+        );
+        assert_eq!(asks(former, &[(second, None)]), [true], "приметы нет");
+        let same = Checked::Same(mark.unwrap());
+        let found = || [(first, same), (second, same)].map(|(own, how)| ((own, path.clone()), how));
+        known.are_checked(former, found());
+        assert_eq!(
+            asks(former, &[(first, mark), (second, None)]),
+            [false, true]
+        );
+        assert_eq!(asks(next, &[(first, mark)]), [true]);
+        known.are_checked(former, found());
+        assert_eq!(asks(next, &[(first, mark)]), [true], "сказано о прежнем");
+        known.are_checked(next, [((first, path.clone()), Checked::Unclear)]);
+        assert_eq!(asks(next, &[(first, None)]), [false]);
     }
 
     /// О первом взгляде услышали поздно: машина была занята, и файл успел смениться. Прочитали прежний, и новый ещё читать.

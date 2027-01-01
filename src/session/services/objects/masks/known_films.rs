@@ -9,6 +9,7 @@ use super::super::{
     replaced::Replaced,
 };
 use super::giving_way::Shelf;
+use crate::session::works::of_project::{OfProject, Turned};
 use crate::{
     engine::cache_gate::Writing,
     model::ids::{ClipId, MaskId},
@@ -103,7 +104,7 @@ struct Memory {
 struct Films {
     /// Полка, какой её видели в последний раз.
     era: u64,
-    project: Option<ProjectTurn>,
+    project: OfProject,
     named: Vec<Named>,
     states: HashMap<Print, Known>,
     /// Плёнки в руках у работ. Об их ходе помнят, даже когда служба такой уже не называет.
@@ -191,14 +192,14 @@ impl KnownFilms {
     pub fn state_of(&self, project: ProjectTurn, of: FilmOf) -> Option<FilmState> {
         let films = self.films();
         let named = films.named.iter().find(|own| own.of == of)?;
-        (films.project == Some(project)).then(|| films.state(named))
+        films.project.is(project).then(|| films.state(named))
     }
 
     /// Осталось ли в ветке недоделанное, за которое никто не возьмётся: само оно на картинку не придёт.
     /// Пока хоть за что-то берутся, ответ — нет: чего именно не хватило кадру, рисовальщик не называет.
     pub fn is_left_undone(&self, project: ProjectTurn, variant: VariantId) -> bool {
         let films = self.films();
-        if films.project != Some(project) {
+        if !films.project.is(project) {
             return false;
         }
         let own = films.named.iter().filter(|own| own.of.variant == variant);
@@ -219,7 +220,7 @@ impl KnownFilms {
             is_in_work || matches!(films.state(own), FilmState::Queued | FilmState::Working(_))
         };
         let mut own = films.named.iter().filter(|own| own.of.variant == variant);
-        films.project == Some(project) && own.any(is_coming)
+        films.project.is(project) && own.any(is_coming)
     }
 
     /// Все, что служба знает на этом клипе, вместе с ходом.
@@ -229,7 +230,7 @@ impl KnownFilms {
         (variant, clip): (VariantId, ClipId),
     ) -> Vec<(FilmOf, FilmState)> {
         let films = self.films();
-        if films.project != Some(project) {
+        if !films.project.is(project) {
             return Vec::new();
         }
         let own = films.named.iter();
@@ -296,9 +297,13 @@ impl KnownFilms {
     pub(super) fn names(&self, project: ProjectTurn, named: Vec<Named>) {
         let is_told = {
             let mut films = self.films();
-            let is_same = films.project == Some(project) && films.named == named;
+            let turned = films.project.turn_to(project);
+            if turned == Turned::Late {
+                return;
+            }
+            let is_same = turned == Turned::Same && films.named == named;
             // Самая первая просьба могла и кончиться раньше, чем службу впервые спросили: она об этом же проекте.
-            if films.project.is_some_and(|former| former != project) {
+            if turned == Turned::Newer {
                 films.asked.clear();
                 films.stopped.clear();
                 films.turns.clear();
@@ -309,7 +314,6 @@ impl KnownFilms {
                 } = &mut *films;
                 states.retain(|film, _| in_work.contains(film));
             }
-            films.project = Some(project);
             #[cfg(test)]
             {
                 films.rounds += 1;
@@ -344,7 +348,7 @@ impl KnownFilms {
     ) -> bool {
         let is_new = {
             let mut films = self.films();
-            if films.project != Some(project) {
+            if !films.project.is(project) {
                 return false;
             }
             films.suspect(variant, clips)
@@ -638,6 +642,20 @@ mod tests {
             film,
             is_next,
         }
+    }
+
+    /// Названное для прежнего проекта после названного для нового ничего не меняет: ни запрет человека, ни то, что видно о новом.
+    #[test]
+    fn a_late_naming_of_the_former_project_changes_nothing() {
+        let (former, newer) = crate::session::works::of_project::two_turns();
+        let known = known(true);
+        known.names(newer, vec![named(1, Some(7), true)]);
+        known.take_back(of(1));
+        let before = known.state_of(newer, of(1));
+        known.names(former, vec![named(2, Some(8), true)]);
+        assert!(known.is_stopped(of(1)));
+        assert_eq!(known.state_of(newer, of(1)), before);
+        assert_eq!(known.state_of(former, of(2)), None);
     }
 
     /// Готовое стёрли. О том, что дело сделано, тот, кто службу спрашивает, мог услышать уже после очистки, и под прежним именем за него не взялись бы никогда. Поэтому это уже другая

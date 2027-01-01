@@ -5,6 +5,7 @@ mod checks;
 mod grid;
 mod rows;
 
+use crate::widgets::deed::LeadsTo as _;
 use crate::{
     config::AppConfig,
     model::{
@@ -188,7 +189,8 @@ fn name_button(row: &mut Ui, config: &AppConfig, table: &Table, actions: &mut Ve
             let id = menu.make_persistent_id(("table-name", table.id()));
             let typed = menu.data(|data| data.get_temp::<String>(id));
             let mut typed = typed.unwrap_or_else(|| table.name().to_owned());
-            let field = menu.add(TextEdit::singleline(&mut typed).id(id).desired_width(220.0));
+            let field = TextEdit::singleline(&mut typed).id(id).desired_width(220.0);
+            let field = menu.add(field).leads_to(&["table.rename"]);
             menu.data_mut(|data| data.insert_temp(id, typed.clone()));
             if field.lost_focus() {
                 menu.data_mut(|data| data.remove::<String>(id));
@@ -227,6 +229,7 @@ fn file_words(
         Availability::enabled(),
         config,
     )
+    .leads_to(&["table.set_file"])
     .clicked()
     {
         actions.push(TableAction::Edit(TableEdit::SetFile {
@@ -246,7 +249,10 @@ fn file_words(
         Some(problem) => {
             let words = format!("The file cannot be read: {problem}");
             row.colored_label(theme.accent, words);
-            if toggle_button(row, "Locate…", Selection::Normal, config).clicked() {
+            if toggle_button(row, "Locate…", Selection::Normal, config)
+                .leads_to(&["table.refresh", "table.set_file"])
+                .clicked()
+            {
                 actions.push(TableAction::ChooseFile);
             }
         }
@@ -264,11 +270,20 @@ fn file_words(
 fn cell_buttons(right: &mut Ui, config: &AppConfig, table: &Table, actions: &mut Vec<TableAction>) {
     let sheet = table.sheet();
     let edits = [
-        ("+ Column", CellEdit::AddColumn(String::new())),
-        ("+ Row", CellEdit::InsertRow(sheet.rows().len())),
+        (
+            "+ Column",
+            CellEdit::AddColumn(String::new()),
+            "table.add_column",
+        ),
+        (
+            "+ Row",
+            CellEdit::InsertRow(sheet.rows().len()),
+            "table.insert_row",
+        ),
     ];
-    for (label, edit) in edits {
-        if toggle_button(right, label, Selection::Normal, config).clicked() {
+    for (label, edit, name) in edits {
+        let button = toggle_button(right, label, Selection::Normal, config);
+        if button.leads_to(&[name]).clicked() {
             let table = table.id();
             actions.push(TableAction::Edit(TableEdit::Cells { table, edit }));
         }
@@ -287,7 +302,10 @@ fn mark_menu(right: &mut Ui, config: &AppConfig, table: &Table, actions: &mut Ve
     let button = list_button(right, label, config);
     Popup::menu(&button).show(|menu| {
         for (mark, label) in choices {
-            if menu_marked_row(menu, label, mark == table.mark(), config).clicked() {
+            if menu_marked_row(menu, label, mark == table.mark(), config)
+                .leads_to(&["table.set_decimal_mark"])
+                .clicked()
+            {
                 let table = table.id();
                 actions.push(TableAction::Edit(TableEdit::SetMark { table, mark }));
             }

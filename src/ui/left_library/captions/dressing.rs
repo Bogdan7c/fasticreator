@@ -3,6 +3,7 @@
 //! Паузы стоят прямо в тексте, поэтому нарисованная строка длиннее самой фразы. Перевод между
 //! ними живёт здесь же.
 use super::lines::TEXT_SIZE;
+use crate::widgets::deed::LeadsTo as _;
 use crate::{
     model::time::Time,
     spoken::{
@@ -268,6 +269,8 @@ pub(super) fn press_chips(
         let id = ui.id().with(("speech gap", insert.chip.id()));
         let response = ui.interact(place, id, Sense::click());
         response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, insert.chip.name()));
+        let press = insert.chip.press();
+        let response = response.leads_to(press.leads_to());
         if response.on_hover_text(insert.chip.hint()).clicked() {
             let press = TranscriptAction::Gaps(insert.chip.press());
             actions.push(LibraryAction::Transcript(press));

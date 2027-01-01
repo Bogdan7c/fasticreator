@@ -3,7 +3,10 @@
 //! Второй кодер в том же процессе открывать нельзя нигде и никогда: после закрытого декодера он подвешивает видеоблок (см. [`crate::export`]). А кусков подряд бывает много, и у всех общий
 //! долгий расчёт. Поэтому кодер открывают один раз, раньше первого декодера, и закрывают последним, а пакеты каждого куска уходят в свой файл: он начинается с опорного кадра и от соседних не
 //! зависит.
-use super::{FRAME_RATE, FilmCoder, FilmRecipe, FilmStyle, STEADY_RATE, processor::ProcessorTrack};
+use super::{
+    FRAME_RATE, FilmCoder, FilmMatrix, FilmRecipe, FilmStyle, STEADY_RATE,
+    processor::ProcessorTrack,
+};
 use crate::{
     error::{EngineError, Result},
     export::{
@@ -28,6 +31,7 @@ pub(crate) struct FilmRoll {
     film: Option<Film>,
     renderer: FrameRenderer,
     container: Container,
+    matrix: FilmMatrix,
     /// Сколько кадров кодер получил с самого начала.
     sent: i64,
 }
@@ -52,15 +56,18 @@ impl FilmRoll {
         source_rate: f64,
     ) -> Result<Self> {
         crate::ff::ensure_initialized()?;
-        let (coder, container): (Box<dyn PictureCoder>, _) = match &recipe.coder {
+        let (coder, container, matrix): (Box<dyn PictureCoder>, _, _) = match &recipe.coder {
             FilmCoder::Card(format) => {
                 let plan = recipe.card_plan(*format, size, source_rate, FRAME_RATE);
-                (Box::new(VideoTrack::start(&plan)?), plan.container)
+                // Кодеру видеокарты картинку рисует шейдер, и всегда в BT.709.
+                let track = VideoTrack::start(&plan)?;
+                (Box::new(track), plan.container, FilmMatrix::Bt709)
             }
             FilmCoder::Processor(name) => {
                 let container = ProcessorTrack::container(name)?;
                 let track = ProcessorTrack::start(name, recipe, size, source_rate, FRAME_RATE)?;
-                (Box::new(track), container)
+                let matrix = track.film_matrix();
+                (Box::new(track), container, matrix)
             }
         };
         Ok(Self {
@@ -68,8 +75,14 @@ impl FilmRoll {
             film: None,
             renderer: FrameRenderer::new(gpu, RenderPace::Offline),
             container,
+            matrix,
             sent: 0,
         })
+    }
+
+    /// В какой матрице ложится цвет.
+    pub(crate) const fn matrix(&self) -> FilmMatrix {
+        self.matrix
     }
 
     /// То же для роликов, кадры которых лежат через равное время.
@@ -80,14 +93,25 @@ impl FilmRoll {
     /// Катушка проверки: видеокарте, у которой кодера нет, картинки читает и жмёт процессор.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn plain(gpu: Gpu, size: PixelSize, name: &str, key_every: u32) -> Result<Self> {
-        crate::ff::ensure_initialized()?;
         let recipe = FilmRecipe {
             coder: FilmCoder::Processor(name.to_owned()),
             key_every,
             ..FilmRecipe::default()
         };
-        let track = ProcessorTrack::start_plain(name, &recipe, size, FRAME_RATE)?;
+        Self::plain_by(gpu, size, (name, &recipe))
+    }
+
+    /// То же со своими ключами кодера.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn plain_by(
+        gpu: Gpu,
+        size: PixelSize,
+        (name, recipe): (&str, &FilmRecipe),
+    ) -> Result<Self> {
+        crate::ff::ensure_initialized()?;
+        let track = ProcessorTrack::start_plain(name, recipe, size, FRAME_RATE)?;
         Ok(Self {
+            matrix: track.film_matrix(),
             coder: Box::new(track),
             film: None,
             renderer: FrameRenderer::new(gpu, RenderPace::Offline),

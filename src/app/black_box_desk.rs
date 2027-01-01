@@ -164,6 +164,8 @@ impl EditorApp {
 
     /// Снимает кадр изнутри по просьбе человека. Захват от этого не остаётся включённым.
     fn capture_now(&mut self) {
+        #[cfg(test)]
+        super::reached::note("diagnostics.capture");
         let captures = self.black_box.captures();
         if let Err(refusal) = captures.ask(&CaptureWish::default()) {
             self.state.notify(words::pin_refusal(refusal));
@@ -188,6 +190,8 @@ impl EditorApp {
     pub(super) fn save_diagnostics_report(&mut self, target: &Path) {
         self.report = match std::mem::take(&mut self.report) {
             ReportDesk::Choosing(draft) => {
+                #[cfg(test)]
+                super::reached::note("diagnostics.save_report");
                 let incident = draft.incident();
                 self.black_box.save_report(draft, target.to_owned());
                 ReportDesk::Saving(incident)

@@ -7,6 +7,7 @@ use super::{
     },
     selection_view::PropertyValue,
 };
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::{
     config::AppConfig,
     model::mask::Mask,
@@ -82,7 +83,9 @@ pub(super) fn fix_rows(
                 usual,
                 fixing.scene.snap * 100.0,
             );
-            if let Some(percent) = percent_row(ui, config, row, availability) {
+            if let Some(percent) = deed::leading(ui, &["settings.set"], |ui| {
+                percent_row(ui, config, row, availability)
+            }) {
                 edits.mask = Some(MaskRequest::SetEdgeSnapping(percent));
             }
         }
@@ -96,7 +99,9 @@ pub(super) fn fix_rows(
                 usual,
                 fixing.scene.reach * 200.0,
             );
-            if let Some(percent) = percent_row(ui, config, row, availability) {
+            if let Some(percent) = deed::leading(ui, &["settings.set"], |ui| {
+                percent_row(ui, config, row, availability)
+            }) {
                 edits.mask = Some(MaskRequest::SetFixBrush(percent));
             }
         }
@@ -118,7 +123,8 @@ pub(super) fn title_row(
         return;
     }
     let label = "Put a title behind";
-    let button = labelled_button(ui, None, label, ButtonLook::Raised, availability, config);
+    let button = labelled_button(ui, None, label, ButtonLook::Raised, availability, config)
+        .leads_to(&["title.put_behind"]);
     if button.on_hover_text(TITLE_HINT).clicked() {
         edits.mask = Some(MaskRequest::PutTitleBehind(mask.id()));
     }

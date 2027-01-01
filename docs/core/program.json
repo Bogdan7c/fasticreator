@@ -6335,6 +6335,29 @@
     {
       "acts_on": "one_variant",
       "can_cancel": true,
+      "history": "none",
+      "id": "media.source.check",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "variant": {
+            "description": "Ветка. Не названа — та, которую вы показываете.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": ["integer","null"]
+          }
+        },
+        "type": "object"
+      },
+      "kind": "job",
+      "output": {"properties":{"job":{"type":"integer"}},"required":["job"],"type":"object"},
+      "refusals": ["kernel.crashed","project.replaced","works.stuck","session.closing","job.silent"],
+      "rights": ["edit_directly","read_files"],
+      "summary": "Сверяет файлы источников с тем, что о них помнит проект: размер и отпечаток содержимого. Служба делает это сама, когда проект открыли. Итог: `same` — сколько файлов на месте и те же, `changed` — источники, у которых под прежним именем лежит другой файл (его тут же перечитает `media.source.renew`), `unread` — источники, чей файл не прочесть. Старому проекту, который отпечатков ещё не знает, их дописывают; шага отмены у этого нет."
+    },
+    {
+      "acts_on": "one_variant",
+      "can_cancel": true,
       "history": "one_step",
       "id": "media.source.relink",
       "input": {
@@ -7777,6 +7800,116 @@
       ],
       "rights": ["edit_directly"],
       "summary": "Ищет обведённый предмет на всех кадрах файла и заводит его в проекте одной правкой. Заодно ведёт за ним титр, маску или конец линии. Что уже нашлось, пока поиск идёт, говорит tracking.path."
+    },
+    {
+      "acts_on": "one_variant",
+      "can_cancel": true,
+      "history": "one_step",
+      "id": "tracking.object.track_again",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "network": {
+            "additionalProperties": false,
+            "description": "Нейросеть в помощь. Не названа — как просил человек в настройках.",
+            "properties": {
+              "looks": {
+                "anyOf": [
+                  {
+                    "description": "Когда сеть смотрит на кадр. Чем чаще, тем дольше ждать.",
+                    "oneOf": [
+                      {"const":"never","description":"Никогда: предмет ищет один трекер.","type":"string"},
+                      {
+                        "const": "when_in_doubt",
+                        "description": "Только когда трекер сомневается.",
+                        "type": "string"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "description": "На каждом таком по счёту кадре и всегда, когда трекер сомневается. Единица — на каждом.",
+                        "properties": {"every":{"format":"uint32","minimum":1,"type":"integer"}},
+                        "required": ["every"],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  {"type":"null"}
+                ],
+                "description": "Не названо — как в настройках."
+              },
+              "model": {
+                "description": "Имя модели из `models.list`, для чего — `tracking`. Не названо — та, что выбрана в настройках.",
+                "type": ["string","null"]
+              }
+            },
+            "type": ["object","null"]
+          },
+          "object": {
+            "oneOf": [
+              {"pattern":"^tracked_object:[0-9]+$","type":"string","x-object":"tracked_object"},
+              {
+                "additionalProperties": false,
+                "properties": {"$created":{"type":"string"},"which":{"default":0,"minimum":0,"type":"integer"}},
+                "required": ["$created"],
+                "type": "object"
+              }
+            ],
+            "x-object": "tracked_object"
+          },
+          "variant": {
+            "description": "Ветка. Не названа — та, которую вы показываете.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": ["integer","null"]
+          },
+          "within": {
+            "additionalProperties": false,
+            "description": "Какую часть файла смотреть; кадр с первой рамкой лежит внутри. Не названа — ту же, где предмет искали прежде, и не дальше конца нового видео.",
+            "properties": {
+              "end": {
+                "description": "Момент файла или графики от начала материала: «1.5s» или точной дробью.",
+                "pattern": "^-?[0-9]+(\\.[0-9]+)?(/[0-9]+)?s$",
+                "type": "string",
+                "x-clock": "source",
+                "x-unit": "seconds"
+              },
+              "start": {
+                "description": "Момент файла или графики от начала материала: «1.5s» или точной дробью.",
+                "pattern": "^-?[0-9]+(\\.[0-9]+)?(/[0-9]+)?s$",
+                "type": "string",
+                "x-clock": "source",
+                "x-unit": "seconds"
+              }
+            },
+            "required": ["start","end"],
+            "type": ["object","null"]
+          }
+        },
+        "required": ["object"],
+        "type": "object"
+      },
+      "kind": "job",
+      "output": {"properties":{"job":{"type":"integer"}},"required":["job"],"type":"object"},
+      "refusals": [
+        "tracked_object.not_found",
+        "media.has_no_picture",
+        "value.out_of_range",
+        "media.file_missing",
+        "media.file_changed",
+        "model.unknown",
+        "tracking.model_absent",
+        "tracking.repairing",
+        "tracking.frame_gone",
+        "engine.not_available_here",
+        "engine.failed",
+        "kernel.crashed",
+        "project.replaced",
+        "works.stuck",
+        "session.closing",
+        "job.silent"
+      ],
+      "rights": ["edit_directly"],
+      "summary": "Находит весь путь отслеженного предмета заново, от первой рамки и по тому видео, которое в файле теперь: файл подменили, и прежний путь найден не по нему. Пока ищут, в проекте лежит прежний. Что уже нашлось, говорит tracking.path."
     },
     {
       "acts_on": "one_variant",
@@ -11737,6 +11870,24 @@
               "type": "object"
             },
             {
+              "description": "Видео подменили другим под тем же именем, а это осталось от прежнего: маска может идти мимо лица, которое закрывала. Найти путь заново — `tracking.object.track_again`, оставить\nкак есть — `tracking.looks_right` и `mask.looks_right`.",
+              "properties": {
+                "cut_outs": {
+                  "description": "Маски, вырезающие предмет, который показали на прежнем видео.",
+                  "items": {"type":"string"},
+                  "type": "array"
+                },
+                "paths": {
+                  "description": "Предметы, за которыми едет клип, его маски и концы линий.",
+                  "items": {"type":"string"},
+                  "type": "array"
+                },
+                "problem": {"const":"made_for_former_video","type":"string"}
+              },
+              "required": ["problem","paths","cut_outs"],
+              "type": "object"
+            },
+            {
               "description": "Клип ждёт своего же места: его держат те, кого держит он сам. Он стоит, как его нарисовали, пока одну из связей не снимут.",
               "properties": {
                 "circle": {
@@ -11845,7 +11996,7 @@
         "type": "array"
       },
       "rights": ["read_project"],
-      "summary": "Что в проекте не в порядке: пропавшие файлы и шрифты, диаграммы без чисел, формулы с ошибкой, эффекты, которых нет или которые не прошли пробу, связи, которым нечего слушать или не за кем следовать, клипы, которые держатся друг за друга по кругу. Пусто — всё в порядке."
+      "summary": "Что в проекте не в порядке: пропавшие файлы и шрифты, диаграммы без чисел, формулы с ошибкой, эффекты, которых нет или которые не прошли пробу, пути и маски от прежнего видео, связи, которым нечего слушать или не за кем следовать, клипы, которые держатся друг за друга по кругу. Пусто — всё в порядке."
     },
     {
       "acts_on": "whole",

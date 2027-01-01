@@ -3,6 +3,8 @@
 //! Панель называет намерение, исполняет его `app`. Сочетание, подсказка в справке и разбор
 //! клавиатуры берутся из одной таблицы, поэтому разойтись не могут.
 
+mod deeds;
+
 use crate::model::project::{ClipEdge, SourceEdit};
 use crate::state::player::ShuttleDirection;
 use crate::state::timeline::TimelineTool;

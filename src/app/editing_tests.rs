@@ -25,7 +25,7 @@ use egui_kittest::{
 use std::time::{Duration, Instant};
 
 /// Дольше этого ничего здесь не ждут: проверка обязана упасть, а не зависнуть.
-const PATIENCE: Duration = Duration::from_secs(60);
+pub(super) const PATIENCE: Duration = Duration::from_secs(60);
 
 pub(super) fn seconds(value: f64) -> Time {
     Time::try_from_secs_f64(value).unwrap()

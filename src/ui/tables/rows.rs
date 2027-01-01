@@ -1,6 +1,7 @@
 //! «По одному на строку»: правая половина открытой таблицы. Какая колонка куда идёт, как выглядит строка, что
 //! с ней не так и кнопка, которая делает.
 use super::RowAction;
+use crate::widgets::deed::LeadsTo as _;
 use crate::{
     config::AppConfig,
     model::{
@@ -226,7 +227,10 @@ fn troubles(
                 count => format!("{count} pictures are not in the library yet"),
             };
             row.colored_label(theme.conflict, words);
-            if toggle_button(row, "Import", Selection::Normal, config).clicked() {
+            if toggle_button(row, "Import", Selection::Normal, config)
+                .leads_to(&["media.import"])
+                .clicked()
+            {
                 actions.push(RowAction::Import(outside.into_iter().collect()));
             }
         });
@@ -245,7 +249,9 @@ fn troubles(
         ui.horizontal(|row| {
             row.colored_label(color, format!("Row {}: {words}", number + 1));
             if let Trouble::PictureMissing { file } = trouble
-                && toggle_button(row, "Choose…", Selection::Normal, config).clicked()
+                && toggle_button(row, "Choose…", Selection::Normal, config)
+                    .leads_to(&["media.import"])
+                    .clicked()
             {
                 actions.push(RowAction::Locate(file.clone()));
             }
@@ -299,14 +305,20 @@ fn footer(
     ui.add_space(6.0);
     ui.horizontal(|row| {
         let plural = if ready == 1 { "" } else { "s" };
-        let (label, action) = match maker.turns_into {
-            RowsBecome::Clips => (format!("Make {ready} clip{plural}"), RowAction::MakeClips),
+        let (label, action, name) = match maker.turns_into {
+            RowsBecome::Clips => (
+                format!("Make {ready} clip{plural}"),
+                RowAction::MakeClips,
+                "graphic.place_rows",
+            ),
             RowsBecome::Videos => (
                 format!("Make {ready} video{plural}…"),
                 RowAction::MakeVideos,
+                "export.video",
             ),
         };
-        if labelled_button(row, None, &label, ButtonLook::Accent, state, config).clicked() {
+        let make = labelled_button(row, None, &label, ButtonLook::Accent, state, config);
+        if make.leads_to(&[name]).clicked() {
             actions.push(action);
         }
         let skipped = plan.rows.len() - ready;

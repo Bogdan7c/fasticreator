@@ -8,6 +8,8 @@
 //! а не часть модели приложения.
 
 // Импортируем область, поле ввода и прямоугольник: поле рисуется у линии маркера.
+use crate::widgets::deed::{self, LeadsTo as _};
+use crate::widgets::spoken;
 use egui::{Area, Key, Order, TextEdit, Ui, Vec2};
 
 // Импортируем конфиг: размеры и цвета поля берутся из него.
@@ -109,14 +111,17 @@ pub fn show(
                 // Строка поля: имя и кнопка удаления.
                 ui.horizontal(|ui| {
                     // Поле имени: ввод текста с подтверждением по Enter.
-                    let response = ui.add_sized(
-                        // Размер поля ввода.
-                        Vec2::new(EDITOR_WIDTH_PX, EDITOR_HEIGHT_PX - 8.0),
-                        // Стоковый ввод текста внутри оформления окна.
-                        TextEdit::singleline(&mut draft)
-                            // Подпись для программы чтения с экрана.
-                            .hint_text(notices::MARKER_NAME_HINT),
-                    );
+                    let field = spoken::called(ui, notices::MARKER_NAME_HINT, |ui| {
+                        ui.add_sized(
+                            // Размер поля ввода.
+                            Vec2::new(EDITOR_WIDTH_PX, EDITOR_HEIGHT_PX - 8.0),
+                            // Стоковый ввод текста внутри оформления окна.
+                            TextEdit::singleline(&mut draft)
+                                // Подпись для программы чтения с экрана.
+                                .hint_text(notices::MARKER_NAME_HINT),
+                        )
+                    });
+                    let response = field.leads_to(&["marker.rename"]);
                     // Автофокус: поле открылось по двойному клику, набор идёт сразу.
                     if first_frame {
                         // Просим фокус в первом же кадре: иначе пользователю нужен лишний клик.
@@ -134,14 +139,16 @@ pub fn show(
                         closed = true;
                     }
                     // Кнопка удаления маркера рядом с полем имени: тот же значок, что у клипа.
-                    if toolbar_button(
-                        ui,
-                        TimelineIconKind::Delete,
-                        notices::DELETE_MARKER,
-                        Selection::Normal,
-                        Availability::enabled(),
-                        config,
-                    ) {
+                    if deed::leading(ui, &["marker.delete"], |ui| {
+                        toolbar_button(
+                            ui,
+                            TimelineIconKind::Delete,
+                            notices::DELETE_MARKER,
+                            Selection::Normal,
+                            Availability::enabled(),
+                            config,
+                        )
+                    }) {
                         // Маркер удаляется с линейки.
                         delete = true;
                     }

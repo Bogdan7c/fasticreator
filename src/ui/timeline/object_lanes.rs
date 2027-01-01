@@ -6,6 +6,7 @@ use super::{
     repair_bar::{self, RepairBar},
 };
 use crate::model::knowledge::KnownProject;
+use crate::widgets::deed::LeadsTo as _;
 use crate::{
     model::{
         ids::{ClipId, ObjectId},
@@ -329,6 +330,7 @@ impl Lane<'_> {
         let response = ui.interact(place, id, Sense::click());
         let name = format!("Next problem of {}", self.name);
         response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &name));
+        let response = response.leads_to(&["player.seek"]);
         let theme = &ctx.config.theme;
         let font = FontId::proportional(11.0);
         let text = format!("{} ›", self.troubles);
@@ -475,6 +477,10 @@ impl Lane<'_> {
             let id = ui.id().with((name, number));
             let response = ui.interact(button.expand(PLATE_MARGIN / 2.0), id, Sense::click());
             response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, name));
+            let response = response.leads_to(match request {
+                TrackRequest::Cancel(_) => &["job.cancel"],
+                _ => &["tracking.object.search"],
+            });
             if response.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                 actions.push(TimelineAction::Track(request));
             }

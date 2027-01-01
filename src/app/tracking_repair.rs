@@ -4,7 +4,7 @@ use super::{EditorApp, search_desk::AskedAt};
 use crate::{
     model::{
         ids::{ClipId, ObjectId},
-        project::TrackingEdit,
+        project::{Clip, TrackingEdit},
         time::Time,
         tracking::MotionPath,
     },
@@ -46,6 +46,33 @@ impl EditorApp {
             RepairWay::Glide => self.rewrite_stretch(&spot, MotionPath::glided),
             RepairWay::Hide => self.rewrite_stretch(&spot, MotionPath::hidden_in),
         }
+    }
+
+    /// Ищет весь путь заново: видео под ним подменили. Всё, что за предметом едет, до конца поиска остаётся на прежнем пути.
+    pub(super) fn track_path_again(&mut self, object: ObjectId) {
+        if self.state.track_tool.is_repairing(object) {
+            self.state.notify(BUSY);
+            return;
+        }
+        let document = self.controller.document();
+        let Some(known) = document.tracked_objects().get(object).cloned() else {
+            return;
+        };
+        // Ход показывают на клипе с этим видео: сперва на том, который виден, потом на любом.
+        let has_it = |clip: &&Clip| clip.media_source() == Some(known.source());
+        let mut shown = document.tracks().iter().flat_map(|track| track.clips());
+        let host = shown.find(has_it);
+        let host = host.or_else(|| document.clips_everywhere().find(has_it));
+        let Some(host) = host.map(Clip::id) else {
+            self.state.notify(NOT_HERE);
+            return;
+        };
+        let selected = document.sole_subject(self.state.selection().clips());
+        let asked = AskedAt {
+            asked_by: selected.map_or(host, Clip::id),
+            host,
+        };
+        self.track_whole(&known, asked);
     }
 
     fn spot_to_repair(&self) -> Option<Spot> {

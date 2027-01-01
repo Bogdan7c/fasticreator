@@ -3,6 +3,7 @@ use crate::media::request::MediaPathError;
 use crate::media::{MediaPath, ResolvedMediaSource};
 use crate::model::media::{MediaContentKey, MediaSource, MediaStreams};
 use crate::model::time::Time;
+use document::file_stamp::ContentMark;
 
 /// Content identity хранится отдельно: сравнение MediaSource для history
 /// намеренно не учитывает сессионную revision, а runtime должен её различать.
@@ -13,6 +14,8 @@ pub struct PlaybackSource {
     duration: Time,
     is_still: bool,
     resolved: ResolvedMediaSource,
+    /// Примета содержимого, если файл уже не тот, каким его увидели впервые.
+    replaced_by: Option<ContentMark>,
 }
 
 /// Ошибка преобразования metadata сохраняет адрес материала и исходную причину.
@@ -46,6 +49,7 @@ impl PlaybackSource {
             duration: source.duration(),
             is_still: source.is_still(),
             resolved,
+            replaced_by: source.replaced_by(),
         })
     }
 
@@ -64,6 +68,10 @@ impl PlaybackSource {
     /// Снимок ли это: у него один кадр на всё время.
     pub fn is_still(&self) -> bool {
         self.is_still
+    }
+    /// Каким стал файл, который подменили под прежним именем. `None` — в нём то же, что и в первый раз, или его ещё не смотрели.
+    pub(super) fn replaced_by(&self) -> Option<ContentMark> {
+        self.replaced_by
     }
     /// Provider-safe metadata с явно отсутствующими path/video geometry.
     pub fn resolved(&self) -> &ResolvedMediaSource {

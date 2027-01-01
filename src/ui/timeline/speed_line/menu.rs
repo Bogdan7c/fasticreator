@@ -8,6 +8,7 @@ use crate::model::{
 };
 use crate::ui::timeline::TimelineAction;
 use crate::widgets::curve_editor::curve_editor;
+use crate::widgets::deed;
 use crate::widgets::menu::{MENU_WIDTH, menu_header, menu_marked_row, menu_row, menu_separator};
 use egui::{Popup, PopupCloseBehavior, Response, SetOpenCommand, Ui};
 
@@ -37,31 +38,33 @@ pub(super) fn show_section(
     }
     let config = line.ctx.config;
     response.context_menu(|menu| {
-        menu.set_min_width(MENU_WIDTH);
-        menu_header(menu, "Speed", config);
-        let current = line.curve().section_speed(section);
-        for times in SECTION_SPEEDS {
-            let Ok(speed) = Speed::from_multiplier(times) else {
-                continue;
-            };
-            let marked = current == Some(speed);
-            if menu_marked_row(menu, &speed_label(speed), marked, config).clicked() {
-                line.apply(&line.curve().with_section_speed(section, speed), actions);
+        deed::leading(menu, &["clip.set_speeds"], |menu| {
+            menu.set_min_width(MENU_WIDTH);
+            menu_header(menu, "Speed", config);
+            let current = line.curve().section_speed(section);
+            for times in SECTION_SPEEDS {
+                let Ok(speed) = Speed::from_multiplier(times) else {
+                    continue;
+                };
+                let marked = current == Some(speed);
+                if menu_marked_row(menu, &speed_label(speed), marked, config).clicked() {
+                    line.apply(&line.curve().with_section_speed(section, speed), actions);
+                    menu.close();
+                }
+            }
+            menu_separator(menu, config);
+            if menu_row(menu, "Add speed point here", config).clicked() {
+                let x = menu.ctx().data(|data| data.get_temp::<f32>(clicked_at));
+                if let Some(x) = x {
+                    line.add_point(x, actions);
+                }
                 menu.close();
             }
-        }
-        menu_separator(menu, config);
-        if menu_row(menu, "Add speed point here", config).clicked() {
-            let x = menu.ctx().data(|data| data.get_temp::<f32>(clicked_at));
-            if let Some(x) = x {
-                line.add_point(x, actions);
+            if !line.curve().is_normal() && menu_row(menu, "Reset speed", config).clicked() {
+                line.apply(&Speed::NORMAL.into(), actions);
+                menu.close();
             }
-            menu.close();
-        }
-        if !line.curve().is_normal() && menu_row(menu, "Reset speed", config).clicked() {
-            line.apply(&Speed::NORMAL.into(), actions);
-            menu.close();
-        }
+        });
     });
 }
 
@@ -82,17 +85,19 @@ pub(super) fn show_point(
     popup
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
         .show(|menu| {
-            menu.set_min_width(MENU_WIDTH);
-            menu.spacing_mut().item_spacing.y = 2.0;
-            menu_header(menu, "Speed point", config);
-            if line.changes_at(point) {
-                shape_rows(menu, line, point, actions);
-                menu_separator(menu, config);
-            }
-            if menu_row(menu, "Delete speed point", config).clicked() {
-                line.apply(&line.curve().without_point(point), actions);
-                menu.close();
-            }
+            deed::leading(menu, &["clip.set_speeds"], |menu| {
+                menu.set_min_width(MENU_WIDTH);
+                menu.spacing_mut().item_spacing.y = 2.0;
+                menu_header(menu, "Speed point", config);
+                if line.changes_at(point) {
+                    shape_rows(menu, line, point, actions);
+                    menu_separator(menu, config);
+                }
+                if menu_row(menu, "Delete speed point", config).clicked() {
+                    line.apply(&line.curve().without_point(point), actions);
+                    menu.close();
+                }
+            });
         });
 }
 

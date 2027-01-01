@@ -122,6 +122,8 @@ mod physics_trouble;
 mod physics_words;
 mod picker;
 mod proxy_desk;
+#[cfg(test)]
+mod reached;
 mod record_desk;
 mod relink;
 mod rewritten_files;

@@ -72,6 +72,8 @@ pub use occupied::{OccupiedChoice, OccupiedSettings};
 pub use originals::OriginalsSettings;
 pub use port::SettingsPort;
 pub use proxies::{ProxyChoice, ProxyMeasure, ProxySettings, ProxySize};
+#[cfg(test)]
+pub(crate) use registry::changed as changed_settings;
 pub use render_cache::{FrameChoice, FrameScale, RenderCacheSettings};
 #[cfg(test)]
 pub(crate) use settings::PitchSettings;

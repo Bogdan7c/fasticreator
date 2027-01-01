@@ -9,6 +9,7 @@ use crate::model::project::{Track, TrackEffectChange};
 use crate::model::time::Time;
 use crate::widgets::chrome::{IconButtonSpec, icon_button_with};
 use crate::widgets::control::{Availability, Selection};
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::widgets::icons::IconKind;
 use crate::widgets::menu::{MENU_WIDTH, ROW_HEIGHT, menu_header, menu_row, menu_switch_row};
 use crate::widgets::number_field::{NumberEdit, NumberField, NumberSpec, NumberValue};
@@ -59,7 +60,10 @@ pub(super) fn show(
 fn show_effect(ui: &mut Ui, effect: &EffectInstance, config: &AppConfig, edits: &mut Edits<'_>) {
     let id = effect.id();
     let enabled = effect.enabled();
-    if menu_switch_row(ui, effect.kind().label(), enabled, config).clicked() {
+    if menu_switch_row(ui, effect.kind().label(), enabled, config)
+        .leads_to(&["track.set_effect_enabled"])
+        .clicked()
+    {
         let enabled = !enabled;
         edits.apply(TrackEffectChange::Switch {
             effect: id,
@@ -80,9 +84,11 @@ fn show_effect(ui: &mut Ui, effect: &EffectInstance, config: &AppConfig, edits: 
                 .step(f64::from(number.step()))
                 .decimals(number.decimals())
                 .width(FIELD_WIDTH);
-            let field = named_row(ui, knob.name(), config, |end| {
-                let value = NumberValue::Single(f64::from(value));
-                NumberField::new(spec, value, config).show(end, Availability::enabled())
+            let field = deed::leading(ui, &["track.replace_effect"], |ui| {
+                named_row(ui, knob.name(), config, |end| {
+                    let value = NumberValue::Single(f64::from(value));
+                    NumberField::new(spec, value, config).show(end, Availability::enabled())
+                })
             });
             if field.response.drag_started() {
                 edits.actions.push(EditorAction::BeginGesture.into());
@@ -112,7 +118,10 @@ fn show_effect(ui: &mut Ui, effect: &EffectInstance, config: &AppConfig, edits: 
             selection: Selection::Normal,
             tooltip: "Remove track effect",
         };
-        icon_button_with(end, spec, Availability::enabled(), config).clicked()
+        deed::leading(end, &["track.remove_effect"], |end| {
+            icon_button_with(end, spec, Availability::enabled(), config)
+        })
+        .clicked()
     });
     if removed {
         edits.apply(TrackEffectChange::Remove(id));
@@ -165,7 +174,10 @@ fn show_additions(menu: &mut Ui, config: &AppConfig, edits: &mut Edits<'_>) {
         for effect in effects
             .filter(|effect| EffectCategory::of(effect.description()) == EffectCategory::Sound)
         {
-            if menu_row(menu, &format!("   {}", effect.label()), config).clicked() {
+            if menu_row(menu, &format!("   {}", effect.label()), config)
+                .leads_to(&["track.add_effect"])
+                .clicked()
+            {
                 let kind = EffectKind::from(effect);
                 edits.apply(TrackEffectChange::Add(kind));
                 stays_open = false;

@@ -543,6 +543,22 @@ fn press_part(bench: &mut Bench, part: &str) {
     bench.window.settle();
 }
 
+/// Снимок изнутри человек берёт и сам, не дожидаясь беды. Видеокарты здесь нет, поэтому просьба доходит до неё и кончается отказом.
+#[test]
+fn a_frame_is_taken_apart_when_asked() {
+    let mut bench = Bench::new(quick(|_| {}));
+    bench.open_page();
+    open_settings(&mut bench.window);
+    press_part(&mut bench, "Pictures and sound from the inside");
+    let asked = |window: &mut Window| {
+        let status = window.app().black_box.captures().status();
+        status.taking as u64 + status.refused
+    };
+    assert_eq!(asked(&mut bench.window), 0);
+    press(&mut bench.window, "Take it apart now");
+    bench.wait("просьба дошла", |window| asked(window) > 0);
+}
+
 fn turn_on_ready_frames(bench: &mut Bench) {
     press_part(bench, "Pictures and sound from the inside");
     turn(bench, "Keep the last frames ready");

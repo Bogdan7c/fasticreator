@@ -38,6 +38,7 @@ pub mod told;
 pub mod tries;
 pub mod turns;
 
+use crate::session::works::of_project::{OfProject, Turned};
 use crate::{
     cache_making::{self, CacheTask, Minder, Stop},
     effect_trial::{HelperJudge, Judge, KnownEffects},
@@ -122,7 +123,7 @@ pub struct KnownAhead {
     /// Просьбы, которым сейчас не хватает места в кеше или чужой работы.
     pub postponed: postponed::Postponed,
     /// О каком проекте всё это.
-    opened: Arc<Mutex<Option<ProjectTurn>>>,
+    opened: Arc<Mutex<OfProject>>,
     /// Сколько раз переписали каждый файл, пока программа открыта.
     replaced: Arc<Mutex<HashMap<PathBuf, u64>>>,
 }
@@ -150,12 +151,7 @@ impl KnownAhead {
     pub fn opens(&self, project: ProjectTurn) {
         // Замок держат до конца: узнавший вторым не должен показать новый монтаж, пока первый забывает прежний.
         let mut opened = self.opened.lock().unwrap_or_else(PoisonError::into_inner);
-        let before = *opened;
-        if before.is_some_and(|known| known >= project) {
-            return;
-        }
-        *opened = Some(project);
-        if before.is_some() {
+        if opened.turn_to(project) == Turned::Newer {
             self.proxies.forget_project();
             self.edges.forget();
             self.footage.forget_project();
@@ -173,10 +169,7 @@ impl KnownAhead {
     ) {
         // Под этим замком прежний проект и забывают: между вопросом и рассказом его не сменят.
         let opened = self.opened.lock().unwrap_or_else(PoisonError::into_inner);
-        let is_late = (*opened)
-            .zip(project)
-            .is_some_and(|(opened, own)| own < opened);
-        if !is_late {
+        if !opened.is_former(project) {
             tell(self);
         }
     }

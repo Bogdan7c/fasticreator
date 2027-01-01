@@ -21,6 +21,7 @@ use super::{
     selection_view::InspectorSelection,
 };
 use crate::model::time::Time;
+use crate::widgets::deed;
 use crate::{
     config::AppConfig,
     model::{
@@ -80,24 +81,33 @@ pub(super) fn show_writing(
     edits: &mut Edits,
 ) {
     let part = selected_letters(selection, panel);
-    let mut rows = title_rows(config, selection, part, frame, availability, edits);
+    let scope = panel.tool.caption_scope();
+    let mut rows = title_rows(config, selection, part, (frame, scope), availability, edits);
     writing::heading(ui, &mut rows);
-    writing::text_editor(ui, &mut rows);
+    deed::leading(ui, &["title.write"], |ui| {
+        writing::text_editor(ui, &mut rows)
+    });
     if rows.part.is_none() && selection.clips().any(Clip::is_caption) {
         caption_scope(ui, &mut rows, panel.tool.caption_scope());
     }
-    rows.font(ui);
-    rows.face(ui);
+    deed::leading(ui, rows.led_font(), |ui| rows.font(ui));
+    deed::leading(ui, rows.led_font(), |ui| rows.face(ui));
     if rows.part.is_some() {
-        rows.part_size(ui);
-        rows.part_color(ui);
+        deed::leading(ui, &["title.set_part_size"], |ui| rows.part_size(ui));
+        deed::leading(ui, &["title.set_part_color"], |ui| rows.part_color(ui));
     } else {
         rows.knob(ui, TextParameter::Size, "Size");
-        rows.color(ui, TextInk::Fill, "Color");
+        deed::leading(ui, rows.led(&["title.set_color", "key.set"]), |ui| {
+            rows.color(ui, TextInk::Fill, "Color")
+        });
     }
     rows.knob(ui, TextParameter::LetterSpacing, "Letter spacing");
     rows.knob(ui, TextParameter::LineSpacing, "Line spacing");
-    rows.alignment(ui);
+    deed::leading(
+        ui,
+        rows.led_in_place(&["title.align", "clip.hold_in_place"]),
+        |ui| rows.alignment(ui),
+    );
     counter::show(ui, &mut rows, panel.count_length);
     styles::show(ui, &mut rows, panel.styles);
 }
@@ -113,7 +123,8 @@ pub(super) fn show_layers(
     edits: &mut Edits,
 ) {
     let part = selected_letters(selection, panel);
-    let mut rows = title_rows(config, selection, part, frame, availability, edits);
+    let scope = panel.tool.caption_scope();
+    let mut rows = title_rows(config, selection, part, (frame, scope), availability, edits);
     layers::show(ui, &mut rows);
 }
 
@@ -122,12 +133,12 @@ pub(super) fn show_room(
     ui: &mut Ui,
     config: &AppConfig,
     selection: &InspectorSelection<'_>,
-    frame: FrameSize,
+    (frame, scope): (FrameSize, CaptionScope),
     availability: Availability,
     edits: &mut Edits,
 ) {
     section_header(ui, config, "Text box", None, availability);
-    title_rows(config, selection, None, frame, availability, edits).room(ui);
+    title_rows(config, selection, None, (frame, scope), availability, edits).room(ui);
 }
 
 /// Буквы, выделенные у единственного титра.
@@ -143,7 +154,7 @@ fn title_rows<'a, 'project>(
     config: &'a AppConfig,
     selection: &'a InspectorSelection<'project>,
     part: Option<TextRange>,
-    frame: FrameSize,
+    (frame, scope): (FrameSize, CaptionScope),
     availability: Availability,
     edits: &'a mut Edits,
 ) -> rows::TitleRows<'a, 'project> {
@@ -159,8 +170,14 @@ fn title_rows<'a, 'project>(
             .and_then(Clip::text_presentation)
             .map_or_else(|| untouched.style().clone(), |text| text.style().clone()),
         part,
+        is_for_all_captions: edits_all_captions(selection, scope),
         edits,
     }
+}
+
+/// Правка вида достанется всем субтитрам из речи: выделены только они, и отдельного вида для одного не просили.
+pub(super) fn edits_all_captions(selection: &InspectorSelection<'_>, scope: CaptionScope) -> bool {
+    scope == CaptionScope::All && selection.clips().all(Clip::is_caption)
 }
 
 /// Вид субтитров из речи общий, пока не попросят иначе.
@@ -169,7 +186,11 @@ fn caption_scope(ui: &mut Ui, rows: &mut rows::TitleRows<'_, '_>, current: Capti
         (CaptionScope::All, "All captions"),
         (CaptionScope::This, "This one"),
     ];
-    if let Some(scope) = rows.choice(ui, "Applies to", &choices, Some(current)) {
+    // Кому достаётся правка вида — выбор самого окна, в проект он не пишется.
+    let scope = deed::leading(ui, &[], |ui| {
+        rows.choice(ui, "Applies to", &choices, Some(current))
+    });
+    if let Some(scope) = scope {
         rows.edits.title = Some(TitleRequest::StyleCaptions(scope));
     }
 }

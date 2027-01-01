@@ -30,6 +30,7 @@ pub use stack::MaskStack;
 
 use anchor::AnchorChange;
 
+use crate::file_stamp::ContentMark;
 use crate::model::inherit::inherits;
 use crate::model::weight::weighs;
 use crate::model::{
@@ -40,6 +41,7 @@ use crate::model::{
     time::Time,
     tracking::Follow,
 };
+use std::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MaskShape {
@@ -298,7 +300,7 @@ pub struct MaskLook {
     pub presence: f32,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Mask {
     id: MaskId,
     shape: MaskShape,
@@ -314,9 +316,42 @@ pub struct Mask {
     follow: Option<Follow>,
     /// Предмет, который вырезан; только у фигуры [`MaskShape::Object`].
     object: Option<MaskObject>,
+    /// На каком содержимом файла этот предмет показали.
+    made_from: Option<ContentMark>,
 }
 
-compares!(Mask { shape, settings, values, contour, keyframes, poses, follow, object; id });
+/// По этому виду зовут файлы посчитанной физики, которые лежат рядом с проектами: лишнее слово здесь — и у всех людей она посчитается заново.
+impl fmt::Debug for Mask {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            id,
+            shape,
+            settings,
+            values,
+            contour,
+            keyframes,
+            poses,
+            follow,
+            object,
+            // Картинку не меняет: это память о том, по какому видео посчитано.
+            made_from: _,
+        } = self;
+        formatter
+            .debug_struct("Mask")
+            .field("id", id)
+            .field("shape", shape)
+            .field("settings", settings)
+            .field("values", values)
+            .field("contour", contour)
+            .field("keyframes", keyframes)
+            .field("poses", poses)
+            .field("follow", follow)
+            .field("object", object)
+            .finish()
+    }
+}
+
+compares!(Mask { shape, settings, values, contour, keyframes, poses, follow, object, made_from; id });
 
 impl Mask {
     pub(crate) fn new(id: MaskId, template: MaskTemplate) -> Self {
@@ -330,6 +365,7 @@ impl Mask {
             poses: Vec::new(),
             follow: None,
             object: template.object,
+            made_from: None,
         }
     }
 
@@ -376,10 +412,24 @@ impl Mask {
         self.object.as_ref()
     }
 
-    /// Меняет предмет или его край. `false` — это маска другого вида или предмет не назван.
-    pub(crate) fn set_object(&mut self, object: MaskObject) -> bool {
+    /// На каком содержимом файла показали вырезанный предмет.
+    pub const fn made_from(&self) -> Option<ContentMark> {
+        self.made_from
+    }
+
+    pub(crate) const fn set_made_from(&mut self, content: Option<ContentMark>) {
+        self.made_from = content;
+    }
+
+    /// Меняет предмет или его край. `content` — что в файле сейчас. `false` — это маска другого вида или предмет не назван.
+    pub(crate) fn set_object(&mut self, object: MaskObject, content: Option<ContentMark>) -> bool {
         let is_possible = self.shape == MaskShape::Object && object.is_named();
         if is_possible {
+            // Новый край и правки кистью не значат, что человек заново показал предмет.
+            let before = self.object.as_ref();
+            if before.is_none_or(|before| !before.is_shown_as(&object)) {
+                self.made_from = content;
+            }
             self.object = Some(object);
         }
         is_possible
@@ -655,7 +705,7 @@ impl Mask {
 weighs!(Mask {
     heap: [contour, keyframes, poses, object],
     lists: [],
-    plain: [id, shape, settings, values, follow],
+    plain: [id, shape, settings, values, follow, made_from],
     shared: [],
 });
 
