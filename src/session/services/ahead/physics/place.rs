@@ -43,6 +43,17 @@ pub struct Documents {
     pub variants: Vec<(VariantId, Project)>,
     /// Всё, к чему ещё можно вернуться отменой или повтором.
     pub past: Vec<PastWork>,
+    /// Чужая работа, у которой эта папка общая с нашей.
+    pub neighbours: Vec<Neighbour>,
+}
+
+/// Чужая работа, физика которой лежит в той же папке: проект, который назван так же, как наш, и отличается одним расширением («Trip.fcut» рядом с «Trip.fcreator», а папка у обоих — «Trip Physics»),
+/// или то, что записало в наш же файл другое окно.
+pub struct Neighbour {
+    /// Имя его файла.
+    pub name: String,
+    /// Все его ветки. `None` — файл не прочитался, и что ему нужно, не узнать.
+    pub documents: Option<Vec<Project>>,
 }
 
 pub trait Homestead: Send + Sync {
@@ -66,14 +77,22 @@ impl AsRef<Project> for Seen {
 }
 
 impl Documents {
+    /// Есть ли рядом проект, которого не прочесть. Пока он есть, без просьбы человека не убирают ничего.
+    pub(super) fn has_unread_neighbour(&self) -> bool {
+        self.neighbours.iter().any(|own| own.documents.is_none())
+    }
+
     /// Все документы по одному, нужные чаще — раньше: до прошлого дело доходит, только если в настоящем файл не нашёлся.
     pub(super) fn all(self) -> impl Iterator<Item = Seen> {
+        let beside = self.neighbours.into_iter();
+        let beside = beside.flat_map(|own| own.documents.unwrap_or_default().into_iter().map(Seen));
         let now = self
             .variants
             .into_iter()
             .map(|(_, document)| Seen(document));
         let past = self.past.into_iter();
-        now.chain(past.flat_map(|work| [Seen(work.before().clone()), Seen(work.after().clone())]))
+        let past = past.flat_map(|work| [Seen(work.before().clone()), Seen(work.after().clone())]);
+        now.chain(beside).chain(past)
     }
 }
 

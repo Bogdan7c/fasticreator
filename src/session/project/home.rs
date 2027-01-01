@@ -91,6 +91,8 @@ struct Place {
     look: Look,
     /// Что в файле записано: на это ссылаются лежащие рядом расчёты.
     in_file: Option<Whole>,
+    /// Чужая запись на месте нашей: пока файл держало другое окно, оно успело его сохранить.
+    rewritten: Option<Rewritten>,
     /// Прежние файлы проекта, рядом с которыми ещё лежит его физика.
     physics_left_at: Vec<PathBuf>,
     /// Которым по счёту был выбор ветки, когда файл записали. Открытый проект начинает этот счёт с нуля.
@@ -118,6 +120,30 @@ impl Default for Look {
             variant: VariantId::MAIN,
         }
     }
+}
+
+/// Проект, каким его записали не мы.
+#[derive(Debug)]
+pub(super) struct Rewritten {
+    pub print: FilePrint,
+    pub whole: Whole,
+}
+
+/// Открытый проект целиком, взятый одним разом.
+pub(super) struct Everything {
+    pub turn: ProjectTurn,
+    pub in_file: InFileNow,
+    pub now: Whole,
+}
+
+/// Что лежит в файле проекта.
+pub(super) enum InFileNow {
+    /// Файла у проекта ещё нет.
+    Nothing,
+    /// Прежняя наша запись.
+    Ours(Whole),
+    /// Работа другого окна: пока мы ждали файла, оно успело её сохранить.
+    Theirs(Whole),
 }
 
 /// Файл проекта в один миг.
@@ -269,11 +295,37 @@ impl ProjectHome {
         })
     }
 
-    /// Проект, каким он лежит в файле и какой он сейчас. `None` вместо первого — файла у него нет или записали его не мы.
-    pub(super) fn everything(&self, host: &Host) -> (ProjectTurn, Option<Whole>, Whole) {
+    /// Проект, каким он лежит в файле и какой он сейчас.
+    pub(super) fn everything(&self, host: &Host) -> Everything {
         // Проект меняют под этим же замком.
         let place = whole(&self.0.place);
-        (place.turn, place.in_file.clone(), host.work().0)
+        let in_file = match &place.rewritten {
+            Some(own) => InFileNow::Theirs(own.whole.clone()),
+            None => place
+                .in_file
+                .clone()
+                .map_or(InFileNow::Nothing, InFileNow::Ours),
+        };
+        Everything {
+            turn: place.turn,
+            in_file,
+            now: host.work().0,
+        }
+    }
+
+    /// Прочли ли уже запись с этим отпечатком, которую на месте нашей оставил кто-то другой.
+    pub(super) fn knows_rewritten(&self, own: &OwnPlace, print: FilePrint) -> bool {
+        let place = whole(&self.0.place);
+        let known = place.rewritten.as_ref();
+        place.is(own) && known.is_some_and(|known| known.print == print)
+    }
+
+    /// В файле теперь лежит вот что. `None` — то, что оставили мы сами.
+    pub(super) fn is_rewritten(&self, own: &OwnPlace, by: Option<Rewritten>) {
+        let mut place = whole(&self.0.place);
+        if place.is(own) {
+            place.rewritten = by;
+        }
     }
 
     /// Физика, лежавшая рядом с этими прежними файлами, доехала. Из файла проекта память о них уйдёт со следующей записью.
@@ -697,6 +749,7 @@ impl ProjectHome {
                     document: Project::clone(&begin.snapshot),
                     variants: begin.variants.clone(),
                 });
+                place.rewritten = None;
                 place.physics_left_at.clone_from(&own.physics_left_at);
             }
         }
@@ -794,6 +847,11 @@ impl Place {
 
     fn has_unkept_view(&self) -> bool {
         self.seen_as.is_some_and(|seen| seen != self.look)
+    }
+
+    /// Тот ли это проект и в том же ли файле он живёт.
+    fn is(&self, own: &OwnPlace) -> bool {
+        self.turn == own.turn && self.is_in(&own.file)
     }
 
     fn is_in(&self, file: &Arc<OwnFile>) -> bool {

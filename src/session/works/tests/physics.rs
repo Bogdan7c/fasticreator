@@ -7,9 +7,12 @@ use crate::{
         ahead::{KnownFrames, KnownProxies},
         ports::{Kit, Workshop},
         shelves::Shelves,
-        solids::KeptShelf,
+        solids::{KeptShelf, MontagePhysics},
     },
-    model::{ids::ClipId, physics::PhysicsKnob},
+    model::{
+        ids::ClipId,
+        physics::{Physics, PhysicsKnob, PhysicsRole},
+    },
     session::{
         project::{Beside, Destination, Next, ProjectHome, write},
         services::ahead::{
@@ -200,11 +203,37 @@ impl Lab {
         self.bench.person(EditorCommand::EditPhysics { clip, edit });
     }
 
-    fn why(&self, job: JobId) -> String {
+    fn refusal(&self, job: JobId) -> Refusal {
         match self.bench.ended(job) {
-            JobState::Failed { refusal } => refusal.reason.unwrap().into(),
+            JobState::Failed { refusal } => refusal,
             other => panic!("ждали отказа: {other:?}"),
         }
+    }
+
+    fn why(&self, job: JobId) -> String {
+        self.refusal(job).reason.unwrap().into()
+    }
+
+    fn branches(&self, name: &str) -> VariantId {
+        let wanted = MakeVariant {
+            name: name.to_owned(),
+            parent: VariantId::MAIN,
+            at: None,
+        };
+        let session = self.bench.host.session();
+        session.make_variant(self.bench.owner, &wanted).unwrap().id
+    }
+
+    /// Просит убрать физику монтажа и ждёт вопроса: она нужна ещё кому-то.
+    fn is_asked(&self, input: Value) -> Refusal {
+        let refusal = self.refusal(self.asks(FORGET, input));
+        let needed = kernel::reasons::PHYSICS_NEEDED_ELSEWHERE;
+        assert_eq!(refusal.reason.as_deref(), Some(needed));
+        refusal
+    }
+
+    fn removes(&self, input: Value) -> Value {
+        done(self.bench.ended(self.asks(FORGET, input)))["removed"].clone()
     }
 }
 
@@ -289,13 +318,7 @@ fn what_nobody_refers_to_goes_after_the_project_is_saved() {
     assert!(notes.exists() && !left.exists());
 
     // Другая ветка падает по-своему, и её расчёт главной не мешает.
-    let session = lab.bench.host.session();
-    let wanted = MakeVariant {
-        name: "Мягче".to_owned(),
-        parent: VariantId::MAIN,
-        at: None,
-    };
-    let branch = session.make_variant(lab.bench.owner, &wanted).unwrap().id;
+    let branch = lab.branches("Мягче");
     lab.bounces(0.2);
     lab.keeps();
     lab.saves();
@@ -311,41 +334,133 @@ fn what_nobody_refers_to_goes_after_the_project_is_saved() {
     );
 }
 
-/// «Remove from project» удаляет своё сразу, а о том, что нужно и другой ветке, сперва спрашивает.
+/// «Remove from project» удаляет своё сразу, а о том, что нужно и другой ветке, сперва спрашивает. Согласие годится только на показанный вопрос.
 #[test]
 fn removing_a_shared_fall_needs_a_second_word() {
     let lab = Lab::new();
     lab.keeps();
-    let forgets = |what: &str| lab.asks(FORGET, json!({ "what": what }));
-    assert_eq!(done(lab.bench.ended(forgets("montage")))["removed"], 1);
+    assert_eq!(lab.removes(json!({})), 1);
     assert!(
         !lab.folders.beside("film.fcreator").exists(),
         "папка опустела"
     );
-    assert_eq!(done(lab.bench.ended(forgets("montage")))["removed"], 0);
+    assert_eq!(lab.removes(json!({})), 0);
 
     lab.keeps();
-    let session = lab.bench.host.session();
-    let wanted = MakeVariant {
-        name: "Другая".to_owned(),
-        parent: VariantId::MAIN,
-        at: None,
-    };
-    let branch = session.make_variant(lab.bench.owner, &wanted).unwrap().id;
-    let refusal = match lab.bench.ended(forgets("montage")) {
-        JobState::Failed { refusal } => refusal,
-        other => panic!("ждали отказа: {other:?}"),
-    };
-    assert_eq!(
-        refusal.reason.as_deref(),
-        Some(kernel::reasons::PHYSICS_NEEDED_ELSEWHERE)
-    );
+    let branch = lab.branches("Другая");
+    let refusal = lab.is_asked(json!({}));
     assert_eq!(refusal.details["variants"], json!([branch]));
-    assert_eq!(lab.beside_of("film").len(), 1);
     assert_eq!(
-        done(lab.bench.ended(forgets("montage_anyway")))["removed"],
-        1
+        refusal.details["places"],
+        json!([protocol::Place::root(branch)])
     );
+    let first = refusal.details["question"].clone();
+    // Тот же вопрос от другой ветки — уже другой вопрос, и от другого падения тоже.
+    let other = lab.is_asked(json!({ "agreed": first, "variant": branch }));
+    assert_ne!(other.details["question"], first);
+    lab.bounces(0.9);
+    lab.keeps();
+    let third = lab.branches("Третья");
+    let second = lab.is_asked(json!({ "agreed": first }));
+    assert_eq!(second.details["variants"], json!([third]));
+    assert_ne!(second.details["question"], first);
+    assert_eq!(lab.beside_of("film").len(), 2);
+    let agreed = json!({ "agreed": second.details["question"] });
+    assert_eq!(lab.removes(agreed), 1, "прежний нужен другой ветке");
+    assert_eq!(lab.beside_of("film").len(), 1);
+}
+
+/// Буква прыгает под барабан: играют её под звуком, а нужен ли файл, решают по одному документу. Свой собственный монтаж из-за этого соседним не становится.
+#[test]
+fn a_fall_moved_by_a_sound_is_removed_without_questions() {
+    let lab = Lab::new();
+    let film = crate::session::services::media::fake::film_that_listens();
+    let clip = {
+        let mut clips = film.clips_everywhere();
+        let jumps = clips.find(|clip| clip.name() == "Под барабан");
+        jumps.unwrap().id()
+    };
+    lab.replaces(Next::New(Box::new(film)));
+    let edit = PhysicsEdit::Add(Box::new(Physics::new(PhysicsRole::Solid)));
+    lab.bench.person(EditorCommand::EditPhysics { clip, edit });
+    lab.saves_as("drum");
+    let prints = || {
+        let known = lab.bench.host.session().view(lab.bench.owner);
+        let (known, document) = (known.unwrap().knowledge, lab.bench.document());
+        let heard = known.hear(&document);
+        let print = |film: &Project| MontagePhysics::of_document(film).unwrap().print();
+        (print(&heard), print(&document))
+    };
+    until("барабана", &|| {
+        let (heard, plain) = prints();
+        heard != plain
+    });
+    lab.keeps();
+    assert_eq!(lab.beside_of("drum").len(), 1);
+    lab.saves();
+    assert_eq!(lab.beside_of("drum").len(), 1, "и уборка его не трогает");
+    assert_eq!(lab.removes(json!({})), 1);
+}
+
+/// Пока файл держало первое окно, проект в нём стал другим. Второе получило право — и сперва читает, на что ссылается эта запись.
+#[test]
+fn the_next_owner_reads_the_project_before_it_tidies() {
+    let first = Lab::new();
+    first.keeps();
+    let second = Lab::beside(first.folders.clone());
+    second.reopens("film");
+    first.bounces(0.9);
+    first.keeps();
+    first.saves();
+    let both = first.beside_of("film");
+    assert_eq!(both.len(), 2);
+    first.home.let_go();
+    let unneeded = json!({ "what": "unneeded" });
+    assert_eq!(second.removes(unneeded.clone()), 0);
+    assert_eq!(second.beside_of("film"), both);
+    // «Remove from project» берёт только своё: новое падение нужно записанному проекту.
+    assert_eq!(second.removes(json!({})), 1);
+    assert_eq!(second.beside_of("film").len(), 1);
+
+    // Запись не прочлась — на что она ссылается, неизвестно, и права на папку нет.
+    fs::write(second.file("film"), "{").unwrap();
+    let not_read = second.why(second.asks(FORGET, unneeded));
+    assert_eq!(*not_read, *kernel::reasons::FILE_NOT_READ);
+}
+
+/// «film.fcut» и «film.fcreator» держат физику в одной папке. Что нужно соседу, нужно и нам, а чего у него не прочесть, о том спрашивают.
+#[test]
+fn a_project_of_the_same_name_shares_the_folder() {
+    let lab = Lab::new();
+    lab.bounces(0.3);
+    lab.keeps();
+    lab.saves();
+    let neighbour = lab.file("film").with_extension("fcut");
+    fs::copy(lab.file("film"), &neighbour).unwrap();
+    lab.bounces(0.9);
+    lab.keeps();
+    lab.saves();
+    lab.reopens("film");
+    let both = lab.beside_of("film");
+    let unneeded = json!({ "what": "unneeded" });
+    assert_eq!(lab.removes(unneeded.clone()), 0);
+    assert_eq!(lab.removes(json!({})), 1, "своё убирают без вопросов");
+    assert_eq!(lab.beside_of("film").len(), 1);
+
+    // Вернулись к тому же падению, что и у соседа.
+    lab.bounces(0.3);
+    let refusal = lab.is_asked(json!({}));
+    assert_eq!(refusal.details["projects"], json!(["film.fcut"]));
+    assert_eq!(refusal.details["places"], json!([]));
+
+    fs::write(&neighbour, "{").unwrap();
+    assert_eq!(lab.removes(unneeded), 0);
+    let refusal = lab.is_asked(json!({}));
+    assert_eq!(refusal.details["projects"], json!(["film.fcut"]));
+    assert_eq!(lab.beside_of("film").len(), 1);
+    let agreed = json!({ "agreed": refusal.details["question"] });
+    assert_eq!(lab.removes(agreed), 1);
+    assert_ne!(lab.beside_of("film"), both);
 }
 
 /// Второе окно с тем же проектом не пишет рядом с ним и ничего не удаляет: хозяин у папки один.
@@ -448,8 +563,34 @@ fn a_spoiled_file_is_written_again() {
     let mut spoiled = whole.clone();
     spoiled[14] ^= 0x55;
     fs::write(&file, spoiled).unwrap();
-    assert_eq!(lab.keeps()["was_ready"], false);
+    let kept = lab.keeps();
+    assert_eq!(
+        (&kept["was_ready"], &kept["trouble"]),
+        (&json!(false), &json!("damaged"))
+    );
     assert_eq!(fs::read(&file).unwrap(), whole);
+    assert_eq!(lab.keeps()["trouble"], Value::Null);
+}
+
+/// Букву перекрасили: падение то же самое, и считать его не надо. Но записать под новым видом надо: иначе на другом компьютере его не узнали бы.
+#[test]
+fn a_repainted_fall_is_kept_without_counting() {
+    let lab = Lab::new();
+    lab.keeps();
+    let former = lab.beside_of("film");
+    let clip = falling(&lab.bench);
+    let mut style = lab.bench.document().clip(clip).unwrap().style().clone();
+    style.opacity = 50.0;
+    lab.bench
+        .person(EditorCommand::SetClipStyle { clip, style });
+    assert_eq!(lab.keeps()["was_ready"], true);
+    assert_eq!(lab.paper.begun(), 1, "не считали");
+    let both = lab.beside_of("film");
+    assert!(both.len() == 2 && both.contains(&former[0]));
+    lab.saves();
+    lab.reopens("film");
+    assert_eq!(lab.removes(json!({ "what": "unneeded" })), 1);
+    assert!(!lab.beside_of("film").contains(&former[0]));
 }
 
 /// Проект ещё не записывали, падать некому, папку не завести: каждая беда названа, и помнят последнюю.
@@ -521,6 +662,39 @@ fn the_files_follow_the_project() {
     lab.saves();
     let text = fs::read_to_string(lab.file("fourth")).unwrap();
     assert!(!text.contains("physics_left_at"));
+}
+
+/// Диска с прежним проектом нет на месте: это не «везти нечего», и напоминание остаётся. Вернулся диск — физику довозят.
+#[test]
+fn a_missing_disk_is_not_an_empty_folder() {
+    let lab = Lab::new();
+    lab.keeps();
+    let beside = |name: &str| lab.folders.beside(&format!("{name}.fcreator"));
+    fs::write(beside("second"), "здесь лежит файл, а не папка").unwrap();
+    let known = lab.bench.engine.ahead().physics.clone();
+    lab.writes(Destination::FreeFile(&lab.file("second")));
+    until("беды", &|| known.problem().is_some());
+    lab.bench.quiet(KEEP);
+    fs::remove_file(beside("second")).unwrap();
+
+    let drawer = lab.folders.folder.path().join("disk");
+    fs::create_dir(&drawer).unwrap();
+    let parts = [beside("film"), lab.file("film")];
+    let taken = parts
+        .each_ref()
+        .map(|path| drawer.join(path.file_name().unwrap()));
+    for (path, taken) in parts.iter().zip(&taken) {
+        fs::rename(path, taken).unwrap();
+    }
+    let reason = lab.why(lab.asks(MOVE, json!({})));
+    assert_eq!(*reason, *kernel::reasons::PHYSICS_NOT_BROUGHT);
+    assert_eq!(known.trips().len(), 1);
+    for (path, taken) in parts.iter().zip(&taken) {
+        fs::rename(taken, path).unwrap();
+    }
+    let brought = done(lab.bench.ended(lab.asks(MOVE, json!({}))));
+    assert_eq!(brought["copied"], 1);
+    assert!(known.trips().is_empty());
 }
 
 /// Один из файлов испорчен ещё на прежнем месте. Остальным он не помеха, и переезд на этом кончен.

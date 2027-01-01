@@ -18,6 +18,7 @@ use crate::model::{
     time::{Time, TimeRange},
 };
 use gpu::Buffer;
+use media_engine::playback::Wake;
 use media_engine::timeline::{GasFlow, MatterFlow, Posture, TapeKeeper, WaveFlow};
 use physics::{Reel, ReelShape};
 use std::{
@@ -162,6 +163,11 @@ impl Fallen {
 
     pub(super) const fn course(&self) -> &Arc<Course> {
         &self.course
+    }
+
+    /// Будит расчёт: о мире узнали новое.
+    pub(super) fn wakes(&self) -> Wake {
+        self.office.wakes()
     }
 
     fn with_patience(&self, patience: Patience) -> Arc<Self> {

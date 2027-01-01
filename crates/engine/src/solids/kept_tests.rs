@@ -1,8 +1,8 @@
 //! Закреплённая физика: файл играет то же самое, устаревший за верный не сходит, а испорченный ничего не ломает.
 #![allow(clippy::unwrap_used)]
 use super::{
-    FinalBodies, KeepFailure, KeptShelf, KeptStanding, MontagePhysics, Recording, ShownWorld,
-    Stock,
+    CountedOn, FinalBodies, KeepFailure, KeptShelf, KeptStanding, KeptTrouble, MontagePhysics,
+    Recording, ShownWorld, Stock,
     hit_tests::timeline,
     on_purpose,
     picture_tests::VIEW,
@@ -177,7 +177,8 @@ pub(super) fn ended(recording: &Recording) -> Result<(), KeepFailure> {
             return outcome;
         }
         let share = recording.share();
-        if share > last.0 {
+        // Назад доля идёт, когда считать начали заново: это тоже признак жизни.
+        if (share - last.0).abs() > f32::EPSILON {
             last = (share, Instant::now());
         }
         let silent = last.1.elapsed();
@@ -336,6 +337,142 @@ fn a_broken_file_is_counted_again() {
         let desk = Desk::open(&stage.project, &folder);
         assert!(desk.frame(4.5) == counted, "{name}");
     }
+}
+
+/// Файл привезли с другого компьютера, и один его кусок испорчен. Целые куски с посчитанными здесь не складывают: и в кадре, и в новом файле весь расчёт один.
+#[test]
+fn a_file_is_never_made_of_two_calculations() {
+    let folder = Folder::new("two");
+    let project = letters();
+    let first = Desk::open(&project, &folder);
+    let counted = first.frame(0.5);
+    let path = first.keep();
+    let own = fs::read(&path).unwrap();
+    super::kept::counted_elsewhere(&path);
+    super::kept::spoil(&path, 2);
+    let foreign = fs::read(&path).unwrap();
+    // Порчу находят заранее, как это делает служба, или уже посреди записи.
+    for is_checked_first in [true, false] {
+        fs::write(&path, &foreign).unwrap();
+        let desk = Desk::open(&project, &folder);
+        assert!(desk.is_read(0.5));
+        assert!(desk.frame(0.5) != counted, "места в файле другие");
+        let bodies = desk.bodies();
+        if is_checked_first {
+            let kept = bodies.kept_on(&desk.stock.shelves.physics).unwrap();
+            assert!(kept.is_whole(&|| false).is_err());
+        }
+        let draft = folder.0.join("draft");
+        ended(&bodies.record(&draft, Arc::new(|| {}))).unwrap();
+        assert!(fs::read(&draft).unwrap() == own, "{is_checked_first}");
+        assert!(desk.frame(0.5) == counted, "и показывают её же");
+    }
+
+    // Проверило файл само окно: показ узнаёт об этом сразу.
+    fs::write(&path, &foreign).unwrap();
+    let desk = Desk::open(&project, &folder);
+    let plan = desk.plan();
+    assert!(drawn(&plan, 0.5) != counted);
+    assert_eq!(desk.standing().kept, None);
+    let started = Instant::now();
+    while drawn(&plan, 0.5) != counted {
+        assert!(started.elapsed() < Duration::from_secs(60));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Предмет перекрасили. Здесь прежний файл играет, но на другом компьютере его не узнали бы: об этом сказано, а по просьбе ту же самую ленту записывают под новым видом, ничего не считая.
+#[test]
+fn a_repainted_fall_is_written_down_for_the_new_look() {
+    let folder = Folder::new("repainted");
+    let mut stage = Stage::new();
+    let load = stage.square(PhysicsRole::Solid, [0.0, -300.0]);
+    let former = Desk::open(&stage.project, &folder).keep();
+    stage.restyle(load, |style| style.opacity = 50.0);
+    let pale = Desk::open(&stage.project, &folder);
+    assert!(pale.is_read(2.0));
+    let standing = pale.standing();
+    assert!(standing.kept.is_some() && standing.is_for_former_look);
+
+    let shelf = &pale.stock.shelves.physics;
+    let bodies = pale.bodies();
+    let kept = bodies.kept_on(shelf).unwrap();
+    assert!(!kept.is_named_right() && kept.path() == former);
+    let path = bodies.place_on(shelf).unwrap();
+    let mut shares = Vec::new();
+    let written = bodies.rewrite(&kept, &path, &|| false, &mut |share| shares.push(share));
+    assert!(written.unwrap() && shares.last() == Some(&1.0));
+    bodies.stands_at(&path, shelf).unwrap();
+    assert!(path != former && super::kept::has_the_same_reels(&path, &former));
+    let standing = pale.standing();
+    assert_eq!(standing.own, Some(path.clone()));
+    assert!(!standing.is_for_former_look && standing.outdated == [former.clone()]);
+
+    // На другом компьютере тела собраны иначе: прежний файл не подошёл бы, а новый играет.
+    for file in [&former, &path] {
+        super::kept::counted_elsewhere(file);
+    }
+    assert!(Desk::open(&stage.project, &folder).is_read(2.0));
+    fs::remove_file(&path).unwrap();
+    assert!(!Desk::open(&stage.project, &folder).is_read(2.0));
+}
+
+/// Испорченное, не прочитанное и устаревшее — три разные беды, а чей расчёт испорчен, сказано отдельно.
+#[test]
+fn every_trouble_with_a_file_has_its_name() {
+    let folder = Folder::new("troubles");
+    let project = letters();
+    let path = Desk::open(&project, &folder).keep();
+    let own = fs::read(&path).unwrap();
+    let told = || Desk::open(&project, &folder).standing();
+    let nothing_but = |trouble| KeptStanding {
+        trouble: Some(trouble),
+        ..KeptStanding::default()
+    };
+    super::kept::spoil(&path, 1);
+    let here = KeptTrouble::Damaged(CountedOn::ThisComputer);
+    assert_eq!(told(), nothing_but(here));
+    // Не прочесть и описания — о том, чей расчёт, говорит имя.
+    fs::write(&path, "FASTICUT-FL2").unwrap();
+    assert_eq!(told(), nothing_but(here));
+    let foreign = path.with_file_name(format!(
+        "{}-00000000000000aa.physics",
+        &path.file_stem().unwrap().to_str().unwrap()[..16]
+    ));
+    fs::rename(&path, &foreign).unwrap();
+    let elsewhere = KeptTrouble::Damaged(CountedOn::AnotherComputer);
+    assert_eq!(told(), nothing_but(elsewhere));
+    fs::remove_file(&foreign).unwrap();
+    fs::write(&path, &own).unwrap();
+    super::kept::counted_elsewhere(&path);
+    super::kept::spoil(&path, 1);
+    assert_eq!(told(), nothing_but(elsewhere));
+}
+
+/// Диск на миг не отдал файла: это не порча, и, когда он вернулся, файл снова в деле.
+#[cfg(unix)]
+#[test]
+fn a_file_that_cannot_be_read_now_is_not_spoiled() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let folder = Folder::new("unreadable");
+    let project = letters();
+    let first = Desk::open(&project, &folder);
+    let counted = first.frame(0.5);
+    let path = first.keep();
+    let desk = Desk::open(&project, &folder);
+    assert!(desk.is_read(3.9));
+    let allow = |mode| fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+    allow(0o000);
+    if fs::read(&path).is_ok() {
+        // Хозяину машины прав не убавить.
+        return;
+    }
+    assert_eq!(desk.standing().trouble, Some(KeptTrouble::Unreadable));
+    // Кадр не ждёт его вечно: физику считают здесь.
+    assert!(desk.frame(0.5) == counted);
+    allow(0o644);
+    let standing = desk.standing();
+    assert!(standing.trouble.is_none() && standing.kept.is_some());
 }
 
 /// Любой байт файла могли подменить: программа отказывается от него, а не падает.

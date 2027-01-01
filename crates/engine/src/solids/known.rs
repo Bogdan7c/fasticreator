@@ -1,10 +1,7 @@
 //! Мир на экране глазами того, кто ищет его физику на диске.
-use super::{
-    shelf::{KeptShelf, KeptStanding},
-    stage::stage_of,
-    track::Course,
-};
+use super::{shelf::KeptShelf, stage::stage_of, standing::KeptStanding, track::Course};
 use crate::model::{physics::Bodies, time::Time};
+use media_engine::playback::Wake;
 use std::{
     ops::Range,
     path::PathBuf,
@@ -15,6 +12,7 @@ use std::{
 #[derive(Clone)]
 pub struct ShownWorld {
     course: Weak<Course>,
+    wakes_works: Wake,
     /// Собраны ли его тела: до этого о файлах сказать нечего.
     is_assembled: bool,
     /// Играет ли он из файла. Узнают это, только когда соберут тела, и ответ тогда нужен другой.
@@ -29,6 +27,7 @@ impl ShownWorld {
         let progress = course.progress();
         Some(Self {
             course: Arc::downgrade(course),
+            wakes_works: stage.wakes(),
             is_assembled: progress.layout().is_some() || progress.is_over(),
             is_from_file: progress.kept().is_some(),
         })
@@ -64,7 +63,12 @@ impl ShownWorld {
             };
             (layout, progress.kept().cloned())
         };
-        let standing = shelf.standing(&course.world, (&layout, kept.as_ref()), should_stop)?;
+        let standing = shelf.standing(&course.world, (&layout, kept.as_ref()), should_stop);
+        if course.plays_rejected() {
+            // Файл только что оказался негодным, а играют из него прямо сейчас.
+            (self.wakes_works)();
+        }
+        let standing = standing?;
         let mut left_at = left_at.iter().filter(|_| standing.own.is_none());
         let left_at = left_at.find(|folder| {
             let there = shelf.moved_to(folder.to_path_buf());

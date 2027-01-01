@@ -2,7 +2,13 @@
 //!
 //! Имя состоит из двух частей. Первая — отпечаток падения по документу, и по ней файл находят на любом компьютере. Вторая — чем и из чего его посчитали: решатель и собранные тела. Имя поэтому говорит о
 //! расчёте всё, и файл под ним не переписывают никогда: другой расчёт ложится рядом под своим.
-use super::{films::print_of_pictures, head::Key, health::Health, kept::KeptTape, rig::Layout};
+use super::{
+    films::print_of_pictures,
+    head::Key,
+    health::{Health, is_spoiling},
+    kept::KeptTape,
+    rig::Layout,
+};
 use crate::{
     model::ids::ClipId,
     plan::{Purpose, World},
@@ -26,18 +32,6 @@ pub struct KeptShelf {
     pub(super) health: Health,
 }
 
-/// Что известно о закреплённой физике одного монтажа.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct KeptStanding {
-    /// Сколько байтов занимает верный файл и где он.
-    pub kept: Option<u64>,
-    pub own: Option<PathBuf>,
-    /// Файлы от других видов тех же предметов: прежних или из соседней ветки.
-    pub outdated: Vec<PathBuf>,
-    /// Папка рядом с прежним файлом проекта, где это падение лежит, а сюда ещё не доехало.
-    pub left_at: Option<PathBuf>,
-}
-
 /// Отпечаток падения по его словам. Черновик и чистовик различают не здесь: файл всегда чистовой.
 pub(super) fn key_of(world: &World) -> Key {
     struct Digesting(Sha256);
@@ -53,7 +47,7 @@ pub(super) fn key_of(world: &World) -> Key {
     mark.0.finalize().into()
 }
 
-fn short(bytes: &[u8]) -> String {
+pub(super) fn short(bytes: &[u8]) -> String {
     bytes[..8].iter().fold(String::new(), |mut name, byte| {
         let _ = write!(name, "{byte:02x}");
         name
@@ -61,7 +55,7 @@ fn short(bytes: &[u8]) -> String {
 }
 
 /// Имя без расширения.
-fn name_of(key: &Key, layout: &Layout) -> String {
+pub(super) fn name_of(key: &Key, layout: &Layout) -> String {
     let mut rest = Sha256::new();
     rest.update(physics::SOLVER.to_le_bytes());
     rest.update(layout.print.to_le_bytes());
@@ -129,7 +123,13 @@ impl KeptShelf {
 
     /// Лежит ли на этом месте испорченный файл. Имя обещает это самое падение, так что нужен он не был никому, а новому мешает.
     pub fn is_taken_by_spoiled(&self, path: &Path) -> bool {
-        path.exists() && (self.health.is_spoiled(path) || self.open(path).is_err())
+        path.exists() && self.is_spoiled(path)
+    }
+
+    /// Не то ли в файле, что туда писали. Не открылся он по другой причине — это ещё не порча.
+    pub(super) fn is_spoiled(&self, path: &Path) -> bool {
+        let is_unfit = || self.open(path).is_err_and(|error| is_spoiling(&error));
+        self.health.is_spoiled(path) || is_unfit()
     }
 
     /// Все файлы. О папке, которую не прочесть, говорят и дальше считают сами: показ из-за неё не встаёт.
@@ -238,58 +238,15 @@ impl KeptShelf {
         self.open(path)
             .inspect_err(|error| {
                 eprintln!("Физика из {} не годится: {error}", path.display());
-                if error.kind() == io::ErrorKind::InvalidData {
+                if is_spoiling(error) {
                     self.health.is_spoiled_now(path);
                 }
             })
             .ok()
     }
-
-    /// Что закреплено за этим миром. `current` — файл, из которого он играет сейчас, `layout` — его тела, если их уже собрали. Верный файл читают до конца: «сохранено» обещает, что он цел.
-    /// `None` — велели остановиться.
-    pub(super) fn standing(
-        &self,
-        world: &World,
-        (layout, current): (&Layout, Option<&Arc<KeptTape>>),
-        should_stop: &dyn Fn() -> bool,
-    ) -> Option<KeptStanding> {
-        let files = self.files();
-        if files.is_empty() {
-            return Some(KeptStanding::default());
-        }
-        let is_there = |tape: &&Arc<KeptTape>| files.iter().any(|path| path == tape.path());
-        let current = current.filter(is_there).cloned();
-        let own = current.or_else(|| self.made_for(world, layout, &files));
-        let own = match own {
-            Some(tape) => match tape.is_whole(should_stop) {
-                Ok(true) => Some(tape),
-                Ok(false) => return None,
-                Err(error) => {
-                    eprintln!("Физика из {} испорчена: {error}", tape.path().display());
-                    None
-                }
-            },
-            None => None,
-        };
-        let clips = clips_of(world);
-        let own = own.map(|tape| tape.path().to_owned());
-        let others = files.iter().filter(|path| Some(*path) != own.as_ref());
-        let outdated = others.filter(|path| {
-            let tape = self.open(path);
-            tape.is_ok_and(|tape| tape.is_about_any(&clips))
-        });
-        Some(KeptStanding {
-            outdated: outdated.cloned().collect(),
-            kept: own
-                .as_ref()
-                .and_then(|path| Some(path.metadata().ok()?.len())),
-            own,
-            left_at: None,
-        })
-    }
 }
 
-fn begins_with(path: &Path, name: &str) -> bool {
+pub(super) fn begins_with(path: &Path, name: &str) -> bool {
     let own = path.file_stem().and_then(|own| own.to_str());
     own.is_some_and(|own| own.starts_with(name))
 }

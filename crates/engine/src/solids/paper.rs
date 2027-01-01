@@ -3,7 +3,8 @@ use super::{
     kept::{TapeOrder, write_draft},
     recording::KeptFile,
     shelf::{EXTENSION, KeptShelf},
-    shelved::MontagePhysics,
+    shelved::{DocumentPrint, MontagePhysics},
+    standing::CountedOn,
 };
 use crate::model::{knowledge::Knowledge, project::Project};
 use std::{
@@ -14,7 +15,7 @@ use std::{
 /// Физика монтажа, какой её записали бы.
 pub struct PaperPhysics {
     physics: MontagePhysics,
-    document: MontagePhysics,
+    document: DocumentPrint,
 }
 
 impl PaperPhysics {
@@ -22,28 +23,46 @@ impl PaperPhysics {
     pub fn of(project: &Project, knowledge: &Knowledge) -> Option<Self> {
         Some(Self {
             physics: MontagePhysics::of(project, knowledge)?,
-            document: MontagePhysics::of_document(project)?,
+            document: MontagePhysics::of_document(project)?.document_print(),
         })
     }
 
-    /// Куда она легла бы. Собранных тел на бумаге нет, и вторая часть имени у всех одна.
+    /// Она же, но отпечаток по одному документу у неё вот этот.
+    #[must_use]
+    pub fn named(self, document: DocumentPrint) -> Self {
+        Self { document, ..self }
+    }
+
+    /// Куда она легла бы. Собранных тел на бумаге нет, и вторая часть имени говорит об одном падении.
     pub fn place_on(&self, shelf: &KeptShelf) -> Option<PathBuf> {
-        let name = format!("{:016x}-{:016x}", self.physics.print().swap_bytes(), 0);
+        let [name, fall] = [self.physics.print(), self.physics.fall_on_paper()];
+        let name = format!("{:016x}-{fall:016x}", name.swap_bytes());
         let folder = shelf.beside_project.as_ref()?;
         Some(folder.join(name).with_extension(EXTENSION))
     }
 
     pub fn write(&self, draft: &Path) -> io::Result<()> {
-        let order = TapeOrder::on_paper(&self.physics, self.document.document_print(), draft);
-        let reel = vec![0; order.reel_bytes()];
-        write_draft(&order, [reel], &|| ())
+        let order = TapeOrder::on_paper(&self.physics, self.document, draft);
+        write_draft(&order, order.reels_on_paper(), &|| ())
     }
 
-    /// Файл на этой полке, если он есть и ему ещё верят.
+    /// Файл с этим падением, которому ещё верят: записанный по этому же документу, а нет его — с другим видом тех же предметов.
     pub fn kept_on(&self, shelf: &KeptShelf) -> Option<KeptFile> {
-        let path = self.place_on(shelf)?;
-        let is_sound = !shelf.health.is_spoiled(&path);
-        let tape = is_sound.then(|| shelf.open(&path).ok())??;
-        Some(KeptFile(tape))
+        let files = shelf.files().into_iter();
+        let files = files.filter(|path| !shelf.health.is_spoiled(path));
+        let tapes = files.filter_map(|path| shelf.open(&path).ok());
+        let mut tapes: Vec<_> = tapes
+            .filter(|tape| tape.is_on_paper(self.physics.fall_on_paper()))
+            .collect();
+        tapes.sort_by_key(|tape| !self.physics.names(tape));
+        let tape = tapes.into_iter().next()?;
+        let is_named_right = self.physics.names(&tape);
+        Some(KeptFile::on_paper(tape, is_named_right))
+    }
+
+    /// Лежит ли здесь испорченный файл с этим именем. Другого компьютера на бумаге нет.
+    pub fn damage_on(&self, shelf: &KeptShelf) -> Option<CountedOn> {
+        let damaged = shelf.spoiled_for(&self.physics);
+        (!damaged.is_empty()).then_some(CountedOn::ThisComputer)
     }
 }

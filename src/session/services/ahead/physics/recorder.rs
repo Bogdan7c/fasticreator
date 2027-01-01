@@ -3,7 +3,9 @@ use super::{nothing_to_count, refusal_of};
 use crate::{
     engine::{
         ports::{Kit, input},
-        solids::{FinalBodies, KeepFailure, KeptFile, KeptShelf, Recording},
+        solids::{
+            CountedOn, DocumentPrint, FinalBodies, KeepFailure, KeptFile, KeptShelf, Recording,
+        },
         whole_montage::{AssemblyError, bodies_for_file},
     },
     model::{knowledge::Knowledge, project::Project},
@@ -29,6 +31,8 @@ const LOOKS_EVERY: Duration = Duration::from_millis(30);
 pub struct Montage<'a> {
     pub document: &'a Project,
     pub knowledge: &'a Knowledge,
+    /// Отпечаток его падения по одному документу.
+    pub print: DocumentPrint,
 }
 
 /// Находит и собирает тела монтажа. Досчитывает их [`Bodies::record`].
@@ -46,6 +50,18 @@ pub trait Bodies {
     /// Досчитывает и пишет в черновик. `did` — какая доля готова.
     fn record(
         &self,
+        draft: &Path,
+        underway: &Underway<'_>,
+        did: &mut dyn FnMut(f32),
+    ) -> Result<(), Refusal>;
+
+    /// Лежит ли на полке испорченный файл с этим самым падением и где его считали.
+    fn damage_on(&self, shelf: &KeptShelf) -> Option<CountedOn>;
+
+    /// Переписывает в черновик готовый файл: падение то же, а предметы с тех пор выглядят иначе. `did` — какая доля готова.
+    fn rewrite(
+        &self,
+        kept: &KeptFile,
         draft: &Path,
         underway: &Underway<'_>,
         did: &mut dyn FnMut(f32),
@@ -77,6 +93,7 @@ fn counted(
         (&kit.gpu, kit.shelves.clone()),
         &kit.physics()?,
         (montage.document.clone(), montage.knowledge),
+        montage.print,
         underway.stop_flag().as_atomic(),
     );
     let bodies = bodies.map_err(|error| match error {
@@ -116,6 +133,25 @@ impl Bodies for ByTheWorks {
     ) -> Result<(), Refusal> {
         let recording = self.0.record(draft, wakes(underway));
         wait_for(&recording, underway, did)?.map_err(|failure| refusal_of(&failure, draft))
+    }
+
+    fn damage_on(&self, shelf: &KeptShelf) -> Option<CountedOn> {
+        self.0.damage_on(shelf)
+    }
+
+    fn rewrite(
+        &self,
+        kept: &KeptFile,
+        draft: &Path,
+        underway: &Underway<'_>,
+        did: &mut dyn FnMut(f32),
+    ) -> Result<(), Refusal> {
+        let written = self.0.rewrite(kept, draft, &|| underway.should_stop(), did);
+        match written {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(left()),
+            Err(error) => Err(not_written(draft, &error)),
+        }
     }
 
     fn stands_at(&self, path: &Path, shelf: &KeptShelf) -> Result<(), Refusal> {
@@ -210,6 +246,7 @@ pub mod fake {
             let paper = self.clone();
             Arc::new(move |montage, _| {
                 let physics = PaperPhysics::of(montage.document, montage.knowledge);
+                let physics = physics.map(|own| own.named(montage.print));
                 Ok(Box::new(OnPaper {
                     physics: physics.ok_or_else(nothing_to_count)?,
                     paper: paper.clone(),
@@ -249,6 +286,23 @@ pub mod fake {
                 underway.wait_for_news_within(Duration::from_millis(1));
             }
             let written = self.physics.write(draft);
+            written.map_err(|error| not_written(draft, &error))
+        }
+
+        fn damage_on(&self, shelf: &KeptShelf) -> Option<CountedOn> {
+            self.physics.damage_on(shelf)
+        }
+
+        /// На бумаге падение пишется само собой, и от переписанного его не отличить. Считать при этом ничего не пришлось.
+        fn rewrite(
+            &self,
+            _: &KeptFile,
+            draft: &Path,
+            _: &Underway<'_>,
+            did: &mut dyn FnMut(f32),
+        ) -> Result<(), Refusal> {
+            let written = self.physics.write(draft);
+            did(1.0);
             written.map_err(|error| not_written(draft, &error))
         }
 
@@ -321,6 +375,7 @@ pub mod fake {
                 project: ProjectTurn::FIRST,
                 variants: vec![(VariantId::MAIN, self.film.clone())],
                 past: Vec::new(),
+                neighbours: Vec::new(),
             })
         }
 

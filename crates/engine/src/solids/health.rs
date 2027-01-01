@@ -4,7 +4,7 @@
 use super::head::Head;
 use std::{
     collections::{HashMap, HashSet},
-    fs,
+    fs, io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::SystemTime,
@@ -25,7 +25,7 @@ struct Seen {
 
 /// Каким файл был, когда на него смотрели.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-struct Look {
+pub(super) struct Look {
     bytes: u64,
     changed: Option<SystemTime>,
 }
@@ -37,8 +37,16 @@ enum Condition {
     Spoiled,
 }
 
+/// Говорит ли эта беда о самом файле. Диск, который на миг не ответил, файла не портит.
+pub fn is_spoiling(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof
+    )
+}
+
 /// `None` — файла нет.
-fn look_of(path: &Path) -> Option<Look> {
+pub(super) fn look_of(path: &Path) -> Option<Look> {
     let about = fs::metadata(path).ok()?;
     Some(Look {
         bytes: about.len(),
@@ -85,6 +93,18 @@ impl Health {
     /// В файле не то, что туда писали. До конца сеанса его не выбирает ни показ, ни запись.
     pub(super) fn is_spoiled_now(&self, path: &Path) {
         self.note(path, Condition::Spoiled);
+    }
+
+    /// То же о файле, каким его открыли: на его месте мог уже лежать другой.
+    pub(super) fn is_rejected_now(&self, path: &Path, look: Look) {
+        let mut seen = self.seen();
+        seen.files
+            .insert(path.to_owned(), (look, Condition::Spoiled));
+    }
+
+    /// Отвергли ли файл, каким его открыли. Диска здесь нет: спрашивают об этом на каждом шаге расчёта.
+    pub(super) fn is_rejected(&self, path: &Path, look: Look) -> bool {
+        self.seen().files.get(path) == Some(&(look, Condition::Spoiled))
     }
 
     pub(super) fn is_spoiled(&self, path: &Path) -> bool {

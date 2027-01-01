@@ -173,7 +173,7 @@ operations::reasons! {
     FRAMES_ARE_OFF = "frames.off", "Готовые кадры монтажа выключены: настройка render_cache.frames.";
     PHYSICS_NOTHING = "physics.nothing", "В этом монтаже никто не падает, ничего не льётся и не рябит: считать нечего.";
     PHYSICS_NOT_REMOVED = "physics.not_removed", "Файл с посчитанной физикой не удалился. Что именно случилось, говорит why.";
-    PHYSICS_NEEDED_ELSEWHERE = "physics.needed_elsewhere", "Эта же сохранённая физика нужна и другой ветке, формату кадра или виду графики. Номера этих веток — в поле variants. Удалить её всё равно: what = montage_anyway.";
+    PHYSICS_NEEDED_ELSEWHERE = "physics.needed_elsewhere", "Эта же сохранённая физика нужна и другому монтажу. Кому в этом проекте — в places (и коротко, номера веток, — в variants), каким соседним проектам — в projects. Удалить её всё равно: прислать question из этого отказа в поле agreed.";
     PHYSICS_NOT_BROUGHT = "physics.not_brought", "Физику рядом с прежним файлом проекта не прочесть, и к новому она не доехала. Прежняя цела, а попробовать ещё раз можно: physics.move.";
     NOTHING_WAITS = "cache.nothing_waits", "Просьбы с таким номером нет: она исполнена, снята, или открыли другой проект. Живые называет cache.waiting.";
 

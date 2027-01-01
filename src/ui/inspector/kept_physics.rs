@@ -64,18 +64,29 @@ pub(super) fn show(
         } else {
             Availability::disabled("Save the project first: the physics is kept next to its file")
         };
+        const KEEPS: &str = "Save the calculated physics next to the project. On another computer it will play exactly the same";
+        const UPDATE: &str = "Update the kept physics";
         let to_keep = match view.files {
-            KeptPhysicsFiles::Nothing => Some("Keep with project"),
-            KeptPhysicsFiles::Outdated => Some("Update the kept physics"),
+            KeptPhysicsFiles::Nothing => Some(("Keep with project", KEEPS)),
+            KeptPhysicsFiles::Outdated | KeptPhysicsFiles::Damaged => Some((UPDATE, KEEPS)),
+            KeptPhysicsFiles::ForFormerLook => Some((
+                UPDATE,
+                "Write the same motion down for the new look. Nothing is calculated again",
+            )),
+            KeptPhysicsFiles::DamagedFromElsewhere => Some((
+                UPDATE,
+                "Calculate the physics on this computer and keep it. Things will fall a little differently than in the damaged file",
+            )),
             // Пока смотрят, предлагать нечего: файл, может быть, уже лежит.
             KeptPhysicsFiles::Checking
             | KeptPhysicsFiles::Kept(_)
+            | KeptPhysicsFiles::Unreadable
             | KeptPhysicsFiles::LeftBehind => None,
         };
-        if let Some(text) = to_keep {
+        if let Some((text, hint)) = to_keep {
             button(
                 text,
-                "Save the calculated physics next to the project. On another computer it will play exactly the same",
+                hint,
                 where_to_keep,
                 EditorActionRequest::KeepPhysics,
             );
@@ -97,7 +108,11 @@ pub(super) fn show(
             );
         } else if matches!(
             view.files,
-            KeptPhysicsFiles::Kept(_) | KeptPhysicsFiles::Outdated
+            KeptPhysicsFiles::Kept(_)
+                | KeptPhysicsFiles::ForFormerLook
+                | KeptPhysicsFiles::Damaged
+                | KeptPhysicsFiles::DamagedFromElsewhere
+                | KeptPhysicsFiles::Outdated
         ) {
             button(
                 "Remove from project",
@@ -115,6 +130,18 @@ fn standing_text(view: &KeptPhysicsView) -> String {
         (Some((KeptPhysicsWork::File, _)), _) => "Saving the physics next to the project…",
         (None, KeptPhysicsFiles::Kept(bytes)) => {
             return format!("Kept with the project, {}", size_text(bytes));
+        }
+        (None, KeptPhysicsFiles::ForFormerLook) => {
+            "The physics was kept for the former look. It plays here, but on another computer it would be calculated again"
+        }
+        (None, KeptPhysicsFiles::Damaged) => {
+            "The file with the kept physics is damaged, so it is not used"
+        }
+        (None, KeptPhysicsFiles::DamagedFromElsewhere) => {
+            "The file with the kept physics is damaged, so it is not used. It was calculated on another computer, and here things fall a little differently. If you have a copy of the file, put it back"
+        }
+        (None, KeptPhysicsFiles::Unreadable) => {
+            "The file with the kept physics cannot be read right now"
         }
         (None, KeptPhysicsFiles::Checking) => "Checking the files next to the project…",
         (None, KeptPhysicsFiles::LeftBehind) => {
@@ -150,6 +177,15 @@ mod tests {
         let kept = told(KeptPhysicsFiles::Kept(84_000_000));
         assert_eq!(kept, "Kept with the project, 84.0 MB");
         assert!(told(KeptPhysicsFiles::Outdated).contains("out of date"));
+        assert!(told(KeptPhysicsFiles::ForFormerLook).contains("former look"));
+        let [here, elsewhere] = [
+            KeptPhysicsFiles::Damaged,
+            KeptPhysicsFiles::DamagedFromElsewhere,
+        ]
+        .map(told);
+        assert!(here.contains("damaged") && !here.contains("another computer"));
+        assert!(elsewhere.contains("damaged") && elsewhere.contains("another computer"));
+        assert!(told(KeptPhysicsFiles::Unreadable).contains("cannot be read"));
         assert!(told(KeptPhysicsFiles::Checking).contains("Checking"));
         assert!(told(KeptPhysicsFiles::LeftBehind).contains("former project file"));
         let working = KeptPhysicsView {

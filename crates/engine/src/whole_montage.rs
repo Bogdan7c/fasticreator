@@ -21,7 +21,7 @@ use crate::{
     plan::{MontagePlan, PlaybackPlan, Purpose, SnapshotError, track::PlaybackClip},
     project_file::unresolved_sources,
     shelves::{Shelves, steady_shelf},
-    solids::{FinalBodies, MontagePhysics, SolidsWorks, Stock},
+    solids::{DocumentPrint, FinalBodies, SolidsWorks, Stock},
     steady_making::known_paths,
     timeline::{build_timeline, build_timeline_in},
 };
@@ -139,14 +139,15 @@ impl Settled {
     }
 }
 
-/// Тела монтажа, какими их увидит экспорт. Ни картинки, ни звука для этого не собирают. `None` — в монтаже никто не падает.
+/// Тела монтажа, какими их увидит экспорт. Ни картинки, ни звука для этого не собирают. `None` — в монтаже никто не падает. `document` — отпечаток того же падения по одному документу: `project` здесь
+/// уже под звуком, и по нему этого отпечатка не узнать.
 pub fn bodies_for_file(
     (gpu, shelves): (&Gpu, Shelves),
     solids: &SolidsWorks,
     (project, knowledge): (Project, &Knowledge),
+    document: DocumentPrint,
     cancel: &AtomicBool,
 ) -> Result<Option<FinalBodies>, AssemblyError> {
-    let document = MontagePhysics::of_document(&project).map(|own| own.document_print());
     let settled = Settled::of((gpu, shelves), project, knowledge, cancel)?;
     let stock = Stock {
         offline: settled.offline,
@@ -156,8 +157,8 @@ pub fn bodies_for_file(
     };
     let worlds = Some(solids.maker(stock));
     let plan = PlaybackPlan::snapshot_with(&settled.project, &settled.knowledge, worlds)?;
-    let bodies = plan.bodies().zip(document);
-    Ok(bodies.and_then(|(own, document)| FinalBodies::of(solids, &own, document)))
+    let bodies = plan.bodies();
+    Ok(bodies.and_then(|own| FinalBodies::of(solids, &own, document)))
 }
 
 impl WholeMontage {

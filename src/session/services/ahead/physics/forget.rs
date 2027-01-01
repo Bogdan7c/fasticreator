@@ -4,6 +4,7 @@
 use super::{
     HAND, confirmed,
     keep::{REMOVED_ABANDONED, RIGHTS, beside, not_removed},
+    place::Documents,
 };
 use crate::{
     engine::solids::{KeptShelf, MontagePhysics, Sorted},
@@ -18,6 +19,7 @@ use crate::{
     },
 };
 use kernel::reasons;
+use operations::place_name;
 use protocol::{
     ActsOn, FormatId, HistoryEffect, LookId, Place, Priority, Refusal, RefusalCode, Sequence,
     VariantId,
@@ -25,7 +27,11 @@ use protocol::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, json};
-use std::{io, path::PathBuf};
+use std::{
+    hash::{DefaultHasher, Hash as _, Hasher as _},
+    io,
+    path::PathBuf,
+};
 
 pub const FORGET: &str = "physics.forget";
 
@@ -35,6 +41,10 @@ pub struct ForgetInput {
     /// Что убрать.
     #[serde(default)]
     pub what: ForgetWhat,
+    /// Согласие убрать и то, что нужно ещё кому-то: сюда кладут `question` из отказа `physics.needed_elsewhere`. Годится оно только на показанный вопрос: изменились с тех пор монтаж, файлы или
+    /// те, кому они нужны, — спросят снова.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agreed: Option<String>,
     /// Ветка. Не названа — та, которую вы показываете.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub variant: Option<VariantId>,
@@ -51,11 +61,9 @@ pub struct ForgetInput {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ForgetWhat {
-    /// Физику названного монтажа: и верную, и устаревшую. Нужна она и другой ветке, формату или виду — отказ.
+    /// Физику названного монтажа: и верную, и устаревшую, и испорченную. Нужна она и другой ветке, формату, виду или соседнему проекту — отказ с вопросом.
     #[default]
     Montage,
-    /// То же, даже если она нужна ещё кому-то: у них она посчитается заново.
-    MontageAnyway,
     /// Всё, на что больше не ссылается ни записанный проект, ни нынешняя работа, ни отмена. Так прибираются и сами после каждой записи проекта.
     Unneeded,
 }
@@ -64,11 +72,13 @@ pub enum ForgetWhat {
 pub struct Named {
     /// Проект, в котором он лежит.
     document: Project,
-    /// Он сам, каким его видно из названного места.
+    /// Он сам, каким его видно из названного места: под звуком, как его и играют.
     seen: Project,
+    /// Он же по одному документу. Кому нужен файл, решают по нему: ответы служб приходят и уходят.
+    plain: Project,
     knowledge: Knowledge,
-    variant: VariantId,
-    even_if_shared: bool,
+    from: Place,
+    agreed: Option<String>,
 }
 
 pub enum ForgetErrand {
@@ -98,6 +108,7 @@ impl Craft for Forget {
             refusals: &[
                 reasons::PROJECT_NOT_NAMED,
                 reasons::FILE_OPEN_ELSEWHERE,
+                reasons::FILE_NOT_READ,
                 reasons::PHYSICS_NEEDED_ELSEWHERE,
                 reasons::PHYSICS_NOT_REMOVED,
             ],
@@ -122,15 +133,14 @@ impl Craft for Forget {
         };
         let errand = match input.what {
             ForgetWhat::Unneeded => ForgetErrand::Unneeded(None),
-            what @ (ForgetWhat::Montage | ForgetWhat::MontageAnyway) => {
-                ForgetErrand::Montage(Box::new(Named {
-                    seen: seen_from(&frozen.document, &frozen.knowledge, &from)?,
-                    document: frozen.document.clone(),
-                    knowledge: frozen.knowledge.clone(),
-                    variant: frozen.variant,
-                    even_if_shared: what == ForgetWhat::MontageAnyway,
-                }))
-            }
+            ForgetWhat::Montage => ForgetErrand::Montage(Box::new(Named {
+                seen: seen_from(&frozen.document, &frozen.knowledge, &from)?,
+                plain: seen_from(&frozen.document, &Knowledge::default(), &from)?,
+                document: frozen.document.clone(),
+                knowledge: frozen.knowledge.clone(),
+                agreed: input.agreed,
+                from,
+            })),
         };
         Ok(Ordered::about(frozen, errand))
     }
@@ -157,7 +167,7 @@ impl Craft for Forget {
         let removed = match errand {
             ForgetErrand::Montage(named) => {
                 let removed = forget(named, underway);
-                known.ended(&removed);
+                known.ended(Some(&named.from), &removed);
                 removed
             }
             ForgetErrand::Unneeded(saved) => {
@@ -202,41 +212,121 @@ fn not_read(error: &io::Error) -> Refusal {
 
 /// Убирает физику названного монтажа.
 fn forget(named: &Named, underway: &Underway<'_>) -> Result<Removed, Refusal> {
-    let Named {
-        document,
-        seen,
-        knowledge,
-        variant,
-        even_if_shared,
-    } = named;
     let (shelf, _held) = beside(underway)?;
     let documents = underway.tools().ahead.place.documents().ok_or_else(left)?;
-    // У своей ветки спрашивают о нынешнем виде: об этом и просили. А у остальных важно и то, что лежит в файле.
-    let others = documents.variants.iter();
-    let others: Vec<_> = others.filter(|(own, _)| own != variant).collect();
-    let sorted = MontagePhysics::of_document(seen).map_or_else(
-        || Ok(Sorted::default()),
-        |montage| shelf.sorted_for((&montage, document), others.iter().map(|(_, own)| own)),
-    );
-    let Sorted { mut free, shared } = sorted.map_err(|error| not_read(&error))?;
-    if !*even_if_shared && !shared.is_empty() {
-        let mut variants: Vec<VariantId> = shared
-            .iter()
-            .filter_map(|(_, whose)| Some(others.get((*whose)?)?.0))
-            .collect();
-        variants.dedup();
-        return Err(Refusal::new(RefusalCode::Conflict)
-            .because(reasons::PHYSICS_NEEDED_ELSEWHERE)
-            .with("variants", json!(variants)));
+    let found = Found::of(named, &shelf, &documents).map_err(|error| not_read(&error))?;
+    if !found.shared.is_empty() {
+        let question = found.question(named);
+        if named.agreed.as_ref() != Some(&question) {
+            return Err(found.refusal(question));
+        }
     }
-    free.extend(shared.into_iter().map(|(path, _)| path));
-    if let Some(montage) = MontagePhysics::of(seen, knowledge) {
-        free.extend(shelf.spoiled_for(&montage));
-    }
-    let removed = remove(&free, &shelf, underway);
+    let files = [found.free, found.shared].concat();
+    let removed = remove(&files, &shelf, underway);
     // Своего могло и не быть, а папка от прошлого осталась.
     shelf.forget_empty_place();
     removed
+}
+
+/// Файлы названного монтажа и те, кому они нужны ещё.
+struct Found {
+    free: Vec<PathBuf>,
+    shared: Vec<PathBuf>,
+    /// Места этого проекта, которым они нужны, и соседние проекты.
+    places: Vec<Place>,
+    projects: Vec<String>,
+}
+
+/// Чей это документ.
+#[derive(Clone, Copy)]
+enum Whose<'a> {
+    Variant(VariantId),
+    Neighbour(&'a str),
+}
+
+impl Found {
+    fn of(named: &Named, shelf: &KeptShelf, documents: &Documents) -> io::Result<Self> {
+        let own = named.from.variant;
+        // У своей ветки спрашивают о нынешнем виде: об этом и просили. А у остальных важно и то, что лежит в файле.
+        let variants = documents.variants.iter().filter(|(id, _)| *id != own);
+        let variants = variants.map(|(id, document)| (Whose::Variant(*id), document));
+        let beside = documents.neighbours.iter().flat_map(|own| {
+            let all = own.documents.iter().flatten();
+            all.map(|document| (Whose::Neighbour(&own.name), document))
+        });
+        let others: Vec<_> = variants.chain(beside).collect();
+        let played = MontagePhysics::of(&named.seen, &named.knowledge);
+        let spoiled = played.map_or_else(Vec::new, |own| shelf.spoiled_for(&own));
+        let sorted = match MontagePhysics::of_document(&named.plain) {
+            Some(montage) => {
+                let others = others.iter().map(|(_, document)| *document);
+                shelf.sorted_for((&montage, &named.document), others, spoiled)?
+            }
+            None => Sorted {
+                free: spoiled,
+                shared: Vec::new(),
+            },
+        };
+        let mut found = Self {
+            free: sorted.free,
+            shared: Vec::new(),
+            places: Vec::new(),
+            projects: Vec::new(),
+        };
+        for shared in sorted.shared {
+            found.shared.push(shared.file);
+            for needing in shared.by {
+                let whose = needing.document.and_then(|number| others.get(number));
+                match whose.map(|(whose, _)| *whose) {
+                    Some(Whose::Neighbour(name)) => found.projects.push(name.to_owned()),
+                    Some(Whose::Variant(id)) => found.places.push(place_name(needing.place, id)),
+                    None => found.places.push(place_name(needing.place, own)),
+                }
+            }
+        }
+        if documents.has_unread_neighbour() && !found.free.is_empty() {
+            // Что нужно такому соседу, не узнать, и без спроса не убирают ничего.
+            found.shared.append(&mut found.free);
+            let unread = documents.neighbours.iter();
+            let unread = unread.filter(|own| own.documents.is_none());
+            found.projects.extend(unread.map(|own| own.name.clone()));
+        }
+        // Ветку сверяют и такой, какой она лежит в файле, и такой, какая она сейчас.
+        let mut seen = Vec::new();
+        found.places.retain(|place| {
+            let is_new = !seen.contains(place);
+            seen.push(place.clone());
+            is_new
+        });
+        found.projects.sort_unstable();
+        found.projects.dedup();
+        Ok(found)
+    }
+
+    /// О чём спрашивают. У другого монтажа, других файлов и других хозяев вопрос другой, и прежнее согласие к нему не относится.
+    fn question(&self, named: &Named) -> String {
+        let montage = MontagePhysics::of_document(&named.plain).map(|own| own.document_print());
+        let files: Vec<_> = self
+            .shared
+            .iter()
+            .map(|file| (file, KeptShelf::size_of(file)))
+            .collect();
+        let places = json!([named.from, self.places]).to_string();
+        let mut asked = DefaultHasher::new();
+        (montage, files, places, &self.projects).hash(&mut asked);
+        format!("{:016x}", asked.finish())
+    }
+
+    fn refusal(&self, question: String) -> Refusal {
+        let mut variants: Vec<_> = self.places.iter().map(|own| own.variant).collect();
+        variants.dedup();
+        Refusal::new(RefusalCode::Conflict)
+            .because(reasons::PHYSICS_NEEDED_ELSEWHERE)
+            .with("variants", json!(variants))
+            .with("places", json!(self.places))
+            .with("projects", json!(self.projects))
+            .with("question", question)
+    }
 }
 
 /// Прибирает рядом с проектом: уходит то, на что больше никто не ссылается.
@@ -247,7 +337,7 @@ fn tidy(underway: &Underway<'_>) -> Result<Removed, Refusal> {
         return Ok(Removed::default());
     }
     let documents = underway.tools().ahead.place.documents().ok_or_else(left)?;
-    if documents.project != held.project {
+    if documents.project != held.project || documents.has_unread_neighbour() {
         return Ok(Removed::default());
     }
     let unneeded = shelf.unneeded(documents.all(), &|| underway.should_stop());

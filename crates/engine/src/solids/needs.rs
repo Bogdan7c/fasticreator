@@ -28,8 +28,33 @@ struct Fall {
 pub struct Sorted {
     /// Нужны только ему или не нужны уже никому.
     pub free: Vec<PathBuf>,
-    /// Нужны и другому монтажу. Какому, говорит номер документа среди остальных: у своего документа это другой вид или формат.
-    pub shared: Vec<(PathBuf, Option<usize>)>,
+    /// Нужны и другому монтажу.
+    pub shared: Vec<Shared>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Shared {
+    pub file: PathBuf,
+    /// Кому ещё.
+    pub by: Vec<Needing>,
+}
+
+/// Монтаж, которому нужен файл.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Needing {
+    /// Номер документа среди остальных. `None` — это другое место того же самого документа.
+    pub document: Option<usize>,
+    pub place: Place,
+}
+
+impl Sorted {
+    fn put(&mut self, file: PathBuf, by: Vec<Needing>) {
+        if by.is_empty() {
+            self.free.push(file);
+        } else {
+            self.shared.push(Shared { file, by });
+        }
+    }
 }
 
 /// Лежащие рядом файлы, какими их видит уборка.
@@ -89,8 +114,8 @@ fn places(project: &Project) -> impl Iterator<Item = Place> + '_ {
     root.chain(inside)
 }
 
-/// Падения документа, в которых есть хоть один из этих предметов.
-fn falls_of(project: &Project, about: &BTreeSet<u64>) -> Vec<Fall> {
+/// Падения документа, в которых есть хоть один из этих предметов, и места, откуда их видно.
+fn falls_of(project: &Project, about: &BTreeSet<u64>) -> Vec<(Place, Fall)> {
     let mut clips = project.clips_everywhere();
     if !clips.any(|clip| about.contains(&clip.id().value())) {
         return Vec::new();
@@ -99,10 +124,11 @@ fn falls_of(project: &Project, about: &BTreeSet<u64>) -> Vec<Fall> {
     let falls = places(project).filter_map(|place| {
         let seen = project.seen_from(place, &knowledge).ok()?;
         let physics = MontagePhysics::of_document(&seen)?;
-        Some(Fall {
+        let fall = Fall {
             key: physics.document_print().0,
             clips: physics.clips(),
-        })
+        };
+        Some((place, fall))
     });
     falls.collect()
 }
@@ -125,18 +151,20 @@ impl KeptShelf {
             }
             let about = left.iter().flat_map(|own| own.clips()).copied().collect();
             let falls = falls_of(document.as_ref(), &about);
-            left.retain(|tape| !falls.iter().any(|fall| beside.is_needed(tape, fall)));
+            left.retain(|tape| !falls.iter().any(|(_, fall)| beside.is_needed(tape, fall)));
         }
         let left = left.into_iter().map(|own| own.path().to_owned());
         Ok(Some(left.collect()))
     }
 
     /// Разбирает файлы монтажа `montage`: он открыт в документе `own`, а `others` — остальные документы, которым они могут быть нужны. Монтаж называют по одному документу
-    /// ([`MontagePhysics::of_document`]).
+    /// ([`MontagePhysics::of_document`]). `spoiled` — испорченные файлы, имя которых обещает его же физику ([`spoiled_for`](Self::spoiled_for)): описанию внутри верить нельзя, и нужны они тем,
+    /// у кого падают те же предметы, а своего целого файла нет.
     pub fn sorted_for<'a>(
         &self,
         (montage, own): (&MontagePhysics, &'a Project),
         others: impl IntoIterator<Item = &'a Project>,
+        spoiled: Vec<PathBuf>,
     ) -> io::Result<Sorted> {
         let beside = Beside::of(self)?;
         let here = Fall {
@@ -145,41 +173,48 @@ impl KeptShelf {
         };
         let about = here.clips.iter().copied().collect();
         // В своём документе остальные места — тоже чужие.
-        let mut rest: Vec<(Option<usize>, Fall)> = falls_of(own, &about)
+        let needing = |document: Option<usize>| {
+            move |(place, fall): (Place, Fall)| (Needing { document, place }, fall)
+        };
+        let mut rest: Vec<(Needing, Fall)> = falls_of(own, &about)
             .into_iter()
-            .filter(|fall| fall.key != here.key)
-            .map(|fall| (None, fall))
+            .filter(|(_, fall)| fall.key != here.key)
+            .map(needing(None))
             .collect();
         for (number, other) in others.into_iter().enumerate() {
             let falls = falls_of(other, &about).into_iter();
-            rest.extend(falls.map(|fall| (Some(number), fall)));
+            rest.extend(falls.map(needing(Some(number))));
         }
+        let named = |needs: &dyn Fn(&Fall) -> bool| {
+            let by = rest.iter().filter(|(_, fall)| needs(fall));
+            by.map(|(whose, _)| *whose).collect::<Vec<Needing>>()
+        };
         let mut sorted = Sorted::default();
         for tape in &beside.tapes {
             if !tape.is_about_any(&here.clips) {
                 continue;
             }
-            let path = tape.path().to_owned();
-            let needs = |(_, fall): &&(Option<usize>, Fall)| beside.is_needed(tape, fall);
             let is_ours = here.owns(tape)
                 // Посчитано для соседа — его и есть, хотя бы у нас своего файла и не было.
                 || beside.is_needed(tape, &here) && !rest.iter().any(|(_, fall)| fall.owns(tape));
-            match rest.iter().find(needs) {
-                None => sorted.free.push(path),
-                Some((whose, _)) if is_ours => sorted.shared.push((path, *whose)),
-                // До файла соседа этому монтажу дела нет.
-                Some(_) => {}
+            let by = named(&|fall| beside.is_needed(tape, fall));
+            // До файла соседа этому монтажу дела нет.
+            if by.is_empty() || is_ours {
+                sorted.put(tape.path().to_owned(), by);
             }
+        }
+        for file in spoiled {
+            let plays_same = |fall: &Fall| fall.clips.iter().any(|own| about.contains(own));
+            let by = named(&|fall| !beside.exact.contains(&fall.key) && plays_same(fall));
+            sorted.put(file, by);
         }
         Ok(sorted)
     }
 
-    /// Испорченные файлы, имя которых обещает физику этого монтажа. Нужны они не были никому.
+    /// Испорченные файлы, имя которых обещает физику этого монтажа. Монтаж здесь такой, каким его играют: вместе с ответами служб.
     pub fn spoiled_for(&self, montage: &MontagePhysics) -> Vec<PathBuf> {
-        let mine = |path: &PathBuf| {
-            Self::is_named_for(path, montage.key())
-                && (self.health.is_spoiled(path) || self.open(path).is_err())
-        };
+        let mine =
+            |path: &PathBuf| Self::is_named_for(path, montage.key()) && self.is_spoiled(path);
         self.files().into_iter().filter(mine).collect()
     }
 }

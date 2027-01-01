@@ -64,6 +64,8 @@ pub(super) struct Progress {
     kept: Option<Arc<KeptTape>>,
     /// Что взято из прежнего расчёта и почему не всё.
     basis: Option<Basis>,
+    /// Сколько раз посчитанное здесь выбросили и начали заново. Куски разных расчётов в один файл не кладут.
+    round: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -213,6 +215,9 @@ impl Progress {
     pub(super) fn reusable(&self, layout: &Layout) -> Option<Reusable> {
         let own = self.layout()?;
         let is_same = own.print == layout.print && own.first == layout.first;
+        if self.plays_rejected() {
+            return None;
+        }
         is_same.then(|| Reusable {
             steps: self.steps.clone(),
             tape: self.tape.clone(),
@@ -224,6 +229,16 @@ impl Progress {
     /// Взята ли лента из файла целиком.
     fn is_read(&self) -> bool {
         self.tape.from == Source::Read
+    }
+
+    /// Файлу, который этот мир помнит, больше не верят.
+    fn plays_rejected(&self) -> bool {
+        self.kept.as_ref().is_some_and(|kept| kept.is_rejected())
+    }
+
+    /// Который это расчёт того же мира.
+    pub(super) const fn round(&self) -> u64 {
+        self.round
     }
 
     pub(super) const fn kept(&self) -> Option<&Arc<KeptTape>> {
@@ -566,6 +581,9 @@ impl Course {
         progress.layout = Some(layout);
         let ready = ready.map(|ready| (ready.steps, ready.tape, ready.kept));
         let ready = ready.unwrap_or_else(|| (Vec::new(), Tape::blank(), None));
+        if ready.0.len() < progress.steps.len() {
+            progress.round += 1;
+        }
         (progress.steps, progress.tape, progress.kept) = ready;
         self.advanced.notify_all();
     }
@@ -598,7 +616,12 @@ impl Course {
         self.progress().kept = Some(kept);
     }
 
-    /// Файл прочесть не вышло. `true` — лента была только в нём, и считать придётся с начала.
+    /// Негодный файл перестаёт быть источником целиком: его целые куски с посчитанными здесь не складывают.
+    pub(super) fn plays_rejected(&self) -> bool {
+        self.progress().plays_rejected()
+    }
+
+    /// Файл прочесть не вышло или ему больше не верят. `true` — лента была только в нём, и считать придётся с начала.
     pub(super) fn lose_kept(&self) -> bool {
         let mut progress = self.progress();
         let is_lost = progress.is_read();
@@ -608,6 +631,7 @@ impl Course {
             progress.tape = Tape::blank();
             progress.wanted.clear();
             progress.is_over = false;
+            progress.round += 1;
         }
         self.advanced.notify_all();
         is_lost

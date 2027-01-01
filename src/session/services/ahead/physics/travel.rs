@@ -67,6 +67,7 @@ impl Craft for Travel {
                 reasons::PHYSICS_NOT_BROUGHT,
                 reasons::PROJECT_NOT_NAMED,
                 reasons::FILE_OPEN_ELSEWHERE,
+                reasons::FILE_NOT_READ,
             ],
         }
     }
@@ -104,7 +105,7 @@ impl Craft for Travel {
         for trip in trips {
             let brought = bring(&trip, underway);
             if !underway.should_stop() {
-                known.ended(&brought);
+                known.ended(None, &brought);
             }
             // Проект уехал дальше, и о недовезённом уже знают под другим номером.
             let Some(brought) = brought? else {
@@ -135,7 +136,7 @@ fn bring(trip: &Trip, underway: &Underway<'_>) -> Result<Option<usize>, Refusal>
             .because(reasons::PHYSICS_NOT_BROUGHT)
             .with("why", error.kind().to_string())
     };
-    let luggage = Luggage::between(&trip.from, &trip.to).map_err(not_read)?;
+    let luggage = Luggage::of_project(&trip.project, &trip.to).map_err(not_read)?;
     if luggage.pieces().is_empty() {
         return Ok(Some(0));
     }

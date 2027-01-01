@@ -1,7 +1,7 @@
 //! Что помнят о физике, сохранённой файлом: ни диска, ни видеокарты здесь нет. Копия — о том же самом.
 use crate::engine::{ahead::KnownKept, solids::folder_beside};
 use media_engine::playback::Wake;
-use protocol::Refusal;
+use protocol::{Place, Refusal};
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
@@ -25,8 +25,7 @@ struct Own {
 struct Now {
     /// Какая доля файла готова. `None` — ничего не пишут.
     working: Option<f32>,
-    /// Почему не вышло последнее, о чём просили.
-    problem: Option<Refusal>,
+    problem: Option<Problem>,
     trips: Vec<Trip>,
     /// Сколько было переездов.
     counted: u64,
@@ -35,11 +34,21 @@ struct Now {
     tidied: u64,
 }
 
+/// Почему не вышло последнее, о чём просили.
+struct Problem {
+    /// О каком монтаже просили. `None` — обо всём проекте.
+    about: Option<Place>,
+    refusal: Refusal,
+}
+
 /// Физика осталась у прежнего файла проекта.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Trip {
     /// Который это переезд по счёту: туда и обратно ездят не один раз.
     pub number: u64,
+    /// Прежний файл проекта.
+    pub project: PathBuf,
+    /// Папка рядом с ним.
     pub from: PathBuf,
     pub to: PathBuf,
     pub start: Start,
@@ -79,8 +88,18 @@ impl KnownPhysics {
         self.now().working
     }
 
+    /// Почему не вышло последнее, о чём просили. Беда другого монтажа к этому не относится: и ответ на неё здесь был бы не о том.
+    pub fn problem_of(&self, montage: &Place) -> Option<Refusal> {
+        let now = self.now();
+        let problem = now.problem.as_ref()?;
+        let is_about = problem.about.as_ref().is_none_or(|about| about == montage);
+        is_about.then(|| problem.refusal.clone())
+    }
+
+    /// То же, о чём бы ни просили.
+    #[cfg(test)]
     pub fn problem(&self) -> Option<Refusal> {
-        self.now().problem.clone()
+        Some(self.now().problem.as_ref()?.refusal.clone())
     }
 
     pub(super) fn begins(&self) -> Working<'_> {
@@ -90,9 +109,12 @@ impl KnownPhysics {
         Working(self)
     }
 
-    /// Чем кончилось то, о чём просили.
-    pub(super) fn ended<T>(&self, outcome: &Result<T, Refusal>) {
-        self.now().problem = outcome.as_ref().err().cloned();
+    /// Чем кончилось то, о чём просили. `about` — какой монтаж назвали.
+    pub(super) fn ended<T>(&self, about: Option<&Place>, outcome: &Result<T, Refusal>) {
+        self.now().problem = outcome.as_ref().err().map(|refusal| Problem {
+            about: about.cloned(),
+            refusal: refusal.clone(),
+        });
     }
 
     /// Открыли другой проект: прежняя беда не о нём.
@@ -109,14 +131,14 @@ impl KnownPhysics {
             return;
         };
         for from in left_at {
-            now.departs(folder_beside(from), folder_beside(file), Start::WhenAsked);
+            now.departs(from, folder_beside(file), Start::WhenAsked);
         }
     }
 
     /// Проект теперь живёт в файле `to`, а жил в `from`. Диска здесь нет: зовёт это тот, кто проект сохранил.
     pub fn has_moved(&self, from: &Path, to: &Path) {
-        let [from, to] = [from, to].map(folder_beside);
-        if from == to {
+        let to = folder_beside(to);
+        if folder_beside(from) == to {
             return;
         }
         {
@@ -124,7 +146,7 @@ impl KnownPhysics {
             // Недовезённое едет дальше прямо со своего места: туда, где проект был между делом, писать больше не нам.
             for trip in std::mem::take(&mut now.trips) {
                 if trip.from != to {
-                    now.departs(trip.from, to.clone(), trip.start);
+                    now.departs(&trip.project, to.clone(), trip.start);
                 }
             }
             now.departs(from, to, Start::ByItself);
@@ -167,13 +189,15 @@ impl KnownPhysics {
 }
 
 impl Now {
-    fn departs(&mut self, from: PathBuf, to: PathBuf, start: Start) {
+    fn departs(&mut self, project: &Path, to: PathBuf, start: Start) {
+        let from = folder_beside(project);
         if from == to || self.trips.iter().any(|own| own.from == from) {
             return;
         }
         self.counted += 1;
         self.trips.push(Trip {
             number: self.counted,
+            project: project.to_owned(),
             from,
             to,
             start,

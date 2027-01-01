@@ -3,7 +3,7 @@ use super::{
     abandoned::sweep,
     health::Health,
     kept::KeptTape,
-    shelf::{KeptShelf, files_in},
+    shelf::{KeptShelf, files_in, folder_beside},
 };
 use std::{
     fs::{self, File, OpenOptions},
@@ -104,6 +104,15 @@ pub struct LuggagePiece {
 }
 
 impl Luggage {
+    /// Физика проекта, который лежал в файле `project`. Нет ни папки, ни самого файла — диска, скорее всего, просто нет на месте, и сказать «везти нечего» нельзя.
+    pub fn of_project(project: &Path, into: &Path) -> io::Result<Self> {
+        let from = folder_beside(project);
+        if !from.try_exists()? && !project.try_exists()? {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        Self::between(&from, into)
+    }
+
     /// Что лежит в одной папке и чего нет в другой. Целое на новом месте не заменяют: под тем же именем там то же самое падение. Папку не прочесть — это беда: сказать «всё довезли» нельзя.
     pub fn between(from: &Path, into: &Path) -> io::Result<Self> {
         let mut pieces = Vec::new();

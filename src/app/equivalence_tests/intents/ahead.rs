@@ -1,9 +1,6 @@
 //! Приготовленное впрок: пробы записи и физика файлом. Документа это не касается, поэтому след каждое намерение сверяет само.
 use super::*;
-use crate::{
-    cache_making::CacheTask, session::services::ahead::physics::forget::ForgetWhat,
-    state::settings_window::RecipeCheck,
-};
+use crate::{cache_making::CacheTask, state::settings_window::RecipeCheck};
 use media_engine::films::FilmFormat;
 use serde_json::json;
 
@@ -77,7 +74,7 @@ const NOTHING_KEPT: Intent = Intent {
     hand: |window, _| {
         let kept = window.app().engine_ports.ahead().physics.kept.clone();
         let before = kept.edition();
-        window.app().forget_kept_physics(ForgetWhat::Montage);
+        window.app().forget_kept_physics();
         wait_until(window, "уборки", |_| kept.edition() != before);
         assert_eq!(window.app().state.kept_physics.problem, None);
     },

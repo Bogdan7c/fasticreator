@@ -296,6 +296,7 @@ impl Shared {
                     let has_file_work = keeping.front().is_some_and(Keeping::has_work);
                     if desk.is_closed
                         || has_file_work
+                        || everyone(&desk, running, keeping).any(|course| course.plays_rejected())
                         || !desk.queue.is_empty()
                         || !desk.curious.is_empty()
                         || (!desk.is_held && next_of(running).is_some())
@@ -314,6 +315,20 @@ impl Shared {
                 }
                 for order in std::mem::take(&mut desk.queue) {
                     running.push(Running::new(order));
+                }
+                let let_down = everyone(&desk, running, keeping);
+                let let_down: Vec<_> = let_down
+                    .filter(|course| course.plays_rejected())
+                    .cloned()
+                    .collect();
+                if !let_down.is_empty() {
+                    // Прежде всего остального: иначе с негодной лентой успели бы и показать кадр, и записать файл.
+                    drop(desk);
+                    for course in let_down.iter().filter(|course| course.lose_kept()) {
+                        count_again(course, running);
+                    }
+                    wake();
+                    continue;
                 }
                 // Мир, который никто уже не показывает и не помнит, считать незачем.
                 running.retain(|job| {
@@ -393,27 +408,39 @@ impl Shared {
     }
 }
 
+/// Все миры, о которых поток знает. Один и тот же бывает здесь не раз.
+fn everyone<'a>(
+    desk: &'a Desk,
+    running: &'a [Running],
+    keeping: &'a VecDeque<Keeping>,
+) -> impl Iterator<Item = &'a Arc<Course>> {
+    let running = running.iter().map(|job| &job.course);
+    let keeping = keeping.iter().map(Keeping::course);
+    desk.known.iter().chain(running).chain(keeping)
+}
+
+/// Считает мир заново, с первого шага.
+fn count_again(course: &Arc<Course>, running: &mut Vec<Running>) {
+    let job = running.iter_mut();
+    let job = job.into_iter().find(|job| Arc::ptr_eq(&job.course, course));
+    match job {
+        Some(job) => job.start_over(),
+        None => running.push(Running::again(course, None)),
+    }
+}
+
 /// Считает заново выброшенные куски ленты, без которых не ответить: и те, что ждёт кадр, и те, о которых спросило окно.
 fn bring_back(curious: &[Arc<Course>], running: &mut Vec<Running>, gpu: &Gpu) {
     for course in curious {
         course.want(&course.answers.asked_moments());
-        // Файл пропал, пока монтаж был открыт: считаем то, что в нём лежало.
-        let is_lost = read_back(course, gpu);
-        let job = running.iter_mut();
-        let job = job.into_iter().find(|job| Arc::ptr_eq(&job.course, course));
-        if let Some(job) = job {
-            if is_lost {
-                job.start_over();
-            }
-        } else if is_lost || course.next_wanted().is_some() {
+        if read_back(course, gpu) {
+            // Файл пропал, пока монтаж был открыт: считаем то, что в нём лежало.
+            count_again(course, running);
+        } else if course.next_wanted().is_some()
+            && !running.iter().any(|job| Arc::ptr_eq(&job.course, course))
+        {
             // Мир давно посчитан, и тела разобрали. Соберут их снова, а всё готовое он возьмёт у самого себя.
-            running.push(Running::new(Order {
-                course: course.clone(),
-                asked: Instant::now(),
-                before: (!is_lost).then(|| course.clone()),
-                shelf: KeptShelf::default(),
-                causes: Causes::UNKNOWN,
-            }));
+            running.push(Running::again(course, Some(course.clone())));
         }
     }
     for job in running {
@@ -571,8 +598,20 @@ impl Running {
         }
     }
 
-    /// Считать придётся с первого шага: прежнее пропало.
+    /// Мир, который уже считали. `before` — откуда взять готовое.
+    fn again(course: &Arc<Course>, before: Option<Arc<Course>>) -> Self {
+        Self::new(Order {
+            course: course.clone(),
+            asked: Instant::now(),
+            before,
+            shelf: KeptShelf::default(),
+            causes: Causes::UNKNOWN,
+        })
+    }
+
+    /// Считать придётся с первого шага: прежнее пропало. В файлах больше не ищут: тот, что не прочитался, нашёлся бы снова.
     fn start_over(&mut self) {
+        self.shelf = KeptShelf::default();
         self.is_done = false;
         self.is_read = false;
         self.reused = 0;

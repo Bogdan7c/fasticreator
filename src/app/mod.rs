@@ -118,6 +118,7 @@ mod particle_meeting_tests;
 mod particle_silhouettes;
 mod physics_desk;
 mod physics_trouble;
+mod physics_words;
 mod picker;
 mod proxy_desk;
 mod record_desk;

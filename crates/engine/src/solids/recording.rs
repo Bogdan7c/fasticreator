@@ -6,6 +6,7 @@ use super::{
     shelf::{KeptShelf, key_of},
     shelved::DocumentPrint,
     stage::stage_of,
+    standing::CountedOn,
     track::Course,
     works::{Office, SolidsWorks},
 };
@@ -93,6 +94,12 @@ impl Told {
         self.is_left.load(Ordering::Acquire)
     }
 
+    /// Записанное выбросили и пишут с первого куска.
+    pub(super) fn starts_again(&self) {
+        self.written.store(0, Ordering::Release);
+        self.reels.store(0, Ordering::Relaxed);
+    }
+
     /// Первый конец и есть настоящий: писатель, которому перестали давать куски, пожалуется на это следом.
     pub(super) fn finish(&self, outcome: Result<(), KeepFailure>) {
         let mut own = self.outcome.lock().unwrap_or_else(PoisonError::into_inner);
@@ -118,16 +125,40 @@ pub struct FinalBodies {
 }
 
 /// Лежащий рядом с проектом файл с этим самым падением.
-pub struct KeptFile(pub(super) Arc<KeptTape>);
+pub struct KeptFile {
+    tape: Arc<KeptTape>,
+    /// По нынешнему ли документу файл записан. Нет — на другом компьютере его не узнают.
+    is_named_right: bool,
+    /// Будит расчёт. `None` — будить некого: файл лежит на бумаге.
+    wakes_works: Option<Wake>,
+}
 
 impl KeptFile {
-    pub fn path(&self) -> &Path {
-        self.0.path()
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) const fn on_paper(tape: Arc<KeptTape>, is_named_right: bool) -> Self {
+        Self {
+            tape,
+            is_named_right,
+            wakes_works: None,
+        }
     }
 
-    /// Читает файл до конца и сверяет суммы. `false` — велели остановиться. Испорченному больше не верят, и просьба посчитает заново.
+    pub fn path(&self) -> &Path {
+        self.tape.path()
+    }
+
+    /// Узнают ли этот файл по нынешнему документу. Иначе падение в нём то же, а записали его для прежнего вида предметов: [`FinalBodies::rewrite`].
+    pub const fn is_named_right(&self) -> bool {
+        self.is_named_right
+    }
+
+    /// Читает файл до конца и сверяет суммы. `false` — велели остановиться. Испорченному больше не верят: миры, которые из него играли, с этого мига считают заново.
     pub fn is_whole(&self, should_stop: &dyn Fn() -> bool) -> io::Result<bool> {
-        self.0.is_whole(should_stop)
+        let checked = self.tape.is_whole(should_stop);
+        if let (Err(_), Some(wake)) = (&checked, &self.wakes_works) {
+            wake();
+        }
+        checked
     }
 }
 
@@ -162,14 +193,38 @@ impl FinalBodies {
             let progress = self.course.progress();
             (progress.layout().cloned()?, progress.kept().cloned())
         };
-        let files = shelf.files();
-        // Игравшее из файла знает его само: правка цвета меняет отпечаток, но не падение.
-        let is_here = |tape: &Arc<KeptTape>| files.iter().any(|path| path == tape.path());
-        let current = kept
-            .filter(is_here)
-            .filter(|tape| !shelf.health.is_spoiled(tape.path()));
-        let own = current.or_else(|| shelf.made_for(&self.course.world, &layout, &files));
-        own.map(KeptFile)
+        let world = &self.course.world;
+        let found = shelf.candidates(world, (&layout, kept.as_ref()), &shelf.files());
+        found.into_iter().next().map(|tape| KeptFile {
+            is_named_right: tape.is_named_for(world),
+            tape,
+            wakes_works: Some(self.office.wakes()),
+        })
+    }
+
+    /// Лежит ли на этой полке испорченный файл с этим самым падением и где его считали.
+    pub fn damage_on(&self, shelf: &KeptShelf) -> Option<CountedOn> {
+        let (layout, kept) = {
+            let progress = self.course.progress();
+            (progress.layout().cloned()?, progress.kept().cloned())
+        };
+        shelf.damage(&self.course.world, (&layout, kept.as_ref()))
+    }
+
+    /// Переписывает это самое падение для нынешнего вида предметов. Ничего не считают. `false` — велели остановиться.
+    pub fn rewrite(
+        &self,
+        kept: &KeptFile,
+        draft: &Path,
+        should_stop: &dyn Fn() -> bool,
+        did: &mut dyn FnMut(f32),
+    ) -> io::Result<bool> {
+        let Some(layout) = self.course.progress().layout().cloned() else {
+            return Ok(false);
+        };
+        let named = (&*layout, self.document);
+        kept.tape
+            .rewrite_for(&self.course.world, named, draft, should_stop, did)
     }
 
     /// Пишет их в файл `draft`: сначала досчитывает, потом отдаёт кусками. На своё место файл ставит тот, кто просил, и говорит об этом

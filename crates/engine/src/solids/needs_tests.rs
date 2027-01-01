@@ -1,7 +1,7 @@
 //! Кому нужны файлы рядом с проектом: ни одна уборка не трогает того, на что ссылаются.
 #![allow(clippy::unwrap_used)]
 use super::{
-    KeptShelf, MontagePhysics, PaperPhysics,
+    KeptShelf, MontagePhysics, Needing, PaperPhysics, Shared,
     tests::{Stage, range},
 };
 use crate::{
@@ -9,7 +9,7 @@ use crate::{
         ids::ClipId,
         knowledge::Knowledge,
         physics::{PhysicsKnob as Knob, PhysicsRole},
-        project::{ClipSpec, Project},
+        project::{ClipSpec, Place, Project},
     },
     test_support::TempDir,
 };
@@ -123,19 +123,43 @@ fn removing_tells_own_files_from_shared_ones() {
     let [old_file, own, its] = [&old, &here, &branch].map(|project| yard.keep(project));
     let montage = MontagePhysics::of_document(&here).unwrap();
     let shelf = yard.shelf();
-    let sorted = shelf.sorted_for((&montage, &here), [&branch]).unwrap();
+    let sorted = shelf
+        .sorted_for((&montage, &here), [&branch], Vec::new())
+        .unwrap();
     let mut free = vec![old_file.clone(), own.clone()];
     free.sort();
     assert_eq!((sorted.free, sorted.shared), (free, vec![]));
     assert!(its.is_file());
     // Та же самая физика у другой ветки: об этом надо спросить.
     let sorted = shelf
-        .sorted_for((&montage, &here), [&branch, &here])
+        .sorted_for((&montage, &here), [&branch, &here], Vec::new())
         .unwrap();
-    assert_eq!(sorted.shared, [(own.clone(), Some(1))]);
+    let by = |document| Needing {
+        document: Some(document),
+        place: Place::MAIN,
+    };
+    let shared = |file: &PathBuf, document| {
+        let file = file.clone();
+        [Shared {
+            file,
+            by: vec![by(document)],
+        }]
+    };
+    assert_eq!(sorted.shared, shared(&own, 1));
+    // Испорченный файл под этим же именем: у соседа со своим целым его не спросят, а у того, кто играет то же самое, — спросят.
+    fs::write(&own, "spoiled").unwrap();
+    let spoiled = || shelf.spoiled_for(&montage);
+    assert_eq!(spoiled(), std::slice::from_ref(&own));
+    let sorted = shelf.sorted_for((&montage, &here), [&branch], spoiled());
+    assert!(sorted.unwrap().free.contains(&own));
+    let sorted = shelf.sorted_for((&montage, &here), [&branch, &here], spoiled());
+    let sorted = sorted.unwrap();
+    assert_eq!(sorted.shared.last(), shared(&own, 1).last());
     // Своего файла уже нет, а соседний от этого нашим не стал: удалять его никто не просил.
     fs::remove_file(own).unwrap();
-    let sorted = shelf.sorted_for((&montage, &here), [&branch]).unwrap();
+    let sorted = shelf
+        .sorted_for((&montage, &here), [&branch], Vec::new())
+        .unwrap();
     assert_eq!((sorted.free, sorted.shared), (vec![old_file], vec![]));
     assert!(its.is_file());
 }

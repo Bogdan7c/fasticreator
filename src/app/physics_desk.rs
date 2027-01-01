@@ -3,12 +3,17 @@
 //! Считают, пишут, удаляют и перевозят службы [`physics`](crate::session::services::ahead::physics), а кадры рисует `cache.prepare`. На диск окно не ходит.
 use super::{EditorApp, range_actions::FRAMES_ARE_OFF};
 use crate::{
-    engine::{ahead::frames::Verdict, to_media_time},
+    engine::{
+        ahead::frames::Verdict,
+        solids::{CountedOn, KeptStanding, KeptTrouble},
+        to_media_time,
+    },
     model::time::TimeRange,
     session::{
         services::ahead::physics::{
             forget::{FORGET, ForgetInput, ForgetWhat},
             keep::{KEEP, KeepInput},
+            known::KnownPhysics,
             travel::{MOVE, MoveInput},
         },
         works::Ticket,
@@ -36,12 +41,13 @@ struct Asked {
     ticket: Ticket,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 enum What {
     /// Нарисовать кадры этого места.
     Frames(TimeRange),
     Keep,
-    Forget(ForgetWhat),
+    /// Убрать. Внутри — вопрос, на который человек ответил «всё равно».
+    Forget(Option<String>),
     Bring,
 }
 
@@ -63,32 +69,17 @@ impl EditorApp {
         let shelf = &self.playback.shelves().physics;
         known.kept.seek(world, shelf, left_at.collect());
         self.ask_again_for_physics();
-        let files = known
-            .kept
-            .standing()
-            .map_or(KeptPhysicsFiles::Checking, |own| {
-                if let Some(bytes) = own.kept {
-                    KeptPhysicsFiles::Kept(bytes)
-                } else if own.left_at.is_some() {
-                    KeptPhysicsFiles::LeftBehind
-                } else if own.outdated.is_empty() {
-                    KeptPhysicsFiles::Nothing
-                } else {
-                    KeptPhysicsFiles::Outdated
-                }
-            });
-        let problem = self.trouble_with_physics(known.problem());
-        let is_shared = problem.as_ref().is_some_and(|refusal| {
-            refusal.reason.as_deref() == Some(reasons::PHYSICS_NEEDED_ELSEWHERE)
-        });
+        let standing = known.kept.standing();
+        let files = standing.map_or(KeptPhysicsFiles::Checking, |own| files_of(&own));
+        let problem = self.trouble_with_physics(&known);
         let writing = known.working().map(|share| (KeptPhysicsWork::File, share));
         self.state.kept_physics = KeptPhysicsView {
             is_project_saved: project.is_some(),
             working: writing.or_else(|| self.awaited_physics()),
             is_prepared: self.fall().is_some_and(|range| self.is_rendered(range)),
             files,
-            is_shared,
-            problem: problem.map(|refusal| self.controller.refusal_text(&refusal)),
+            is_shared: problem.as_ref().is_some_and(is_about_sharing),
+            problem: problem.map(|refusal| self.physics_trouble_text(&refusal)),
         };
     }
 
@@ -128,8 +119,17 @@ impl EditorApp {
     }
 
     /// Убирает сохранённое рядом с проектом: дальше физику снова считает этот компьютер.
-    pub(super) fn forget_kept_physics(&mut self, what: ForgetWhat) {
-        self.ask_about_physics(What::Forget(what), self.shown_place());
+    pub(super) fn forget_kept_physics(&mut self) {
+        self.ask_about_physics(What::Forget(None), self.shown_place());
+    }
+
+    /// То же, хотя она нужна ещё кому-то. Согласие относится к вопросу, который сейчас на экране: нет его — спросят.
+    pub(super) fn forget_shared_physics(&mut self) {
+        let known = self.engine_ports.ahead().physics.clone();
+        let asked = self.trouble_with_physics(&known).filter(is_about_sharing);
+        let question =
+            asked.and_then(|refusal| Some(refusal.details.get("question")?.as_str()?.to_owned()));
+        self.ask_about_physics(What::Forget(question), self.shown_place());
     }
 
     /// Привозит физику, которая осталась рядом с прежним файлом проекта.
@@ -148,8 +148,8 @@ impl EditorApp {
             look,
             format,
         } = about.clone();
-        let ticket = match what {
-            What::Frames(range) => self.orders_frames_of(&about, range),
+        let ticket = match &what {
+            What::Frames(range) => self.orders_frames_of(&about, *range),
             What::Keep => self.controller.order(
                 KEEP,
                 &KeepInput {
@@ -159,10 +159,11 @@ impl EditorApp {
                     format,
                 },
             ),
-            What::Forget(what) => self.controller.order(
+            What::Forget(agreed) => self.controller.order(
                 FORGET,
                 &ForgetInput {
-                    what,
+                    what: ForgetWhat::Montage,
+                    agreed: agreed.clone(),
                     variant: Some(variant),
                     sequence,
                     look,
@@ -188,7 +189,7 @@ impl EditorApp {
         else {
             return;
         };
-        let (what, about) = (*what, about.clone());
+        let (what, about) = (what.clone(), about.clone());
         if self.controller.work_state(ticket) == JobState::Outdated {
             self.ask_about_physics(what, about);
         }
@@ -210,16 +211,51 @@ impl EditorApp {
         Some((work, share.unwrap_or(0.0)))
     }
 
-    /// Почему не вышло последнее, о чём просили: служба говорит об этом сама, а до дела могло и не дойти.
-    fn trouble_with_physics(&self, known: Option<Refusal>) -> Option<Refusal> {
-        known.or_else(|| {
-            let asked = self.physics.asked.as_ref()?;
+    /// Почему не вышло последнее, о чём просили у монтажа на экране: служба говорит об этом сама, а до дела могло и не дойти.
+    fn trouble_with_physics(&self, known: &KnownPhysics) -> Option<Refusal> {
+        let shown = self.shown_place();
+        known.problem_of(&shown).or_else(|| {
+            let asked = self.physics.asked.as_ref();
+            let asked = asked.filter(|asked| asked.about == shown)?;
             match self.controller.work_state(&asked.ticket) {
                 JobState::Failed { refusal } => Some(refusal),
                 _ => None,
             }
         })
     }
+}
+
+const fn files_of(standing: &KeptStanding) -> KeptPhysicsFiles {
+    match standing {
+        KeptStanding {
+            kept: Some(_),
+            is_for_former_look: true,
+            ..
+        } => KeptPhysicsFiles::ForFormerLook,
+        KeptStanding {
+            kept: Some(bytes), ..
+        } => KeptPhysicsFiles::Kept(*bytes),
+        KeptStanding {
+            left_at: Some(_), ..
+        } => KeptPhysicsFiles::LeftBehind,
+        KeptStanding {
+            trouble: Some(trouble),
+            ..
+        } => match trouble {
+            KeptTrouble::Damaged(CountedOn::ThisComputer) => KeptPhysicsFiles::Damaged,
+            KeptTrouble::Damaged(CountedOn::AnotherComputer) => {
+                KeptPhysicsFiles::DamagedFromElsewhere
+            }
+            KeptTrouble::Unreadable => KeptPhysicsFiles::Unreadable,
+        },
+        own if own.outdated.is_empty() => KeptPhysicsFiles::Nothing,
+        _ => KeptPhysicsFiles::Outdated,
+    }
+}
+
+/// Спрашивают ли, убирать ли то, что нужно ещё кому-то.
+fn is_about_sharing(refusal: &Refusal) -> bool {
+    refusal.reason.as_deref() == Some(reasons::PHYSICS_NEEDED_ELSEWHERE)
 }
 
 #[cfg(test)]

@@ -32,6 +32,8 @@ pub(super) struct Keeping {
     /// Сколько кусков отдано на запись.
     sent: usize,
     shape: Option<ReelShape>,
+    /// Который расчёт мира пишут.
+    round: u64,
 }
 
 impl Keeping {
@@ -45,7 +47,23 @@ impl Keeping {
             writer: None,
             sent: 0,
             shape: None,
+            round: 0,
         }
+    }
+
+    pub(super) const fn course(&self) -> &Arc<Course> {
+        &self.course
+    }
+
+    /// Мир посчитали заново: от прежнего расчёта в файле не останется ничего.
+    fn start_again(&mut self, round: u64) {
+        if let Some(writer) = self.writer.take() {
+            writer.abandon();
+        }
+        self.told.starts_again();
+        self.sent = 0;
+        self.shape = None;
+        self.round = round;
     }
 
     /// Больше эту запись никто не продолжит.
@@ -105,6 +123,12 @@ impl Keeping {
             // Ролик с такой физикой не пишут, и файл с нею врал бы так же.
             return Err(KeepFailure::Broken);
         }
+        let round = progress.round();
+        if round != self.round {
+            drop(progress);
+            self.start_again(round);
+            return Ok(false);
+        }
         let layout = progress.layout().cloned().ok_or(KeepFailure::Nothing)?;
         let Goal::File { draft, document } = &self.goal else {
             drop(progress);
@@ -127,10 +151,13 @@ impl Keeping {
         let reel = reel.or_else(|| {
             self.course.want_reel(self.sent);
             bring(&self.course);
-            self.course.progress().reel(self.sent)
+            let progress = self.course.progress();
+            // Возвращали один кусок, а заново посчитали весь мир.
+            let is_same = progress.round() == round;
+            is_same.then(|| progress.reel(self.sent)).flatten()
         });
         let Some(reel) = reel else {
-            // Тела этого мира ещё собирают.
+            // Тела этого мира ещё собирают, или считают его заново.
             return Ok(false);
         };
         let shape = *self.shape.get_or_insert_with(|| layout.shape);

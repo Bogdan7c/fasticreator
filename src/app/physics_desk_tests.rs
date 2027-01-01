@@ -185,6 +185,37 @@ fn an_outdated_file_is_named_and_the_new_one_lies_beside_it() {
     assert!(both.contains(&first[0]));
 }
 
+/// Букву перекрасили: об этом сказано, и файл для нового вида пишут, ничего не считая. А испорченное устаревшим не называют.
+#[test]
+fn a_new_look_and_a_damaged_file_are_told_apart() {
+    let mut bench = Bench::new();
+    bench.saves_as();
+    bench.presses("Keep with project");
+    bench.waits_for("Kept with the project");
+    let clip = bench.letter();
+    let app = bench.window.app();
+    let document = app.controller.stored_document();
+    let mut style = document.clip(clip).unwrap().style().clone();
+    style.opacity = 50.0;
+    let paler = EditorCommand::SetClipStyle { clip, style };
+    app.controller.apply(paler).unwrap();
+    bench.waits_for("kept for the former look");
+    bench.presses("Update the kept physics");
+    bench.waits_for("Kept with the project");
+    assert_eq!(bench.files_beside("film").len(), 2);
+
+    for file in bench.files_beside("film") {
+        let mut bytes = std::fs::read(&file).unwrap();
+        bytes[40] ^= 0x55;
+        std::fs::write(&file, bytes).unwrap();
+    }
+    let known = bench.window.app().engine_ports.ahead().physics.clone();
+    known.kept.look_at_disk();
+    bench.waits_for("is damaged");
+    bench.presses("Update the kept physics");
+    bench.waits_for("Kept with the project");
+}
+
 /// «Prepare now» рисует кадры всего места, где что-то падает. Физика при этом остаётся в видеопамяти помощника: ни рядом с проектом, ни в кеше её нет.
 #[test]
 fn prepare_now_renders_the_place_where_things_fall() {
@@ -245,10 +276,22 @@ fn removing_what_another_branch_needs_is_asked_about() {
     bench.saves_as();
     bench.presses("Keep with project");
     bench.waits_for("Kept with the project");
-    bench.window.app().controller.make_variant("Try").unwrap();
+    let other = bench.window.app().controller.make_variant("Try").unwrap();
     bench.presses("Remove from project");
-    bench.waits_for("uses the same kept physics");
+    bench.waits_for("The variant “Try” uses the same kept physics");
     assert_eq!(bench.files_beside("film").len(), 1);
+    // Спросили о главной ветке. На другой этого вопроса нет, и ответить на него нечем.
+    assert!(bench.window.app().show_variant(other));
+    bench.waits_for("Kept with the project");
+    assert!(!bench.says("uses the same kept physics") && !bench.says("Remove anyway"));
+    bench.window.app().forget_shared_physics();
+    bench.waits_for("The variant “Main” uses the same kept physics");
+    assert_eq!(bench.files_beside("film").len(), 1);
+    assert!(bench.window.app().show_variant(VariantId::MAIN));
+    bench.window.settle();
+    assert!(!bench.says("Remove anyway"));
+    bench.presses("Remove from project");
+    bench.waits_for("The variant “Try” uses the same kept physics");
     bench.presses("Remove anyway");
     bench.waits_for("Physics is calculated by itself");
     assert!(bench.files_beside("film").is_empty());

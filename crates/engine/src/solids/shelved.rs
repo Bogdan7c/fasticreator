@@ -55,6 +55,22 @@ impl MontagePhysics {
         clips_of(&self.world)
     }
 
+    /// Чем одно падение на бумаге отличается от другого: одной физикой предметов. Цвет и имя в неё не входят.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn fall_on_paper(&self) -> u64 {
+        use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+        let physics: Vec<_> = self.world.physics_of_members().collect();
+        let mut print = DefaultHasher::new();
+        format!("{physics:?}").hash(&mut print);
+        print.finish()
+    }
+
+    /// Узнают ли по этому монтажу такой файл.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn names(&self, tape: &super::kept::KeptTape) -> bool {
+        tape.is_named_for(&self.world)
+    }
+
     /// Файлы библиотеки, по картинке которых узнают форму предметов. `project` — тот самый монтаж.
     pub fn sources<'a>(&self, project: &'a Project) -> impl Iterator<Item = &'a MediaSource> {
         let bare = self

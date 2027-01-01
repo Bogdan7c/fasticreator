@@ -6,7 +6,7 @@
 use super::shelved::{DocumentPrint, MontagePhysics};
 use super::{
     head::{Edition, Head, Key, Origin, Place},
-    health::Health,
+    health::{Health, Look, is_spoiling, look_of},
     recording::{KeepFailure, Told},
     rig::Layout,
     shelf::{clips_of, key_of},
@@ -23,8 +23,10 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc,
+        atomic::{AtomicBool, Ordering},
         mpsc::{SyncSender, sync_channel},
     },
+    thread::JoinHandle,
 };
 
 /// Больше описания, чем это, в файле быть не может: там по сотне байтов на шаг.
@@ -39,6 +41,8 @@ pub(super) struct KeptTape {
     path: PathBuf,
     head: Arc<Head>,
     health: Health,
+    /// Каким он был, когда его открыли.
+    look: Option<Look>,
 }
 
 fn broken(what: &str) -> io::Error {
@@ -62,6 +66,7 @@ fn number_before(file: &mut (impl Read + Seek), end: i64) -> io::Result<(u64, u6
 impl KeptTape {
     /// Файл открывают один раз за сеанс, а дальше помнят: описание бывает и в мегабайт, а спрашивают о нём после каждой правки.
     pub(super) fn open(path: &Path, health: &Health) -> io::Result<Arc<Self>> {
+        let look = look_of(path);
         let head = match health.opened(path) {
             Some(known) => known,
             None => {
@@ -74,6 +79,7 @@ impl KeptTape {
             path: path.to_owned(),
             head,
             health: health.clone(),
+            look,
         }))
     }
 
@@ -123,6 +129,19 @@ impl KeptTape {
         &self.path
     }
 
+    /// Перестали ли ему верить, пока из него играли.
+    pub(super) fn is_rejected(&self) -> bool {
+        let look = self.look;
+        look.is_some_and(|look| self.health.is_rejected(&self.path, look))
+    }
+
+    /// Прочесть не вышло. Испорченному больше не верят: пересчёт иначе нашёл бы его снова.
+    fn note_trouble(&self, error: &io::Error) {
+        if let Some(look) = self.look.filter(|_| is_spoiling(error)) {
+            self.health.is_rejected_now(&self.path, look);
+        }
+    }
+
     pub(super) fn steps(&self) -> &[Counted] {
         &self.head.steps
     }
@@ -130,6 +149,17 @@ impl KeptTape {
     /// Чьё это падение по одному документу. `None` — файл первого издания, и этого он не знает.
     pub(super) fn document(&self) -> Option<&Key> {
         self.head.origin.as_ref().map(|own| &own.document)
+    }
+
+    /// То же ли это падение на бумаге.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn is_on_paper(&self, fall: u64) -> bool {
+        self.head.layout == fall
+    }
+
+    /// По нынешнему ли документу этот файл узнают.
+    pub(super) fn is_named_for(&self, world: &World) -> bool {
+        self.head.key == key_of(world)
     }
 
     /// Чья это физика.
@@ -178,7 +208,7 @@ impl KeptTape {
         match &checked {
             Ok(true) => self.health.is_whole_now(&self.path),
             Ok(false) => {}
-            Err(_) => self.health.is_spoiled_now(&self.path),
+            Err(error) => self.note_trouble(error),
         }
         checked
     }
@@ -246,11 +276,51 @@ impl KeptTape {
         Ok(whole)
     }
 
-    /// Кусок ленты с диска в видеопамять. Не вышло — файлу больше не верят: пересчёт иначе нашёл бы его снова.
+    /// Переписывает то же самое падение для нынешнего документа: предметы перекрасили или переименовали, а тела и шаги прежние. Считать ничего не надо, и лента остаётся той же до байта. `false` —
+    /// велели остановиться. `did` — какая доля переписана.
+    pub(super) fn rewrite_for(
+        &self,
+        world: &World,
+        (layout, document): (&Layout, Key),
+        draft: &Path,
+        should_stop: &dyn Fn() -> bool,
+        did: &mut dyn FnMut(f32),
+    ) -> io::Result<bool> {
+        let mut file = DraftTape::create(draft)?;
+        let mut source = File::open(&self.path)?;
+        for (number, place) in self.head.reels.iter().enumerate() {
+            if should_stop() {
+                return Ok(false);
+            }
+            source.seek(SeekFrom::Start(place.start))?;
+            let mut packed = Vec::new();
+            (&source).take(place.bytes).read_to_end(&mut packed)?;
+            if place.sum.is_some_and(|sum| sum != sum_of(&packed)) {
+                return Err(broken("кусок испорчен"));
+            }
+            file.add(&packed)?;
+            did((number + 1) as f32 / self.head.reels.len() as f32);
+        }
+        let head = Head {
+            key: key_of(world),
+            clips: clips_of(world),
+            layout: layout.print,
+            origin: Some(Origin {
+                document,
+                solver: u64::from(physics::SOLVER),
+                shapes: layout.shapes.clone(),
+            }),
+            ..(*self.head).clone()
+        };
+        file.close(head)?;
+        Ok(true)
+    }
+
+    /// Кусок ленты с диска в видеопамять.
     pub(super) fn reel(&self, gpu: &Gpu, number: usize) -> Result<Reel, KeptError> {
         let mut whole = self
             .unpacked(number)
-            .inspect_err(|_| self.health.is_spoiled_now(&self.path))?;
+            .inspect_err(|error| self.note_trouble(error))?;
         let shape = self.shape_of(number);
         gathered(&mut whole, shape);
         Ok(Reel::restored(gpu, shape, &whole)?)
@@ -312,8 +382,11 @@ fn gathered(whole: &mut [u8], shape: ReelShape) {
 
 /// Пишет ленту на диск в своём потоке: сжатие не должно задерживать расчёт.
 pub(super) struct TapeWriter {
-    /// `None` — всё отдано.
-    reels: Option<SyncSender<Vec<u8>>>,
+    /// Закроется очередь — писатель допишет конец файла и расскажет, чем кончилось.
+    reels: SyncSender<Vec<u8>>,
+    /// Писали не то: рассказывать не о чем.
+    is_abandoned: Arc<AtomicBool>,
+    thread: JoinHandle<()>,
 }
 
 /// Чья лента и куда её писать.
@@ -356,7 +429,7 @@ impl TapeOrder {
 
 #[cfg(any(test, feature = "test-support"))]
 impl TapeOrder {
-    /// Запись из одного шага, в котором ничего не случилось.
+    /// Запись, в которой ничего не случилось.
     pub(super) fn on_paper(
         physics: &MontagePhysics,
         document: DocumentPrint,
@@ -372,7 +445,7 @@ impl TapeOrder {
             draft: draft.to_owned(),
             key: *physics.key(),
             clips: physics.clips(),
-            layout: 0,
+            layout: physics.fall_on_paper(),
             first: 0,
             shape: ReelShape {
                 bodies: 1,
@@ -382,7 +455,8 @@ impl TapeOrder {
                 gas: 0,
                 waves: 0,
             },
-            steps: vec![step],
+            // Куска три: портят и один из них, и несколько.
+            steps: vec![step; 2 * REEL_STEPS + 1],
             origin: Origin {
                 document: document.0,
                 solver: u64::from(physics::SOLVER),
@@ -391,13 +465,15 @@ impl TapeOrder {
         }
     }
 
-    /// Сколько байтов занимает её единственный кусок.
-    pub(super) fn reel_bytes(&self) -> usize {
-        let shape = ReelShape {
-            steps: self.steps.len(),
+    /// Её куски. У каждого падения они свои.
+    pub(super) fn reels_on_paper(&self) -> impl Iterator<Item = Vec<u8>> {
+        let steps = self.steps.chunks(REEL_STEPS);
+        let shapes = steps.map(|steps| ReelShape {
+            steps: steps.len(),
             ..self.shape
-        };
-        shape.bytes()
+        });
+        let ink = self.layout.to_le_bytes()[0];
+        shapes.map(move |shape| vec![ink; shape.bytes()])
     }
 }
 
@@ -409,24 +485,44 @@ impl TapeWriter {
     pub(super) fn start(order: TapeOrder, told: &Arc<Told>, freed: &Wake) -> io::Result<Self> {
         let (reels, queue) = sync_channel::<Vec<u8>>(QUEUED);
         let (told, freed) = (told.clone(), freed.clone());
-        std::thread::Builder::new()
+        let is_abandoned = Arc::new(AtomicBool::new(false));
+        let is_left = is_abandoned.clone();
+        let thread = std::thread::Builder::new()
             .name("fasticreator-keep-physics".into())
             .spawn(move || {
                 let written = write_draft(&order, queue, &|| {
                     told.wrote_one();
                     freed();
                 });
-                told.finish(written.map_err(KeepFailure::from));
-                freed();
+                if !is_left.load(Ordering::Acquire) {
+                    told.finish(written.map_err(KeepFailure::from));
+                    freed();
+                }
             })?;
-        Ok(Self { reels: Some(reels) })
+        Ok(Self {
+            reels,
+            is_abandoned,
+            thread,
+        })
     }
 
     /// `false` — писать уже некому: причина в отчёте.
     pub(super) fn add(&self, reel: Vec<u8>) -> bool {
-        self.reels
-            .as_ref()
-            .is_some_and(|reels| reels.send(reel).is_ok())
+        self.reels.send(reel).is_ok()
+    }
+
+    /// Бросает недописанное. Когда вернулись отсюда, черновик уже ничей, и начать в нём можно с начала.
+    pub(super) fn abandon(self) {
+        let Self {
+            reels,
+            is_abandoned,
+            thread,
+        } = self;
+        is_abandoned.store(true, Ordering::Release);
+        drop(reels);
+        if thread.join().is_err() {
+            eprintln!("Писатель физики упал");
+        }
     }
 }
 
@@ -435,13 +531,9 @@ pub(super) fn write_draft(
     reels: impl IntoIterator<Item = Vec<u8>>,
     wrote_one: &dyn Fn(),
 ) -> io::Result<()> {
-    let mut file = BufWriter::new(File::create(&order.draft)?);
-    let mark = Edition::Second.mark();
-    file.write_all(mark)?;
-    let mut at = mark.len() as u64;
-    let mut places = Vec::new();
+    let mut file = DraftTape::create(&order.draft)?;
     for mut reel in reels {
-        let left = order.steps.len() - (places.len() * REEL_STEPS).min(order.steps.len());
+        let left = order.steps.len() - (file.places.len() * REEL_STEPS).min(order.steps.len());
         let shape = ReelShape {
             steps: left.min(REEL_STEPS),
             ..order.shape
@@ -452,39 +544,116 @@ pub(super) fn write_draft(
         spread(&mut reel, shape);
         let mut packed = DeflateEncoder::new(Vec::new(), Compression::fast());
         packed.write_all(&reel)?;
-        let packed = packed.finish()?;
-        file.write_all(&packed)?;
-        places.push(Place {
-            start: at,
-            bytes: packed.len() as u64,
-            sum: Some(sum_of(&packed)),
-        });
-        at += packed.len() as u64;
+        file.add(&packed.finish()?)?;
         wrote_one();
     }
-    if places.len() != order.steps.len().div_ceil(REEL_STEPS) {
+    if file.places.len() != order.steps.len().div_ceil(REEL_STEPS) {
         return Err(broken("расчёт прервался"));
     }
-    let head = Head {
+    file.close(Head {
         key: order.key,
         clips: order.clips.clone(),
         layout: order.layout,
         first: order.first,
         shape: order.shape,
         steps: order.steps.clone(),
-        reels: places,
+        reels: Vec::new(),
         origin: Some(order.origin.clone()),
-    };
-    let mut packed = DeflateEncoder::new(Vec::new(), Compression::default());
-    packed.write_all(&head.written())?;
-    let packed = packed.finish()?;
-    file.write_all(&packed)?;
-    for number in [u64::from(sum_of(&packed)), packed.len() as u64] {
-        file.write_all(&number.to_le_bytes())?;
+    })
+}
+
+/// Файл, который пишут: сначала куски, а когда известно, где какой лежит, — описание.
+struct DraftTape {
+    file: BufWriter<File>,
+    at: u64,
+    places: Vec<Place>,
+}
+
+impl DraftTape {
+    fn create(path: &Path) -> io::Result<Self> {
+        let mut file = BufWriter::new(File::create(path)?);
+        let mark = Edition::Second.mark();
+        file.write_all(mark)?;
+        Ok(Self {
+            file,
+            at: mark.len() as u64,
+            places: Vec::new(),
+        })
     }
-    file.into_inner()
-        .map_err(io::IntoInnerError::into_error)?
-        .sync_all()
+
+    /// Кладёт сжатый кусок.
+    fn add(&mut self, packed: &[u8]) -> io::Result<()> {
+        self.file.write_all(packed)?;
+        self.places.push(Place {
+            start: self.at,
+            bytes: packed.len() as u64,
+            sum: Some(sum_of(packed)),
+        });
+        self.at += packed.len() as u64;
+        Ok(())
+    }
+
+    fn close(mut self, head: Head) -> io::Result<()> {
+        let head = Head {
+            reels: self.places,
+            ..head
+        };
+        let mut packed = DeflateEncoder::new(Vec::new(), Compression::default());
+        packed.write_all(&head.written())?;
+        let packed = packed.finish()?;
+        self.file.write_all(&packed)?;
+        for number in [u64::from(sum_of(&packed)), packed.len() as u64] {
+            self.file.write_all(&number.to_le_bytes())?;
+        }
+        self.file
+            .into_inner()
+            .map_err(io::IntoInnerError::into_error)?
+            .sync_all()
+    }
+}
+
+/// Файл с тем же падением, каким его посчитал бы другой компьютер: предметы те же, а собраны они там иначе, и места у них другие. Здесь два первых куска меняются местами.
+#[cfg(test)]
+pub(super) fn counted_elsewhere(path: &Path) {
+    let tape = KeptTape::open(path, &Health::default()).unwrap();
+    let whole = |number: usize| {
+        let mut reel = tape.unpacked(number).unwrap();
+        gathered(&mut reel, tape.shape_of(number));
+        reel
+    };
+    let mut reels: Vec<_> = (0..tape.head.reels.len()).map(whole).collect();
+    reels.swap(0, 1);
+    let head = (*tape.head).clone();
+    let order = TapeOrder {
+        draft: path.to_owned(),
+        key: head.key,
+        clips: head.clips,
+        layout: !head.layout,
+        first: head.first,
+        shape: head.shape,
+        steps: head.steps,
+        origin: head.origin.unwrap(),
+    };
+    write_draft(&order, reels, &|| ()).unwrap();
+}
+
+/// Одна ли и та же лента в двух файлах.
+#[cfg(test)]
+pub(super) fn has_the_same_reels(one: &Path, other: &Path) -> bool {
+    let [one, other] = [one, other].map(|path| KeptTape::open(path, &Health::default()).unwrap());
+    let count = one.head.reels.len();
+    one.head.steps == other.head.steps
+        && count == other.head.reels.len()
+        && (0..count).all(|number| one.unpacked(number).unwrap() == other.unpacked(number).unwrap())
+}
+
+/// Портит в файле байт куска `number`.
+#[cfg(test)]
+pub(super) fn spoil(path: &Path, number: usize) {
+    let place = KeptTape::read_head(path).unwrap().reels[number];
+    let mut whole = std::fs::read(path).unwrap();
+    whole[place.start as usize + 5] ^= 0x55;
+    std::fs::write(path, whole).unwrap();
 }
 
 /// Описание с подменёнными числами обязано разобраться или отказаться.
