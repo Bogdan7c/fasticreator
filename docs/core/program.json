@@ -7856,6 +7856,12 @@
             ],
             "x-object": "tracked_object"
           },
+          "repeats": {
+            "description": "Ключ прежней такой же просьбы, которую повторяют, потому что она устарела. Путь с тех пор поправили — повтор не возьмут: поставленное рукой важнее найденного.",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": ["string","null"]
+          },
           "variant": {
             "description": "Ветка. Не названа — та, которую вы показываете.",
             "format": "uint64",
@@ -7900,6 +7906,7 @@
         "tracking.model_absent",
         "tracking.repairing",
         "tracking.frame_gone",
+        "tracking.path_changed",
         "engine.not_available_here",
         "engine.failed",
         "kernel.crashed",
