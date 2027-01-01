@@ -49,7 +49,7 @@ mod workshop;
 
 pub use findings::Findings;
 pub use frames::SharedFrame;
-pub use montages::names_of_lacks;
+pub use montages::{montage_for_plans, names_of_lacks};
 pub use rows::Rows;
 pub use shots::{ShotAsk, ShotPainter, ShotTones};
 pub use workshop::{

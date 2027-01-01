@@ -7,7 +7,7 @@ use crate::{
     cache_making::fake::FakeMaker,
     effect_trial::{Judge, fake::FakeJudge},
     engine::{
-        ahead::{KnownFrames, KnownProxies},
+        ahead::{KnownFrames, KnownProxies, timeline_of},
         cache_care::CacheCare,
         cache_gate::CacheGates,
         mask_making::fake::{FakeMaskMaking, MakingProgress},
@@ -34,6 +34,7 @@ use crate::{
                 place::NoHome,
                 recorder::fake::{Folders, Paper, Settled},
             },
+            unseen::Assembling,
         },
         media::{ChosenForMedia, Means, Media, NewDrawing, cache::CacheRules, fake::FakeVoices},
         objects::{
@@ -311,7 +312,18 @@ pub fn makers() -> Makers {
         judging: judging(&FakeJudge::passing()),
         making: making(&FakeMaker::obedient()),
         recorder: Paper::default().recorder(),
+        assembling: assembling(),
     }
+}
+
+/// Монтаж собирают без видеокарты: ни физики, ни звука в нём нет.
+pub fn assembling() -> Assembling {
+    Arc::new(|frozen, place, underway| {
+        let seen = frozen.document.seen_from(place, &frozen.knowledge);
+        let shelves = underway.tools().workshop.shelves()?;
+        let montage = timeline_of(&seen.unwrap(), &shelves);
+        Ok(montage.unwrap())
+    })
 }
 
 /// Эффекты пробует этот судья.

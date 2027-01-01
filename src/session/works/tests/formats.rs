@@ -281,4 +281,13 @@ fn the_format_of_proxies_is_tried_the_way_it_is_set() {
     let failure = "No such encoder".to_owned().into();
     let fails = Tried::Fails(failure);
     assert_eq!(known, Some(fails));
+
+    // Ответ той пробы ещё лежит, а новая кончилась молча. Чужими словами она не отвечает.
+    let job = lab.bench.orders(lab.bench.owner, TRY, json!({}));
+    lab.waits_for(3);
+    lab.ends(Ok(()));
+    let JobState::Failed { refusal } = lab.bench.ended(job) else {
+        panic!("помощник ничего не написал");
+    };
+    assert_eq!(reason(&refusal), reasons::TRIAL_BROKE);
 }

@@ -3,7 +3,10 @@ use super::{
     pieces::Piece,
     stopwatch::{Stopwatch, Timing},
 };
-use crate::session::{services::media::cache::CacheShelf, works::attention::Attention};
+use crate::{
+    model::{ear::HeardSounds, knowledge::Knowledge, steadiness::SteadyPictures},
+    session::{services::media::cache::CacheShelf, works::attention::Attention},
+};
 use kernel::ProjectTurn;
 use media_engine::time::MediaRange;
 use std::{
@@ -107,6 +110,13 @@ pub struct Obstacles {
     pub is_steadying: bool,
 }
 
+impl Obstacles {
+    /// Есть ли среди них такое, что кончится и без окна.
+    pub(super) const fn are_passing(self) -> bool {
+        self.reads_files || self.shows_a_try || self.is_steadying
+    }
+}
+
 /// Чем помощник занят по делу, за которое служба взялась.
 #[derive(Clone, Debug)]
 pub struct Running {
@@ -117,6 +127,22 @@ pub struct Running {
     pub timing: Option<Timing>,
 }
 
+/// Ответы служб, от которых зависит картинка. Пришёл путь камеры или звук, под который клип движется, — монтаж уже не тот, хотя его никто не трогал.
+#[derive(Clone, PartialEq)]
+pub struct Answers {
+    steady: SteadyPictures,
+    heard: HeardSounds,
+}
+
+impl Answers {
+    pub fn of(knowledge: &Knowledge) -> Self {
+        Self {
+            steady: knowledge.steady_pictures().clone(),
+            heard: knowledge.heard().clone(),
+        }
+    }
+}
+
 /// За что помощник уже взялся и что ему мешает. Копия — о том же самом.
 #[derive(Clone, Default)]
 pub struct Preparing(Arc<Mutex<Now>>);
@@ -124,6 +150,8 @@ pub struct Preparing(Arc<Mutex<Now>>);
 #[derive(Default)]
 struct Now {
     obstacles: Obstacles,
+    /// С какими ответами служб собран монтаж, который показали планам.
+    shown_with: Option<Answers>,
     /// Сколько места кешу можно занять по нынешним настройкам. В поручении настройки — на миг просьбы, а предел меняют как раз затем, чтобы она пошла дальше.
     cache_limit: Option<u64>,
     begun: Option<Begun>,
@@ -147,6 +175,28 @@ impl Preparing {
 
     pub fn obstacles(&self) -> Obstacles {
         self.now().obstacles
+    }
+
+    /// Окно молчит, и помехи называет служба. Заговорило в этот самый миг — верят ему: сказанное им стоит под тем же замком.
+    pub(super) fn revises(
+        &self,
+        is_silent: impl FnOnce() -> bool,
+        revise: impl FnOnce(Obstacles) -> Obstacles,
+    ) {
+        let mut now = self.now();
+        if is_silent() {
+            now.obstacles = revise(now.obstacles);
+        }
+    }
+
+    /// Планам показали монтаж, собранный с этими ответами.
+    pub fn has_shown(&self, answers: Answers) {
+        self.now().shown_with = Some(answers);
+    }
+
+    /// Собран ли с ними показанный монтаж.
+    pub(super) fn is_shown_with(&self, answers: &Answers) -> bool {
+        self.now().shown_with.as_ref() == Some(answers)
     }
 
     pub(super) fn limits_cache(&self, limit: u64) {

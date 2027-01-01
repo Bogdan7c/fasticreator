@@ -2,6 +2,7 @@
 use super::{input, studio::go_on, workshop::Kit};
 use crate::{
     cutouts::CutoutRecipe,
+    frame_look::FrameLook,
     journal::{self, Sought, Store, WhyRebuilt},
     model::{knowledge::KnowledgeRevision, project::Place, time::TimeRange},
     plan::Purpose,
@@ -14,6 +15,7 @@ use crate::{
 use kernel::{Frozen, Learned, ProjectTurn, reasons};
 use media_engine::{
     denoise::NoiseLook, detail::DetailLook, error::EngineError, stacks::Lack, time::MediaRange,
+    timeline::Timeline,
 };
 use protocol::{Refusal, RefusalCode, Revision, VariantId};
 use std::{
@@ -188,6 +190,27 @@ impl Montages {
     pub fn rest(&mut self) {
         *self = Self::default();
     }
+}
+
+/// Монтаж, каким его показало бы окно: по нему решают, чего не хватает. Физика — та же, что у показа: вернётся окно — найдёт этот мир готовым.
+pub fn montage_for_plans(
+    frozen: &Frozen,
+    place: Place,
+    kit: &Kit,
+    stop: &AtomicBool,
+) -> Result<Timeline, Refusal> {
+    let mut montages = Montages {
+        solids: kit.solids.clone(),
+        last: None,
+    };
+    let need = Need {
+        frozen: frozen.clone(),
+        place,
+        purpose: Purpose::Editing,
+        show: Show::Picture(FrameLook::Finished),
+    };
+    let whole = montages.ready(need, kit, stop)?;
+    Ok(whole.timeline.clone())
 }
 
 fn not_assembled(error: &AssemblyError) -> Refusal {
