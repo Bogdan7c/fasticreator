@@ -293,6 +293,7 @@ impl Hub {
             Answer::No => Decision::Deny,
         };
         record::answered(client, question, decision == Decision::Allow);
+        self.notice_opened_topics(client);
         let body = EventBody::Answered {
             question,
             to: client,
@@ -301,6 +302,18 @@ impl Hub {
         };
         self.post(News::new(Cause::client(by.client), body));
         Ok(())
+    }
+
+    /// Ответ на срок мог открыть тему подписки: без этой отметки конец срока её не отозвал бы.
+    fn notice_opened_topics(&mut self, id: ClientId) {
+        let now = self.now;
+        let Some(client) = self.clients.get_mut(id) else {
+            return;
+        };
+        if let Some(mut mailbox) = client.mailbox.take() {
+            mailbox.notice_opened(&client.eyes(self.accounts.effective(client), now));
+            client.mailbox = Some(mailbox);
+        }
     }
 
     /// Вопросы, на которые ещё ждут ответа: для порта [`OwnerDecisions`](crate::OwnerDecisions).
