@@ -5,6 +5,7 @@ use super::{card::still, *};
 use crate::{
     engine::{
         ahead::{KnownFrames, KnownProxies},
+        format_trials::FormatTrials,
         ports::{Kit, Workshop},
         shelves::Shelves,
         solids::{KeptShelf, MontagePhysics},
@@ -833,7 +834,7 @@ fn the_real_physics_gives_way_to_the_show_and_reaches_the_file() {
         gpu,
         shelves: folders.shelves().unwrap(),
         prepared: Default::default(),
-        trials: folders.for_file().unwrap().trials,
+        trials: FormatTrials::within(folders.folder.path().to_owned(), "test card"),
         overheard: Default::default(),
         solids: None,
     };

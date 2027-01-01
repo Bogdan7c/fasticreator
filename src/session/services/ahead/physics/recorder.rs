@@ -199,7 +199,7 @@ pub mod fake {
     use super::*;
     use crate::{
         engine::{
-            ports::{ForFile, Workshop},
+            ports::Workshop,
             shelves::Shelves,
             solids::{PaperPhysics, folder_beside},
         },
@@ -356,17 +356,6 @@ pub mod fake {
             Ok(Shelves {
                 physics: self.shelf.clone(),
                 ..Shelves::within(self.folder.path())
-            })
-        }
-
-        fn for_file(&self) -> Result<ForFile, Refusal> {
-            Ok(ForFile {
-                shelves: self.shelves()?,
-                prepared: Default::default(),
-                trials: crate::engine::format_trials::FormatTrials::within(
-                    self.folder.path().to_owned(),
-                    "test card",
-                ),
             })
         }
     }
