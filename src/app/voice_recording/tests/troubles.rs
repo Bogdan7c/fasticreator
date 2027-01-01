@@ -7,7 +7,7 @@ use crate::{
     session::services::media::fake::thrown,
 };
 use media_engine::recording::{LostSound, TakePart, leave_unfinished};
-use protocol::{MakeVariant, ObjectId, VariantId, window::VoiceRecordingEnd};
+use protocol::{JobState, MakeVariant, ObjectId, VariantId, window::VoiceRecordingEnd};
 
 fn countdown_of(booth: &mut Booth, seconds: u32) {
     let app = booth.window.app();
@@ -251,6 +251,33 @@ fn an_unwanted_recording_goes_to_the_trash_after_a_second_question() {
         window.app().state.last_notice.as_deref() == Some(notices::VOICE_IN_TRASH)
     });
     assert!(!booth.window.app().unfinished_voices.is_asked());
+}
+
+/// Диск замков не умеет, и по свежему файлу не понять, пишут ли его: скажет только время. Окно ждёт его само и ищет ещё раз, а не откладывает до следующего запуска.
+#[test]
+fn a_recording_that_could_be_alive_is_looked_for_again() {
+    let mut booth = Booth::new();
+    let folder = booth._folder.path().join("Voice recordings");
+    booth.window.wait_until("первого поиска", |window| {
+        window.app().asked_works.is_empty()
+    });
+    leave_unfinished(&folder, 65);
+    for _ in 0..20 {
+        booth.window.settle();
+        assert!(!booth.window.app().unfinished_voices.is_asked());
+    }
+    let told = serde_json::json!({ "found": [], "look_again_in": 0.2 });
+    let state = JobState::Done { result: Some(told) };
+    booth
+        .window
+        .app()
+        .end_voice_search(crate::app::asked_works::Ending {
+            state,
+            is_same_project: true,
+        });
+    booth.window.wait_until("вопроса", |window| {
+        window.app().unfinished_voices.is_asked()
+    });
 }
 
 /// Пока человек отвечал, под тем же именем легла другая запись. Её он не видел, и в корзину она не уходит: о ней спрашивают заново.

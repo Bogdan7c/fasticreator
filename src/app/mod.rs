@@ -1173,7 +1173,7 @@ impl EditorApp {
         self.follow_surfaces(ui.ctx());
         self.follow_objects(ui.ctx());
         self.follow_transcript();
-        self.look_for_unfinished_voices();
+        self.look_for_unfinished_voices(ui.ctx());
         self.follow_voice_recording(ui.ctx());
         self.follow_cache(ui.ctx());
         self.follow_kept_physics();

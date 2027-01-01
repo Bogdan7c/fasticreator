@@ -25,7 +25,8 @@ pub use shelf::is_working as is_unfinished_name;
 #[cfg(any(test, feature = "test-support"))]
 pub use unfinished::leave_unfinished;
 pub use unfinished::{
-    Discarded, RecordingSign, Unfinished, discard, restore, restore_in_place, unfinished_in,
+    Discarded, RecordingSign, Search, Unfinished, discard, look_for_unfinished, restore,
+    restore_in_place, unfinished_in,
 };
 
 use crate::{
