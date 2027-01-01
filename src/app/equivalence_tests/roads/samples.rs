@@ -594,6 +594,7 @@ fn services() -> Vec<Act> {
         },
         Act {
             name: "physics.forget",
+            apart: NO_CARD,
             ..PLAIN
         },
         Act {
