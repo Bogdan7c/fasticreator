@@ -7,6 +7,7 @@ mod completing;
 mod copies;
 mod downloads;
 mod drafts_kept;
+mod early;
 mod effect_checks;
 mod endings;
 mod files;
