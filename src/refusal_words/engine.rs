@@ -67,6 +67,9 @@ pub(super) fn engine_refusal_text(refusal: &EngineRefusal) -> String {
         EngineRefusal::EditorSilent => {
             "The video was written, but the editor did not confirm putting it in place, so it was not saved. Try again."
         }
+        EngineRefusal::ExportCrashed => {
+            "The editor hit a problem while writing this video and stopped it. The project is safe. Try again."
+        }
         EngineRefusal::FilmBusy => {
             "This object is still being cut out by another copy of the editor. Wait for it to finish, then try again."
         }
