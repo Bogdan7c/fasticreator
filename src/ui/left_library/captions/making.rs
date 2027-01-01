@@ -1,4 +1,5 @@
 //! Кнопки под распознанной речью: сделать субтитры и сохранить их файлом.
+use crate::widgets::deed::LeadsTo as _;
 use crate::{
     captions::CaptionLength,
     config::AppConfig,
@@ -62,8 +63,9 @@ pub(super) fn show(
                     let usual = Selection::of(length == subtitles.length);
                     let choice =
                         menu_choice_row(menu, length.label(), length.about(), usual, config);
-                    if choice.clicked() {
-                        ask(TranscriptAction::CreateCaptions(length));
+                    let create = TranscriptAction::CreateCaptions(length);
+                    if choice.leads_to(create.leads_to()).clicked() {
+                        ask(create);
                     }
                 }
             });
@@ -78,7 +80,7 @@ pub(super) fn show(
                 config,
             );
             let save = save.on_hover_text("Saves all subtitles as a file for video hosting.");
-            if save.clicked() {
+            if save.leads_to(&["captions.export"]).clicked() {
                 ask(TranscriptAction::ExportSubtitles);
             }
         }

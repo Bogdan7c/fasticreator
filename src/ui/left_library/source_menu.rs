@@ -8,6 +8,7 @@ use crate::model::ids::{MediaId, TableId};
 use crate::model::project::{Material, Project, SourceEdit};
 use crate::ui::editor_request::{EditorActionRequest, main_chord_of};
 use crate::ui::source_color::show_choices;
+use crate::widgets::deed::LeadsTo as _;
 use crate::widgets::menu::{menu_hint_row, menu_marked_row, menu_row, menu_separator};
 use crate::workspace::ProxyWish;
 use egui::containers::menu::SubMenu;
@@ -49,7 +50,10 @@ pub(super) fn show(
             ("Overwrite at playhead", SourceEdit::Overwrite),
         ] {
             let hint = main_chord_of(EditorActionRequest::PlaceSource(edit)).unwrap_or_default();
-            if menu_hint_row(menu, label, &hint, config).clicked() {
+            if menu_hint_row(menu, label, &hint, config)
+                .leads_to(&["material.place"])
+                .clicked()
+            {
                 actions.push(LibraryAction::PlaceSource { material, edit });
                 menu.close();
             }
@@ -62,12 +66,17 @@ pub(super) fn show(
                 let wish = wish.unwrap_or(ProxyWish::Automatic);
                 proxy_menu(menu, media, wish, document, config, actions);
                 if file == SourceFile::Missing
-                    && menu_row(menu, "Locate missing file…", config).clicked()
+                    && menu_row(menu, "Locate missing file…", config)
+                        .leads_to(&["media.relink"])
+                        .clicked()
                 {
                     actions.push(LibraryAction::RelinkSource { media });
                     menu.close();
                 }
-                if menu_row(menu, "Remove from library", config).clicked() {
+                if menu_row(menu, "Remove from library", config)
+                    .leads_to(&["media.remove"])
+                    .clicked()
+                {
                     actions.push(LibraryAction::DeleteSource { media });
                     menu.close();
                 }
@@ -77,7 +86,10 @@ pub(super) fn show(
                     actions.push(LibraryAction::OpenCompound { compound });
                     menu.close();
                 }
-                if menu_row(menu, "Remove from library", config).clicked() {
+                if menu_row(menu, "Remove from library", config)
+                    .leads_to(&["graphic.remove"])
+                    .clicked()
+                {
                     actions.push(LibraryAction::DeleteCompound { compound });
                     menu.close();
                 }
@@ -106,7 +118,10 @@ fn table_menu(
             ("Remove from library", LibraryAction::DeleteTable(table)),
         ];
         for (label, action) in rows {
-            if menu_row(menu, label, config).clicked() {
+            if menu_row(menu, label, config)
+                .leads_to(action.leads_to())
+                .clicked()
+            {
                 actions.push(action);
                 menu.close();
             }
@@ -136,7 +151,10 @@ fn proxy_menu(
         ];
         let mut chosen = None;
         for (wish, label) in choices {
-            if menu_marked_row(list, label, wish == current, config).clicked() {
+            if menu_marked_row(list, label, wish == current, config)
+                .leads_to(&["settings.set"])
+                .clicked()
+            {
                 chosen = Some(wish);
             }
         }

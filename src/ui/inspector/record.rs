@@ -5,6 +5,7 @@ use super::rows::{
 };
 use super::selection_view::{InspectorSelection, PropertyValue};
 use crate::preferences::touched::Touched;
+use crate::widgets::deed::LeadsTo as _;
 use crate::{
     config::AppConfig,
     state::recording::RecordRequest,
@@ -101,6 +102,7 @@ fn button(
         "Record a movement by hand"
     };
     report_button_accessibility(&response, availability, hint);
+    let response = response.leads_to(&["knob.record"]);
     let about = "Playback starts when you drag the clip or a slider, and your movement becomes a few keyframes";
     let told = availability
         .reason()

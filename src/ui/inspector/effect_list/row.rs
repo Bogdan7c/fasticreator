@@ -1,6 +1,7 @@
 //! Как выглядит строка списка: подложка, точка включения и имя.
 use super::EffectList;
 use crate::theme::shape::{SMALL_ICON, SMALL_RADIUS};
+use crate::widgets::deed::LeadsTo as _;
 use egui::{
     Align2, Color32, FontId, Id, Pos2, Rect, Response, Sense, Stroke, StrokeKind, TextWrapMode, Ui,
     WidgetInfo, WidgetText, WidgetType, vec2,
@@ -21,6 +22,8 @@ pub(super) const FOLDER_INDENT: f32 = 14.0;
 pub(super) struct Switch<'a> {
     pub(super) title: &'a str,
     pub(super) enabled: bool,
+    /// Имя языка, которым его переключают.
+    pub(super) leads_to: &'static str,
 }
 
 impl EffectList<'_> {
@@ -65,6 +68,7 @@ impl EffectList<'_> {
             let label = format!("Enable {}", switch.title);
             WidgetInfo::selected(WidgetType::Checkbox, true, switch.enabled, label)
         });
+        let dot = dot.leads_to(&[switch.leads_to]);
         let is_switched = dot.clicked() && self.availability.is_enabled();
         let hint = if switch.enabled {
             "Turn off"

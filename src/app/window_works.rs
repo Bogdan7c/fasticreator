@@ -58,6 +58,8 @@ impl WindowController {
         input: &impl Serialize,
         ask: impl FnOnce(&Clerk, Action) -> Ticket,
     ) -> Ticket {
+        #[cfg(test)]
+        crate::app::reached::note(action);
         let failed = |why: String| {
             eprintln!("Окно не заказало {action}: {why}");
             Ticket::refused(Refusal::new(RefusalCode::Failed))

@@ -8,6 +8,7 @@
 //! его кнопка закреплена в шапке и не уезжает при прокрутке.
 
 // Импортируем всплывающую панель egui: она открывается по нажатию кнопки и закрывается сама.
+use crate::widgets::deed::LeadsTo as _;
 use egui::{Popup, PopupCloseBehavior, Ui};
 
 // Импортируем конфиг темы и размеров.
@@ -77,7 +78,10 @@ pub fn show(
         menu_header(ui, "Theme", config);
         for theme in ThemeChoice::ALL {
             // Меню остаётся открытым: обе темы сравнивают, щёлкая туда и обратно.
-            if menu_marked_row(ui, theme.label(), settings.theme == theme, config).clicked() {
+            if menu_marked_row(ui, theme.label(), settings.theme == theme, config)
+                .leads_to(&["settings.set"])
+                .clicked()
+            {
                 action = Some(WorkspaceAction::SetTheme(theme));
             }
         }
@@ -87,7 +91,10 @@ pub fn show(
         // Варианты масштаба: действующий отмечен галочкой.
         for scale in UiScale::ALL {
             // Нажатие по строке выбирает масштаб.
-            if menu_marked_row(ui, scale.label(), settings.scale == scale, config).clicked() {
+            if menu_marked_row(ui, scale.label(), settings.scale == scale, config)
+                .leads_to(&["settings.set"])
+                .clicked()
+            {
                 // Запоминаем выбранное действие.
                 action = Some(WorkspaceAction::SetScale(scale));
                 // Масштаб сдвигает всю шапку: открытое меню оказалось бы не у своей кнопки.
@@ -97,7 +104,10 @@ pub fn show(
         // Отделяем настройки от возврата компоновки.
         menu_separator(ui, config);
         // Возврат стартовой компоновки: размеры, видимость и масштаб.
-        if menu_row(ui, "Reset layout", config).clicked() {
+        if menu_row(ui, "Reset layout", config)
+            .leads_to(&["settings.set"])
+            .clicked()
+        {
             // Запоминаем выбранное действие.
             action = Some(WorkspaceAction::ResetLayout);
             ui.close();

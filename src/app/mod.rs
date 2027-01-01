@@ -121,6 +121,8 @@ mod physics_desk;
 mod physics_trouble;
 mod picker;
 mod proxy_desk;
+#[cfg(test)]
+mod reached;
 mod record_desk;
 mod relink;
 mod table_desk;

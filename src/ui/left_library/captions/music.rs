@@ -1,4 +1,5 @@
 //! Тумблер «музыка остаётся целой»: он один и тот же, что бы ни вырезали.
+use crate::widgets::deed::LeadsTo as _;
 use crate::{
     config::AppConfig,
     state::transcript::MusicOnMontage,
@@ -28,6 +29,7 @@ pub(super) fn keep_switch(
         let switch = toggle_switch_with(row, position, "Keep music", enabled, config);
         let label = switch_label(row, "Keep music", config);
         let hint = "Music plays on uncut. Turn off to cut it together with the words.";
+        let switch = switch.leads_to(&["settings.set"]);
         if switch.on_hover_text(hint).clicked() {
             let toggle = TranscriptAction::ToggleKeepMusic;
             actions.push(LibraryAction::Transcript(toggle));

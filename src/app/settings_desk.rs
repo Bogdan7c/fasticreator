@@ -160,6 +160,8 @@ impl EditorApp {
     /// правами.
     pub(super) fn change_settings(&mut self, edit: impl FnOnce(&mut WorkspaceSettings)) {
         let cause = self.settings_signature();
+        #[cfg(test)]
+        super::reached::note("settings.set");
         let home = self.workspace.home();
         home.change_as_owner(cause, self.workspace.settings(), edit);
         self.follow_settings();
@@ -175,6 +177,8 @@ impl EditorApp {
         let mut shown = WorkspaceSettings::clone(self.workspace.settings());
         *section(&mut shown) = touched.shown;
         let cause = self.settings_signature();
+        #[cfg(test)]
+        super::reached::note("settings.set");
         let home = self.workspace.home();
         home.change_as_owner(cause, &shown, |own| {
             *section(own) = touched.wanted;

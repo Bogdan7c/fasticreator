@@ -1,6 +1,7 @@
 //! Состав отчёта до записи: что в нём будет, сколько он займёт и чего по нему не сказать. Галочку с чувствительного человек
 //! ставит сам.
 use super::{CARD_PADDING, DiagnosticsAction, words};
+use crate::widgets::deed::LeadsTo as _;
 use crate::{
     black_box::{FragmentId, ReportDraft, words::is_personal},
     config::AppConfig,
@@ -170,12 +171,16 @@ fn choosing(
             ready,
             config,
         )
+        .leads_to(&["diagnostics.save_report"])
         .clicked()
         {
             asked.push(DiagnosticsAction::ChooseReportPlace);
         }
         let ready = Availability::enabled();
-        if labelled_button(line, None, "Cancel", ButtonLook::Raised, ready, config).clicked() {
+        if labelled_button(line, None, "Cancel", ButtonLook::Raised, ready, config)
+            .stays_here()
+            .clicked()
+        {
             asked.push(DiagnosticsAction::DropReport);
         }
     });

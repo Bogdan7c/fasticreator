@@ -1,5 +1,6 @@
 //! Шаблон выделенной графики: сохранить её и принять новое издание.
 use super::{compound::shown, rows::Edits, selection_view::InspectorSelection};
+use crate::widgets::deed::LeadsTo as _;
 use crate::{
     config::AppConfig,
     model::project::Project,
@@ -26,6 +27,7 @@ pub(super) fn show(
     let known = mark.and_then(|mark| Some((mark, templates.of_key(mark.key)?)));
     let mut button = |ui: &mut Ui, label: &str, hint: &str, request: EditorActionRequest| {
         let button = ui.add_enabled(availability.is_enabled(), Button::new(label));
+        let button = button.leads_to(request.leads_to());
         if button.on_hover_text(hint).clicked() {
             edits.request = Some(request);
         }

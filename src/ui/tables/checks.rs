@@ -1,5 +1,6 @@
 //! Список того, что в таблице не так: стоит над ячейками, пока вопросы не решены.
 use super::{EDGE, TableAction};
+use crate::widgets::deed::LeadsTo as _;
 use crate::{
     config::AppConfig,
     model::{project::TableEdit, table::Table},
@@ -61,6 +62,7 @@ fn unclear_numbers(ui: &mut Ui, config: &AppConfig, table: &Table, actions: &mut
             let sign = mark.sign();
             let hint =
                 format!("“{sign}” separates the fraction where it is not clear from the numbers");
+            let button = button.leads_to(&["table.set_decimal_mark"]);
             if button.on_hover_text(hint).clicked() {
                 let table = table.id();
                 let mark = Some(mark);

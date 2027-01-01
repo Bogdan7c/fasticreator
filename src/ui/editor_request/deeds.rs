@@ -1,0 +1,80 @@
+//! До каких имён языка доводят клавиши, кнопки и строки меню окна.
+use super::{EditorActionRequest, RangeEdit};
+use crate::state::player::TransportAction;
+
+impl EditorActionRequest {
+    /// Имена языка, до которых действие доводит. Пусто — оно меняет только само окно: что выбрано, где стоит курсор, что открыто.
+    pub const fn leads_to(self) -> &'static [&'static str] {
+        match self {
+            Self::NewProject => &["project.new"],
+            Self::OpenProject => &["project.open"],
+            // У нового проекта файла ещё нет: место для него спрашивают.
+            Self::SaveProject => &["project.save", "project.save_as"],
+            Self::SaveProjectAs => &["project.save_as"],
+            Self::ImportMedia => &["media.import"],
+            Self::ExportVideo => &["export.video"],
+            Self::DeleteSelection => &[
+                "clip.delete",
+                "transition.remove",
+                "marker.delete",
+                "key.delete",
+                "mask.remove",
+            ],
+            Self::RippleDeleteSelection | Self::CutSelection => &["clip.delete"],
+            Self::SplitAtPlayhead | Self::SplitAllAtPlayhead => &["clip.split"],
+            Self::TrimToPlayhead(_) => &["clip.trim_to"],
+            Self::PlaceSource(_) => &["material.place"],
+            Self::PasteAtPlayhead | Self::DuplicateSelection => &["clip.paste"],
+            Self::PasteAttributes => &["clip.paste_attributes"],
+            Self::PasteEffects => &["clip.paste_effects"],
+            Self::LinkSelection => &["clip.link"],
+            Self::DetachAudio => &["clip.unlink"],
+            Self::ToggleClipsEnabled => &["clip.set_enabled"],
+            Self::FreezeFrame => &["clip.freeze_frame"],
+            Self::ReverseSelection => &["clip.set_reversed"],
+            Self::RecordVoice => &["voice.add_take"],
+            Self::AddSpeedPoint => &["clip.set_speeds"],
+            Self::NudgeFrames(_) => &["clip.move", "timeline.fine_trim"],
+            Self::CompoundSelection => &["graphic.fold"],
+            Self::BreakApartCompound => &["graphic.break_apart"],
+            Self::GroupSelection => &["group.make"],
+            Self::UngroupSelection => &["group.release"],
+            Self::ToggleMaskBelow => &["clip.set_matte"],
+            Self::MakeCompoundIndependent => &["graphic.make_independent"],
+            Self::RelinkDrawing => &["drawing.refresh"],
+            Self::SaveTemplate(_) => &["shelf.put", "template.mark"],
+            Self::UpdateFromTemplate(_) => &["template.accept"],
+            // Зеркало — это эффект: он встаёт на клип и снимается.
+            Self::MirrorSelection => &["effect.add", "effect.remove"],
+            Self::RotateSelection => &["clip.set_look", "key.set"],
+            Self::AddMarker => &["marker.add"],
+            Self::Range(RangeEdit::Render) => &["cache.prepare"],
+            Self::TogglePlayback => TransportAction::TogglePlayback.leads_to(),
+            Self::Shuttle(direction) => TransportAction::Shuttle(direction).leads_to(),
+            Self::GoToEdit(_) | Self::GoToStart | Self::GoToEnd | Self::StepFrames(_) => {
+                TransportAction::GoToStart.leads_to()
+            }
+            Self::OpenSettings
+            | Self::Quit
+            | Self::Undo
+            | Self::Redo
+            | Self::SelectTool(_)
+            | Self::CopySelection
+            | Self::SelectAllClips
+            | Self::SelectClipAtPlayhead
+            | Self::ToggleSpeedLine
+            | Self::PreparePhysics
+            | Self::KeepPhysics
+            | Self::ForgetKeptPhysics
+            | Self::OpenCompound
+            | Self::OpenChartTable
+            | Self::CloseCompound
+            | Self::CropSelection
+            | Self::Range(_)
+            | Self::CheckOriginals
+            | Self::ZoomIn
+            | Self::ZoomOut
+            | Self::ZoomToFit => &[],
+        }
+    }
+}

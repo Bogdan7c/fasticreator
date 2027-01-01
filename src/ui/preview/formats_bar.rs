@@ -1,7 +1,7 @@
 //! Форматы кадра в шапке просмотра: один монтаж для горизонтального видео, вертикального и квадратного.
 use super::{
     PreviewAction,
-    chips_bar::{BarPlace, Chip, ChipEvent, ChipsBar, NewPress, Words},
+    chips_bar::{BarPlace, Chip, ChipDeeds, ChipEvent, ChipsBar, NewPress, Words},
 };
 use crate::{
     config::AppConfig,
@@ -48,6 +48,11 @@ pub(super) fn bar<'a>(
             hint: "moving, scaling and hiding clips here changes only this format",
             copy: None,
             delete: "Delete this format",
+            deeds: ChipDeeds {
+                add: "format.add",
+                rename: "format.rename",
+                remove: "format.remove",
+            },
         },
         chips,
         current: document.worn_format().map(|format| format.id()),

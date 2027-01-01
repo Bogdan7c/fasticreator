@@ -2,6 +2,7 @@
 //!
 //! Пока ветка одна, здесь нет ничего: первую заводят из меню File.
 use super::{VariantWish, name_of};
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::{
     config::AppConfig,
     state::variants::{Naming, Removing, VariantsView},
@@ -69,7 +70,10 @@ pub fn show(
             }
         });
         menu_separator(ui, config);
-        if menu_row(ui, "New variant from here", config).clicked() {
+        if menu_row(ui, "New variant from here", config)
+            .leads_to(&["variant.make", "variant.choose"])
+            .clicked()
+        {
             wish = Some(VariantWish::Make(None));
         }
         if wish.is_some() || view.naming.is_some() || view.removing.is_some() {
@@ -116,6 +120,7 @@ fn entry(
     let feeds_shown = shown.is_some_and(|shown| shown.parent == Some(variant.id));
     let has_deeds = !is_main || feeds_shown;
     let row = row(ui, config, variant, (indent, has_deeds), view);
+    let row = row.leads_to(&["variant.choose"]);
     let mut wish = row.clicked().then_some(VariantWish::Show(variant.id));
     if !has_deeds {
         return wish;
@@ -141,16 +146,22 @@ fn entry(
         line.vertical(|deeds| {
             let width = deeds.available_width();
             deeds.set_max_width(width);
-            if deed(deeds, config, "Take changes…") {
+            if deed::leading(deeds, &["variant.accept", "variant.choose"], |deeds| {
+                deed(deeds, config, "Take changes…")
+            }) {
                 wish = Some(VariantWish::OpenChanges(variant.id));
             }
             if is_main {
                 return;
             }
-            if deed(deeds, config, "Rename…") {
+            if deed::leading(deeds, &["variant.rename"], |deeds| {
+                deed(deeds, config, "Rename…")
+            }) {
                 view.naming = Some(Naming::known(variant.id, variant.revision, name));
             }
-            if deed(deeds, config, "Remove…") {
+            if deed::leading(deeds, &["variant.remove"], |deeds| {
+                deed(deeds, config, "Remove…")
+            }) {
                 view.removing = Some(Removing::of(variant.id));
             }
         });

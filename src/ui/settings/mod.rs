@@ -17,6 +17,7 @@ pub(crate) mod storage;
 mod timeline;
 mod tracking;
 
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::{
     config::AppConfig,
     engine::{cache_care::CacheKind, format_trials::FormatTrials},
@@ -145,7 +146,9 @@ pub fn show(
             .id_salt(window.page.label())
             .show(&mut content, |list| {
                 let top = list.cursor().top();
-                show_current_page(list, window, config, view, &mut actions);
+                deed::leading(list, &["settings.set"], |list| {
+                    show_current_page(list, window, config, view, &mut actions)
+                });
                 if rows_come_by_themselves {
                     anchor::leave_room(list, room);
                 }
@@ -239,6 +242,11 @@ fn show_pages(ui: &mut Ui, window: &mut SettingsWindow, config: &AppConfig) {
             FontId::proportional(13.0),
             color,
         );
+        // Список форматов меряют, как только его открыли.
+        let row = match page {
+            SettingsPage::RenderCache => row.leads_to(&["cache.measure"]),
+            _ => row,
+        };
         if row.clicked() {
             window.page = page;
         }

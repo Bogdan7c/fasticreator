@@ -8,6 +8,7 @@ use super::{
     selection_view::{InspectorSelection, PropertyValue},
     tracks::{TrackPanel, push, search_row},
 };
+use crate::widgets::deed::LeadsTo as _;
 use crate::{
     config::AppConfig,
     editor::EditorCommand,
@@ -389,7 +390,8 @@ fn lay_row(
             ("Fill surface", FILL_HINT, Laying::Fill),
         ] {
             let look = ButtonLook::Raised;
-            let button = labelled_button(row, None, label, look, availability, config);
+            let button = labelled_button(row, None, label, look, availability, config)
+                .leads_to(&["tracking.lay"]);
             if button.on_hover_text(hint).clicked() {
                 edits.track = Some(TrackRequest::Lay(clip, laying));
             }

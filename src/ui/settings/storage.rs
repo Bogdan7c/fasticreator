@@ -4,6 +4,7 @@ use super::{
     rows::{hint, row, wide},
 };
 use crate::preferences::touched::Touched;
+use crate::widgets::deed::LeadsTo as _;
 use crate::{
     config::AppConfig,
     engine::cache_care::{CacheKind, CacheUsage},
@@ -209,7 +210,7 @@ fn kind_row(
             };
             let look = ButtonLook::Raised;
             let clear = labelled_button(end, None, "Clear", look, availability, config);
-            if clear.clicked() {
+            if clear.leads_to(&["cache.clear"]).clicked() {
                 actions.push(SettingsAction::ClearCache(kind));
             }
             end.colored_label(theme.text_secondary, size_text(bytes));

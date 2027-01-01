@@ -5,6 +5,7 @@ use super::{
     rows::{hint, number, row, switch, wide},
 };
 use crate::preferences::touched::Touched;
+use crate::widgets::deed::LeadsTo as _;
 use crate::{
     config::AppConfig,
     engine::format_trials::Verdict,
@@ -420,7 +421,7 @@ fn check(
             availability,
             config,
         );
-        if button.clicked() {
+        if button.leads_to(&["proxy.try"]).clicked() {
             actions.push(SettingsAction::TryProxyFormat);
         }
     });

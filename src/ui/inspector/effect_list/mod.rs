@@ -13,6 +13,7 @@ use super::{
     rows::{Edits, is_low},
 };
 use crate::widgets::clicks::Clicks as _;
+use crate::widgets::deed::LeadsTo as _;
 use crate::{
     config::AppConfig,
     editor::EditorCommand,
@@ -182,6 +183,7 @@ impl EffectList<'_> {
         let switch = Switch {
             title,
             enabled: instance.enabled(),
+            leads_to: "effect.set_enabled",
         };
         if self.switch(ui, &row, switch) {
             edits.commands.push(EditorCommand::SetClipEffectEnabled {
@@ -253,7 +255,10 @@ impl EffectList<'_> {
         Popup::context_menu(row).show(|menu| {
             menu.set_min_width(MENU_WIDTH);
             menu.spacing_mut().item_spacing.y = 2.0;
-            if menu_row(menu, "Rename", self.config).clicked() {
+            if menu_row(menu, "Rename", self.config)
+                .leads_to(&["effect.rename"])
+                .clicked()
+            {
                 self.start_typing(menu, Named::Effect(effect), instance.title());
             }
             let steps = [
@@ -264,7 +269,10 @@ impl EffectList<'_> {
                 let Some(placement) = placement.filter(|_| self.clips.is_single()) else {
                     continue;
                 };
-                if menu_row(menu, label, self.config).clicked() {
+                if menu_row(menu, label, self.config)
+                    .leads_to(&["effect.move"])
+                    .clicked()
+                {
                     edits.commands.push(EditorCommand::MoveClipEffect {
                         clip,
                         effect,
@@ -273,11 +281,18 @@ impl EffectList<'_> {
                 }
             }
             menu_separator(menu, self.config);
-            if menu_row(menu, "Remove", self.config).clicked() {
+            if menu_row(menu, "Remove", self.config)
+                .leads_to(&["effect.remove"])
+                .clicked()
+            {
                 edits.commands.extend(self.clips.remove(instance));
             }
             let is_shared = self.clips.sharing(instance).is_some();
-            if is_shared && menu_row(menu, "Remove from all its clips", self.config).clicked() {
+            if is_shared
+                && menu_row(menu, "Remove from all its clips", self.config)
+                    .leads_to(&["effect.remove_shared"])
+                    .clicked()
+            {
                 let remove = EditorCommand::RemoveSharedEffect { clip, effect };
                 edits.commands.push(remove);
             }
@@ -299,7 +314,15 @@ impl EffectList<'_> {
         };
         ui.horizontal(|line| {
             // Коррекция правит картинку, у звука её нет.
-            if self.has_picture() && button(line, "Correction", self.availability).clicked() {
+            if self.has_picture()
+                && button(line, "Correction", self.availability)
+                    .leads_to(if self.clips.is_single() {
+                        &["effect.add"]
+                    } else {
+                        &["effect.add_shared"]
+                    })
+                    .clicked()
+            {
                 let add = self.clips.add_correction(self.after_chosen());
                 edits.effect_list = Some(EffectListRequest::AddCorrection { clip, add });
             }
@@ -314,7 +337,7 @@ impl EffectList<'_> {
                 Some(_) => self.availability,
                 None => Availability::disabled("Select an effect outside of a folder"),
             };
-            let folder = button(line, "Folder", availability);
+            let folder = button(line, "Folder", availability).leads_to(&["effect_folder.add"]);
             if let Some(content) = content.filter(|_| folder.clicked()) {
                 edits.effect_list = Some(EffectListRequest::AddFolder { clip, content });
             }

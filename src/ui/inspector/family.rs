@@ -4,6 +4,7 @@ use super::{
     rows::{Edits, TALL_ROW_HEIGHT, combo_row, label_column, section_header},
     selection_view::InspectorSelection,
 };
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::{
     config::AppConfig,
     editor::{EditorCommand, FamilyEdit},
@@ -59,6 +60,7 @@ pub(super) fn show(
             let ungroup = Button::new("Ungroup");
             if row
                 .add_enabled(availability.is_enabled(), ungroup)
+                .leads_to(&["group.release"])
                 .clicked()
             {
                 edits.request = Some(EditorActionRequest::UngroupSelection);
@@ -110,6 +112,7 @@ fn show_gathering(
             ),
         ] {
             let button = row.add_enabled(availability.is_enabled(), Button::new(label));
+            let button = button.leads_to(request.leads_to());
             if button.on_hover_text(hint).clicked() {
                 edits.request = Some(request);
             }
@@ -138,20 +141,22 @@ fn parent_row(
         availability
     };
     let mut wanted: Option<Option<ClipId>> = None;
-    combo_row(ui, config, "Belongs to", shown, availability, |menu| {
-        if menu_marked_row(menu, NOTHING, own.is_none(), config).clicked() {
-            wanted = Some(None);
-        }
-        for parent in parents {
-            // Клипы с одинаковыми именами не должны нажиматься вместе.
-            menu.push_id(parent.id(), |menu| {
-                if menu_marked_row(menu, parent.title(), is_own(parent), config).clicked()
-                    && !is_own(parent)
-                {
-                    wanted = Some(Some(parent.id()));
-                }
-            });
-        }
+    deed::leading(ui, &["clip.set_parent"], |ui| {
+        combo_row(ui, config, "Belongs to", shown, availability, |menu| {
+            if menu_marked_row(menu, NOTHING, own.is_none(), config).clicked() {
+                wanted = Some(None);
+            }
+            for parent in parents {
+                // Клипы с одинаковыми именами не должны нажиматься вместе.
+                menu.push_id(parent.id(), |menu| {
+                    if menu_marked_row(menu, parent.title(), is_own(parent), config).clicked()
+                        && !is_own(parent)
+                    {
+                        wanted = Some(Some(parent.id()));
+                    }
+                });
+            }
+        })
     });
     if let Some(parent) = wanted {
         edits
@@ -196,26 +201,29 @@ pub(super) fn size_row(
         }
     };
     let mut wanted: Option<Vec<ClipId>> = None;
-    combo_row(ui, config, "Size", &shown, availability, |menu| {
-        if menu_marked_row(menu, BY_HAND, wrapped.is_empty(), config).clicked() {
-            wanted = Some(Vec::new());
-        }
-        menu_separator(menu, config);
-        for title in &titles {
-            let is_on = wrapped.iter().any(|known| known.id() == title.id());
-            let label = format!("Fits {}", title.title());
-            menu.push_id(title.id(), |menu| {
-                if menu_marked_row(menu, &label, is_on, config).clicked() {
-                    let mut chosen: Vec<ClipId> = wrapped.iter().map(|known| known.id()).collect();
-                    if is_on {
-                        chosen.retain(|known| *known != title.id());
-                    } else {
-                        chosen.push(title.id());
+    deed::leading(ui, &["plate.wrap"], |ui| {
+        combo_row(ui, config, "Size", &shown, availability, |menu| {
+            if menu_marked_row(menu, BY_HAND, wrapped.is_empty(), config).clicked() {
+                wanted = Some(Vec::new());
+            }
+            menu_separator(menu, config);
+            for title in &titles {
+                let is_on = wrapped.iter().any(|known| known.id() == title.id());
+                let label = format!("Fits {}", title.title());
+                menu.push_id(title.id(), |menu| {
+                    if menu_marked_row(menu, &label, is_on, config).clicked() {
+                        let mut chosen: Vec<ClipId> =
+                            wrapped.iter().map(|known| known.id()).collect();
+                        if is_on {
+                            chosen.retain(|known| *known != title.id());
+                        } else {
+                            chosen.push(title.id());
+                        }
+                        wanted = Some(chosen);
                     }
-                    wanted = Some(chosen);
-                }
-            });
-        }
+                });
+            }
+        })
     });
     let (Some(titles), at) = (wanted, selection.playhead()) else {
         return;

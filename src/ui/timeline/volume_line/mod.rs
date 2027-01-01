@@ -27,6 +27,7 @@ use crate::state::{
 };
 use crate::widgets::clicks::Clicks as _;
 use crate::widgets::clip::clip_body;
+use crate::widgets::deed::LeadsTo as _;
 use crate::widgets::menu::{MENU_WIDTH, menu_header, menu_row};
 use egui::{CursorIcon, Id, Pos2, Rect, Response, Sense, Ui, Vec2, WidgetInfo, WidgetType};
 
@@ -420,11 +421,17 @@ impl VolumeLineView<'_> {
         response.context_menu(|menu| {
             menu.set_min_width(MENU_WIDTH);
             menu_header(menu, "Volume", config);
-            if menu_row(menu, "Delete volume point", config).clicked() {
+            if menu_row(menu, "Delete volume point", config)
+                .leads_to(&["key.delete", "knob.stop", "clip.set_look"])
+                .clicked()
+            {
                 self.apply(without_point(&self.line, point), actions);
                 menu.close();
             }
-            if menu_row(menu, "Reset volume", config).clicked() {
+            if menu_row(menu, "Reset volume", config)
+                .leads_to(&["clip.set_look", "knob.stop"])
+                .clicked()
+            {
                 self.apply(VolumeLine::Level(Volume::UNITY), actions);
                 menu.close();
             }
@@ -463,6 +470,7 @@ impl VolumeLineView<'_> {
         };
         let volume = volume_text(self.volume_of(grip, response.hover_pos()));
         response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &name));
+        let response = response.leads_to(&["clip.set_look", "key.set", "key.delete", "knob.stop"]);
         let response = response.on_hover_and_drag_cursor(cursor);
         if !response.ctx.input(|input| input.pointer.any_down()) {
             response.on_hover_text(format!("{volume} dB\n{hint}"));

@@ -157,6 +157,25 @@ pub enum TransportAction {
     ToggleAudioMonitoring,
 }
 
+impl TransportAction {
+    /// Имена языка, до которых доводит просьба. Пусто — это вид кадра и звук монитора: они у самого окна.
+    pub const fn leads_to(self) -> &'static [&'static str] {
+        match self {
+            Self::TogglePlayback => &["player.play", "player.pause"],
+            Self::Play(_) | Self::Shuttle(_) => &["player.play"],
+            Self::Pause => &["player.pause"],
+            Self::Seek(_)
+            | Self::GoToStart
+            | Self::GoToEnd
+            | Self::StepFrames(_)
+            | Self::BeginScrub { .. }
+            | Self::UpdateScrub(_)
+            | Self::EndScrub(_) => &["player.seek"],
+            Self::FitToView | Self::SetPreviewZoom(_) | Self::ToggleAudioMonitoring => &[],
+        }
+    }
+}
+
 // Состояние плеера как единая область ответственности.
 #[derive(Debug, Clone)]
 // Объявляем публичную структуру состояния плеера.

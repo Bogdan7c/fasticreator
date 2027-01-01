@@ -18,6 +18,7 @@ use crate::ui::{effect_menu, notices};
 use crate::widgets::chrome::report_button_accessibility;
 use crate::widgets::clicks::Clicks as _;
 use crate::widgets::control::{Availability, allocate_control};
+use crate::widgets::deed::LeadsTo as _;
 use crate::widgets::icons::{IconKind, draw_icon};
 use crate::widgets::menu::menu_row;
 use egui::text::{LayoutJob, TextWrapping};
@@ -228,6 +229,7 @@ fn show_group(
             {
                 actions.push(LibraryAction::ToggleFavorite { effect: id });
             }
+            let tile = tile.leads_to(action_for(entry).leads_to());
             if tile.clicked() && !tile.was_double_clicked() {
                 actions.push(action_for(entry));
             }
@@ -399,7 +401,9 @@ fn favorite_star(ui: &mut Ui, tile: &Response, is_favorite: bool, config: &AppCo
     let sign = Rect::from_center_size(place.center(), Vec2::splat(icon_in(STAR)));
     draw_icon(&painter, sign, icon, color);
     report_button_accessibility(&star, Availability::enabled(), hint);
-    star.on_hover_text(hint).clicked()
+    star.leads_to(&["settings.set"])
+        .on_hover_text(hint)
+        .clicked()
 }
 
 /// Даёт перетащить `entry` на таймлайн. Копия плитки едет под указателем, чуть в стороне: место
@@ -432,6 +436,7 @@ fn drawings_heading(
     let size = Vec2::new(list.available_width(), list.spacing().interact_size.y);
     list.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |row| {
         let button = labelled_icon_button(row, IconKind::Plus, "Import SVG", config);
+        let button = button.leads_to(LibraryAction::ImportDrawing.leads_to());
         if button.clicked() {
             actions.push(LibraryAction::ImportDrawing);
         }
@@ -460,6 +465,7 @@ pub(super) fn subtitle_button(
         .on_hover_text(hint(entry));
     let ghost = Vec2::new(MIN_TILE_WIDTH, MIN_TILE_WIDTH * TILE_RATIO) * GHOST_SCALE;
     carry(ui, &button, entry, ghost, source, config);
+    let button = button.leads_to(action_for(entry).leads_to());
     if button.clicked() {
         actions.push(action_for(entry));
     }
@@ -493,12 +499,18 @@ fn show_menu(
     let own = entry.effect_id().and_then(|id| library.own_effect(id));
     tile.context_menu(|menu| {
         if goes_on_clips {
-            if has_selected_clip && menu_row(menu, "Apply to selected clip", config).clicked() {
+            if has_selected_clip
+                && menu_row(menu, "Apply to selected clip", config)
+                    .leads_to(action_for(entry).leads_to())
+                    .clicked()
+            {
                 actions.push(action_for(entry));
                 menu.close();
             }
-            if menu_row(menu, "Add as layer at playhead", config).clicked() {
-                actions.push(LibraryAction::AddEffectLayer { entry });
+            let layer = LibraryAction::AddEffectLayer { entry };
+            let row = menu_row(menu, "Add as layer at playhead", config);
+            if row.leads_to(layer.leads_to()).clicked() {
+                actions.push(layer);
                 menu.close();
             }
         }

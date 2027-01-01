@@ -18,6 +18,7 @@ use crate::theme::shape::BUTTON_HEIGHT;
 use crate::ui::notices;
 use crate::widgets::button::{ButtonLook, labelled_button};
 use crate::widgets::control::{Availability, Selection};
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::widgets::icons::IconKind;
 use crate::widgets::menu::menu_choice_row;
 use egui::{Align, Layout, Popup, ProgressBar, ScrollArea, Ui};
@@ -107,7 +108,8 @@ fn header(ui: &mut Ui, state: &UiState, config: &AppConfig, actions: &mut Vec<Li
                 for (index, model) in transcript.models.iter().enumerate() {
                     let selection = Selection::of(index == transcript.chosen);
                     let detail = model_detail(model);
-                    let row = menu_choice_row(menu, &model.name, &detail, selection, config);
+                    let row = menu_choice_row(menu, &model.name, &detail, selection, config)
+                        .leads_to(&["settings.set"]);
                     if row.clicked() {
                         let choose = TranscriptAction::ChooseModel(model.id.clone());
                         actions.push(LibraryAction::Transcript(choose));
@@ -162,7 +164,9 @@ fn stage(
             } else {
                 notices::downloaded_text(*done, *total)
             };
-            if progress_row(ui, &text, "Cancel", config) {
+            if deed::leading(ui, &["speech.stop"], |ui| {
+                progress_row(ui, &text, "Cancel", config)
+            }) {
                 ask(TranscriptAction::Stop);
             }
         }
@@ -175,15 +179,21 @@ fn stage(
             } else {
                 notices::STARTING_MODEL.to_owned()
             };
-            if progress_row(ui, &text, "Stop", config) {
+            if deed::leading(ui, &["speech.stop"], |ui| {
+                progress_row(ui, &text, "Stop", config)
+            }) {
                 ask(TranscriptAction::Stop);
             }
         }
         TranscriptStage::Failed(reason) => {
             ui.colored_label(config.theme.text_primary, reason);
             ui.add_space(6.0);
-            if button(ui, "Try again", ButtonLook::Raised, config) {
-                ask(TranscriptAction::Start);
+            let start = TranscriptAction::Start;
+            let is_pressed = deed::leading(ui, start.leads_to(), |ui| {
+                button(ui, "Try again", ButtonLook::Raised, config)
+            });
+            if is_pressed {
+                ask(start);
             }
         }
         TranscriptStage::Done if transcript.lines.is_empty() => {
@@ -191,8 +201,12 @@ fn stage(
         }
         TranscriptStage::Done => {}
         TranscriptStage::Idle => {
-            if start_button(ui, transcript, config) {
-                ask(TranscriptAction::Start);
+            let start = TranscriptAction::Start;
+            let is_pressed = deed::leading(ui, start.leads_to(), |ui| {
+                start_button(ui, transcript, config)
+            });
+            if is_pressed {
+                ask(start);
             }
         }
     }

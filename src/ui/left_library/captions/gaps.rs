@@ -1,6 +1,7 @@
 //! Полоса под текстом: какие паузы и запинки укоротить.
 use super::music;
 use crate::preferences::touched::Touched;
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::{
     config::AppConfig,
     model::time::{TICKS_PER_SECOND, Time},
@@ -45,15 +46,17 @@ pub(super) fn show(
     let mut rules = gaps.rules;
     ui.spacing_mut().item_spacing.y = ROW_GAP;
     ui.add_space(ROW_GAP);
-    pause_row(ui, &mut rules, config);
-    line(ui, |row| {
-        let hint = "Finds a voice without words: uh, um. \
+    deed::leading(ui, &["settings.set"], |ui| {
+        pause_row(ui, &mut rules, config);
+        line(ui, |row| {
+            let hint = "Finds a voice without words: uh, um. \
                     It misses some and is sometimes wrong, so listen before you shorten.";
-        let label = "Hesitations (experimental)";
-        if switch(row, rules.cuts_hums, label, hint, config) {
-            rules.cuts_hums = !rules.cuts_hums;
-        }
-        music::keep_switch(row, state.transcript.music, config, actions);
+            let label = "Hesitations (experimental)";
+            if switch(row, rules.cuts_hums, label, hint, config) {
+                rules.cuts_hums = !rules.cuts_hums;
+            }
+            music::keep_switch(row, state.transcript.music, config, actions);
+        });
     });
     let mut asked = Vec::new();
     let touched = Touched::between(gaps.rules, rules);
@@ -72,27 +75,52 @@ pub(super) fn show(
     };
     ui.horizontal(|row| {
         row.spacing_mut().item_spacing.x = BUTTON_GAP;
-        let mut button = |label, look, availability, hint| {
+        let mut button = |label, look, availability, hint, action: &GapsAction| {
             let button = labelled_button(row, None, label, look, availability, config);
+            let button = button.leads_to(action.leads_to());
             button.on_hover_text(hint).clicked()
         };
         let hint = "Cuts all the marked places at once. One undo brings them back.";
-        if button("Shorten", ButtonLook::Contrast, ready, hint) {
+        if button(
+            "Shorten",
+            ButtonLook::Contrast,
+            ready,
+            hint,
+            &GapsAction::Shorten,
+        ) {
             asked.push(GapsAction::Shorten);
         }
         if gaps.is_on_trial {
             let hint = "Back to the video as it is (Space)";
-            if button("Stop", ButtonLook::Raised, Availability::enabled(), hint) {
+            if button(
+                "Stop",
+                ButtonLook::Raised,
+                Availability::enabled(),
+                hint,
+                &GapsAction::StopListening,
+            ) {
                 asked.push(GapsAction::StopListening);
             }
         } else {
             let hint = "Plays the video as if it were already shortened. Nothing changes yet.";
-            if button("Listen", ButtonLook::Raised, ready, hint) {
+            if button(
+                "Listen",
+                ButtonLook::Raised,
+                ready,
+                hint,
+                &GapsAction::Listen,
+            ) {
                 asked.push(GapsAction::Listen);
             }
         }
         let hint = "Closes this tool. The settings stay.";
-        if button("Done", ButtonLook::Raised, Availability::enabled(), hint) {
+        if button(
+            "Done",
+            ButtonLook::Raised,
+            Availability::enabled(),
+            hint,
+            &GapsAction::Close,
+        ) {
             asked.push(GapsAction::Close);
         }
         let text = notices::gaps_found(count, Time::from_ticks(shorter));

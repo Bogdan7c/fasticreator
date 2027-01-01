@@ -1,6 +1,7 @@
 //! Плашка под полоской предмета: насколько трекер уверен там, где стоит плеер, и как это
 //! починить.
 use super::{TimelineAction, clips::ClipsContext};
+use crate::widgets::deed::LeadsTo as _;
 use crate::{
     model::tracking::Trust,
     ui::inspector::{RepairWay, TrackRequest},
@@ -159,6 +160,7 @@ impl RepairBar {
             let id = ui.id().with(("repair-track", choice.label));
             let response = ui.interact(button.intersect(clips), id, Sense::click());
             response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, choice.label));
+            let response = response.leads_to(&["tracking.mend"]);
             painter.rect_filled(button, RADIUS, fill);
             let place = Align2::CENTER_CENTER.anchor_size(button.center(), label.size());
             painter.galley(place.min, label, ink);

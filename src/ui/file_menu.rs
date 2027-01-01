@@ -9,6 +9,7 @@
 //! перечень пунктов и выбор пользователя.
 
 // Импортируем всплывающую панель egui: она открывается по нажатию кнопки и закрывается сама.
+use crate::widgets::deed::LeadsTo as _;
 use egui::containers::menu::SubMenu;
 use egui::{Popup, PopupCloseBehavior, Ui};
 use std::path::{Path, PathBuf};
@@ -92,6 +93,7 @@ pub fn show(
             &keys(EditorActionRequest::NewProject),
             config,
         )
+        .leads_to(EditorActionRequest::NewProject.leads_to())
         .clicked()
         {
             // Запоминаем выбранный пункт.
@@ -104,6 +106,7 @@ pub fn show(
             &keys(EditorActionRequest::OpenProject),
             config,
         )
+        .leads_to(EditorActionRequest::OpenProject.leads_to())
         .clicked()
         {
             // Запоминаем выбранный пункт.
@@ -113,7 +116,10 @@ pub fn show(
             choice = Some(picked);
         }
         // Сохранение проекта по известному пути.
-        if menu_hint_row(ui, "Save", &keys(EditorActionRequest::SaveProject), config).clicked() {
+        if menu_hint_row(ui, "Save", &keys(EditorActionRequest::SaveProject), config)
+            .leads_to(EditorActionRequest::SaveProject.leads_to())
+            .clicked()
+        {
             // Запоминаем выбранный пункт.
             choice = Some(FileMenuChoice::Save);
         }
@@ -124,22 +130,32 @@ pub fn show(
             &keys(EditorActionRequest::SaveProjectAs),
             config,
         )
+        .leads_to(EditorActionRequest::SaveProjectAs.leads_to())
         .clicked()
         {
             // Запоминаем выбранный пункт.
             choice = Some(FileMenuChoice::SaveAs);
         }
-        if menu_hint_row(ui, "New Variant…", "", config).clicked() {
+        if menu_hint_row(ui, "New Variant…", "", config)
+            .leads_to(&["variant.make"])
+            .clicked()
+        {
             choice = Some(FileMenuChoice::NewVariant);
         }
         // Отделяем работу с файлом от автоматического сохранения.
         menu_separator(ui, config);
         // Строка автоматического сохранения с переключателем.
-        if menu_switch_row(ui, "Autosave", autosave, config).clicked() {
+        if menu_switch_row(ui, "Autosave", autosave, config)
+            .leads_to(&["settings.set"])
+            .clicked()
+        {
             // Запоминаем выбранный пункт.
             choice = Some(FileMenuChoice::ToggleAutosave);
         }
-        if menu_hint_row(ui, "Project Settings…", "", config).clicked() {
+        if menu_hint_row(ui, "Project Settings…", "", config)
+            .leads_to(&["project.set"])
+            .clicked()
+        {
             choice = Some(FileMenuChoice::OpenProjectSettings);
         }
         if menu_hint_row(
@@ -184,6 +200,7 @@ fn recent_rows(
             let name = path.file_stem().unwrap_or(path.as_os_str());
             let row = menu_hint_row(list, &name.to_string_lossy(), "", config);
             // Одинаковые имена различают по папке.
+            let row = row.leads_to(&["project.open"]);
             if row.on_hover_text(path.display().to_string()).clicked() {
                 choice = Some(FileMenuChoice::OpenRecent(path.clone()));
             }

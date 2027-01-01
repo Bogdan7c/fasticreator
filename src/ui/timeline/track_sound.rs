@@ -16,6 +16,7 @@ use crate::theme::{fonts, shape::SMALL_RADIUS};
 use crate::ui::timeline::toolbar::report_control_accessibility;
 use crate::widgets::clicks::Clicks as _;
 use crate::widgets::control::{Availability, ControlState, Selection, focus_stroke};
+use crate::widgets::deed::LeadsTo as _;
 use crate::widgets::fader::{FaderAxis, FaderSpec, arrow_steps, fader};
 use crate::widgets::level_meter::MeterReading;
 use egui::{Align2, Id, Rect, Response, Sense, Ui};
@@ -103,7 +104,7 @@ pub(super) fn show_volume(
         usual: UNITY_SHARE,
         level: place.level,
     };
-    let response = fader(ui, &spec, config);
+    let response = fader(ui, &spec, config).leads_to(target.leads_to());
     let command = |volume| volume_command(target, volume);
     if response.was_double_clicked() && shown != Volume::UNITY {
         actions.extend(command(Volume::UNITY).map(|command| EditorAction::Command(command).into()));
@@ -162,7 +163,7 @@ pub(super) fn show_balance(
         usual: share(Balance::CENTER),
         level: None,
     };
-    let response = fader(ui, &spec, config);
+    let response = fader(ui, &spec, config).leads_to(&["track.set_balance"]);
     let command = |balance| EditorCommand::SetTrackState {
         track: track.id(),
         state: TrackState::Balance(balance),
@@ -242,7 +243,7 @@ pub(super) fn letter_button(
     selection: Selection,
     tooltip: &str,
     config: &AppConfig,
-) -> bool {
+) -> Response {
     let theme = &config.theme;
     let response = ui.interact(rect, id, Sense::click());
     let state = ControlState::of(&response, selection, Availability::enabled());
@@ -271,5 +272,5 @@ pub(super) fn letter_button(
         ink,
     );
     report_control_accessibility(&response, Availability::enabled(), tooltip);
-    response.on_hover_text(tooltip).clicked()
+    response.on_hover_text(tooltip)
 }

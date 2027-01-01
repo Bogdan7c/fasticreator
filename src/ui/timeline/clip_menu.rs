@@ -8,6 +8,7 @@ use crate::model::ids::TrackId;
 use crate::model::project::{Clip, ClipEdge, ClipMotion, LinkPolicy};
 use crate::model::time::Time;
 use crate::ui::editor_request::{EditorActionRequest, main_chord_of};
+use crate::widgets::deed::LeadsTo as _;
 use crate::widgets::menu::{menu_hint_row, menu_row};
 use egui::{Response, Ui};
 
@@ -136,7 +137,10 @@ pub(super) fn show_background(
         .flatten();
     response.context_menu(|menu| {
         if let Some(ClickedGap { track, at }) = gap {
-            if menu_row(menu, "Close gap", ctx.config).clicked() {
+            if menu_row(menu, "Close gap", ctx.config)
+                .leads_to(&["track.close_gap"])
+                .clicked()
+            {
                 let links = LinkPolicy::of(ctx.modes.linked);
                 let command = EditorCommand::CloseGap { track, at, links };
                 actions.push(EditorAction::Command(command).into());
@@ -176,7 +180,10 @@ pub(super) fn editor_row(
     actions: &mut Vec<TimelineAction>,
 ) {
     let hint = main_chord_of(request).unwrap_or_default();
-    if menu_hint_row(menu, label, &hint, config).clicked() {
+    if menu_hint_row(menu, label, &hint, config)
+        .leads_to(request.leads_to())
+        .clicked()
+    {
         actions.push(TimelineAction::Editor(request));
         menu.close();
     }

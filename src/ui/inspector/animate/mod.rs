@@ -22,6 +22,7 @@ use super::{
     rows::{Edits, HeaderButton, TALL_ROW_HEIGHT, section_header_with},
     selection_view::{InspectorSelection, pack_commands},
 };
+use crate::widgets::deed;
 use crate::{
     config::AppConfig,
     editor::EditorCommand,
@@ -54,6 +55,8 @@ pub(super) struct AnimatePanel<'a> {
     pub(super) usual_length: Option<Time>,
     /// Какой звук предложить новому движению.
     pub(super) sound: &'a MotionSound,
+    /// Движение одного субтитра из речи достаётся всем.
+    pub(super) is_for_all_captions: bool,
 }
 
 /// Всё, что нужно каждой строке раздела.
@@ -132,6 +135,15 @@ fn open(ui: &Ui, index: Option<Index>) {
 }
 
 impl MotionRows<'_, '_> {
+    /// Имя языка, которым правят движение: у субтитров из речи оно общее.
+    const fn led(&self, own: &'static [&'static str]) -> &'static [&'static str] {
+        if self.panel.is_for_all_captions {
+            &["captions.edit"]
+        } else {
+            own
+        }
+    }
+
     /// Движения, одинаковые у всех выделенных клипов. `None` — у клипов они разные.
     fn common(&self) -> Option<&ClipMotions> {
         let mut clips = self.selection.clips();
@@ -189,7 +201,11 @@ impl MotionRows<'_, '_> {
         ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |row| {
             let state = Selection::of(motion.is_on());
             let hint = format!("{name} animation");
-            if toggle_switch_with(row, state, &hint, availability, config).clicked() {
+            if deed::leading(row, self.led(&["motion.set_enabled"]), |row| {
+                toggle_switch_with(row, state, &hint, availability, config)
+            })
+            .clicked()
+            {
                 let is_on = !motion.is_on();
                 self.edit(index, |motion| MotionEdit::Switch {
                     motion: motion.id(),
@@ -210,20 +226,24 @@ impl MotionRows<'_, '_> {
             }
             row.with_layout(Layout::right_to_left(Align::Center), |end| {
                 end.add_space(4.0);
-                if small_button(
-                    end,
-                    IconKind::Trash,
-                    "Remove animation",
-                    availability,
-                    config,
-                ) {
+                if deed::leading(end, self.led(&["motion.remove"]), |end| {
+                    small_button(
+                        end,
+                        IconKind::Trash,
+                        "Remove animation",
+                        availability,
+                        config,
+                    )
+                }) {
                     self.edit(index, |motion| MotionEdit::Remove(motion.id()));
                     open(end, None);
                 }
                 let play = "Play this animation";
                 let single = self.selection.single_clip();
                 if let Some(clip) = single
-                    && small_button(end, IconKind::Play, play, Availability::enabled(), config)
+                    && deed::leading(end, &["player.play"], |end| {
+                        small_button(end, IconKind::Play, play, Availability::enabled(), config)
+                    })
                 {
                     self.edits.play = Some(audition::sample(motion, clip));
                 }

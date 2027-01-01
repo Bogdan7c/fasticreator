@@ -18,6 +18,7 @@ use crate::theme::shape::CARD_RADIUS;
 use crate::ui::notices;
 use crate::widgets::button::{ButtonLook, labelled_button};
 use crate::widgets::control::Availability;
+use crate::widgets::deed::LeadsTo as _;
 use crate::widgets::dialog::dialog;
 pub use draft::RowFile;
 use draft::{ExportDraft, refusal_text};
@@ -269,7 +270,10 @@ fn buttons(
                 0 | 1 => "Export video".to_owned(),
                 count => format!("Export {} videos", count * state.draft.chosen().len()),
             };
-            if button(right, &label, ButtonLook::Accent, config).clicked() {
+            if button(right, &label, ButtonLook::Accent, config)
+                .leads_to(&["export.video"])
+                .clicked()
+            {
                 match state.draft.requests(project) {
                     Ok(requests) => actions.push(ExportUiAction::Start(requests)),
                     Err(refusal) => state.refuse_because(refusal),
@@ -367,12 +371,14 @@ fn show_export_tasks(
             progress,
             |row| match job.phase() {
                 ExportPhase::Queued | ExportPhase::Running { .. } => {
-                    if secondary_button(row, "Cancel", config).clicked() {
+                    let cancel = secondary_button(row, "Cancel", config);
+                    if cancel.leads_to(&["job.cancel"]).clicked() {
                         actions.push(ExportUiAction::CancelExport(job.id()));
                     }
                 }
                 ExportPhase::Failed(_) | ExportPhase::Cancelled => {
-                    if secondary_button(row, "Retry", config).clicked() {
+                    let retry = secondary_button(row, "Retry", config);
+                    if retry.leads_to(&["export.retry"]).clicked() {
                         actions.push(ExportUiAction::RetryExport(job.id()));
                     }
                 }
