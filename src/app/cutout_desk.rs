@@ -126,8 +126,8 @@ impl EditorApp {
                         self.state.notify(self.controller.refusal_text(&refusal));
                     }
                 }
-                // Маску поправили, пока её считали: просьба остаётся в силе, и служба возьмётся за новую сама.
-                JobState::Done { .. } | JobState::Outdated => {}
+                // Маску поправили, пока её считали: просьба остаётся в силе, и служба возьмётся за новую сама. А остановленную отпускают и без кадра: [`Self::cut_out`].
+                JobState::Done { .. } | JobState::Outdated | JobState::Cancelled => {}
                 _ => self.cutouts.awaited.push(own),
             }
         }

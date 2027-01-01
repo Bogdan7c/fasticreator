@@ -184,6 +184,16 @@ impl EditorApp {
         self.show_searches();
     }
 
+    /// Ищут ли прямо сейчас всё, чего здесь ждут.
+    #[cfg(test)]
+    pub(super) fn is_looking_for_all(&self) -> bool {
+        let mut awaited = self.searches.awaited.iter();
+        awaited.all(|own| {
+            let state = self.controller.work_state(&own.work);
+            matches!(state, JobState::Running { .. })
+        })
+    }
+
     /// Что уже нашли. У починки это прежний путь, в который новый кусок уже вшит.
     fn path_seen(&self, awaited: &Awaited) -> Option<MotionPath> {
         let paths = self.engine_ports.objects().paths();

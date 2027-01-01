@@ -109,14 +109,12 @@ fn a_search_that_stands_remembers_the_film_through_all_its_tries() {
         assert!(!sought_in(&moved), "очередь ещё не подошла");
         let last = put("last.mp4", if is_other { 2 } else { 1 });
         relink(&last);
+        // Очередь подошла, а ролик уже не там: вторая кончается, так ничего и не посмотрев.
+        let session = street.bench.host.session();
+        session.cancel_job(street.bench.owner, strange).unwrap();
         wait("третьей попытки", &|| {
             pursued.job().is_some_and(|job| job != second)
         });
-        let _ = street
-            .bench
-            .host
-            .session()
-            .cancel_job(street.bench.owner, strange);
         if is_other {
             assert_eq!(why(&customer.end(&pursued)), "media.file_changed");
             assert!(!sought_in(&last));
