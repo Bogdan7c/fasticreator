@@ -10,7 +10,10 @@ use super::{
     rig::Layout,
 };
 use crate::{
-    model::ids::ClipId,
+    model::{
+        ids::ClipId,
+        project::{Repeats, describe_together},
+    },
     plan::{Purpose, World},
 };
 use sha2::{Digest as _, Sha256};
@@ -43,7 +46,7 @@ pub(super) fn key_of(world: &World) -> Key {
     }
     let mut mark = Digesting(Sha256::new());
     // Запись в память не бывает неудачной.
-    let _ = write!(mark, "{:?}", world.essence());
+    let _ = describe_together(Repeats::Whole, || write!(mark, "{:?}", world.essence()));
     mark.0.finalize().into()
 }
 

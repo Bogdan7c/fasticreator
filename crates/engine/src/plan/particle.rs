@@ -2,9 +2,8 @@
 use super::track::PlaybackClip;
 use crate::model::{
     ids::ClipId,
-    knowledge::Knowledge,
     mask::MaskVector,
-    project::{Clip, LaidArea, Project, Track},
+    project::{Clip, LaidArea, Lookout, Track},
     ruler::place_on_frame,
     simulation::ParticlePicture,
 };
@@ -26,28 +25,24 @@ pub enum CardPicture {
 
 impl ParticleCard {
     /// `None` — картинку не выбрали или её больше нет.
-    pub(super) fn of(
-        project: &Project,
-        track: &Track,
-        neighbours: &[Track],
-        clip: &Clip,
-        knowledge: &Knowledge,
-    ) -> Option<Self> {
+    pub(super) fn of(views: &Lookout<'_>, track: &Track, clip: &Clip) -> Option<Self> {
+        let project = views.document();
         match clip.simulation()?.picture()? {
             ParticlePicture::Media(_) => {
                 let own = clip.particle_file_clip()?;
                 let place = project.area_of_file(&own)?;
-                let own = PlaybackClip::alone(project, track, neighbours, &own, knowledge);
+                let own = PlaybackClip::alone(views, track, &own);
                 Some(Self {
                     picture: CardPicture::File(Box::new(own)),
                     place,
                 })
             }
             ParticlePicture::Clips(pieces) => {
-                let clips = neighbours.iter().flat_map(|track| track.clips());
+                let clips = views.tracks().iter().flat_map(|track| track.clips());
                 let clips = clips.filter(|clip| pieces.contains(&clip.id()));
-                let places =
-                    clips.filter_map(|clip| place_on_frame(project, neighbours, clip, knowledge));
+                let places = clips.filter_map(|clip| {
+                    place_on_frame(project, views.tracks(), clip, views.knowledge())
+                });
                 let corners: Vec<MaskVector> = places.flat_map(LaidArea::corners).collect();
                 Some(Self {
                     picture: CardPicture::Clips(pieces.clone()),

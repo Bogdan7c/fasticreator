@@ -13,6 +13,7 @@ pub fn clip_searches() -> u64 {
     crate::model::labour::searches()
 }
 
+pub mod chains;
 mod direct_edits;
 mod viewer;
 pub use direct_edits::{DirectEdits, DirectIds};

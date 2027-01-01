@@ -2392,6 +2392,8 @@ mod load_tests;
 #[cfg(test)]
 mod still_frame_tests;
 #[cfg(test)]
+mod chain_tests;
+#[cfg(test)]
 mod window_cost_tests;
 // Сквозная provider boundary проверка: UI sync передаёт source metadata сервису без Project.
 #[cfg(test)]

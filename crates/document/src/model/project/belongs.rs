@@ -4,7 +4,7 @@
 //! у всех. Поэтому «двигать группу» и «двигать родителя» — одно и то же.
 use super::{
     Clip, ClipContent, ClipEdge, ClipOpError, ClipSights, ClipSpec, EditOutcome, NewTrackPlace,
-    Project, Speed, TrackKind,
+    Project, Speed, Track, TrackKind,
     leaning::{Adoption, Aspect},
 };
 use crate::model::{
@@ -20,7 +20,7 @@ use crate::model::{
     simulation::Simulation,
     time::{Time, TimeRange},
 };
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 const GROUP_NAME: &str = "Group";
 
@@ -137,17 +137,7 @@ impl ClipSpec {
 impl Project {
     /// Клипы, которые принадлежат этому прямо или через других.
     pub fn members_of(&self, parent: ClipId) -> Vec<ClipId> {
-        let mut found = Vec::new();
-        let mut waiting = vec![parent];
-        while let Some(parent) = waiting.pop() {
-            for clip in self.tracks().iter().flat_map(|track| track.clips()) {
-                if clip.belongs_to(parent) && !found.contains(&clip.id()) {
-                    found.push(clip.id());
-                    waiting.push(clip.id());
-                }
-            }
-        }
-        found
+        members_among(self.tracks(), parent)
     }
 
     /// Группы, внутри которых лежит клип, от ближней к дальней. Плашка группой не считается.
@@ -188,12 +178,13 @@ impl Project {
         let has_place = |id| self.clip(id).is_some_and(Clip::has_place);
         let adoption = Some(Adoption { children, parent });
         let asked = [(Aspect::Place, parent), (Aspect::Ride, parent)];
+        let needed = self.needed_for(&asked, adoption);
         has_place(parent)
             && children.iter().all(|child| {
                 *child != parent
                     && has_place(*child)
                     && !self.members_of(*child).contains(&parent)
-                    && !self.leans_on(&asked, (Aspect::Ride, *child), adoption)
+                    && !needed.contains(&(Aspect::Ride, *child))
             })
     }
 
@@ -206,11 +197,15 @@ impl Project {
         else {
             return Vec::new();
         };
+        if !self.clip(child).is_some_and(Clip::has_place) {
+            return Vec::new();
+        }
+        let cannot_carry = self.cannot_carry(child);
         let clips = self.tracks().iter().flat_map(|track| track.clips());
         let mut parents: Vec<&Clip> = clips
             .filter(|clip| clip.start() < range.end() && range.start() < clip.end())
             .filter(|clip| clip.is_group() || !is_filmed && !clip.has_own_footage())
-            .filter(|clip| self.can_belong(child, clip.id()))
+            .filter(|clip| clip.has_place() && clip.id() != child && !cannot_carry(clip.id()))
             .collect();
         // Группы заводят ради этого, поэтому в списке они первые.
         parents.sort_by_key(|clip| !clip.is_group());
@@ -455,7 +450,7 @@ impl Project {
     }
 
     /// То же во всех монтажах проекта.
-    pub(super) fn drop_lost_parents_everywhere(&mut self) {
+    pub(crate) fn drop_lost_parents_everywhere(&mut self) {
         let sequences: Vec<_> = self
             .sequences()
             .filter(|(_, montage)| montage.asking_clips().any(Clip::leans_on_others))
@@ -471,7 +466,7 @@ impl Project {
     pub(super) fn drop_lost_parents(&mut self) {
         self.drop_lost_mattes();
         self.drop_lost_neighbours();
-        let known: Vec<ClipId> = self
+        let known: HashSet<ClipId> = self
             .tracks()
             .iter()
             .flat_map(|track| track.clips())
@@ -492,21 +487,37 @@ impl Project {
             }
             clip.drop_lost_guide(|guide| known.contains(guide));
         }
-        // По кругу идут только те, у кого родитель есть: ради каждого из остальных обходить весь монтаж незачем.
-        let clips = self.tracks().iter().flat_map(|track| track.clips());
-        let owned = clips.filter(|clip| clip.has_place() && clip.belonging.is_some());
-        for id in owned.map(Clip::id).collect::<Vec<_>>() {
-            if self.members_of(id).contains(&id)
-                && let Some(clip) = self.clip_mut(id)
-            {
-                clip.belonging = None;
-            }
-        }
+        self.untie_circles(
+            |clip| Some(&clip.belonging.as_ref()?.pieces),
+            |clip| clip.belonging = None,
+        );
     }
 }
 
+/// Клипы с дорожек `tracks`, которые принадлежат `parent` прямо или через других.
+pub(in crate::model) fn members_among(tracks: &[Track], parent: ClipId) -> Vec<ClipId> {
+    let mut children: HashMap<ClipId, Vec<ClipId>> = HashMap::new();
+    for clip in tracks.iter().flat_map(|track| track.clips()) {
+        for piece in clip.belonging().into_iter().flat_map(|own| &own.pieces) {
+            children.entry(*piece).or_default().push(clip.id());
+        }
+    }
+    let mut found = Vec::new();
+    let mut known = HashSet::new();
+    let mut waiting = vec![parent];
+    while let Some(parent) = waiting.pop() {
+        for child in children.get(&parent).into_iter().flatten() {
+            if known.insert(*child) {
+                found.push(*child);
+                waiting.push(*child);
+            }
+        }
+    }
+    found
+}
+
 /// Пропал ли кто-то из `pieces`: рядом остались только `known`. Пустой список тоже потерян: держаться не за кого.
-pub(super) fn has_lost_pieces(pieces: &[ClipId], known: &[ClipId]) -> bool {
+pub(super) fn has_lost_pieces(pieces: &[ClipId], known: &HashSet<ClipId>) -> bool {
     pieces.is_empty() || !pieces.iter().all(|piece| known.contains(piece))
 }
 
@@ -521,7 +532,7 @@ impl Clip {
 
     /// Мог ли клип потерять того, за кого держится: рядом остались только `known`. Частицы и физику спрашивают
     /// о каждом клипе отдельно, поэтому для них ответ всегда «мог».
-    fn may_have_lost(&self, known: &[ClipId]) -> bool {
+    fn may_have_lost(&self, known: &HashSet<ClipId>) -> bool {
         let lost_parent =
             |own: &Belonging| has_lost_pieces(&own.pieces, known) || !own.home.is_sound();
         self.belonging.as_ref().is_some_and(lost_parent)
