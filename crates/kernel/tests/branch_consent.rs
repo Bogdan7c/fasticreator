@@ -194,6 +194,7 @@ fn saved_as(number: u128, whole: Whole) -> Opened {
             identity: Some(identity),
         },
         variants: whole.variants,
+        untied: Vec::new(),
     }
 }
 

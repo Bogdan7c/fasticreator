@@ -20,6 +20,7 @@ use document::{
     editor::{Author, Basis, Direction, DocumentRevision, GestureDraft, GestureStamp, SaveState},
     model::{
         identity::ProjectIdentity,
+        ids::ClipId,
         knowledge::Knowledge,
         project::{Place, Project},
     },
@@ -95,6 +96,8 @@ pub struct Frozen {
     pub variant: VariantId,
     pub revision: Revision,
     pub project: ProjectTurn,
+    /// Чьи связи сняли, открывая этот проект: в файле они шли по кругу.
+    pub untied: Arc<[ClipId]>,
 }
 
 /// Жест, глазами которого читают.
@@ -212,6 +215,7 @@ impl Inside {
             variant,
             revision: branch.revision(),
             project: ProjectTurn(self.world.number),
+            untied: Arc::clone(&self.world.untied),
         })
     }
 

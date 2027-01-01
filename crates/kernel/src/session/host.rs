@@ -29,6 +29,7 @@ use document::{
     editor::{DocumentOrigin, EditorController, HistoryLimits, Opening, Sprout},
     model::{
         identity::ProjectIdentity,
+        ids::ClipId,
         knowledge::{Knowledge, KnowledgeRevision, Question},
         project::Project,
     },
@@ -76,6 +77,8 @@ pub struct Opened {
     pub document: Project,
     pub origin: DocumentOrigin,
     pub variants: Variants,
+    /// Клипы, которые в файле держались друг за друга по кругу: их пришлось отпустить.
+    pub untied: Vec<ClipId>,
 }
 
 impl Opened {
@@ -85,6 +88,7 @@ impl Opened {
             document,
             origin: DocumentOrigin::New,
             variants: Variants::NONE,
+            untied: Vec::new(),
         }
     }
 }
@@ -225,10 +229,11 @@ impl Host {
             document,
             origin,
             variants,
+            untied,
         } = opened;
         check_names(&ports)?;
         let identity = identity_of(&origin, &ports);
-        let planted = planted(variants, &origin);
+        let planted = planted(variants, &origin, untied);
         let blank = Project::new(document.settings());
         let editor = EditorController::with_history(blank, settings.history);
         let mut editor = editor.counting_revisions_from(named(settings.revisions_from));
@@ -243,6 +248,7 @@ impl Host {
         hub.count_handles_from(settings.handles_from);
         let mut inside = Inside::new(hub, (editor, settings.history), settings.session, project);
         let first = inside.world.first.event;
+        inside.world.untied = planted.untied;
         // Заменять здесь ещё нечего.
         drop(
             inside
@@ -307,9 +313,10 @@ impl Host {
             document,
             origin,
             variants,
+            untied,
         } = opened;
         let identity = identity_of(&origin, &self.0.0.ports);
-        let planted = planted(variants, &origin);
+        let planted = planted(variants, &origin, untied);
         let project = name_of(identity)?;
         let name = project.clone();
         // Не открыли — непригодившийся документ отпустят здесь, а не под замком.
@@ -671,7 +678,7 @@ impl Host {
 }
 
 /// Приводит в порядок ветки, прочитанные из файла. Это обход документов: зовут вне замка.
-fn planted(variants: Variants, origin: &DocumentOrigin) -> Planted {
+fn planted(variants: Variants, origin: &DocumentOrigin, untied: Vec<ClipId>) -> Planted {
     let list = variants.list.into_iter().map(|own| SavedVariant {
         base: Sprout::tidied_base(own.base),
         document: Sprout::tidied(own.document),
@@ -683,6 +690,7 @@ fn planted(variants: Variants, origin: &DocumentOrigin) -> Planted {
             ..variants
         },
         origin: *origin,
+        untied: untied.into(),
     }
 }
 

@@ -62,20 +62,20 @@ fn a_film_sounds_as_the_montage_does() {
     let project = task.montage().unwrap();
     let (project, knowledge) =
         hear_for_motions(project, &Knowledge::default(), &AtomicBool::new(false)).unwrap();
-    let montage = assemble(
-        &gpu(),
+    let (gpu, offline) = (gpu(), HashSet::new());
+    let (automation, cancel) = (SoundAutomation::default(), AtomicBool::new(false));
+    let backstage = Backstage::new(
+        &gpu,
         &task,
         (&project, &knowledge),
         ReadyPaths::default(),
-        &HashSet::new(),
-        &SoundAutomation::default(),
-        &AtomicBool::new(false),
+        &offline,
+        &automation,
+        &cancel,
     );
-    let Assembled {
-        timeline: montage,
-        shelves,
-        ..
-    } = montage.map_err(|_| "монтаж не собран").unwrap();
+    let montage = backstage.with_falls(&backstage.shelves, &ExportCoder::ready_picture());
+    let montage = montage.map_err(|_| "монтаж не собран").unwrap();
+    let shelves = &backstage.shelves;
     assert!(shelves.sounds.has_workshop(), "звук считает видеокарта");
     let written = heard(&montage, SECONDS);
 
@@ -92,7 +92,7 @@ fn a_film_sounds_as_the_montage_does() {
 
     export_with_ready_picture(
         Default::default(),
-        &gpu(),
+        &gpu,
         &montage,
         &settings(&task),
         &AtomicBool::new(false),

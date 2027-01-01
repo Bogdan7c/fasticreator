@@ -55,8 +55,8 @@ pub fn check(root: &Path, workspace: &Workspace, problems: &mut Vec<Problem>) ->
     Ok(())
 }
 
-/// Все выключенные тесты репозитория в виде строк списка.
-fn collect(workspace: &Workspace, problems: &mut Vec<Problem>) -> Result<Ignored> {
+/// Весь код репозитория: и рабочий, и проверки.
+pub(super) fn every_rust_file(workspace: &Workspace) -> Result<Vec<PathBuf>> {
     let mut files = Vec::new();
     for member in &workspace.members {
         if member.folder == workspace.root {
@@ -68,6 +68,12 @@ fn collect(workspace: &Workspace, problems: &mut Vec<Problem>) -> Result<Ignored
         }
     }
     files.sort();
+    Ok(files)
+}
+
+/// Все выключенные тесты репозитория в виде строк списка.
+fn collect(workspace: &Workspace, problems: &mut Vec<Problem>) -> Result<Ignored> {
+    let files = every_rust_file(workspace)?;
     let mut found = Ignored::new();
     for file in files {
         let text =

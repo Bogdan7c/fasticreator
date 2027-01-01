@@ -71,7 +71,11 @@ impl Clip {
             .map(|title| {
                 let last = Time::from_ticks(title.clip.end().ticks() - 1);
                 let moment = at.clamp(title.clip.start(), last);
-                let home = title.clip.home_on(self.id(), moment, &title.sights);
+                // Титр, который стоит на плашке, меряют от неё самой, а остальных ловят по кадру.
+                let is_carried = title.sights.carried_up_to == Some(self.id());
+                let home = is_carried
+                    .then(|| title.clip.home_on(self.id(), moment, &title.sights))
+                    .flatten();
                 WrappedTitle {
                     clip: &title.clip,
                     moment,

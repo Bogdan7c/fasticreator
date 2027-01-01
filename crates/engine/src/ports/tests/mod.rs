@@ -293,6 +293,7 @@ impl Bench {
             document: project,
             origin: DocumentOrigin::New,
             variants: Variants::NONE,
+            untied: Vec::new(),
         };
         let name = SessionId::new("run-1").unwrap();
         let host = Host::open_session(name, opened, settings, ports).unwrap();

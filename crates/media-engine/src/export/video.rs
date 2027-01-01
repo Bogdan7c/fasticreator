@@ -7,13 +7,18 @@ use super::{
 };
 use crate::{
     error::{EngineError, Result},
-    ff::hardware::{EncoderPicture, EncoderSurfaces},
+    ff::{
+        hardware::{ENCODER_POOL_SIZE, EncoderPicture, EncoderSurfaces},
+        video_block::VideoBlock,
+    },
     render::{FrameRenderer, LayerIssue},
     surface::SharedSurface,
     time::{FrameRate, MediaTime},
     timeline::{PixelSize, Timeline},
 };
-use ffmpeg_next::{Dictionary, Packet, Rational, codec, color, encoder, format, frame};
+use ffmpeg_next::{
+    Dictionary, Error, Packet, Rational, codec, color, encoder, ffi::EAGAIN, format, frame,
+};
 
 /// Ключевой кадр не реже раза в две секунды: по файлу удобно перематывать.
 const KEYFRAME_SECONDS: u32 = 2;
@@ -131,14 +136,12 @@ impl ProResKind {
 }
 
 impl VideoTrack {
-    pub(crate) fn open(muxer: &mut Muxer, plan: &VideoPlan) -> Result<Self> {
-        let mut own = Self::start(plan)?;
-        own.join(muxer)?;
-        Ok(own)
-    }
-
     /// Открывает кодер. Файла под ним ещё нет: его заводит [`join`](PictureCoder::join).
     pub(crate) fn start(plan: &VideoPlan) -> Result<Self> {
+        // Единственная дверь ко всем кодерам видеоблока. Широкие форматы считают шейдеры, и ему они не мешают.
+        if plan.picture != EncoderPicture::Wide {
+            VideoBlock::of_process().admits_encoder()?;
+        }
         let codec = encoder_of(plan.codec)?;
         let name = codec.name();
         let rate = plan.frame_rate;
@@ -359,12 +362,91 @@ impl Drop for VideoTrack {
         if self.drained {
             return;
         }
-        // Дважды, потому что с первого раза кодер может конца не принять: сорвалась запись пакета, и последний кадр ещё ждёт внутри. Заберут готовое — примет.
-        // А если о конце уже сказали, но дописать не дали, он откажет, и начатое всё равно допишет.
-        for _ in 0..2 {
-            let _ = self.encoder.send_eof();
-            // Готовые пакеты уже никому не нужны; цикл кончается на Eof или первой ошибке.
-            while self.encoder.receive_packet(&mut Packet::empty()).is_ok() {}
+        let Self {
+            encoder, is_ending, ..
+        } = self;
+        let encoder = std::cell::RefCell::new(encoder);
+        let troubles = wait_out(
+            *is_ending,
+            &mut || encoder.borrow_mut().send_eof(),
+            // Готовые пакеты уже никому не нужны.
+            &mut || encoder.borrow_mut().receive_packet(&mut Packet::empty()),
+        );
+        for trouble in troubles {
+            eprintln!("Кодер закрывают, а он жалуется: {trouble}");
         }
+    }
+}
+
+/// Дожидается, пока кодер отдаст всё начатое: закрывать его можно только после его `Eof`. Ошибка посреди дела концом не считается, она бывает и об одном кадре, а остальные карта ещё пишет. Ответ —
+/// о чём он жаловался.
+///
+/// `is_told` — о конце ему уже сказали. Может он конца и не принять: сорвалась запись пакета, и последний кадр ещё ждёт внутри. Заберут готовое — примет.
+fn wait_out(
+    mut is_told: bool,
+    say_end: &mut dyn FnMut() -> std::result::Result<(), Error>,
+    take: &mut dyn FnMut() -> std::result::Result<(), Error>,
+) -> Vec<Error> {
+    /// Больше жалоб, чем кадров внутри, у него не бывает: дальше он отказывает раз за разом, и ждать от него нечего. Кто просил о записи, сам решает, сколько терпеть молчащего.
+    const MOST_TROUBLES: usize = ENCODER_POOL_SIZE as usize;
+    let mut troubles = Vec::new();
+    while troubles.len() < MOST_TROUBLES {
+        if !is_told {
+            match say_end() {
+                Ok(()) | Err(Error::Eof) => is_told = true,
+                Err(Error::Other { errno }) if errno == EAGAIN => {}
+                Err(error) => troubles.push(error),
+            }
+        }
+        match take() {
+            Ok(()) => {}
+            Err(Error::Eof) => break,
+            // Отдавать ему нечего, а о конце он ещё не слышал: скажут снова.
+            Err(error) => troubles.push(error),
+        }
+    }
+    troubles
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Кодер без видеокарты: что он ответит на следующие просьбы.
+    fn waited(
+        is_told: bool,
+        ends: &[std::result::Result<(), Error>],
+        packets: &[std::result::Result<(), Error>],
+    ) -> (Vec<Error>, usize) {
+        let (mut ends, mut taken) = (ends.iter(), packets.iter());
+        let mut count = 0;
+        let troubles = wait_out(
+            is_told,
+            &mut || *ends.next().unwrap_or(&Err(Error::Eof)),
+            &mut || {
+                count += 1;
+                *taken.next().unwrap_or(&Err(Error::Unknown))
+            },
+        );
+        (troubles, count)
+    }
+
+    /// Сорвался один кадр, а за ним ещё два: закрыть кодер раньше, чем он их допишет, нельзя. О беде при этом сказано.
+    #[test]
+    fn a_coder_is_closed_only_after_its_last_frame() {
+        let (ok, end) = (Ok(()), Err(Error::Eof));
+        let failed = Error::External;
+        assert_eq!(waited(false, &[ok], &[ok, ok, end]), (vec![], 3));
+        let (troubles, taken) = waited(false, &[ok], &[ok, Err(failed), ok, ok, end]);
+        assert_eq!((troubles, taken), (vec![failed], 5));
+        // О конце сказали раньше, и второй раз не говорят.
+        assert_eq!(waited(true, &[Err(failed)], &[ok, end]), (vec![], 2));
+        // Конца он не принял: полон. Забрали готовое — принял.
+        let full = Err(Error::Other { errno: EAGAIN });
+        assert_eq!(waited(false, &[full, ok], &[ok, end]), (vec![], 2));
+        // Отказывает во всём — ждать больше нечего, и вечно не ждут.
+        let (troubles, taken) = waited(false, &[ok], &[]);
+        assert_eq!(troubles.len(), ENCODER_POOL_SIZE as usize);
+        assert_eq!(taken, troubles.len());
     }
 }

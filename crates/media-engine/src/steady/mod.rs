@@ -32,6 +32,8 @@ pub(crate) mod video_tests;
 mod watch;
 
 pub(crate) use edges::RimFrame;
+#[cfg(test)]
+pub(crate) use edges::edge_part;
 pub use edges::{EdgePart, make_edges};
 pub(crate) use grid::{COLUMNS, MOST_BEND, ROWS};
 pub use path::{Hold, SteadyWish};

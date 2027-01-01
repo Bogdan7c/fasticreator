@@ -4,19 +4,20 @@ use super::{
     task::{FramesTask, OpenMontage, WeighTask},
 };
 use crate::{
-    broken_physics::{PhysicsGuard, PhysicsWatch},
+    broken_physics::{Halt, PhysicsGuard, PhysicsWatch},
     frame_costs::{Footage, FrameCosts, SeenAs},
     frame_look::FrameLook,
     helper_channel::Skipped,
     model::knowledge::Knowledge,
     plan::Purpose,
     refusal::EngineRefusal,
-    shelves::proxy_shelf,
+    shelves::{Shelves, proxy_shelf},
     solids::SolidsWorks,
     whole_montage::{Assembly, Show, WholeMontage},
 };
 use media_engine::{
     Gpu,
+    error::EngineError,
     stacks::{ShownAs, StackGrid, StackMaker, StackShelf, Survey, SurveyedPart, weigh_parts},
     time::{MediaTime, TICKS_PER_SECOND},
     timeline::{PixelSize, Timeline},
@@ -35,8 +36,19 @@ pub(super) struct Studio {
     // Порядок важен: сперва кодер, потом читатели файлов, потом сам монтаж.
     maker: StackMaker,
     montage: WholeMontage,
+    shelves: Shelves,
+    /// Сколько раз файл с готовым падением подвёл посреди дела.
+    let_downs: usize,
     /// Первый кусок. Остальные обязаны лечь на ту же катушку.
     first: FramesTask,
+}
+
+/// Чем кончился кусок.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Drawn {
+    Whole,
+    /// Файл с готовым падением подвёл, и его считают заново. Ролика нет, а монтаж надо собрать снова.
+    FallIsAnother,
 }
 
 impl Studio {
@@ -48,12 +60,11 @@ impl Studio {
     ) -> Result<&'a mut Self, Failure> {
         let studio = match kept {
             Some(studio) => studio,
-            None => kept.insert(Self {
+            None => {
                 // Кодер — прежде всего: монтаж собирают вместе с физикой, а она открывает видео сама, чтобы снять силуэты.
-                maker: StackMaker::open(gpu, task.size(), task.style)?,
-                montage: assembled(gpu, &task.montage, orders)?,
-                first: task.clone(),
-            }),
+                let maker = StackMaker::open(gpu, task.size(), task.style)?;
+                kept.insert(Self::with(maker, gpu, task, orders)?)
+            }
         };
         if studio.first.shares_a_coder_with(task) {
             Ok(studio)
@@ -61,6 +72,30 @@ impl Studio {
             // Второй кодер здесь не открывают никогда: просить об этом должны были другого помощника.
             Err("This helper is busy with another film.".to_owned().into())
         }
+    }
+
+    fn with(
+        maker: StackMaker,
+        gpu: &Gpu,
+        task: &FramesTask,
+        orders: &Orders,
+    ) -> Result<Self, Failure> {
+        let shelves = task.montage.shelves();
+        Ok(Self {
+            maker,
+            montage: assembled_by(gpu, &task.montage, &shelves, orders)?,
+            shelves,
+            let_downs: 0,
+            first: task.clone(),
+        })
+    }
+
+    /// Собирает монтаж снова: прежний построен по падению, которому больше не верят. Кодер остаётся тем же, открывать второй здесь нельзя.
+    fn assembles_again(&mut self, gpu: &Gpu, orders: &Orders) -> Result<(), Failure> {
+        self.let_downs += 1;
+        let shelves = self.shelves.after_let_downs(self.let_downs);
+        self.montage = assembled_by(gpu, &self.first.montage, &shelves, orders)?;
+        Ok(())
     }
 
     /// Закрывает кодер раньше, чем закроются читатели файлов.
@@ -74,11 +109,8 @@ impl Studio {
     /// То же, но пишет процессор.
     #[cfg(test)]
     pub(super) fn plain(gpu: &Gpu, task: &FramesTask, orders: &Orders) -> Result<Self, Failure> {
-        Ok(Self {
-            maker: StackMaker::plain(gpu, task.size(), task.style, "ffv1")?,
-            montage: assembled(gpu, &task.montage, orders)?,
-            first: task.clone(),
-        })
+        let maker = StackMaker::plain(gpu, task.size(), task.style, "ffv1")?;
+        Self::with(maker, gpu, task, orders)
     }
 
     /// Посчитана ли физика этого куска.
@@ -98,40 +130,65 @@ pub(super) fn make(
     orders: &Orders,
     report: &mut dyn FnMut(f32),
 ) -> Result<(), Failure> {
-    let Studio { maker, montage, .. } = Studio::of(gpu, task, kept, orders)?;
-    let timeline = &montage.timeline;
-    let print = match task.print() {
-        Some(print) => print,
-        None => {
-            let part = SurveyedPart::alone(timeline, task.part);
-            if part.is_waiting {
-                return Err(Failure::Skipped(Skipped::TooEarly));
-            }
-            let Some(print) = part.whole() else {
-                return Err(Failure::Skipped(Skipped::Empty));
-            };
-            print
-        }
-    };
-    let order = task.order(print);
-    let shelf = StackShelf::open(task.shelf.folder());
-    // Ролик меньшего размера на полке уже может лежать: он работу не отменяет.
-    shelf.accept_from_width(order.size.width);
-    let part = StackGrid::of(timeline).range(order.part, timeline.duration);
-    let physics = montage.physics_over(part);
-    let cancel = &orders.is_cancelled;
-    wait_for_fall(&physics, cancel, report);
-    // Кадр, где предметы повисли, лежал бы на полке и после того, как причина исчезла.
-    let mut guard = PhysicsGuard::new(&physics, cancel);
-    let made = maker.make(&shelf, timeline, &order, cancel, &mut |done| {
-        if guard.may_go_on() {
-            report(done);
-        }
-    });
-    if guard.has_stopped() {
-        return Err(Failure::Broken(EngineRefusal::Physics.into()));
+    let studio = Studio::of(gpu, task, kept, orders)?;
+    while studio.draws(task, orders, report)? == Drawn::FallIsAnother {
+        studio.assembles_again(gpu, orders)?;
     }
-    Ok(made?)
+    Ok(())
+}
+
+impl Studio {
+    fn draws(
+        &mut self,
+        task: &FramesTask,
+        orders: &Orders,
+        report: &mut dyn FnMut(f32),
+    ) -> Result<Drawn, Failure> {
+        let Self { maker, montage, .. } = self;
+        let timeline = &montage.timeline;
+        let print = match task.print() {
+            Some(print) => print,
+            None => {
+                let part = SurveyedPart::alone(timeline, task.part);
+                if part.is_waiting {
+                    return Err(Failure::Skipped(Skipped::TooEarly));
+                }
+                let Some(print) = part.whole() else {
+                    return Err(Failure::Skipped(Skipped::Empty));
+                };
+                print
+            }
+        };
+        let order = task.order(print);
+        let shelf = StackShelf::open(task.shelf.folder());
+        // Ролик меньшего размера на полке уже может лежать: он работу не отменяет.
+        shelf.accept_from_width(order.size.width);
+        let part = StackGrid::of(timeline).range(order.part, timeline.duration);
+        let physics = montage.physics_over(part);
+        let cancel = &orders.is_cancelled;
+        wait_for_fall(&physics, cancel, report);
+        // Останавливает кусок и сторож, и человек. Флажок у куска свой: начатый заново не должен забыть о просьбе человека.
+        let halt = AtomicBool::new(cancel.load(Ordering::Relaxed));
+        // Кадр, где предметы повисли, лежал бы на полке и после того, как причина исчезла.
+        let mut guard = PhysicsGuard::new(&physics, &halt);
+        let made = if guard.may_go_on() {
+            maker.make(&shelf, timeline, &order, &halt, &mut |done| {
+                if cancel.load(Ordering::Relaxed) {
+                    halt.store(true, Ordering::Relaxed);
+                }
+                if guard.may_go_on() {
+                    report(done);
+                }
+            })
+        } else {
+            Err(EngineError::Cancelled)
+        };
+        match guard.halted() {
+            Some(Halt::Broke) => Err(Failure::Broken(EngineRefusal::Physics.into())),
+            Some(Halt::Recounted) if !cancel.load(Ordering::Relaxed) => Ok(Drawn::FallIsAnother),
+            _ => Ok(made.map(|()| Drawn::Whole)?),
+        }
+    }
 }
 
 /// Столько секунд падения — уже признак, что расчёт идёт.
@@ -211,6 +268,16 @@ pub(super) fn assembled(
     montage: &OpenMontage,
     orders: &Orders,
 ) -> Result<WholeMontage, Failure> {
+    assembled_by(gpu, montage, &montage.shelves(), orders)
+}
+
+/// То же с этими полками: испорченные файлы помнят они.
+fn assembled_by(
+    gpu: &Gpu,
+    montage: &OpenMontage,
+    shelves: &Shelves,
+    orders: &Orders,
+) -> Result<WholeMontage, Failure> {
     let solids = SolidsWorks::new(gpu.clone(), Arc::new(|| {})).map_err(|error| {
         eprintln!("cache: физика не завелась: {error}");
         Failure::Broken(EngineRefusal::Physics.into())
@@ -220,7 +287,7 @@ pub(super) fn assembled(
         gpu,
         project: montage.project()?,
         knowledge: &Knowledge::default(),
-        shelves: montage.shelves(),
+        shelves: shelves.clone(),
         solids: &solids,
         purpose: Purpose::Final,
         // Звука в этих роликах нет.

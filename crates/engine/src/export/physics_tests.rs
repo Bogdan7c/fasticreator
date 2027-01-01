@@ -9,7 +9,6 @@ use crate::{
     test_support::TempDir,
 };
 use media_engine::{
-    export::stand::export_watched_with_ready_picture,
     films::FilmStyle,
     test_support::gpu,
     time::MediaRange,
@@ -104,6 +103,13 @@ fn written_with(
     written_of((project, paths), seconds, waits_for_the_break, foretell)
 }
 
+/// Слово редактора о переезде лежит заранее: здесь проверяют не право на файл.
+pub(super) fn agreed_beforehand() -> Receiver<()> {
+    let (say, word) = channel();
+    say.send(()).unwrap();
+    word
+}
+
 fn written_of(
     (project, paths): (&Project, ReadyPaths),
     seconds: Range<f64>,
@@ -123,16 +129,20 @@ fn written_of(
     task.end_ticks = MediaTime::from_secs_f64(seconds.end).ticks();
     (task.width, task.height) = (320, 180);
     (task.frame_rate_numerator, task.frame_rate_denominator) = (30, 1);
-    let Assembled { timeline, .. } = assemble(
-        &gpu(),
+    let (gpu, offline) = (gpu(), HashSet::new());
+    let (knowledge, automation) = (Knowledge::default(), SoundAutomation::default());
+    let cancel = AtomicBool::new(false);
+    let backstage = Backstage::new(
+        &gpu,
         &task,
-        (project, &Knowledge::default()),
+        (project, &knowledge),
         paths,
-        &HashSet::new(),
-        &SoundAutomation::default(),
-        &AtomicBool::new(false),
-    )
-    .unwrap();
+        &offline,
+        &automation,
+        &cancel,
+    );
+    let coder = ExportCoder::ready_picture();
+    let timeline = backstage.with_falls(&backstage.shelves, &coder).unwrap();
     let started = Instant::now();
     while waits_for_the_break && !has_broken_anywhere(&timeline) {
         assert!(started.elapsed() < PATIENCE, "мир так и не сорвался");
@@ -140,20 +150,10 @@ fn written_of(
     }
     let settings = settings(&task);
     let physics = foretell(&timeline, &settings);
-    let cancel = AtomicBool::new(false);
-    // Слово редактора о переезде лежит заранее: здесь проверяют физику, а не право на файл.
-    let (say, word) = std::sync::mpsc::channel();
-    say.send(()).unwrap();
-    let heard = (&cancel, &word);
-    let outcome = write_down(project, &physics, heard, &mut |_| {}, |watch| {
-        export_watched_with_ready_picture(
-            ExportErrand::default(),
-            &gpu(),
-            &timeline,
-            &settings,
-            &cancel,
-            watch,
-        )
+    let (cancel, word) = (&cancel, &agreed_beforehand());
+    let outcome = write_down(project, &physics, (cancel, word), &mut |_| {}, |watch| {
+        let errand = ExportErrand::default();
+        export_for(errand, coder, &gpu, &timeline, &settings, cancel, watch)
     });
     let left = std::fs::read_dir(output.parent().unwrap()).unwrap();
     let left = left.map(|file| file.unwrap().file_name().into_string().unwrap());

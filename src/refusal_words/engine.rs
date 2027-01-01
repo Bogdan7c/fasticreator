@@ -40,6 +40,9 @@ pub(super) fn engine_refusal_text(refusal: &EngineRefusal) -> String {
         EngineRefusal::Physics => {
             "The physics could not be calculated, so falling objects would have stood still. Try again."
         }
+        EngineRefusal::PhysicsLost => {
+            "The kept physics next to the project was lost or damaged while the video was being written, so the video was not saved. Export it again: the physics will be calculated anew."
+        }
         EngineRefusal::NeuralNetwork => "The graphics card could not clean this voice.",
         EngineRefusal::Filter => "An effect could not be applied.",
         EngineRefusal::NotWritten => "Export failed.",
@@ -66,6 +69,9 @@ pub(super) fn engine_refusal_text(refusal: &EngineRefusal) -> String {
         }
         EngineRefusal::FilmDamaged => {
             "The saved mask is damaged on the disk. Cut the object out again."
+        }
+        EngineRefusal::VideoBlockSpent => {
+            "The video encoder was not started, because it could have hung the graphics card. Nothing was written. Try again."
         }
         EngineRefusal::NotCutOut { clip, .. } => {
             return format!(

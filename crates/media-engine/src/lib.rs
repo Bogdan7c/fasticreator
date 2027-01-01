@@ -26,6 +26,8 @@ pub mod films;
 mod fingerprint;
 pub mod journal;
 pub mod looking;
+#[cfg(test)]
+mod one_coder_tests;
 pub mod playback;
 pub mod proxies;
 pub mod recording;

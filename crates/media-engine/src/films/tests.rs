@@ -66,12 +66,12 @@ fn written(format: FilmFormat) -> std::path::PathBuf {
         format,
         quality: FilmQuality::Balanced,
     };
-    let mut writer = FilmWriter::create(gpu(), &path, SIDE, style).unwrap();
+    let mut writer = FilmWriter::create_by(gpu(), &path, SIDE, &style.into(), STEADY_RATE).unwrap();
     for frame in 0..9 {
         writer.add(&picture(frame)).unwrap();
         assert!(!path.exists(), "недописанный файл не виден");
     }
-    writer.finish().unwrap();
+    Box::new(writer).finish().unwrap();
     path
 }
 

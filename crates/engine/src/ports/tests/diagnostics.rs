@@ -340,10 +340,8 @@ fn typed_text_stays_out_of_the_journal_and_the_report() {
     let title = ClipSpec::text("title", "before", range);
     project.add_clip(track, title).unwrap();
     let bench = Bench::without_card(project);
-    let mut settings = RecorderSettings::default();
-    settings.triggers.after = Duration::ZERO;
     let journal = crate::journal::heard::journal().clone();
-    let black_box = BlackBox::on(journal.clone(), settings);
+    let black_box = BlackBox::on(journal, RecorderSettings::default());
     black_box.watch_project(&bench.host);
     bench.diagnostics.follow(&black_box);
     let owner = bench.owner();
@@ -354,30 +352,26 @@ fn typed_text_stays_out_of_the_journal_and_the_report() {
         "title.write",
         json!({ "clip": clip, "text": SECRET }),
     );
-    let writer = journal.writer(&WRITER).unwrap();
-    let late = trace::Value::duration(Duration::from_millis(400));
-    writer
-        .event(&media_engine::journal::LATE)
-        .about(FrameId::fresh())
-        .value(late)
-        .send();
 
     // Правка в журнале есть, а её слов нет.
     let rows = wait_for_rows(&owner, "commands.applied");
     assert!(!rows.to_string().contains("zebra"), "{rows}");
 
+    // Происшествие закрепляет человек: такое всегда своё, с проектом этого мига. Самопроизвольное приклеилось бы к такому же от соседней
+    // проверки в общем журнале, и бумаги в нём остались бы прежние, ещё без набранного: искать его было бы негде.
+    let incident = black_box.keep_last(Duration::from_secs(60)).unwrap();
     let deadline = Instant::now() + PATIENCE;
-    let incident = loop {
-        let fragments = black_box.status().unwrap().fragments;
-        let ready = fragments
-            .iter()
-            .rfind(|own| own.state == recorder::FragmentState::Ready);
-        if let Some(own) = ready {
-            break own.id;
-        }
+    while !black_box
+        .status()
+        .unwrap()
+        .fragments
+        .iter()
+        .any(|own| own.id == incident && own.state == recorder::FragmentState::Ready)
+    {
         assert!(Instant::now() < deadline, "беду не закрепили");
         std::thread::sleep(Duration::from_millis(5));
-    };
+    }
+
     let folder = crate::test_support::TempDir::new("typed-text");
     let saved = |draft: &crate::black_box::ReportDraft, name: &str| {
         let target = folder.path().join(name);
