@@ -234,7 +234,7 @@ impl ProjectHome {
         let known = copy.ancestors().iter();
         let left = known.filter_map(|known| KeptCopy::remembered(known, &self.0.locks));
         // Не отдал одну — остальные всё равно пробуют.
-        left.fold(true, |are_gone, left| self.remove(&left) && are_gone)
+        left.filter(|left| !self.remove(left)).count() == 0
     }
 
     /// Проект записали прямо в копию, и она теперь его дом. А те, от которых она пошла, лежат по-прежнему.
