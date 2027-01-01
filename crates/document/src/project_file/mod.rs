@@ -31,6 +31,8 @@ mod fragment;
 mod keyframes;
 /// Значения ручек эффектов.
 pub(crate) mod knobs;
+/// Пометка «это копия».
+mod label;
 mod labels;
 mod leads;
 mod locks;
@@ -85,8 +87,9 @@ pub use counter::{CounterError, InFile, raise_counter};
 pub use effects::as_opened;
 // Отдаём наружу причины отказа при работе с файлом.
 pub use error::{LoadError, WriteError};
+pub use label::{CopyLabel, Head, PreparedCopy, Unread, file_covers};
 pub use locks::Locks;
-pub use marks::{Opening, WorkMark, WorkMarks, file_covers};
+pub use marks::{Opening, WorkMark, WorkMarks};
 pub use own_file::{Consent, FileTrouble, NotStored, OwnFile, Removal, WriteRight, real_place};
 pub use print::FilePrint;
 // Отдаём наружу чтение проекта с диска.

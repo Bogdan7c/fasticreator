@@ -91,6 +91,8 @@ pub enum Removal {
     NotOurs,
     /// Файл наш, а диск его не отдал. Стоит попробовать ещё раз.
     Refused(ErrorKind),
+    /// Он наш и цел, но в последний миг оказалось, что он ещё нужен.
+    StillNeeded,
 }
 
 #[derive(Debug)]
@@ -216,7 +218,13 @@ impl OwnFile {
     }
 
     /// Убирает файл, если в нём лежит ровно то, что мы оставили, и больше никто его не открыл. Сомневаются — оставляют.
-    pub fn remove(&self) -> Removal {
+    ///
+    /// `is_spare` спрашивают последним, когда файл уже заперт и прочитан: пока его ждали, основания убирать могли и пропасть. Отвечать он вправе не сразу, поэтому после
+    /// него ещё раз смотрят, тот ли это файл.
+    ///
+    /// Файл остался, а держали его и до того — держат и дальше: он по-прежнему тех, кто с ним сидит, и соседнему окну его не отдают.
+    pub fn remove(&self, is_spare: &dyn Fn() -> bool) -> Removal {
+        let was_held = self.state().guard.is_held();
         let left = self.left().filter(|_| self.hold().is_ok());
         let no_lock = match self.state().guard {
             Guard::Impossible(why) => Some(why),
@@ -226,9 +234,12 @@ impl OwnFile {
             (None, _) => Removal::NotOurs,
             // Без замка не узнать, не открыт ли он у кого-нибудь.
             (Some(_), Some(why)) => Removal::Refused(why),
-            (Some(left), None) => self.remove_holding(left),
+            (Some(left), None) => self.remove_holding(left, is_spare),
         };
-        self.let_go();
+        let is_still_ours = matches!(removal, Removal::StillNeeded | Removal::Refused(_));
+        if !(was_held && is_still_ours) {
+            self.let_go();
+        }
         removal
     }
 
@@ -236,14 +247,14 @@ impl OwnFile {
     /// бывает.
     pub fn remove_blank(&self) -> Removal {
         let removal = match self.hold() {
-            Ok(()) => self.remove_holding(FilePrint::of(&[])),
+            Ok(()) => self.remove_holding(FilePrint::of(&[]), &|| true),
             Err(_) => Removal::NotOurs,
         };
         self.let_go();
         removal
     }
 
-    fn remove_holding(&self, expected: FilePrint) -> Removal {
+    fn remove_holding(&self, expected: FilePrint, is_spare: &dyn Fn() -> bool) -> Removal {
         if self.state().guard.is_shared() {
             return Removal::NotOurs;
         }
@@ -263,7 +274,14 @@ impl OwnFile {
                 Guard::Impossible(_) | Guard::Elsewhere | Guard::Unreadable | Guard::None => None,
             }
         };
-        if !found.is_some_and(|found| found.print == expected && found.is_still_at(&self.real)) {
+        let Some(found) = found.filter(|found| found.print == expected) else {
+            return Removal::NotOurs;
+        };
+        if !is_spare() {
+            return Removal::StillNeeded;
+        }
+        // Дальше не ждут ничего: между этим взглядом и уборкой остаётся одно удаление.
+        if !found.is_still_at(&self.real) {
             return Removal::NotOurs;
         }
         match std::fs::remove_file(&self.real) {
@@ -329,7 +347,7 @@ impl OwnFile {
     /// Берёт замок, если его ещё нет. Замков здесь не бывает — тоже успех: остаётся сверка.
     pub fn hold(&self) -> Result<(), NotStored> {
         let guard = self.state().guard.clone();
-        if matches!(&guard, Guard::Held(lock) if lock.is_held()) {
+        if guard.is_held() {
             return Ok(());
         }
         let guard = Guard::of(&self.real, &self.locks);
@@ -364,6 +382,11 @@ impl State {
 }
 
 impl Guard {
+    /// Заперт ли файл нами прямо сейчас.
+    fn is_held(&self) -> bool {
+        matches!(self, Self::Held(lock) if lock.is_held())
+    }
+
     /// Открыт ли этот файл в этой же программе ещё раз: замок у них тогда общий.
     fn is_shared(&self) -> bool {
         matches!(self, Self::Held(lock) if Arc::strong_count(lock) > 1)

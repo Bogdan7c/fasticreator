@@ -279,6 +279,7 @@ fn equal_to_the_rescued_is_not_saved() {
 
 /// Диск, который завис: кто спросил его в это время, ждёт, пока он не проснётся, а кто спросит потом, получит ответ сразу.
 mod hung_disk {
+    use super::Lifetime;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     static IS_HUNG: AtomicBool = AtomicBool::new(false);
@@ -301,14 +302,14 @@ mod hung_disk {
     }
 
     /// Живёт ли папка в памяти: нет, но узнают это не сразу.
-    pub fn ask(_: &std::path::Path) -> bool {
+    pub fn ask(_: &std::path::Path) -> Lifetime {
         if IS_HUNG.load(Ordering::SeqCst) {
             WAITING.fetch_add(1, Ordering::SeqCst);
             while !IS_AWAKE.load(Ordering::SeqCst) {
                 std::thread::sleep(std::time::Duration::from_millis(1));
             }
         }
-        false
+        Lifetime::Lasting
     }
 }
 

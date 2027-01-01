@@ -734,6 +734,7 @@ impl Inside {
             event,
             project: self.world.project.clone(),
             kept_copy: None,
+            silent_places: None,
             untied: self.world.untied.iter().map(|clip| clip.name()).collect(),
         });
         self.chosen.clear();

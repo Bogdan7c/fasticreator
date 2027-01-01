@@ -23,6 +23,14 @@ impl FilePrint {
         Self(Sha256::digest(bytes).into())
     }
 
+    /// Он же числом: первая его половина.
+    pub(super) fn number(self) -> u128 {
+        let [half, _] = self.0.as_chunks::<16>().0 else {
+            unreachable!("в отпечатке ровно две половины");
+        };
+        u128::from_be_bytes(*half)
+    }
+
     /// Что лежит в файле. `None` — файла нет.
     pub fn on_disk(path: &Path) -> io::Result<Option<Self>> {
         Ok(Found::at(path)?.map(|found| found.print))

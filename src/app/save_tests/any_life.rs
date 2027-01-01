@@ -14,8 +14,11 @@
 //! `FASTICREATOR_RANDOM_FILES=2000 cargo test any_life`, один номер — `FASTICREATOR_RANDOM_FILES_FROM=17 FASTICREATOR_RANDOM_FILES=1`.
 mod acts;
 mod copies_disk;
+mod days;
+mod film_disk;
 mod ledger;
 mod seats;
+mod slow;
 
 use super::{foreign::last_event, *};
 use crate::{
@@ -23,20 +26,23 @@ use crate::{
         Farewell, UnsavedAnswer, random_edits_tests::Dice, variant_panel_tests::neighbour_within,
     },
     model::project::Project,
-    project_file::{FilePrint, FileTrouble, OwnFile, WriteError},
+    project_file::{FilePrint, FileTrouble, OwnFile},
     session::project::SafePlaces,
     ui::confirm::CopyAnswer,
 };
 use acts::{ACTS, WHILE_ASKED, person_edits, system_ends};
 use copies_disk::CopiesDisk;
+use days::Clock;
+use film_disk::{Disk, DiskOfProgram, State};
 use kernel::{Link, ProjectTurn, Session};
 use ledger::{Found, Late, Ledger, Line, Work};
 use protocol::{Action, OperationId, Refusal, Request, RequestId, ServerMessage, Value};
 use serde_json::json;
 use std::{
+    collections::BTreeSet,
     os::unix::fs::PermissionsExt as _,
     path::Path,
-    sync::{Arc, Condvar, Mutex},
+    sync::{Arc, Mutex},
     time::Instant,
 };
 
@@ -49,43 +55,6 @@ const SETTLES_IN: usize = 20;
 const HELD_AT_MOST: Duration = Duration::from_secs(60);
 /// Столько просьба программы ждёт зависшего диска: за это время в окне проходят десятки кадров.
 const PROGRAM_IS_HELD_FOR: Duration = Duration::from_millis(30);
-
-/// Диск под файлом проекта: его ломают и заставляют ждать.
-#[derive(Clone, Default)]
-struct Disk(Arc<(Mutex<State>, Condvar)>);
-
-#[derive(Clone, Copy, Default)]
-struct State {
-    is_broken: bool,
-    is_held: bool,
-}
-
-impl Disk {
-    fn now(&self) -> State {
-        *self.0.0.lock().unwrap()
-    }
-
-    fn becomes(&self, change: impl FnOnce(&mut State)) {
-        change(&mut self.0.0.lock().unwrap());
-        self.0.1.notify_all();
-    }
-}
-
-impl ProjectWriter for Disk {
-    fn write(&self, path: &Path, bytes: &[u8], over: Over) -> Result<SystemTime, WriteError> {
-        let (state, changed) = &*self.0;
-        let waited =
-            changed.wait_timeout_while(state.lock().unwrap(), HELD_AT_MOST, |now| now.is_held);
-        let is_broken = waited.unwrap().0.is_broken;
-        if is_broken {
-            return Err(WriteError::Write {
-                path: path.to_owned(),
-                kind: std::io::ErrorKind::StorageFull,
-            });
-        }
-        AtomicProjectWriter::new().write(path, bytes, over)
-    }
-}
 
 /// Что человек выберет в следующем диалоге.
 #[derive(Clone, Default)]
@@ -160,6 +129,12 @@ struct Life {
     other: Option<Box<seats::Seat>>,
     /// Проект, который держит открытым другой редактор.
     elsewhere: Option<OwnFile>,
+    /// Часы всех окон.
+    clock: Clock,
+    /// Сколько раз редактор запускали с тех пор, как часы перевели. Первый такой запуск ничего убирать не вправе: возможно, они врут.
+    launches_since_the_change: u32,
+    /// Копии, поверх которых человек сохранил проект: теперь это его файлы.
+    saved_over: BTreeSet<PathBuf>,
     /// Правки ставят то, чего раньше не было.
     unique: u32,
     told: Vec<String>,
@@ -183,8 +158,17 @@ fn open_in(app: &EditorApp) -> Work {
     work_of(app.controller.stored_document())
 }
 
-fn window(folder: &TempDir, places: &SafePlaces, disk: &Disk, hand: &Hand) -> EditorApp {
-    let mut app = app_with_files(None, None, Box::new(disk.clone()));
+fn window(
+    folder: &TempDir,
+    (copies, places): (&CopiesDisk, &SafePlaces),
+    disk: &Disk,
+    hand: &Hand,
+) -> EditorApp {
+    let writer = DiskOfProgram {
+        disk: disk.clone(),
+        program: copies.clone(),
+    };
+    let mut app = app_with_files(None, None, Box::new(writer));
     app.save.use_picker(Box::new(hand.clone()));
     // Все эти проекты среди недавних: рядом с ними и ищут.
     for name in FILES {
@@ -203,8 +187,9 @@ impl Life {
         let mut dice = Dice::of(number + 7_300_000);
         let has_more_places = dice.roll(2) == 0;
         let (disk, hand) = (Disk::default(), Hand::default());
-        let (copies, places) = CopiesDisk::under(&folder, has_more_places);
-        let mut app = window(&folder, &places, &disk, &hand);
+        let clock = Clock::default();
+        let (copies, places) = CopiesDisk::under(&folder, has_more_places, &clock);
+        let mut app = window(&folder, (&copies, &places), &disk, &hand);
         let neighbour = neighbour_within(&mut app, &[folder.path()]);
         let open = open_in(&app);
         let mut ledger = Ledger::default();
@@ -229,6 +214,9 @@ impl Life {
             aimed: None,
             is_saving_everything: false,
             elsewhere: None,
+            clock,
+            launches_since_the_change: 0,
+            saved_over: BTreeSet::new(),
             unique: 0,
             told: Vec::new(),
         };
@@ -269,7 +257,8 @@ impl Life {
                     continue;
                 };
                 found.push(Found {
-                    is_copy: is_kept_here || name.contains("(unsaved copy)"),
+                    is_copy: (is_kept_here || name.contains("(unsaved copy)"))
+                        && !self.saved_over.contains(&path),
                     work: work_of(&loaded.document),
                     path,
                 });
@@ -347,6 +336,7 @@ impl Life {
     }
 
     fn check(&mut self) {
+        self.saved_over.retain(|path| path.exists());
         self.settle();
         self.app.controller.look();
         let turn = self.app.controller.project_turn();
@@ -354,17 +344,17 @@ impl Life {
         let disk = self.found();
         let mut verdict = Ok(());
         if turn != self.turn {
-            verdict = self.ledger.check_parted(&self.open, &disk);
-            self.has_parted();
-            self.turn = turn;
-            self.has_opened(&disk);
+            verdict = self.follow_the_project(&disk);
         } else if open_in(&self.app) != self.open {
             verdict = Err("открытая работа изменилась сама".to_owned());
         }
         // Файл меняют одним движением: смотреть на него можно и посреди записи.
         let other = self.other.as_ref().map(|other| &other.open);
         let open: Vec<_> = std::iter::once(&self.open).chain(other).collect();
-        verdict = verdict.and_then(|()| self.ledger.check_disk(&disk, &open));
+        verdict = verdict.and_then(|()| {
+            let may_expire = self.launches_since_the_change > 1;
+            self.ledger.check_disk(&disk, &open, may_expire)
+        });
         if !self.disk.now().is_held {
             self.follow_the_file();
             // Соседнее окно с проектом уже рассталось, а проверят это, когда за него сядут.
@@ -381,11 +371,28 @@ impl Life {
         }
     }
 
+    /// Проект сменили.
+    fn follow_the_project(&mut self, disk: &[Found]) -> Result<(), String> {
+        let verdict = self.ledger.check_parted(&self.open, disk);
+        self.has_parted();
+        self.turn = self.app.controller.project_turn();
+        self.has_opened(disk);
+        verdict
+    }
+
     /// С проектом расстались. Отложили его копией — её должны предложить, а иначе он в файле или человек от него отказался.
     fn has_parted(&mut self) {
-        match self.app.controller.home().was_put_aside() {
-            true => self.ledger.owes(self.line, &self.open),
-            false => self.is_settled(Settled::Discarded),
+        if !self.app.controller.home().was_put_aside() {
+            self.is_settled(Settled::Discarded);
+            return;
+        }
+        self.ledger.owes(self.line, &self.open);
+        let found = self.found();
+        let mut files = found.iter().filter(|found| !found.is_copy);
+        if files.any(|file| file.work == self.open) {
+            // Пока её откладывали, диск ответил и дописал файл. Вся она и там: спросить о копии могут, а обязаны уже не её.
+            self.ledger.may_be_asked_again(self.line);
+            self.ledger.is_settled(self.line);
         }
     }
 
@@ -397,9 +404,9 @@ impl Life {
         if is_rescued {
             // Копию открыли, но проект так и не сохранили: она по-прежнему последнее, что есть.
             self.ledger.owes(self.line, &self.open);
-            let is_it = |found: &Found| found.is_copy && found.work == self.open;
-            if disk.iter().any(is_it) {
-                self.ledger.is_rescued(&self.open);
+            let is_it = |found: &&Found| found.is_copy && found.work == self.open;
+            if let Some(copy) = disk.iter().find(is_it) {
+                self.ledger.is_rescued(copy);
             }
         }
         self.aimed = None;
@@ -417,6 +424,9 @@ impl Life {
         };
         if !is_remembered {
             self.ledger.may_be_asked_again(self.line);
+        }
+        if how == Settled::Discarded {
+            self.ledger.is_declined(self.line);
         }
         self.ledger.is_settled(self.line);
     }
@@ -483,8 +493,20 @@ impl Life {
 
     /// Запускает редактор и смотрит, что он предлагает.
     fn launches(&mut self) {
-        (self.copies, self.places) = CopiesDisk::under(&self.folder, self.has_more_places);
-        self.app = window(&self.folder, &self.places, &self.disk, &self.hand);
+        (self.copies, self.places) =
+            CopiesDisk::under(&self.folder, self.has_more_places, &self.clock);
+        match self.dice.roll(4) {
+            0 => self.launches_beside_a_sleeping_folder(),
+            _ => {
+                self.app = window(
+                    &self.folder,
+                    (&self.copies, &self.places),
+                    &self.disk,
+                    &self.hand,
+                )
+            }
+        }
+        self.launches_since_the_change += 1;
         self.neighbour = neighbour_within(&mut self.app, &[self.folder.path()]);
         self.context = Context::default();
         self.open = open_in(&self.app);
@@ -494,7 +516,8 @@ impl Life {
         self.written = None;
         self.aimed = None;
         self.is_saving_everything = false;
-        let offered = self.app.left_over.offered().expect("места молчат");
+        assert!(!self.app.left_over.is_searching(), "места молчат");
+        let offered = self.app.left_over.to_be_offered();
         let works: Vec<_> = offered
             .iter()
             .map(|copy| self.work_at(copy).unwrap())
@@ -519,7 +542,11 @@ impl Life {
     fn needs_no_copies(&mut self) -> bool {
         let home = self.app.controller.home();
         let has_work = home.has_work(self.app.controller.host());
-        if !has_work && home.path().is_some() {
+        if let Some(own) = home.path().filter(|_| !has_work) {
+            if self.work_at(&own).as_ref() != Some(&self.open) {
+                // В файле уже чужое, и копия — последнее, что есть: о ней спросят.
+                self.ledger.may_be_asked_again(self.line);
+            }
             self.is_settled(Settled::Saved);
         }
         !has_work
@@ -564,6 +591,11 @@ impl Life {
         system_ends(self);
         self.app.answer_copy_question(CopyAnswer::Open);
         self.check();
+        if self.dice.roll(2) == 0 {
+            // Спасённую ещё не трогали, и она одна такая: медленная запись опаснее всего здесь.
+            slow::edits_while_saving(self);
+            self.check();
+        }
     }
 
     fn step(&mut self) {
@@ -578,6 +610,13 @@ impl Life {
         self.app.pump_save();
         if self.app.follow_close_approval(&self.context) {
             self.told.push("  окно закрылось".to_owned());
+            if self.app.controller.project_turn() != self.turn {
+                // Закрылось оно уже с другим проектом: прежний сменили в этот же миг.
+                let disk = self.found();
+                if let Err(why) = self.follow_the_project(&disk) {
+                    self.fails(&why, &disk);
+                }
+            }
             // Сохранил человек или отказался — предлагать больше нечего.
             self.is_settled(Settled::Discarded);
             self.begins_again();
