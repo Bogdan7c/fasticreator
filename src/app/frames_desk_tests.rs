@@ -258,6 +258,15 @@ fn by_hand_renders_the_range_that_was_asked_for() {
     until(&mut bench.window, "конца работы", |window| {
         window.app().state.works.is_empty()
     });
+    // Просят то, что уже готово: рисовать нечего, но человеку отвечают.
+    let says = |bench: &Bench| {
+        let told = "This range is already rendered";
+        bench.window.harness.query_by_label_contains(told).is_some()
+    };
+    assert!(!says(&bench));
+    bench.window.press(Modifiers::CTRL, Key::Slash);
+    assert!(says(&bench));
+    bench.stays_with(1);
     // Выключенный кеш молча не притворяется, что работает.
     bench.set(|settings| settings.frames = FrameChoice::Off);
     bench.window.press(Modifiers::CTRL, Key::Slash);

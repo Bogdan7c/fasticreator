@@ -587,6 +587,33 @@ impl ExportQueue {
         self.abandon(attempt, HelperFailure::Engine(EngineRefusal::HelperSilent));
     }
 
+    /// Тот, кто двигал очередь, упал посреди дела этой попытки. Идущего помощника останавливают обычной дорогой и ждут его
+    /// выхода; если очередь уже выпустила его из рук или ещё не заводила, строка кончается сразу.
+    pub(crate) fn abandon_after_a_crash(&mut self, attempt: &Attempt, why: HelperFailure) {
+        let Some(job) = self.job_of(attempt) else {
+            return;
+        };
+        let (id, is_unfinished) = (job.id, job.phase.is_unfinished());
+        if matches!(&self.active, Some((active, _)) if *active == id) {
+            self.abandon(attempt, why);
+        } else if is_unfinished {
+            self.follow(id, RunEvent::Failed(why));
+        }
+    }
+
+    /// Упало снова на той же попытке: выхода помощника больше не ждут. Канал к нему закрывается вместе с исполнителем, и
+    /// уходит он сам.
+    pub(crate) fn forsake(&mut self, attempt: &Attempt, why: HelperFailure) {
+        let Some(job) = self.job_of(attempt) else {
+            return;
+        };
+        let (id, is_unfinished) = (job.id, job.phase.is_unfinished());
+        self.active.take_if(|(active, _)| *active == id);
+        if is_unfinished {
+            self.follow(id, RunEvent::Failed(why));
+        }
+    }
+
     /// Дописывать нельзя или незачем. Человеку это неудача, и причина — `why`.
     pub(crate) fn abandon(&mut self, attempt: &Attempt, why: HelperFailure) {
         let Some(job) = self.job_of(attempt) else {
@@ -866,6 +893,9 @@ pub mod fake {
         pub placed: usize,
         /// Сколько каждому запущенному ждать этого слова.
         pub word_waits: Vec<Duration>,
+        /// Столько раз подряд уронить того, кто заводит помощника или спрашивает его о новостях.
+        pub start_panics: usize,
+        pub poll_panics: usize,
         pub(crate) refusal: Option<String>,
     }
 
@@ -887,12 +917,25 @@ pub mod fake {
         }
     }
 
+    /// Роняет поток, если проверка велела. Сценарий к этому мигу уже отпущен: он нужен ей и дальше.
+    fn fall_if_told(left: impl Fn(&mut Script) -> &mut usize, runner: &FakeRunner) {
+        let is_told = {
+            let mut script = runner.script();
+            let left = left(&mut script);
+            let is_told = *left > 0;
+            *left = left.saturating_sub(1);
+            is_told
+        };
+        assert!(!is_told, "поток экспорта роняют нарочно");
+    }
+
     impl ExportRunner for FakeRunner {
         fn start(
             &mut self,
             snapshot: &ExportSnapshot,
             word_wait: Duration,
         ) -> Result<Box<dyn ExportRun>, String> {
+            fall_if_told(|script| &mut script.start_panics, self);
             if let Some(reason) = self.script().refusal.take() {
                 return Err(reason);
             }
@@ -904,6 +947,7 @@ pub mod fake {
 
     impl ExportRun for FakeRunner {
         fn poll(&mut self) -> Option<RunEvent> {
+            fall_if_told(|script| &mut script.poll_panics, self);
             self.script().events.pop_front()
         }
 

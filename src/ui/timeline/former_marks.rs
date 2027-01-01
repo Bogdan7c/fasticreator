@@ -12,29 +12,47 @@ use egui::{Id, Painter, Rect, Sense, Ui, Vec2, WidgetInfo, WidgetType};
 /// Что под знаком читает человек и по чему его находит программа чтения с экрана.
 const WORDS: &str = "Made for the previous video";
 
-/// Ставит знак в правый нижний угол видимой части плашки: в верхнем стоит длина клипа. Узкому клипу он не достаётся: закрыл бы его целиком.
-pub(super) fn show(
-    ui: &mut Ui,
+/// Знак клипа: где он стоит и о чём говорит.
+pub(super) struct Sign {
+    pub place: Rect,
+    works: Vec<FormerWork>,
+}
+
+/// Место знаку — правый нижний угол видимой части плашки: в верхнем стоит длина клипа. На низком клипе это одна и та же строка, и длина отступает от знака. Узкому клипу он не достаётся:
+/// закрыл бы его целиком.
+pub(super) fn sign_of(
     painter: &Painter,
     chip: Rect,
     (document, clip): (&Project, &Clip),
     config: &AppConfig,
-) {
+) -> Option<Sign> {
     let works = document.former_work_on(clip);
     if works.is_empty() {
-        return;
+        return None;
     }
     let layout = &config.layout.former_mark;
     let seen = chip.intersect(painter.clip_rect());
     let side = Vec2::splat(layout.side);
     if seen.width() < layout.side + 2.0 * layout.inset || seen.height() < layout.side {
-        return;
+        return None;
     }
     let corner = seen.right_bottom() - Vec2::splat(layout.inset + layout.side);
-    let sign = Rect::from_min_size(corner, side);
-    painter.rect_filled(sign, layout.side / 4.0, config.theme.panel_bg);
-    draw_icon(painter, sign, IconKind::Warning, config.theme.conflict);
-    let response = ui.interact(sign, id_of(clip.id()), Sense::hover());
+    let place = Rect::from_min_size(corner, side);
+    Some(Sign { place, works })
+}
+
+/// Рисует знак поверх плашки.
+pub(super) fn show(
+    ui: &mut Ui,
+    painter: &Painter,
+    Sign { place, works }: Sign,
+    (document, clip): (&Project, &Clip),
+    config: &AppConfig,
+) {
+    let layout = &config.layout.former_mark;
+    painter.rect_filled(place, layout.side / 4.0, config.theme.panel_bg);
+    draw_icon(painter, place, IconKind::Warning, config.theme.conflict);
+    let response = ui.interact(place, id_of(clip.id()), Sense::hover());
     let label = format!("{WORDS}: {}", clip.name());
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &label));
     response.on_hover_text(words(document, &works));

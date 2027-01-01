@@ -32,6 +32,12 @@ pub struct DoneWork {
     pub variant: Option<VariantId>,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Проверка ждёт: сразу после ближайшего «кончилась» окну приходит посторонняя новость.
+    static NEWS_AFTER_AN_END: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Имя новой операции окна. Каждое новое: повторов у окна не бывает.
 pub(super) fn new_operation() -> Result<OperationId, String> {
     let name = OperationId::new(format!("window:{}", SystemIdentities.fresh()));
@@ -138,7 +144,24 @@ impl WindowController {
 
     /// Как дела у просьбы и у работы, которая из неё вышла.
     pub fn work_state(&self, work: &Ticket) -> JobState {
-        self.as_seen(work.state(&self.session, self.link))
+        let state = self.as_seen(work.state(&self.session, self.link));
+        #[cfg(test)]
+        if state.is_over() && NEWS_AFTER_AN_END.replace(false) {
+            self.ear.waker().wake();
+        }
+        state
+    }
+
+    /// Чужие новости приходят когда угодно, и между двумя взглядами одного кадра тоже. Проверке нужен именно такой миг.
+    #[cfg(test)]
+    pub fn brings_news_after_the_next_end(&self) {
+        NEWS_AFTER_AN_END.set(true);
+    }
+
+    /// Та новость ещё не приходила.
+    #[cfg(test)]
+    pub fn still_owes_that_news(&self) -> bool {
+        NEWS_AFTER_AN_END.get()
     }
 
     /// Как дела у работы заказа с этим местом.

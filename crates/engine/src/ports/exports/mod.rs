@@ -69,7 +69,8 @@ pub const RETRY: &str = "export.retry";
 struct VideoErrand {
     enlisted: Enlisted,
     revision: Revision,
-    underway: Underway,
+    /// Читать незачем: пока поручение живо, видео считается заказанным.
+    _underway: Underway,
     /// Взяло ли заказ ядро.
     taken: Taken,
 }
@@ -297,7 +298,7 @@ impl ExportActions {
                 let errand = VideoErrand {
                     enlisted,
                     revision: input.revision,
-                    underway: self.underway.clone(),
+                    _underway: self.underway.clone(),
                     taken: taken.clone(),
                 };
                 Errand::telling(errand, taken)

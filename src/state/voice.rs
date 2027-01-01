@@ -43,6 +43,19 @@ pub struct VoiceView {
 }
 
 impl VoiceView {
+    /// Микрофон включают, дубль начнётся с места `start`.
+    pub fn preparing(start: Time) -> Self {
+        Self {
+            stage: VoiceStage::Preparing,
+            start,
+            elapsed: Time::ZERO,
+            peaks: Vec::new(),
+            hidden_peaks: 0,
+            track: None,
+            lost: LostSound::default(),
+        }
+    }
+
     /// Волна самого дубля, без отсчёта.
     pub fn shown_peaks(&self) -> &[f32] {
         self.peaks.get(self.hidden_peaks..).unwrap_or_default()

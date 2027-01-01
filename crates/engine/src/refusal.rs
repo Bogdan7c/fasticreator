@@ -58,6 +58,8 @@ pub enum EngineRefusal {
     HelperSilent,
     /// Помощник дописал файл, а редактор так и не сказал, ставить ли его на место.
     EditorSilent,
+    /// То, что в редакторе ведёт экспорт, упало посреди этого видео.
+    ExportCrashed,
     /// Маску вырезает кто-то другой, и дождаться его не вышло.
     FilmBusy,
     /// Готовую маску не прочесть с диска.
@@ -112,6 +114,7 @@ impl EngineRefusal {
             Self::SurfaceChanges => "surface_changes",
             Self::HelperSilent => "helper_silent",
             Self::EditorSilent => "editor_silent",
+            Self::ExportCrashed => "export_crashed",
             Self::FilmBusy => "film_busy",
             Self::FilmDamaged => "film_damaged",
             Self::NotCutOut { .. } => "not_cut_out",
@@ -152,6 +155,7 @@ impl EngineRefusal {
             "surface_changes" => Self::SurfaceChanges,
             "helper_silent" => Self::HelperSilent,
             "editor_silent" => Self::EditorSilent,
+            "export_crashed" => Self::ExportCrashed,
             "film_busy" => Self::FilmBusy,
             "film_damaged" => Self::FilmDamaged,
             "not_cut_out" => about_file(|clip| Self::NotCutOut { clip, number: None })?,

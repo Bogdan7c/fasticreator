@@ -9,9 +9,9 @@ use crate::{
     engine::ports::WindowCard,
     model::project::Project,
     session::{
-        door::{DoorAction, DoorAnswer, DoorView},
+        door::{DoorAction, DoorAnswer, DoorView, Level},
         project::{Errand, Leaving, Next, Wish, coming},
-        window::busy_with,
+        window::{WindowWish, busy_with},
     },
     state::connections::{ConnectorPast, NewSecret, StandingEdit},
     ui::{
@@ -69,6 +69,7 @@ impl EditorApp {
             context.request_repaint();
             return;
         }
+        self.follow_asked_voice(context);
         while let Some(Errand { wish, answer }) = self.errands.take() {
             let done = match wish {
                 Wish::Project { next, leaving } => {
@@ -77,6 +78,11 @@ impl EditorApp {
                     done
                 }
                 Wish::Window { wish, by } => {
+                    if let WindowWish::Record(record) = *wish {
+                        // Ответят ей позже: когда человек увидит, что микрофон сейчас включат.
+                        self.announce_recording(record, by, answer, context);
+                        continue;
+                    }
                     let done = self.fulfil(*wish, &by, context);
                     self.tell_window_after(context, &by);
                     done
@@ -273,7 +279,7 @@ impl EditorApp {
         }
     }
 
-    /// Добавляет папку к правам программы. Права, составленные по-своему, не трогает: ступенью их не выразить.
+    /// Добавляет папку к правам программы.
     pub(super) fn open_folder_to(&mut self, connector: &ConnectorId, folder: &Path) {
         let view = self.door.view();
         // Папки берут из только что прочитанного списка, а не из того, что был на странице до выбора.
@@ -289,16 +295,16 @@ impl EditorApp {
             }
             folders
         };
-        // У программы с ролью ступени нет: папку записывают на неё саму.
-        if known.connector.role.is_some() {
+        // Ступени, вместе с которой называют папки, нет у роли, у прав по-своему и у «No access»: папку записывают на саму
+        // программу.
+        let is_worn = known.connector.role.is_some();
+        let step = known.access.filter(|access| access.level > Level::NoAccess);
+        let Some(mut access) = step.filter(|_| !is_worn) else {
             let folders = with_folder(known.connector.folders);
             self.ask_door(DoorAction::SetFolders {
                 connector: connector.clone(),
                 folders,
             });
-            return;
-        }
-        let Some(mut access) = known.access else {
             return;
         };
         access.folders = with_folder(std::mem::take(&mut access.folders));

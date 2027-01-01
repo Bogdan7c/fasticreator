@@ -82,6 +82,12 @@ pub struct MaskMemory {
 }
 
 impl MaskMemory {
+    /// Речь теперь об этом проекте.
+    pub(super) fn opens(&self, project: ProjectTurn) {
+        self.cutouts.opens(project);
+        self.covers.opens(project);
+    }
+
     /// Другое число — на диске прибавилось готового, и кадр, который его ждал, теперь другой.
     pub fn grown(&self) -> [u64; 2] {
         [self.cutouts.grown(), self.covers.grown()]

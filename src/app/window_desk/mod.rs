@@ -22,6 +22,7 @@ mod sight;
 mod wishes;
 
 pub(super) use presence::PutAway;
+pub(super) use recording::AskedVoice;
 pub(super) use wishes::has_person_acted;
 
 use super::EditorApp;
@@ -227,6 +228,11 @@ impl EditorApp {
             .publish(News::new(untold.cause, body));
     }
 }
+
+#[cfg(test)]
+mod stand;
+#[cfg(test)]
+pub(super) use stand::StandScreen;
 
 #[cfg(test)]
 #[path = "../window_tests/mod.rs"]

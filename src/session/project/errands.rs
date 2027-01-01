@@ -49,13 +49,52 @@ pub struct Errand {
 }
 
 /// Ответ тому, кто просил. Брошенный отвечает отказом сам.
-pub struct Reply(SyncSender<Result<(), Refusal>>);
+pub struct Reply {
+    answer: SyncSender<Result<(), Refusal>>,
+    bond: Arc<Mutex<Bond>>,
+}
+
+/// Кто успел первым: окно начать или просивший уйти. Решают это один раз.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Bond {
+    Open,
+    /// Окно начало, и просивший дождётся конца.
+    Begun,
+    /// Просивший ушёл ни с чем. Начинать уже нельзя.
+    GivenUp,
+}
+
+/// Меняет ещё не решённое. `false` — другая сторона успела раньше.
+fn settle(bond: &Mutex<Bond>, next: Bond) -> bool {
+    let mut bond = bond.lock().unwrap_or_else(PoisonError::into_inner);
+    let is_open = *bond == Bond::Open;
+    if is_open {
+        *bond = next;
+    }
+    is_open
+}
 
 impl Reply {
     pub fn give(self, done: Result<(), Refusal>) {
         // Просивший мог уже уйти.
-        let _ = self.0.send(done);
+        let _ = self.answer.send(done);
     }
+
+    /// Начинает то, чего просивший ждёт лишь до срока. `false` — срок вышел, и ему уже отказали.
+    pub fn begin(&self) -> bool {
+        settle(&self.bond, Bond::Begun)
+    }
+
+    pub fn is_given_up(&self) -> bool {
+        *self.bond.lock().unwrap_or_else(PoisonError::into_inner) == Bond::GivenUp
+    }
+}
+
+/// Поставленная просьба глазами того, кто её поставил.
+struct Asked {
+    number: u64,
+    answered: Receiver<Result<(), Refusal>>,
+    bond: Arc<Mutex<Bond>>,
 }
 
 /// Кем просьбу будит окно.
@@ -125,8 +164,9 @@ impl Errands {
         let _abandoned = std::mem::take(&mut self.desk().waiting);
     }
 
-    fn put(&self, wish: Wish) -> (u64, Receiver<Result<(), Refusal>>) {
+    fn put(&self, wish: Wish) -> Asked {
         let (answer, answered) = sync_channel(1);
+        let bond = Arc::new(Mutex::new(Bond::Open));
         let mut desk = self.desk();
         desk.last += 1;
         let number = desk.last;
@@ -134,16 +174,27 @@ impl Errands {
             number,
             errand: Errand {
                 wish,
-                answer: Reply(answer),
+                answer: Reply {
+                    answer,
+                    bond: bond.clone(),
+                },
             },
         });
-        let wake = desk.wake.clone();
-        // Чужой код зовут без замка.
         drop(desk);
+        self.wake();
+        Asked {
+            number,
+            answered,
+            bond,
+        }
+    }
+
+    fn wake(&self) {
+        // Чужой код зовут без замка.
+        let wake = self.desk().wake.clone();
         if let Some(wake) = wake {
             wake();
         }
-        (number, answered)
     }
 
     /// Забирает просьбу назад. `None` — окно уже взялось за неё.
@@ -159,9 +210,38 @@ impl Errands {
         self.ask(Wish::Window { wish, by })
     }
 
+    /// То же о том, что окно начинает только на глазах у человека. Не начало за `within` — окна не видно: отказ, и начать оно уже не вправе. Кадра этот срок не ждёт, поэтому верен он и для окна,
+    /// которому система кадров не даёт.
+    pub fn ask_window_in_sight(
+        &self,
+        wish: WindowWish,
+        by: Asker,
+        within: Duration,
+    ) -> Result<(), Refusal> {
+        let wish = Box::new(wish);
+        let Asked {
+            number,
+            answered,
+            bond,
+        } = self.put(Wish::Window { wish, by });
+        match answered.recv_timeout(within) {
+            Ok(done) => done,
+            Err(RecvTimeoutError::Timeout) if settle(&bond, Bond::GivenUp) => {
+                self.take_back(number);
+                // Окно могло успеть подписать, что сейчас начнёт: подпись уйдёт с первым же его кадром.
+                self.wake();
+                Err(Refusal::new(RefusalCode::Unavailable).because(reasons::WINDOW_HIDDEN))
+            }
+            // Начало в последний миг: чем кончилось, теперь дождутся.
+            Err(RecvTimeoutError::Timeout) => answered.recv().unwrap_or_else(|_| Err(busy())),
+            Err(RecvTimeoutError::Disconnected) => Err(busy()),
+        }
+    }
+
     fn ask(&self, wish: Wish) -> Result<(), Refusal> {
-        let busy = || Refusal::new(RefusalCode::Busy).because(reasons::WINDOW_BUSY);
-        let (number, answered) = self.put(wish);
+        let Asked {
+            number, answered, ..
+        } = self.put(wish);
         match answered.recv_timeout(self.taken_within) {
             Ok(done) => done,
             Err(RecvTimeoutError::Timeout) if self.take_back(number).is_some() => Err(busy()),
@@ -170,6 +250,10 @@ impl Errands {
             Err(RecvTimeoutError::Disconnected) => Err(busy()),
         }
     }
+}
+
+fn busy() -> Refusal {
+    Refusal::new(RefusalCode::Busy).because(reasons::WINDOW_BUSY)
 }
 
 impl ReplacesProject for Errands {

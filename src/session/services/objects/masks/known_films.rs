@@ -279,9 +279,19 @@ impl KnownFilms {
         own.map(|own| (own.of, films.state(own))).collect()
     }
 
+    /// Речь теперь об этом проекте: зовут раньше, чем о нём что-то напишут или прочтут. Опоздавший не меняет ничего.
+    pub(super) fn opens(&self, project: ProjectTurn) {
+        // Опоздавшему здесь и делать больше нечего.
+        let _ = self.films().turns_to(project);
+    }
+
     /// Человек велел: за эту берутся, даже если сразу после щелчка считать не просили, и раньше остальных. Держится это, пока он не остановит её сам: поправил маску — считают и правку.
-    pub fn ask_for(&self, of: FilmOf) {
+    /// `project` — где он это велел.
+    pub fn ask_for(&self, project: ProjectTurn, of: FilmOf) {
         let mut films = self.films();
+        if films.turns_to(project) == Turned::Late {
+            return;
+        }
         for own in films.of_one_film_with(of) {
             films.stopped.remove(&own);
         }
@@ -289,8 +299,12 @@ impl KnownFilms {
     }
 
     /// Человек остановил: сами за неё больше не берутся, пока не попросит снова. У половинок клипа плёнка одна, и останавливают её всем.
-    pub fn take_back(&self, of: FilmOf) {
+    pub fn take_back(&self, project: ProjectTurn, of: FilmOf) {
         let mut films = self.films();
+        // Работу прежнего проекта сняли уже при новом: номера там свои, и здесь он ничего не останавливал.
+        if films.turns_to(project) == Turned::Late {
+            return;
+        }
         for own in films.of_one_film_with(of) {
             films.asked.remove(&own);
             films.stopped.insert(own);
@@ -338,24 +352,11 @@ impl KnownFilms {
     pub(super) fn names(&self, project: ProjectTurn, named: Vec<Named>) {
         let is_told = {
             let mut films = self.films();
-            let turned = films.project.turn_to(project);
+            let turned = films.turns_to(project);
             if turned == Turned::Late {
                 return;
             }
             let is_same = turned == Turned::Same && films.named == named;
-            // Самая первая просьба могла и кончиться раньше, чем службу впервые спросили: она об этом же проекте.
-            if turned == Turned::Newer {
-                films.looked.clear();
-                films.asked.clear();
-                films.stopped.clear();
-                films.turns.clear();
-                films.suspects.clear();
-                films.mends.clear();
-                let Films {
-                    states, in_work, ..
-                } = &mut *films;
-                states.retain(|film, _| in_work.contains(film));
-            }
             #[cfg(test)]
             {
                 films.rounds += 1;
@@ -474,6 +475,25 @@ impl KnownFilms {
 }
 
 impl Films {
+    /// Переходит на `project`: номера в другом свои, и прежнее забывают. Переходит тот, кто первым говорит о новом проекте, а не только обход службы: иначе её первый круг
+    /// стёр бы неудачу или слово человека, уже сказанные о нём.
+    fn turns_to(&mut self, project: ProjectTurn) -> Turned {
+        let turned = self.project.turn_to(project);
+        // Самая первая просьба могла и кончиться раньше, чем о проекте впервые услышали: она об этом же проекте.
+        if turned == Turned::Newer {
+            self.named.clear();
+            self.looked.clear();
+            self.asked.clear();
+            self.stopped.clear();
+            self.turns.clear();
+            self.suspects.clear();
+            self.mends.clear();
+            let in_work = &self.in_work;
+            self.states.retain(|film, _| in_work.contains(film));
+        }
+        turned
+    }
+
     fn forget_cleared(&mut self, era: u64) {
         if std::mem::replace(&mut self.era, era) == era {
             return;
@@ -691,12 +711,24 @@ mod tests {
         let (former, newer) = crate::session::works::of_project::two_turns();
         let known = known(true);
         known.names(newer, vec![named(1, Some(7), true)]);
-        known.take_back(of(1));
+        known.take_back(newer, of(1));
         let before = known.state_of(newer, of(1));
         known.names(former, vec![named(2, Some(8), true)]);
         assert!(known.is_stopped(of(1)));
         assert_eq!(known.state_of(newer, of(1)), before);
         assert_eq!(known.state_of(former, of(2)), None);
+    }
+
+    /// Человек остановил маску в новом проекте раньше, чем о нём впервые спросили службу: её первый круг этого не стирает. А снятая работа прежнего в новом ничего не останавливает.
+    #[test]
+    fn a_word_said_before_the_first_round_about_a_new_project_is_kept() {
+        let (former, newer) = crate::session::works::of_project::two_turns();
+        let known = known(true);
+        known.names(former, vec![named(1, Some(7), true)]);
+        known.take_back(newer, of(1));
+        known.names(newer, vec![named(1, Some(7), true)]);
+        known.take_back(former, of(2));
+        assert!(known.is_stopped(of(1)) && !known.is_stopped(of(2)));
     }
 
     /// Готовое стёрли. О том, что дело сделано, тот, кто службу спрашивает, мог услышать уже после очистки, и под прежним именем за него не взялись бы никогда. Поэтому это уже другая
@@ -719,7 +751,7 @@ mod tests {
         let known = known(true);
         let failure = EngineError::NothingToTrack;
         known.begin(7, Cause::Asked).end(Err(&failure));
-        known.ask_for(of(1));
+        known.ask_for(PROJECT, of(1));
         known.names(PROJECT, vec![named(1, Some(7), true)]);
         assert_eq!(
             known.state_of(PROJECT, of(1)),
@@ -814,13 +846,13 @@ mod tests {
         assert_eq!(known.grown(), 1, "и неудача тоже");
 
         known.names(PROJECT, vec![named(1, None, false), named(2, None, false)]);
-        known.ask_for(of(1));
-        known.ask_for(of(2));
+        known.ask_for(PROJECT, of(1));
+        known.ask_for(PROJECT, of(2));
         known.names(PROJECT, vec![named(1, None, false)]);
         assert!(known.is_asked(of(1)) && !known.is_asked(of(2)));
-        known.take_back(of(1));
+        known.take_back(PROJECT, of(1));
         assert!(!known.is_asked(of(1)) && known.is_stopped(of(1)));
-        known.ask_for(of(1));
+        known.ask_for(PROJECT, of(1));
         assert!(known.is_asked(of(1)) && !known.is_stopped(of(1)));
     }
     /// Полку очистили — готового на ней нет, и об этом знают сразу. Объявить готовым то, что легло на прежнюю, нельзя.
