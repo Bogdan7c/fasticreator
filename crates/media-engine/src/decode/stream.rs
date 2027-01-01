@@ -11,7 +11,13 @@ use crate::{
     time::MediaTime,
 };
 use ffmpeg_next::{Error, Packet, Rational, codec, ffi, format, frame};
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
+};
+
+/// Занимал ли уже этот процесс видеоблок декодером. Одно на весь процесс и назад не снимается: след остаётся в драйвере.
+static HAS_DECODED_ON_CARD: AtomicBool = AtomicBool::new(false);
 
 /// Отступы назад, если контейнер после seek вернул кадр позже нужного.
 const SEEK_BACKOFF_SECONDS: [i64; 4] = [0, 2, 10, 60];
@@ -272,6 +278,11 @@ struct OpenDecoder {
     expects_gpu: bool,
 }
 
+/// Открывал ли этот процесс декодер видеокарты хоть раз.
+pub(crate) fn has_decoded_on_card() -> bool {
+    HAS_DECODED_ON_CARD.load(Ordering::Acquire)
+}
+
 /// Открывает декодер на видеокарте. Чего она не умеет — кодек, 4:2:2, 4:4:4, 12 бит, —
 /// декодирует процессор.
 fn open_decoder(
@@ -301,6 +312,7 @@ fn open_decoder(
             expects_gpu: false,
         });
     };
+    HAS_DECODED_ON_CARD.store(true, Ordering::Release);
     let mut context = codec::context::Context::from_parameters(parameters)
         .map_err(|error| EngineError::open(path, error))?;
     // SAFETY: контекст ещё не открыт, кодек получен из реестра FFmpeg.

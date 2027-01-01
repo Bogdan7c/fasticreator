@@ -27,6 +27,8 @@ pub struct ProjectFile {
     pub written_at: Option<SystemTime>,
     /// Источники, файлы которых недоступны.
     pub lost: Vec<LostFile>,
+    /// Прежние файлы проекта, рядом с которыми осталась его посчитанная физика.
+    pub physics_left_at: Vec<PathBuf>,
 }
 
 impl ProjectFile {
@@ -45,6 +47,7 @@ impl ProjectFile {
             view: loaded.view,
             written_at: loaded.written_at,
             lost: loaded.lost_files,
+            physics_left_at: loaded.physics_left_at,
         })
     }
 
@@ -65,11 +68,19 @@ impl ProjectFile {
             window: self.view,
             variant: VariantId(self.document.variants.shown),
         };
+        // Копия спасённой работы — не файл проекта: на неё никто не ссылается.
+        let in_file = matches!(lives, Lives::InFile { .. }).then(|| self.document.clone());
         let opened = Opened {
             document: self.document.document,
             origin,
             variants: self.document.variants,
         };
-        (opened, At { lives, look })
+        let at = At {
+            lives,
+            look,
+            in_file,
+            physics_left_at: self.physics_left_at,
+        };
+        (opened, at)
     }
 }

@@ -49,7 +49,7 @@ use crate::{
 };
 use kernel::ProjectTurn;
 use media_engine::playback::Wake;
-use physics::recorder::Recorder;
+use physics::{place::Homestead, recorder::Recorder};
 use protocol::{Place, Refusal};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -80,9 +80,17 @@ fn seen_from(document: &Project, knowledge: &Knowledge, from: &Place) -> Result<
 /// Кто пробует эффекты. Судью заводят на работу: итог зависит от видеокарты, а она бывает и своя, и окна.
 pub type Judging = Arc<dyn Fn(&Underway<'_>) -> Result<Box<dyn Judge>, Refusal> + Send + Sync>;
 
-/// Кто пишет плёнки кеша. Настоящий исполнитель — отдельный процесс, и живёт он не дольше одного дела.
-pub type Making =
-    Arc<dyn Fn(&CacheTask, &dyn Minder, &mut dyn FnMut(f32)) -> Result<(), Stop> + Send + Sync>;
+/// Кто пишет плёнки кеша. Настоящий исполнитель — отдельный процесс.
+pub type Making = Arc<
+    dyn Fn(
+            &CacheTask,
+            &mut cache_making::Helper,
+            &dyn Minder,
+            &mut dyn FnMut(f32),
+        ) -> Result<(), Stop>
+        + Send
+        + Sync,
+>;
 
 /// Память служб этой папки: ни диска, ни видеокарты в ней нет. Копия — о том же самом.
 #[derive(Clone)]
@@ -203,7 +211,6 @@ impl KnownAhead {
             CacheKind::CleanFootage | CacheKind::DetailedFootage | CacheKind::SmoothFrames => {
                 self.footage.look_at_disk();
             }
-            CacheKind::Physics => self.physics.kept.look_at_disk(),
             // О том, что лежит на этих полках, службы впрок не помнят.
             CacheKind::CleanVoices
             | CacheKind::Cutouts
@@ -228,7 +235,7 @@ impl Makers {
     pub fn of_helpers() -> Self {
         Self {
             judging: judging_by_helpers(),
-            making: Arc::new(cache_making::make),
+            making: Arc::new(|task, helper, minder, say| helper.make(task, minder, say)),
             recorder: physics::recorder::by_the_works(),
         }
     }
@@ -241,16 +248,19 @@ pub struct Ahead {
     pub(super) making: Making,
     /// Кто считает физику и пишет её в файл.
     pub(super) recorder: Recorder,
+    /// Чья папка рядом с проектом и на что он ссылается.
+    pub(super) place: Arc<dyn Homestead>,
     /// Как запись в кеш расходится с его очисткой.
     pub gates: CacheGates,
     pub known: KnownAhead,
 }
 
 impl Ahead {
-    /// `gates` — те же полки кеша, что у остальных служб: очищают их у всех сразу. `attention` будит того, кто решает, чего службам не хватает: по документу всего не узнать.
+    /// `place` — папка рядом с проектом: чья она, знает тот, кто держит его файл. `gates` — те же полки кеша, что у остальных служб: очищают их у всех сразу. `attention` будит того, кто решает, чего службам не хватает: по документу всего не узнать.
     pub fn new(
         makers: Makers,
         (proxies, frames): (KnownProxies, KnownFrames),
+        place: Arc<dyn Homestead>,
         gates: &CacheGates,
         attention: &Attention,
     ) -> Self {
@@ -267,18 +277,16 @@ impl Ahead {
             judging,
             making,
             recorder,
+            place,
             gates: gates.clone(),
             known,
         }
     }
 
-    /// С настоящими помощниками.
-    pub fn of_helpers(
-        known: (KnownProxies, KnownFrames),
-        gates: &CacheGates,
-        attention: &Attention,
-    ) -> Self {
-        Self::new(Makers::of_helpers(), known, gates, attention)
+    /// Те же службы, но рядом с проектом хозяйничает этот.
+    #[cfg(test)]
+    pub fn living_at(self, place: Arc<dyn Homestead>) -> Self {
+        Self { place, ..self }
     }
 }
 

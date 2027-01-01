@@ -40,6 +40,11 @@ pub(crate) fn film_moment(index: usize) -> MediaTime {
     MediaTime::from_ticks(i64::midpoint(start.ticks(), end.ticks()))
 }
 
+/// Можно ли этому процессу записать ещё один ролик. Нельзя, если он уже читал видео видеокартой: новый кодер после закрытого декодера подвешивает видеоблок.
+pub fn may_write_again() -> bool {
+    !crate::decode::stream::has_decoded_on_card()
+}
+
 /// Дорожка ролика: её ведёт либо видеоблок, либо процессор.
 enum Track {
     Card(VideoTrack),

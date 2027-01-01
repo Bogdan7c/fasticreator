@@ -3,7 +3,7 @@ use super::{nothing_to_count, refusal_of};
 use crate::{
     engine::{
         ports::{Kit, input},
-        solids::{FinalBodies, KeepFailure, KeepPlace, KeptShelf, KeptStanding, Recording},
+        solids::{FinalBodies, KeepFailure, KeptFile, KeptShelf, Recording},
         whole_montage::{AssemblyError, bodies_for_file},
     },
     model::{knowledge::Knowledge, project::Project},
@@ -31,20 +31,17 @@ pub struct Montage<'a> {
     pub knowledge: &'a Knowledge,
 }
 
-/// Находит тела монтажа. Досчитывает их [`Bodies::record`].
+/// Находит и собирает тела монтажа. Досчитывает их [`Bodies::record`].
 pub type Recorder =
     Arc<dyn Fn(Montage<'_>, &Underway<'_>) -> Result<Box<dyn Bodies>, Refusal> + Send + Sync>;
 
-/// Тела монтажа, какими их увидит экспорт.
+/// Собранные тела монтажа, какими их увидит экспорт.
 pub trait Bodies {
     /// Куда на этой полке ложится их файл. `None` — такого места у полки нет.
-    fn place_on(&self, shelf: &KeptShelf, place: KeepPlace) -> Option<PathBuf>;
+    fn place_on(&self, shelf: &KeptShelf) -> Option<PathBuf>;
 
-    /// Лежит ли там уже этот самый расчёт, целый.
-    fn is_ready_at(&self, path: &Path) -> bool;
-
-    /// Что ещё лежит от этого монтажа.
-    fn standing(&self, shelf: &KeptShelf) -> KeptStanding;
+    /// Лежащий там файл с этим самым падением. Цел ли он, ещё не проверено.
+    fn kept_on(&self, shelf: &KeptShelf) -> Option<KeptFile>;
 
     /// Досчитывает и пишет в черновик. `did` — какая доля готова.
     fn record(
@@ -55,7 +52,7 @@ pub trait Bodies {
     ) -> Result<(), Refusal>;
 
     /// Черновик встал на место.
-    fn stands_at(&self, path: &Path) -> Result<(), Refusal>;
+    fn stands_at(&self, path: &Path, shelf: &KeptShelf) -> Result<(), Refusal>;
 }
 
 /// Тот же расчёт, что и у показа: второй занял бы ещё столько же видеопамяти и считал бы то же самое.
@@ -63,6 +60,10 @@ pub fn by_the_works() -> Recorder {
     Arc::new(|montage, underway| {
         let kit = underway.kit()?;
         let bodies = counted(montage, &kit, underway)?;
+        // Имени файла без собранных тел не узнать: силуэты картинок видны только расчёту.
+        let assembling = bodies.assemble(wakes(underway));
+        let assembled = wait_for(&assembling, underway, &mut |_| ())?;
+        assembled.map_err(|failure| refusal_of(&failure, Path::new("тела")))?;
         Ok(Box::new(ByTheWorks(bodies)))
     })
 }
@@ -93,17 +94,18 @@ fn counted(
 
 struct ByTheWorks(FinalBodies);
 
+fn wakes(underway: &Underway<'_>) -> Wake {
+    let waker = underway.waker();
+    Arc::new(move || waker.wake())
+}
+
 impl Bodies for ByTheWorks {
-    fn place_on(&self, shelf: &KeptShelf, place: KeepPlace) -> Option<PathBuf> {
-        self.0.place_on(shelf, place)
+    fn place_on(&self, shelf: &KeptShelf) -> Option<PathBuf> {
+        self.0.place_on(shelf)
     }
 
-    fn is_ready_at(&self, path: &Path) -> bool {
-        self.0.is_ready_at(path)
-    }
-
-    fn standing(&self, shelf: &KeptShelf) -> KeptStanding {
-        self.0.standing(shelf)
+    fn kept_on(&self, shelf: &KeptShelf) -> Option<KeptFile> {
+        self.0.kept_on(shelf)
     }
 
     fn record(
@@ -112,14 +114,12 @@ impl Bodies for ByTheWorks {
         underway: &Underway<'_>,
         did: &mut dyn FnMut(f32),
     ) -> Result<(), Refusal> {
-        let waker = underway.waker();
-        let news: Wake = Arc::new(move || waker.wake());
-        let recording = self.0.record(draft, news);
+        let recording = self.0.record(draft, wakes(underway));
         wait_for(&recording, underway, did)?.map_err(|failure| refusal_of(&failure, draft))
     }
 
-    fn stands_at(&self, path: &Path) -> Result<(), Refusal> {
-        let taken = self.0.stands_at(path);
+    fn stands_at(&self, path: &Path, shelf: &KeptShelf) -> Result<(), Refusal> {
+        let taken = self.0.stands_at(path, shelf);
         taken.map_err(|error| not_written(path, &error))
     }
 }
@@ -165,21 +165,23 @@ pub mod fake {
         engine::{
             ports::{ForFile, Workshop},
             shelves::Shelves,
-            solids::MontagePhysics,
+            solids::{PaperPhysics, folder_beside},
         },
         model::{
             physics::{Physics, PhysicsRole},
             project::{ClipSpec, TrackKind},
             time::{TICKS_PER_SECOND, Time, TimeRange},
         },
-        session::works::{proof, proof_kinds as kinds},
+        session::{
+            services::ahead::physics::place::{Documents, Hold, Homestead},
+            works::{proof, proof_kinds as kinds},
+        },
         test_support::{DirectEdits as _, TempDir},
     };
+    use kernel::ProjectTurn;
+    use protocol::VariantId;
     use serde_json::Value;
-    use std::{
-        fs,
-        sync::atomic::{AtomicBool, AtomicUsize, Ordering},
-    };
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     /// Кто пишет. Копия — тот же самый.
     #[derive(Clone, Default)]
@@ -207,7 +209,7 @@ pub mod fake {
         pub fn recorder(&self) -> Recorder {
             let paper = self.clone();
             Arc::new(move |montage, _| {
-                let physics = MontagePhysics::of(montage.document, montage.knowledge);
+                let physics = PaperPhysics::of(montage.document, montage.knowledge);
                 Ok(Box::new(OnPaper {
                     physics: physics.ok_or_else(nothing_to_count)?,
                     paper: paper.clone(),
@@ -217,35 +219,18 @@ pub mod fake {
     }
 
     struct OnPaper {
-        physics: MontagePhysics,
+        physics: PaperPhysics,
         paper: Paper,
     }
 
-    impl OnPaper {
-        fn text(&self) -> String {
-            self.physics.print().to_string()
-        }
-    }
-
     impl Bodies for OnPaper {
-        fn place_on(&self, shelf: &KeptShelf, place: KeepPlace) -> Option<PathBuf> {
-            self.physics.place_on(shelf, place)
+        fn place_on(&self, shelf: &KeptShelf) -> Option<PathBuf> {
+            self.physics.place_on(shelf)
         }
 
-        fn is_ready_at(&self, path: &Path) -> bool {
-            let text = fs::read_to_string(path);
-            !self.paper.0.is_forgetful && text.is_ok_and(|text| text == self.text())
-        }
-
-        /// Кому принадлежит чужой листок, по нему не узнать: устаревшим считают любой другой.
-        fn standing(&self, shelf: &KeptShelf) -> KeptStanding {
-            let own = self.place_on(shelf, KeepPlace::Project);
-            let folder = shelf.beside_project.iter();
-            let files = folder.flat_map(|folder| KeptShelf::files_in(folder));
-            KeptStanding {
-                outdated: files.filter(|file| Some(file) != own.as_ref()).collect(),
-                ..KeptStanding::default()
-            }
+        fn kept_on(&self, shelf: &KeptShelf) -> Option<KeptFile> {
+            let kept = self.physics.kept_on(shelf);
+            kept.filter(|_| !self.paper.0.is_forgetful)
         }
 
         fn record(
@@ -263,10 +248,11 @@ pub mod fake {
                 underway.report(0.5);
                 underway.wait_for_news_within(Duration::from_millis(1));
             }
-            fs::write(draft, self.text()).map_err(|error| not_written(draft, &error))
+            let written = self.physics.write(draft);
+            written.map_err(|error| not_written(draft, &error))
         }
 
-        fn stands_at(&self, _: &Path) -> Result<(), Refusal> {
+        fn stands_at(&self, _: &Path, _: &KeptShelf) -> Result<(), Refusal> {
             Ok(())
         }
     }
@@ -274,32 +260,20 @@ pub mod fake {
     /// Мастерская без видеокарты, но с местом для файлов.
     pub struct Folders {
         pub folder: TempDir,
-        /// Записан ли проект: рядом с незаписанным класть некуда.
-        is_saved: bool,
+        shelf: KeptShelf,
     }
 
     impl Folders {
         pub fn new() -> Self {
             Self {
                 folder: TempDir::new("physics"),
-                is_saved: true,
+                shelf: KeptShelf::default(),
             }
         }
 
-        pub fn of_unsaved() -> Self {
-            Self {
-                is_saved: false,
-                ..Self::new()
-            }
-        }
-
-        pub fn shelf(&self) -> KeptShelf {
-            KeptShelf {
-                beside_project: self
-                    .is_saved
-                    .then(|| self.folder.path().join("Film Physics")),
-                cache: Some(self.folder.path().join("cache")),
-            }
+        /// Папка рядом с этим файлом проекта.
+        pub fn beside(&self, file: &str) -> PathBuf {
+            folder_beside(&self.folder.path().join(file))
         }
     }
 
@@ -310,7 +284,7 @@ pub mod fake {
 
         fn shelves(&self) -> Result<Shelves, Refusal> {
             Ok(Shelves {
-                physics: self.shelf(),
+                physics: self.shelf.clone(),
                 ..Shelves::within(self.folder.path())
             })
         }
@@ -325,6 +299,32 @@ pub mod fake {
                 ),
             })
         }
+    }
+
+    /// Проект, который никуда не переезжает. Настоящее место проверяют вместе с настоящими файлами проекта.
+    pub struct Settled {
+        /// `None` — его ещё не записывали.
+        pub folder: Option<PathBuf>,
+        pub film: Project,
+    }
+
+    impl Homestead for Settled {
+        fn hold(&self) -> Result<Hold, Refusal> {
+            let folder = self.folder.clone().ok_or_else(|| {
+                Refusal::new(RefusalCode::Unavailable).because(reasons::PROJECT_NOT_NAMED)
+            })?;
+            Ok(Hold::new(folder, ProjectTurn::FIRST, true, ()))
+        }
+
+        fn documents(&self) -> Option<Documents> {
+            Some(Documents {
+                project: ProjectTurn::FIRST,
+                variants: vec![(VariantId::MAIN, self.film.clone())],
+                past: Vec::new(),
+            })
+        }
+
+        fn has_arrived(&self, _: &Path) {}
     }
 
     /// Титр, который падает на другой титр.
@@ -349,7 +349,12 @@ pub mod fake {
         let proof::Trial::On(mut stage) = trial else {
             unreachable!("монтаж только что назван");
         };
-        stage.tools.workshop = Arc::new(Folders::new());
+        let folders = Folders::new();
+        stage.tools.ahead.place = Arc::new(Settled {
+            folder: Some(folders.beside("film.fcreator")),
+            film: falling_film(),
+        });
+        stage.tools.workshop = Arc::new(folders);
         stage.tools.ahead.recorder = Paper(Arc::new(Page {
             is_forgetful: true,
             ..Page::default()

@@ -1,7 +1,10 @@
 //! Физика монтажа, которую пишут в файл, глазами того, кто об этом попросил: сколько готово, чем кончилось, и просьбы подождать или бросить.
 use super::{
-    keeping::Keeping,
-    kept::{KeepPlace, KeptShelf, KeptStanding, KeptTape, key_of},
+    head::Key,
+    keeping::{Goal, Keeping},
+    kept::KeptTape,
+    shelf::{KeptShelf, key_of},
+    shelved::DocumentPrint,
     stage::stage_of,
     track::Course,
     works::{Office, SolidsWorks},
@@ -110,40 +113,79 @@ pub struct Recording {
 pub struct FinalBodies {
     course: Arc<Course>,
     office: Arc<Office>,
+    /// Отпечаток падения по одному документу: по нему потом решают, нужен ли ещё файл проекту.
+    document: Key,
+}
+
+/// Лежащий рядом с проектом файл с этим самым падением.
+pub struct KeptFile(pub(super) Arc<KeptTape>);
+
+impl KeptFile {
+    pub fn path(&self) -> &Path {
+        self.0.path()
+    }
+
+    /// Читает файл до конца и сверяет суммы. `false` — велели остановиться. Испорченному больше не верят, и просьба посчитает заново.
+    pub fn is_whole(&self, should_stop: &dyn Fn() -> bool) -> io::Result<bool> {
+        self.0.is_whole(should_stop)
+    }
 }
 
 impl FinalBodies {
     /// `None` — тела посчитал не этот расчёт.
-    pub fn of(works: &SolidsWorks, bodies: &Arc<dyn Bodies>) -> Option<Self> {
+    pub fn of(
+        works: &SolidsWorks,
+        bodies: &Arc<dyn Bodies>,
+        document: DocumentPrint,
+    ) -> Option<Self> {
         Some(Self {
             course: stage_of(bodies)?.course().clone(),
             office: works.office(),
+            document: document.0,
         })
     }
 
-    /// Куда на этой полке ложится их файл. `None` — такого места у полки нет.
-    pub fn place_on(&self, shelf: &KeptShelf, place: KeepPlace) -> Option<PathBuf> {
-        shelf.path(place, &key_of(&self.course.world))
+    /// Собирает тела. Пока их нет, неизвестны ни имя файла, ни то, годится ли лежащий рядом: силуэты картинок видны только расчёту. Чем кончилось, скажет [`Recording::outcome`].
+    pub fn assemble(&self, news: Wake) -> Recording {
+        self.ask(Goal::Bodies, news)
     }
 
-    /// Лежит ли там целый файл с этим самым падением.
-    pub fn is_ready_at(&self, path: &Path) -> bool {
-        KeptTape::open_own(path, &key_of(&self.course.world)).is_ok()
+    /// Куда на этой полке ложится их файл. `None` — такого места у полки нет или тела ещё не собраны.
+    pub fn place_on(&self, shelf: &KeptShelf) -> Option<PathBuf> {
+        let layout = self.course.progress().layout().cloned()?;
+        shelf.path(&key_of(&self.course.world), &layout)
     }
 
-    /// Что закреплено за ними на этой полке.
-    pub fn standing(&self, shelf: &KeptShelf) -> KeptStanding {
-        let kept = self.course.progress().kept().cloned();
-        shelf.standing(&self.course.world, kept.as_deref())
+    /// Файл с этим самым падением, если на полке он есть.
+    pub fn kept_on(&self, shelf: &KeptShelf) -> Option<KeptFile> {
+        let (layout, kept) = {
+            let progress = self.course.progress();
+            (progress.layout().cloned()?, progress.kept().cloned())
+        };
+        let files = shelf.files();
+        // Игравшее из файла знает его само: правка цвета меняет отпечаток, но не падение.
+        let is_here = |tape: &Arc<KeptTape>| files.iter().any(|path| path == tape.path());
+        let current = kept
+            .filter(is_here)
+            .filter(|tape| !shelf.health.is_spoiled(tape.path()));
+        let own = current.or_else(|| shelf.made_for(&self.course.world, &layout, &files));
+        own.map(KeptFile)
     }
 
     /// Пишет их в файл `draft`: сначала досчитывает, потом отдаёт кусками. На своё место файл ставит тот, кто просил, и говорит об этом
     /// [`stands_at`](Self::stands_at). `news` зовут после каждого шага.
     pub fn record(&self, draft: &Path, news: Wake) -> Recording {
+        let goal = Goal::File {
+            draft: draft.to_owned(),
+            document: self.document,
+        };
+        self.ask(goal, news)
+    }
+
+    fn ask(&self, goal: Goal, news: Wake) -> Recording {
         let told = Arc::new(Told::telling(news));
-        let course = self.course.clone();
         let wakes = self.office.wakes();
-        let keeping = Keeping::new(course, draft.to_owned(), told.clone(), wakes);
+        let keeping = Keeping::new(self.course.clone(), goal, told.clone(), wakes);
         self.office.keep(keeping);
         Recording {
             course: self.course.clone(),
@@ -153,9 +195,8 @@ impl FinalBodies {
     }
 
     /// Дописанный файл встал сюда. С этого мига выброшенные куски ленты возвращают из него, а не считают заново.
-    pub fn stands_at(&self, path: &Path) -> io::Result<()> {
-        let tape = KeptTape::open(path)?;
-        self.course.keep(Arc::new(tape));
+    pub fn stands_at(&self, path: &Path, shelf: &KeptShelf) -> io::Result<()> {
+        self.course.keep(shelf.open(path)?);
         Ok(())
     }
 }

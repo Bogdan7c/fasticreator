@@ -21,6 +21,11 @@ const ROOM_SHARE: u64 = 20;
 /// Длина имени готового расчёта: отпечаток того, из чего он сделан.
 const NAME_LENGTH: usize = 16;
 
+/// Полки, которых у кеша больше нет. Готовое с них никто не берёт, а место оно занимает.
+const RETIRED: [&str; 1] = ["physics"];
+/// Так кончаются имена недописанных файлов.
+const DRAFT_ENDING: &str = "-part";
+
 /// Сколько байт занимает каждый вид, в порядке [`CacheKind::ALL`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CacheUsage(pub [u64; CacheKind::ALL.len()]);
@@ -152,10 +157,11 @@ impl CacheCare {
     /// освобождают остальные.
     pub fn tidy(&self, allowance: &Allowance, should_stop: &dyn Fn() -> bool) -> Swept {
         let mut swept = Sweeping::default();
+        let retired = sweep_retired(&self.home, should_stop, &mut swept.freed);
         let done = tidy(&self.home, allowance, should_stop, &mut swept, &|kind| {
             self.gates.close(kind, LET_GO_WITHIN, should_stop)
         });
-        self.look_after(done, swept, should_stop)
+        self.look_after(retired.and(done), swept, should_stop)
     }
 
     /// Стирает всё готовое этих видов. На полку ещё пишут — ждёт, пока её отпустят, а не дождалась — оставляет как есть: остальных это не касается.
@@ -274,6 +280,49 @@ impl Piece {
     }
 }
 
+/// Имя ли это готового расчёта.
+fn is_ours(name: &str) -> bool {
+    name.len() == NAME_LENGTH && name.bytes().all(|letter| letter.is_ascii_hexdigit())
+}
+
+/// Убирает то, что осталось от прежних версий программы. Чужое в такой папке остаётся вместе с ней.
+fn sweep_retired(home: &Path, should_stop: &dyn Fn() -> bool, freed: &mut u64) -> io::Result<()> {
+    let is_absent = |error: &io::Error| error.kind() == io::ErrorKind::NotFound;
+    let mut done = Ok(());
+    for folder in RETIRED.map(|name| home.join(name)) {
+        let entries = match fs::read_dir(&folder) {
+            Err(error) if is_absent(&error) => continue,
+            entries => entries?,
+        };
+        for entry in entries {
+            if should_stop() {
+                return Err(stopped());
+            }
+            let path = entry?.path();
+            let name = path.file_name().and_then(|name| name.to_str());
+            let is_left = name.is_some_and(|name| {
+                let draft = name.strip_suffix(DRAFT_ENDING);
+                let draft = draft.and_then(|name| name.get(..NAME_LENGTH));
+                is_ours(name) || draft.is_some_and(is_ours)
+            });
+            if !is_left {
+                continue;
+            }
+            let bytes = weigh(&path)?.map_or(0, |(bytes, _)| bytes);
+            match remove(&path) {
+                Ok(()) => *freed += bytes,
+                Err(error) => done = done.and(Err(error)),
+            }
+        }
+        match fs::remove_dir(&folder) {
+            Err(error) if is_absent(&error) => {}
+            Err(error) if error.kind() == io::ErrorKind::DirectoryNotEmpty => {}
+            gone => done = done.and(gone),
+        }
+    }
+    done
+}
+
 /// Готовые расчёты папки. Чужого и недописанного здесь не видно, поэтому и удалить его нельзя.
 fn pieces_of(
     home: &Path,
@@ -291,10 +340,7 @@ fn pieces_of(
         }
         let path = entry?.path();
         let name = path.file_name().and_then(|name| name.to_str());
-        let is_ours = name.is_some_and(|name| {
-            name.len() == NAME_LENGTH && name.bytes().all(|letter| letter.is_ascii_hexdigit())
-        });
-        if !is_ours {
+        if !name.is_some_and(is_ours) {
             continue;
         }
         // Пока мы смотрели, файл мог убрать сам движок.

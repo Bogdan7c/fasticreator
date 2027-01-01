@@ -21,7 +21,7 @@ use crate::{
     plan::{MontagePlan, PlaybackPlan, Purpose, SnapshotError, track::PlaybackClip},
     project_file::unresolved_sources,
     shelves::{Shelves, steady_shelf},
-    solids::{FinalBodies, SolidsWorks, Stock},
+    solids::{FinalBodies, MontagePhysics, SolidsWorks, Stock},
     steady_making::known_paths,
     timeline::{build_timeline, build_timeline_in},
 };
@@ -146,6 +146,7 @@ pub fn bodies_for_file(
     (project, knowledge): (Project, &Knowledge),
     cancel: &AtomicBool,
 ) -> Result<Option<FinalBodies>, AssemblyError> {
+    let document = MontagePhysics::of_document(&project).map(|own| own.document_print());
     let settled = Settled::of((gpu, shelves), project, knowledge, cancel)?;
     let stock = Stock {
         offline: settled.offline,
@@ -155,8 +156,8 @@ pub fn bodies_for_file(
     };
     let worlds = Some(solids.maker(stock));
     let plan = PlaybackPlan::snapshot_with(&settled.project, &settled.knowledge, worlds)?;
-    let bodies = plan.bodies();
-    Ok(bodies.and_then(|own| FinalBodies::of(solids, &own)))
+    let bodies = plan.bodies().zip(document);
+    Ok(bodies.and_then(|(own, document)| FinalBodies::of(solids, &own, document)))
 }
 
 impl WholeMontage {

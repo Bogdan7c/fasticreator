@@ -1,15 +1,16 @@
-//! `physics.keep`: досчитывает физику монтажа, какой её увидит экспорт, и кладёт файлом: в кеш этого компьютера или рядом с проектом. `physics.kept`: что уже лежит.
+//! `physics.keep`: досчитывает физику монтажа, какой её увидит экспорт, и кладёт файлом рядом с проектом. `physics.kept`: что уже лежит.
+//!
+//! Новый расчёт ложится рядом с прежним: на прежний ещё ссылается записанный проект, другая ветка или прошлое, к которому можно вернуться. Лишнее убирает [`forget`](super::forget), и только после записи
+//! проекта.
 use super::{
-    HAND,
+    HAND, confirmed,
     known::Working,
-    not_named, nothing_to_count,
+    nothing_to_count,
+    place::Hold,
     recorder::{Bodies, Montage},
 };
 use crate::{
-    engine::{
-        cache_kind::CacheKind,
-        solids::{KeepPlace, KeptShelf, MontagePhysics, NotRemoved},
-    },
+    engine::solids::{KeptShelf, MontagePhysics, NotRemoved},
     model::{knowledge::Knowledge, project::Project},
     session::{
         services::ahead::seen_from,
@@ -29,7 +30,7 @@ use protocol::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, json};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub const KEEP: &str = "physics.keep";
 pub const KEPT: &str = "physics.kept";
@@ -43,7 +44,6 @@ pub(super) const RIGHTS: &[Right] = &[Right::SaveProject, Right::WriteFiles];
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct KeepInput {
-    pub place: KeptIn,
     /// Ветка. Не названа — та, которую вы показываете.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub variant: Option<VariantId>,
@@ -57,27 +57,7 @@ pub struct KeepInput {
     pub format: Option<FormatId>,
 }
 
-/// Куда положить посчитанное.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum KeptIn {
-    /// В кеш этого компьютера: показ и экспорт возьмут готовое.
-    Cache,
-    /// Рядом с файлом проекта: на другом компьютере всё упадёт точно так же.
-    Project,
-}
-
-impl From<KeptIn> for KeepPlace {
-    fn from(place: KeptIn) -> Self {
-        match place {
-            KeptIn::Cache => Self::Cache,
-            KeptIn::Project => Self::Project,
-        }
-    }
-}
-
 pub struct KeepErrand {
-    place: KeptIn,
     /// Откуда смотрят на монтаж.
     from: Place,
     /// Он сам, каким его оттуда видно.
@@ -94,8 +74,8 @@ impl Craft for Keep {
     fn described(&self) -> Described {
         Described {
             id: KEEP,
-            summary: "Считает всю физику монтажа в качестве экспорта и кладёт её файлом: в кеш или рядом с проектом. Дальше показ и экспорт берут её готовой, а на другом компьютере \
-                      всё падает точно так же. Устаревшие файлы рядом с проектом убирает, когда новый уже на месте, а заодно и недописанное, брошенное прежними версиями. Лежит там такой же — сразу кончает.",
+            summary: "Считает всю физику монтажа в качестве экспорта и кладёт её файлом рядом с проектом. Дальше показ и экспорт берут её готовой, а на другом компьютере всё падает точно так же. Лежит там \
+                      такой же целый файл — сразу кончает. Прежние расчёты остаются: лишние уходят, когда проект записан и ни одной его ветке, ни отмене они не нужны.",
             doing: "Keeping the physics",
             occupation: HAND,
             signs: SignsOfLife::Given,
@@ -107,6 +87,7 @@ impl Craft for Keep {
             refusals: &[
                 reasons::PHYSICS_NOTHING,
                 reasons::PROJECT_NOT_NAMED,
+                reasons::FILE_OPEN_ELSEWHERE,
                 reasons::ENGINE_FAILED,
                 reasons::RESULT_NOT_STORED,
                 reasons::CARD_NOT_OPENED,
@@ -127,7 +108,6 @@ impl Craft for Keep {
             format: input.format,
         };
         let errand = KeepErrand {
-            place: input.place,
             document: seen_from(&frozen.document, &frozen.knowledge, &from)?,
             knowledge: frozen.knowledge.clone(),
             from,
@@ -150,20 +130,20 @@ impl Craft for Keep {
 
     fn make(&self, errand: &KeepErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
         let known = &underway.tools().ahead.known.physics;
-        let working = known.begins(errand.place.into());
+        let working = known.begins();
         let kept = keep(errand, underway, &working);
         drop(working);
         if !underway.should_stop() {
             let about = &underway.tools().ahead.known;
             about.hears_of(underway.project(), |known| known.physics.ended(&kept));
         }
-        kept.map(|kept| Made::told(kept.told(errand.place)))
+        kept.map(|kept| Made::told(kept.told()))
     }
 
     fn readings(&self) -> Vec<Telling> {
         vec![Telling {
             id: KEPT,
-            summary: "Физика монтажа, который показывает окно: лежит ли она файлом в кеше и рядом с проектом, и нет ли рядом устаревшей. Пусто — в нём никто не падает или окна \
+            summary: "Физика монтажа, который показывает окно: лежит ли она файлом рядом с проектом, цела ли и нет ли рядом расчёта от другого вида тех же предметов. Пусто — в нём никто не падает или окна \
                       нет: тогда о готовом скажет сама physics.keep.",
             input: json!({ "type": "object", "properties": {}, "additionalProperties": false }),
             output: json!({
@@ -171,18 +151,22 @@ impl Craft for Keep {
                 "items": {
                     "type": "object",
                     "properties": {
-                        "in_cache": { "type": "boolean" },
+                        "is_checked": {
+                            "type": "boolean",
+                            "description": "Нет — файлы ещё проверяют, и остальному верить рано."
+                        },
                         "beside_project_bytes": { "type": ["integer", "null"] },
                         "is_outdated": {
                             "type": "boolean",
-                            "description": "Рядом с проектом лежит физика прежнего вида монтажа. Её не показывают."
+                            "description": "Рядом с проектом лежит физика другого вида этого монтажа. Её не показывают."
+                        },
+                        "is_left_behind": {
+                            "type": "boolean",
+                            "description": "Она осталась рядом с прежним файлом проекта. Привезёт её physics.move."
                         },
                         "writing": {
-                            "type": ["object", "null"],
-                            "properties": {
-                                "place": { "enum": ["cache", "project"] },
-                                "share": { "type": "number" }
-                            }
+                            "type": ["number", "null"],
+                            "description": "Какая доля файла готова. Пусто — не пишут."
                         }
                     }
                 }
@@ -195,19 +179,15 @@ impl Craft for Keep {
 
     fn read(&self, _: &ReadingAsked<'_>, memory: &Memory) -> Result<Reading, Refusal> {
         let known = &memory.ahead.physics;
-        let writing = known.working().map(|(place, share)| {
-            let place = match place {
-                KeepPlace::Cache => KeptIn::Cache,
-                KeepPlace::Project => KeptIn::Project,
-            };
-            json!({ "place": place, "share": share })
-        });
-        let shown = known.kept.shown().map(|standing| {
+        let standing = known.kept.standing();
+        let shown = known.kept.is_asked().then(|| {
+            let standing = standing.as_deref();
             json!({
-                "in_cache": standing.is_prepared,
-                "beside_project_bytes": standing.kept,
-                "is_outdated": !standing.outdated.is_empty(),
-                "writing": writing,
+                "is_checked": standing.is_some(),
+                "beside_project_bytes": standing.and_then(|own| own.kept),
+                "is_outdated": standing.is_some_and(|own| !own.outdated.is_empty()),
+                "is_left_behind": standing.is_some_and(|own| own.left_at.is_some()),
+                "writing": known.working(),
             })
         });
         Ok(Reading {
@@ -218,7 +198,7 @@ impl Craft for Keep {
 
     #[cfg(test)]
     fn trial(&self) -> crate::session::works::proof::Trial {
-        super::recorder::fake::trial(json!({ "place": "cache" }))
+        super::recorder::fake::trial(json!({}))
     }
 }
 
@@ -228,23 +208,33 @@ struct Kept {
     print: String,
     bytes: u64,
     was_ready: bool,
-    /// Сколько устаревших файлов убрали.
-    removed: usize,
-    /// И сколько недописанных, брошенных прежними версиями.
-    swept: usize,
 }
 
 impl Kept {
-    fn told(&self, place: KeptIn) -> Map<String, Value> {
+    fn at(path: &Path, was_ready: bool) -> Self {
+        let name = path.file_stem().unwrap_or_default();
+        Self {
+            print: name.to_string_lossy().into_owned(),
+            bytes: KeptShelf::size_of(path),
+            was_ready,
+        }
+    }
+
+    fn told(&self) -> Map<String, Value> {
         Map::from_iter([
-            ("place".to_owned(), json!(place)),
             ("physics".to_owned(), json!(self.print)),
             ("bytes".to_owned(), json!(self.bytes)),
             ("was_ready".to_owned(), json!(self.was_ready)),
-            ("removed_outdated".to_owned(), json!(self.removed)),
-            (REMOVED_ABANDONED.to_owned(), json!(self.swept)),
         ])
     }
+}
+
+/// Полка рядом с проектом и право на неё. Право отпускают, пока считают и пишут: за это время проект вправе переехать.
+pub(super) fn beside(underway: &Underway<'_>) -> Result<(KeptShelf, Hold), Refusal> {
+    let tools = underway.tools();
+    let held = tools.ahead.place.hold()?;
+    let shelf = tools.workshop.for_file()?.shelves.physics;
+    Ok((shelf.moved_to(held.folder.clone()), held))
 }
 
 fn keep(
@@ -254,101 +244,89 @@ fn keep(
 ) -> Result<Kept, Refusal> {
     // Раньше видеокарты: падать некому и с ней.
     MontagePhysics::of(&errand.document, &errand.knowledge).ok_or_else(nothing_to_count)?;
-    let tools = underway.tools();
-    let shelf = tools.workshop.for_file()?.shelves.physics;
-    if errand.place == KeptIn::Project && shelf.beside_project.is_none() {
-        return Err(not_named());
-    }
+    drop(beside(underway)?);
     let montage = Montage {
         document: &errand.document,
         knowledge: &errand.knowledge,
     };
-    let bodies = (tools.ahead.recorder)(montage, underway)?;
-    let own_place = bodies.place_on(&shelf, errand.place.into());
-    let path = own_place
-        .ok_or_else(|| Refusal::new(RefusalCode::Unavailable).because(reasons::ENGINE_NOT_HERE))?;
-    let was_ready = bodies.is_ready_at(&path);
-    if !was_ready {
-        let written = write(&*bodies, (&shelf, errand.place, &path), underway, working);
-        if written.is_err() && errand.place == KeptIn::Project {
-            // Папка рядом с проектом появляется вместе с файлом, а не раньше.
-            KeptShelf::forget_folder_of(&path);
+    let bodies = (underway.tools().ahead.recorder)(montage, underway)?;
+    loop {
+        let (shelf, _) = beside(underway)?;
+        if let Some(path) = whole_on(&*bodies, &shelf, underway)? {
+            return Ok(Kept::at(&path, true));
         }
-        written?;
+        if let Some(path) = write(&*bodies, &shelf, underway, working)? {
+            // Прежние расчёты остаются лежать: на них ещё ссылается записанный проект. Лишнее уберут после его записи.
+            underway.tools().ahead.known.physics.kept.look_at_disk();
+            return Ok(Kept::at(&path, false));
+        }
     }
-    let swept = shelf.sweep(errand.place.into());
-    // Прежние убирают, только когда новый уже на месте.
-    let outdated = match errand.place {
-        KeptIn::Cache => Vec::new(),
-        KeptIn::Project => bodies.standing(&shelf).outdated,
-    };
-    let removed = KeptShelf::remove(&outdated);
-    tools.ahead.known.physics.kept.look_at_disk();
-    let bytes = KeptShelf::size_of(&path);
-    let name = path.file_stem().unwrap_or_default();
-    Ok(Kept {
-        print: name.to_string_lossy().into_owned(),
-        bytes,
-        was_ready,
-        removed: removed.map_err(|lost| not_removed(&lost))?,
-        swept,
-    })
 }
 
-/// Пишет файл и ставит его на место. Кеш могли очистить посреди дела: тогда начинают сначала, и посчитанное ещё в видеопамяти.
-fn write(
+/// Лежащий рядом файл с этим падением, если он цел: читают его до конца. Испорченному больше не верят, и физику считают заново.
+fn whole_on(
     bodies: &dyn Bodies,
-    (shelf, place, path): (&KeptShelf, KeptIn, &Path),
+    shelf: &KeptShelf,
     underway: &Underway<'_>,
-    working: &Working<'_>,
-) -> Result<(), Refusal> {
-    let gates = &underway.tools().ahead.gates;
-    let kind = CacheKind::Physics;
-    loop {
-        let era = gates.era(kind);
-        let was_cleared = || place == KeptIn::Cache && gates.era(kind) != era;
-        match attempt(bodies, (shelf, place, path), underway, working) {
-            Err(_) if was_cleared() && !underway.should_stop() => {}
-            outcome => return outcome,
+) -> Result<Option<PathBuf>, Refusal> {
+    let Some(kept) = bodies.kept_on(shelf) else {
+        return Ok(None);
+    };
+    match kept.is_whole(&|| underway.should_stop()) {
+        Ok(true) => Ok(Some(kept.path().to_owned())),
+        Ok(false) => Err(left()),
+        Err(error) => {
+            eprintln!("{} испорчен: {error}", kept.path().display());
+            Ok(None)
         }
     }
+}
+
+/// Пишет файл и ставит его на место. `None` — пока писали, проект сохранили в другом месте: начинают там, а посчитанное ещё в видеопамяти.
+fn write(
+    bodies: &dyn Bodies,
+    shelf: &KeptShelf,
+    underway: &Underway<'_>,
+    working: &Working<'_>,
+) -> Result<Option<PathBuf>, Refusal> {
+    let path = bodies.place_on(shelf);
+    let path = path
+        .ok_or_else(|| Refusal::new(RefusalCode::Unavailable).because(reasons::ENGINE_NOT_HERE))?;
+    let made_room = shelf.make_room();
+    made_room.map_err(|error| not_written(&path, &error))?;
+    let written = attempt(bodies, (shelf, &path), underway, working);
+    if !matches!(written, Ok(true)) {
+        // Папка рядом с проектом появляется вместе с файлом, а не раньше.
+        KeptShelf::forget_folder_of(&path);
+    }
+    Ok(written?.then_some(path))
 }
 
 fn attempt(
     bodies: &dyn Bodies,
-    (shelf, place, path): (&KeptShelf, KeptIn, &Path),
+    (shelf, path): (&KeptShelf, &Path),
     underway: &Underway<'_>,
     working: &Working<'_>,
-) -> Result<(), Refusal> {
-    let made_room = shelf.make_room(place.into());
-    made_room.map_err(|error| not_written(path, &error))?;
+) -> Result<bool, Refusal> {
     let draft = underway.draft(Spot::Exactly(path.to_owned()))?;
     bodies.record(draft.path(), underway, &mut |share| {
         working.did(share);
         underway.report_in_loop(share);
     })?;
     let ready = draft.seal()?;
-    // С этого мига и пока о файле не расскажут, полку не чистят: «готово» о стёртом никому не нужно.
-    let _writing = match place {
-        KeptIn::Project => None,
-        KeptIn::Cache => {
-            let gates = &underway.tools().ahead.gates;
-            let writing = gates.write(CacheKind::Physics, &|| underway.should_stop());
-            Some(writing.ok_or_else(left)?)
-        }
-    };
-    forget_spoiled(bodies, path)?;
-    underway.publish(vec![ready])?;
-    bodies.stands_at(path)
-}
-
-/// Под этим именем лежит испорченный файл. Имя обещает это самое падение, так что нужен он не был никому, а новому мешает.
-fn forget_spoiled(bodies: &dyn Bodies, path: &Path) -> Result<(), Refusal> {
-    if bodies.is_ready_at(path) {
-        return Ok(());
+    let (now, _held) = beside(underway)?;
+    if now != *shelf {
+        return Ok(false);
     }
-    let removed = KeptShelf::remove(&[path.to_owned()]);
-    removed.map_or_else(|lost| Err(not_written(path, &lost.why)), |_| Ok(()))
+    // Целый файл не трогают никогда: под одним именем падение одно.
+    if shelf.is_taken_by_spoiled(path) {
+        confirmed(underway)?;
+        let removed = KeptShelf::remove(&[path.to_owned()]);
+        removed.map_err(|lost| not_written(path, &lost.why))?;
+    }
+    underway.publish(vec![ready])?;
+    bodies.stands_at(path, shelf)?;
+    Ok(true)
 }
 
 /// Имя файла остаётся хозяину.

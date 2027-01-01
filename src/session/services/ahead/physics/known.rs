@@ -1,8 +1,5 @@
 //! Что помнят о физике, сохранённой файлом: ни диска, ни видеокарты здесь нет. Копия — о том же самом.
-use crate::engine::{
-    ahead::KnownKept,
-    solids::{KeepPlace, folder_beside},
-};
+use crate::engine::{ahead::KnownKept, solids::folder_beside};
 use media_engine::playback::Wake;
 use protocol::Refusal;
 use std::{
@@ -20,28 +17,41 @@ pub struct KnownPhysics {
 #[derive(Default)]
 struct Own {
     now: Mutex<Now>,
-    /// Кого будить, когда проект переехал.
+    /// Кого будить, когда проект переехал или его записали.
     keeper: OnceLock<Wake>,
 }
 
 #[derive(Default)]
 struct Now {
-    /// Что пишут прямо сейчас и какая доля готова.
-    working: Option<(KeepPlace, f32)>,
+    /// Какая доля файла готова. `None` — ничего не пишут.
+    working: Option<f32>,
     /// Почему не вышло последнее, о чём просили.
     problem: Option<Refusal>,
     trips: Vec<Trip>,
     /// Сколько было переездов.
     counted: u64,
+    /// Сколько раз проект записали и после которой записи уже прибрали.
+    saved: u64,
+    tidied: u64,
 }
 
-/// Проект сохранили под другим именем, и его физика осталась у прежнего.
+/// Физика осталась у прежнего файла проекта.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Trip {
     /// Который это переезд по счёту: туда и обратно ездят не один раз.
     pub number: u64,
     pub from: PathBuf,
     pub to: PathBuf,
+    pub start: Start,
+}
+
+/// Кто его начинает.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Start {
+    /// Проект переехал только что: физика едет за ним сама.
+    ByItself,
+    /// О нём прочли в файле проекта: прошлый раз не довезли. Папка бывает и на чужом диске, поэтому без просьбы не начинают.
+    WhenAsked,
 }
 
 /// Пока оно живо, окно показывает, что пишут.
@@ -59,7 +69,13 @@ impl KnownPhysics {
         let _ = self.own.keeper.set(wake);
     }
 
-    pub fn working(&self) -> Option<(KeepPlace, f32)> {
+    fn call(&self) {
+        if let Some(wake) = self.own.keeper.get() {
+            wake();
+        }
+    }
+
+    pub fn working(&self) -> Option<f32> {
         self.now().working
     }
 
@@ -67,10 +83,10 @@ impl KnownPhysics {
         self.now().problem.clone()
     }
 
-    pub(super) fn begins(&self, place: KeepPlace) -> Working<'_> {
+    pub(super) fn begins(&self) -> Working<'_> {
         let mut now = self.now();
         now.problem = None;
-        now.working = Some((place, 0.0));
+        now.working = Some(0.0);
         Working(self)
     }
 
@@ -84,6 +100,19 @@ impl KnownPhysics {
         self.now().problem = None;
     }
 
+    /// Открыли проект из файла `file`. `left_at` — прежние файлы проекта, от которых физика ещё не доехала: так записано в нём самом. Диска здесь нет.
+    pub fn opens(&self, file: Option<&Path>, left_at: &[PathBuf]) {
+        let mut now = self.now();
+        now.trips.clear();
+        now.tidied = now.saved;
+        let Some(file) = file else {
+            return;
+        };
+        for from in left_at {
+            now.departs(folder_beside(from), folder_beside(file), Start::WhenAsked);
+        }
+    }
+
     /// Проект теперь живёт в файле `to`, а жил в `from`. Диска здесь нет: зовёт это тот, кто проект сохранил.
     pub fn has_moved(&self, from: &Path, to: &Path) {
         let [from, to] = [from, to].map(folder_beside);
@@ -92,16 +121,42 @@ impl KnownPhysics {
         }
         {
             let mut now = self.now();
-            now.counted += 1;
-            let number = now.counted;
-            now.trips.push(Trip { number, from, to });
+            // Недовезённое едет дальше прямо со своего места: туда, где проект был между делом, писать больше не нам.
+            for trip in std::mem::take(&mut now.trips) {
+                if trip.from != to {
+                    now.departs(trip.from, to.clone(), trip.start);
+                }
+            }
+            now.departs(from, to, Start::ByItself);
         }
-        if let Some(wake) = self.own.keeper.get() {
-            wake();
-        }
+        self.call();
     }
 
-    /// Переезды, которых ещё не было, по порядку: второй бывает из того места, куда первый ещё не привёз.
+    /// Проект записан: теперь видно, что рядом с ним лишнее.
+    pub fn is_saved(&self) {
+        self.now().saved += 1;
+        self.call();
+    }
+
+    /// После которой записи ещё не прибирали.
+    pub(super) fn untidied(&self) -> Option<u64> {
+        let now = self.now();
+        (now.saved > now.tidied).then_some(now.saved)
+    }
+
+    pub(super) fn is_tidied(&self, saved: u64) {
+        let mut now = self.now();
+        now.tidied = now.tidied.max(saved);
+    }
+
+    /// Ждёт ли что-нибудь, за что берутся сами.
+    #[cfg(test)]
+    pub fn has_errands(&self) -> bool {
+        let trips = self.trips();
+        self.untidied().is_some() || trips.iter().any(|trip| trip.start == Start::ByItself)
+    }
+
+    /// Переезды, которых ещё не было.
     pub fn trips(&self) -> Vec<Trip> {
         self.now().trips.clone()
     }
@@ -111,9 +166,24 @@ impl KnownPhysics {
     }
 }
 
+impl Now {
+    fn departs(&mut self, from: PathBuf, to: PathBuf, start: Start) {
+        if from == to || self.trips.iter().any(|own| own.from == from) {
+            return;
+        }
+        self.counted += 1;
+        self.trips.push(Trip {
+            number: self.counted,
+            from,
+            to,
+            start,
+        });
+    }
+}
+
 impl Working<'_> {
     pub fn did(&self, share: f32) {
-        if let Some((_, known)) = &mut self.0.now().working {
+        if let Some(known) = &mut self.0.now().working {
             *known = share;
         }
     }
@@ -122,5 +192,40 @@ impl Working<'_> {
 impl Drop for Working<'_> {
     fn drop(&mut self) {
         self.0.now().working = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Первый переезд не удался, а проект сохранили ещё раз: физику везут прямо с первого места, и второе её не дожидается. Вернулись на прежнее место — везти оттуда нечего.
+    #[test]
+    fn an_unfinished_trip_goes_on_from_where_it_began() {
+        let known = KnownPhysics::default();
+        let [one, two, three] = ["/a/one.x", "/a/two.x", "/b/three.x"].map(Path::new);
+        known.has_moved(one, two);
+        known.has_moved(two, three);
+        let trips = |known: &KnownPhysics| -> Vec<(PathBuf, PathBuf)> {
+            let trips = known.trips().into_iter();
+            trips.map(|trip| (trip.from, trip.to)).collect()
+        };
+        let [first, second, third] = [one, two, three].map(folder_beside);
+        let expected = [
+            (first.clone(), third.clone()),
+            (second.clone(), third.clone()),
+        ];
+        assert_eq!(trips(&known), expected);
+        known.has_moved(three, one);
+        assert_eq!(trips(&known), [(second, first.clone()), (third, first)]);
+
+        // Открыли проект, в файле которого о недовезённом записано: сам он в дорогу не пускается.
+        known.opens(Some(two), &[one.to_owned()]);
+        let [trip] = &known.trips()[..] else {
+            panic!("переезд один");
+        };
+        assert_eq!(trip.start, Start::WhenAsked);
+        known.opens(None, &[]);
+        assert!(known.trips().is_empty());
     }
 }

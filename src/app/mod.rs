@@ -237,8 +237,8 @@ use crate::session::{
     EnginePorts, Keeper, ProgramPorts,
     door::{DoorDesk, OwnerIs},
     project::{
-        Errands, KeptCopy, Next, ProjectActions, ProjectHome, Replacement, SafePlaces, SaveEvent,
-        UnsavedChoice,
+        Beside, Errands, KeptCopy, Next, ProjectActions, ProjectHome, Replacement, SafePlaces,
+        SaveEvent, UnsavedChoice,
     },
     screen::ScreenPort,
     services::ahead::Ahead,
@@ -623,6 +623,7 @@ impl EditorApp {
         let models = ModelShelf::new(services.models);
         let (card, file) = (lent_card.clone(), home.clone());
         let asked = as_asked(workspace.home(), models.known(), card, move || file.path());
+        let beside = Beside::of(home.clone());
         let attention = Attention::new(exports.clone());
         attention.listens_to(services.playback.sounding());
         let afresh = Afresh::default();
@@ -631,6 +632,7 @@ impl EditorApp {
             ahead: Ahead::new(
                 services.makers,
                 (services.proxies, services.frames),
+                beside.clone(),
                 services.cache_care.gates(),
                 &attention,
             ),
@@ -702,9 +704,7 @@ impl EditorApp {
         known.frames.calls(Arc::new(move || window.wake()));
         let window = controller.waker();
         known.physics.kept.calls(Arc::new(move || window.wake()));
-        let physics = known.physics.clone();
-        let home = controller.home();
-        home.is_followed_by(move |from, to| physics.has_moved(from, to));
+        beside.serve(controller.host(), &known.physics);
         known.detail_pace.begins_with(services.detail_pace);
         engine_ports.pages().tells(controller.waker());
         engine_ports.objects().tells(controller.waker());
@@ -884,6 +884,7 @@ impl EditorApp {
                 view: WindowView::USUAL,
                 written_at,
                 lost: Vec::new(),
+                physics_left_at: Vec::new(),
             })),
         };
         let parting = self.controller.host().parting_with_all();

@@ -82,7 +82,7 @@ pub use counter::{CounterError, InFile, raise_counter};
 pub use effects::as_opened;
 // Отдаём наружу причины отказа при работе с файлом.
 pub use error::{LoadError, WriteError};
-pub use own_file::{Consent, FileTrouble, NotStored, OwnFile, Removal, real_place};
+pub use own_file::{Consent, FileTrouble, NotStored, OwnFile, Removal, WriteRight, real_place};
 pub use print::FilePrint;
 // Отдаём наружу чтение проекта с диска.
 pub use read::{LoadedProject, LostFile, load_document, unresolved_sources};

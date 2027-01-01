@@ -3,7 +3,7 @@
 //! Чем писать, служба берёт из настроек, а не из просьбы: ключи кодера умеют писать файлы, и называть их вправе только хозяин.
 use super::{
     films::Tried,
-    helper::{self, Pace},
+    helper::{self, Helper, Pace},
     measure::{HAND, beside_projects, milliseconds},
     turns::{Drops, Urgent, Waits},
 };
@@ -84,7 +84,14 @@ impl Craft for Try {
         let task = CacheTask::Check {
             recipe: recipe.clone(),
         };
-        let tried = match helper::make(underway, &task, Pace::ASKED, &(), &mut |_| ())? {
+        let tried = match helper::make(
+            underway,
+            &mut Helper::default(),
+            &task,
+            Pace::ASKED,
+            &(),
+            &mut |_| (),
+        )? {
             Ok(_) => recipe_check::last(&recipe).map_or_else(
                 || Tried::Fails("The result was not saved".to_owned().into()),
                 Tried::Works,

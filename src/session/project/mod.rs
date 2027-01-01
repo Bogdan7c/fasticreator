@@ -7,6 +7,7 @@
 //! | Модуль | За что отвечает |
 //! | --- | --- |
 //! | `home` | Документ и место его файла меняются вместе |
+//! | `beside` | Папка рядом с файлом: чья она и на что ссылается проект |
 //! | `saving` | Одна начатая запись |
 //! | `desk` | Стол, за которым дело с файлом ведут от просьбы до конца: человека о нужном спрашивает окно, а решают здесь |
 //! | `desk::judge` | Что делать с работой, которой нет в файле: один ответ человеку и чужой программе |
@@ -20,6 +21,7 @@
 //! | `errands` | Просьбы чужих программ, которые исполняет окно |
 //! | `described` | Имена, входы и права действий |
 mod aside;
+mod beside;
 mod changing;
 mod copies;
 mod described;
@@ -39,6 +41,7 @@ pub mod slow_file;
 mod tests;
 
 pub use aside::{LeftOver, PutIn};
+pub use beside::Beside;
 pub use copies::{KeptCopy, NotKept, Work};
 pub use desk::{
     Choice, FileChoice, Opening, PendingIntent, Person, ProjectDesk, Replacement, SaveEvent,

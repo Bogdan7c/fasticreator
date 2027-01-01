@@ -6,10 +6,10 @@ use super::{
     failure::{self, WorkError},
     films::{Shooting, Stock, Studio},
     keeping::Keeping,
-    kept::{KeptShelf, KeptTape},
     recording::KeepFailure,
     rig::Layout,
     script::Script,
+    shelf::KeptShelf,
     stage::Fallen,
     track::{Course, REEL_STEPS},
 };
@@ -22,7 +22,7 @@ use media_engine::{Gpu, playback::Wake, render::Glance};
 use physics::{PhysicsError, Programs, Reel, Setup, Solver, Step};
 use std::{
     collections::{HashSet, VecDeque},
-    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak},
     thread::JoinHandle,
     time::{Duration, Instant},
 };
@@ -66,6 +66,8 @@ struct Desk {
     /// Что записать на диск.
     keeping: VecDeque<Keeping>,
     is_closed: bool,
+    /// Видеокарта нужна другим: дальше пока не считают.
+    is_held: bool,
     /// Поток упал, и вот номер этого сбоя: считать больше некому.
     crashed: Option<u64>,
 }
@@ -75,9 +77,7 @@ struct Order {
     asked: Instant,
     /// Мир, из которого можно взять начало.
     before: Option<Arc<Course>>,
-    /// Файл, где всё уже посчитано.
-    kept: Option<Arc<KeptTape>>,
-    /// Где искать похожий, если точного нет.
+    /// Где искать файл, в котором всё уже посчитано.
     shelf: KeptShelf,
     causes: Causes,
 }
@@ -115,6 +115,10 @@ impl SolidsWorks {
         self.0.clone()
     }
 
+    pub(crate) fn valve(&self) -> Valve {
+        Valve(Arc::downgrade(&self.0.shared))
+    }
+
     /// Тот же расчёт для снимка монтажа.
     pub fn maker(&self, stock: Stock) -> Arc<dyn WorldMaker> {
         self.maker_because(stock, Causes::UNKNOWN)
@@ -127,6 +131,19 @@ impl SolidsWorks {
             stock,
             causes,
         })
+    }
+}
+
+/// Кран у расчёта. Самого расчёта он в живых не держит.
+pub(crate) struct Valve(Weak<Shared>);
+
+impl Valve {
+    /// Закрыт — начатая порция шагов дойдёт до конца, и видеокарта свободна. Посчитанное остаётся, и открытый он продолжит с того же места.
+    pub(crate) fn hold(&self, is_held: bool) {
+        if let Some(shared) = self.0.upgrade() {
+            shared.desk().is_held = is_held;
+            shared.asked.notify_all();
+        }
     }
 }
 
@@ -190,7 +207,7 @@ struct Maker {
 impl WorldMaker for Maker {
     fn bodies_of(&self, mut world: World) -> Arc<dyn Bodies> {
         self.stock.dress(&mut world);
-        let kept = self.stock.shelves.physics.dress(&mut world);
+        self.stock.shelves.physics.dress(&mut world);
         let shared = &self.office.shared;
         let mut desk = shared.desk();
         let same = desk.known.iter().position(|known| known.world == world);
@@ -217,7 +234,6 @@ impl WorldMaker for Maker {
                     course: course.clone(),
                     asked: Instant::now(),
                     before,
-                    kept,
                     shelf: self.stock.shelves.physics.clone(),
                     causes: self.causes,
                 });
@@ -282,7 +298,7 @@ impl Shared {
                         || has_file_work
                         || !desk.queue.is_empty()
                         || !desk.curious.is_empty()
-                        || next_of(running).is_some()
+                        || (!desk.is_held && next_of(running).is_some())
                     {
                         break;
                     }
@@ -303,7 +319,8 @@ impl Shared {
                 running.retain(|job| {
                     Arc::strong_count(&job.course) > 1 && (!job.is_done || job.course.is_watched())
                 });
-                (next_of(running), std::mem::take(&mut desk.curious))
+                let next = next_of(running).filter(|_| !desk.is_held);
+                (next, std::mem::take(&mut desk.curious))
             };
             // Ответ короткий, а рука ждёт его прямо сейчас: сначала он.
             bring_back(&curious, running, gpu);
@@ -394,7 +411,6 @@ fn bring_back(curious: &[Arc<Course>], running: &mut Vec<Running>, gpu: &Gpu) {
                 course: course.clone(),
                 asked: Instant::now(),
                 before: (!is_lost).then(|| course.clone()),
-                kept: None,
                 shelf: KeptShelf::default(),
                 causes: Causes::UNKNOWN,
             }));
@@ -501,7 +517,6 @@ enum Pace {
 struct Running {
     course: Arc<Course>,
     before: Option<Arc<Course>>,
-    kept: Option<Arc<KeptTape>>,
     shelf: KeptShelf,
     /// Из-за чего мир понадобился: версия документа.
     causes: Causes,
@@ -545,7 +560,6 @@ impl Running {
         Self {
             course: order.course,
             before: order.before,
-            kept: order.kept,
             shelf: order.shelf,
             causes: order.causes,
             stage: Stage::New,
@@ -563,7 +577,6 @@ impl Running {
         self.is_read = false;
         self.reused = 0;
         self.story = Some(journal::counting(Duration::ZERO));
-        self.kept = None;
         self.before = None;
         self.stage = Stage::New;
     }
@@ -709,26 +722,6 @@ impl Running {
         Ok(())
     }
 
-    /// Файл, где этот мир уже посчитан: точно такой или с теми же шагами.
-    fn kept_for(
-        &self,
-        own: Option<Arc<KeptTape>>,
-        layout: &Layout,
-        cast: &Cast,
-        script: &Script<'_>,
-    ) -> Option<Arc<KeptTape>> {
-        let (first, last) = (script.first, script.last);
-        let print_of = |number: usize| script.step(first + number as i64).print();
-        let length = (last - first) as usize;
-        let shelf = &self.shelf;
-        let kept = own.or_else(|| shelf.with_same_steps(layout.print, first, print_of, length))?;
-        let fits = kept.fits(cast.shape(REEL_STEPS), (first, last));
-        if !fits {
-            eprintln!("Закреплённая физика другого вида: она считается заново");
-        }
-        fits.then_some(kept)
-    }
-
     /// Собирает тела и берёт готовое начало из прежнего мира. `None` — считать нечего.
     fn assemble(
         &mut self,
@@ -742,8 +735,8 @@ impl Running {
         }
         let (first, last) = (script.first, script.last);
         let layout = Arc::new(Layout::of(gpu, &cast, (first, last))?);
-        let own = self.kept.take();
-        if let Some(kept) = self.kept_for(own, &layout, &cast, &script) {
+        let print_of = |number: usize| script.step(first + number as i64).print();
+        if let Some(kept) = self.shelf.find(&self.course.world, &layout, print_of) {
             basis::settle_read(&self.course, &layout, &self.causes);
             self.course.begin_read(layout, kept);
             self.is_read = true;
@@ -753,7 +746,6 @@ impl Running {
         let ready = before
             .as_ref()
             .and_then(|before| before.progress().reusable(&layout));
-        let print_of = |number: usize| script.step(first + number as i64).print();
         let ready = ready.map(|ready| ready.until_differs((last - first) as usize, print_of));
         let worlds = (&*self.course, before.as_deref());
         basis::settle(worlds, &layout, ready.as_ref(), &self.causes);

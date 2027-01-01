@@ -66,10 +66,20 @@ pub(super) struct Progress {
     basis: Option<Basis>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Source {
+    #[default]
+    Counted,
+    /// Из файла: снимков у неё нет, и продолжить её не с чего.
+    Read,
+}
+
 /// Лента кусками и снимок перед каждым. Все они лежат в видеопамяти, а миры, у которых общее начало, делят их. `None`
 /// вместо куска — его выбросили, чтобы не занимать память: по снимку его посчитают снова, когда до него дойдут.
 #[derive(Clone, Default)]
 struct Tape {
+    /// Откуда она взялась: выброшенный кусок посчитанной возвращают со снимка, а прочитанной — только из файла.
+    from: Source,
     reels: Vec<Option<Reel>>,
     /// Снимок перед куском. `None` — тел ещё не отпускали.
     starts: Vec<Option<Snapshot>>,
@@ -91,6 +101,7 @@ impl Tape {
     /// Ничего не посчитано.
     fn blank() -> Self {
         Self {
+            from: Source::Counted,
             reels: Vec::new(),
             starts: vec![None],
         }
@@ -210,9 +221,9 @@ impl Progress {
         })
     }
 
-    /// Взята ли лента из файла целиком: снимков у такой нет.
+    /// Взята ли лента из файла целиком.
     fn is_read(&self) -> bool {
-        self.kept.is_some() && self.tape.starts.len() < self.tape.reels.len()
+        self.tape.from == Source::Read
     }
 
     pub(super) const fn kept(&self) -> Option<&Arc<KeptTape>> {
@@ -565,6 +576,7 @@ impl Course {
         progress.layout = Some(layout);
         progress.steps = kept.steps().to_vec();
         progress.tape = Tape {
+            from: Source::Read,
             reels: vec![None; progress.steps.len().div_ceil(REEL_STEPS)],
             starts: vec![None],
         };

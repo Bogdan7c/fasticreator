@@ -4,7 +4,7 @@
 //! лежат на диске и годятся до смены видеокарты или драйвера.
 use super::{
     films::{KnownFilms, Measuring},
-    helper::{self, Pace},
+    helper::{self, Helper, Pace},
     turns::{Drops, Urgent, Waits},
 };
 use crate::{
@@ -136,7 +136,14 @@ impl Craft for Measure {
         for (place, format) in errand.formats.iter().enumerate() {
             let task = CacheTask::Trial { format: *format };
             shown.says(Some(*format), all - place);
-            match helper::make(underway, &task, Pace::ASKED, &(), &mut |_| ())? {
+            match helper::make(
+                underway,
+                &mut Helper::default(),
+                &task,
+                Pace::ASKED,
+                &(),
+                &mut |_| (),
+            )? {
                 // Числа записал помощник.
                 Ok(_) => trials.refresh(*format),
                 Err(failure) => {

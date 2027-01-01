@@ -1,5 +1,8 @@
 //! Сторона того, кто просит: запускает помощника и ведёт его до конца.
-use super::{HELPER_FLAG, task::CacheTask};
+use super::{
+    HELPER_FLAG,
+    task::{CacheTask, OpenMontage},
+};
 use crate::{
     cache_folder::share_cache_home,
     helper_channel::{HelperFailure, HelperMessage, Skipped, to_line},
@@ -126,73 +129,143 @@ pub fn make(
     minder: &dyn Minder,
     progress: &mut dyn FnMut(f32),
 ) -> Result<(), Stop> {
-    let arguments = [HELPER_FLAG.into()];
-    make_with(THIS_PROGRAM.into(), &arguments, task, minder, progress)
-}
-
-fn make_with(
-    program: OsString,
-    arguments: &[OsString],
-    task: &CacheTask,
-    minder: &dyn Minder,
-    progress: &mut dyn FnMut(f32),
-) -> Result<(), Stop> {
-    let story = journal::helper(journal::Helper::CacheMaking);
-    let made = run(program, arguments, task, minder, progress);
-    story.is_over(match &made {
-        Ok(()) | Err(Stop::Skipped(_)) => HelperIs::Done,
-        Err(Stop::Cancelled) => HelperIs::Cancelled,
-        Err(Stop::Failed(_) | Stop::NotStarted(_)) => HelperIs::Failed,
-    });
+    let mut helper = Helper::default();
+    let made = helper.make(task, minder, progress);
+    helper.leaves(minder.nurse());
     made
 }
 
-fn run(
+/// Помощник одной работы, от дела к делу.
+///
+/// На каждое дело заводят новый процесс, и, доделав его, он уходит. Кроме одного случая: рисуя кусок, где что-то падает, он посчитал падение с самого начала, и следующему куску оно
+/// нужно всё целиком. Поэтому такой помощник остаётся и ждёт следующего куска того же монтажа ([`is_resting`](Self::is_resting)): видеокарта пока свободна, занята только её память.
+///
+/// Кодер всё это время у помощника. Брошенное значение убивает его: между делами он ничего не пишет.
+pub struct Helper {
     program: OsString,
-    arguments: &[OsString],
-    task: &CacheTask,
-    minder: &dyn Minder,
-    progress: &mut dyn FnMut(f32),
-) -> Result<(), Stop> {
-    let task = to_line(task)?;
-    let cannot_start = |error: std::io::Error| Stop::NotStarted(error.to_string());
-    let mut command = Command::new(program);
-    share_cache_home(&mut command)
-        .args(arguments)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        // Жалобы драйвера остаются в терминале редактора.
-        .stderr(Stdio::inherit());
-    // Брошенного помощника убивает и дожидается тот, кто его завёл.
-    let mut helper = minder.nurse().start(&mut command).map_err(cannot_start)?;
-    let (Some(mut input), Some(output)) = (helper.take_input(), helper.take_output()) else {
-        return Err("Cannot talk to the helper.".to_owned().into());
-    };
-    if let Err(error) = input
-        .write_all(task.as_bytes())
-        .and_then(|()| input.flush())
-    {
-        // Причину назовёт его молчание: он умер раньше, чем дочитал задание.
-        eprintln!("cache: задание не передано: {error}");
-    }
-    let messages = listen(output).map_err(cannot_start)?;
-    let outcome = follow(&messages, input, minder, progress);
-    // Следующая работа начнётся, только когда этот процесс отпустит видеокарту.
-    if let Err(error) = leave(&mut *helper, minder.nurse()) {
-        eprintln!("cache: не узнать, вышел ли помощник: {error}");
-    }
-    outcome
+    arguments: Vec<OsString>,
+    resting: Option<Resting>,
 }
 
-/// Ждёт, пока помощник выйдет сам. Зависшего останавливает тот, кто его завёл: сразу после этого помощника бросают.
-fn leave(helper: &mut dyn Running, nurse: &dyn Nurse) -> std::io::Result<()> {
-    let deadline = Instant::now() + CANCEL_PATIENCE;
-    while !helper.is_over()? && Instant::now() < deadline {
-        // Ждать велят или нет, а процесс ещё жив, и это тоже шаг.
-        nurse.keeps_waiting();
-        std::thread::sleep(CHECK_INTERVAL);
+struct Resting {
+    talk: Talk,
+    /// Монтаж, который он собрал и для которого всё посчитал.
+    montage: OpenMontage,
+}
+
+impl Default for Helper {
+    fn default() -> Self {
+        Self::run_by(THIS_PROGRAM.into(), vec![HELPER_FLAG.into()])
     }
-    Ok(())
+}
+
+impl Helper {
+    /// Помощник, за которого отвечает вот эта программа.
+    pub const fn run_by(program: OsString, arguments: Vec<OsString>) -> Self {
+        Self {
+            program,
+            arguments,
+            resting: None,
+        }
+    }
+
+    /// Ждёт ли он следующего куска с посчитанным падением в памяти.
+    pub const fn is_resting(&self) -> bool {
+        self.resting.is_some()
+    }
+
+    /// Прощается с тем, кто ждёт следующего дела. Возвращается, когда он отпустил видеокарту.
+    pub fn leaves(&mut self, nurse: &dyn Nurse) {
+        if let Some(resting) = self.resting.take() {
+            resting.talk.ends(nurse);
+        }
+    }
+
+    /// Выполняет задание. Кто уже помнит падение этого монтажа, тому его и отдают.
+    pub fn make(
+        &mut self,
+        task: &CacheTask,
+        minder: &dyn Minder,
+        progress: &mut dyn FnMut(f32),
+    ) -> Result<(), Stop> {
+        let story = journal::helper(journal::Helper::CacheMaking);
+        let made = self.run(task, minder, progress);
+        story.is_over(match &made {
+            Ok(()) | Err(Stop::Skipped(_)) => HelperIs::Done,
+            Err(Stop::Cancelled) => HelperIs::Cancelled,
+            Err(Stop::Failed(_) | Stop::NotStarted(_)) => HelperIs::Failed,
+        });
+        made
+    }
+
+    fn run(
+        &mut self,
+        task: &CacheTask,
+        minder: &dyn Minder,
+        progress: &mut dyn FnMut(f32),
+    ) -> Result<(), Stop> {
+        let line = to_line(task)?;
+        let montage = task.drawn_montage();
+        if self.resting.as_ref().map(|own| &own.montage) != montage {
+            self.leaves(minder.nurse());
+        }
+        let mut talk = match self.resting.take() {
+            Some(resting) => resting.talk,
+            None => self.starts(minder.nurse())?,
+        };
+        talk.asks(&line);
+        match (talk.follow(minder, progress), montage) {
+            (Ended::Rests(made), Some(montage)) => {
+                let montage = montage.clone();
+                self.resting = Some(Resting { talk, montage });
+                made
+            }
+            (Ended::Rests(made) | Ended::Leaves(made), _) => {
+                // Следующая работа начнётся, только когда этот процесс отпустит видеокарту.
+                talk.ends(minder.nurse());
+                made
+            }
+        }
+    }
+
+    fn starts(&self, nurse: &dyn Nurse) -> Result<Talk, Stop> {
+        let cannot_start = |error: std::io::Error| Stop::NotStarted(error.to_string());
+        let mut command = Command::new(&self.program);
+        share_cache_home(&mut command)
+            .args(&self.arguments)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            // Жалобы драйвера остаются в терминале редактора.
+            .stderr(Stdio::inherit());
+        // Брошенного помощника убивает и дожидается тот, кто его завёл.
+        let mut process = nurse.start(&mut command).map_err(cannot_start)?;
+        let (Some(input), Some(output)) = (process.take_input(), process.take_output()) else {
+            return Err("Cannot talk to the helper.".to_owned().into());
+        };
+        Ok(Talk {
+            process,
+            input: Some(input),
+            messages: listen(output).map_err(cannot_start)?,
+            is_held: false,
+        })
+    }
+}
+
+/// Разговор с живым помощником.
+struct Talk {
+    process: Box<dyn Running>,
+    /// `None` — вход закрыли, и это значит «заканчивай».
+    input: Option<ChildStdin>,
+    messages: Receiver<HelperMessage>,
+    /// Последняя просьба была подождать.
+    is_held: bool,
+}
+
+/// Чем кончилось дело и что стало с помощником.
+enum Ended {
+    Leaves(Result<(), Stop>),
+    /// Ждёт следующего.
+    Rests(Result<(), Stop>),
 }
 
 /// Читает сообщения своим потоком: чтение канала нельзя прервать, когда пора проверить просьбы.
@@ -216,60 +289,104 @@ fn listen(output: ChildStdout) -> std::io::Result<Receiver<HelperMessage>> {
     Ok(messages)
 }
 
-fn follow(
-    messages: &Receiver<HelperMessage>,
-    input: ChildStdin,
-    minder: &dyn Minder,
-    progress: &mut dyn FnMut(f32),
-) -> Result<(), Stop> {
-    let mut input = Some(input);
-    let mut is_held = false;
-    let mut deadline = Instant::now() + SILENCE_PATIENCE;
-    loop {
-        let wish = minder.wish();
-        if wish == Wish::Leave && input.take().is_some() {
-            deadline = Instant::now() + CANCEL_PATIENCE;
+impl Talk {
+    fn asks(&mut self, line: &str) {
+        let Some(input) = &mut self.input else {
+            return;
+        };
+        let written = input.write_all(line.as_bytes());
+        if let Err(error) = written.and_then(|()| input.flush()) {
+            // Причину назовёт его молчание: он умер раньше, чем дочитал задание.
+            eprintln!("cache: задание не передано: {error}");
         }
-        let wants_hold = wish == Wish::Hold;
-        if wants_hold != is_held
-            && let Some(input) = &mut input
-        {
-            is_held = wants_hold;
-            let word = if is_held { Word::Hold } else { Word::Go };
-            if writeln!(input, "{}", word.text()).is_err() {
-                // Канал закрыт с той стороны: сейчас придёт итог или кончатся сообщения.
-                eprintln!("cache: помощник не слышит просьбу {word:?}");
-            }
-        }
-        if is_held && input.is_some() {
-            minder.rests();
-        }
-        match messages.recv_timeout(CHECK_INTERVAL) {
-            Ok(HelperMessage::Progress(done)) => {
-                progress(done as f32);
-                if input.is_some() {
-                    deadline = Instant::now() + SILENCE_PATIENCE;
+    }
+
+    /// Ждёт, пока помощник выйдет сам. Зависшего останавливает тот, кто его завёл: сразу после этого помощника бросают.
+    fn ends(mut self, nurse: &dyn Nurse) {
+        self.input = None;
+        let deadline = Instant::now() + CANCEL_PATIENCE;
+        loop {
+            match self.process.is_over() {
+                Ok(false) if Instant::now() < deadline => {}
+                Ok(_) => return,
+                Err(error) => {
+                    eprintln!("cache: не узнать, вышел ли помощник: {error}");
+                    return;
                 }
             }
-            // Так говорит только экспорт.
-            Ok(HelperMessage::Draft(_) | HelperMessage::Unimproved(_)) => {}
-            Ok(HelperMessage::Finished) => return Ok(()),
-            Ok(HelperMessage::Skipped(why)) => return Err(Stop::Skipped(why)),
-            Ok(HelperMessage::Cancelled) => return Err(Stop::Cancelled),
-            Ok(HelperMessage::Failed(reason)) => return Err(Stop::Failed(reason)),
-            Err(RecvTimeoutError::Disconnected) if input.is_none() => return Err(Stop::Cancelled),
-            Err(RecvTimeoutError::Disconnected) => {
-                return Err("The helper stopped unexpectedly.".to_owned().into());
+            // Ждать велят или нет, а процесс ещё жив, и это тоже шаг.
+            nurse.keeps_waiting();
+            std::thread::sleep(CHECK_INTERVAL);
+        }
+    }
+
+    /// Передаёт перемену: подождать или продолжать.
+    fn holds(&mut self, is_held: bool) {
+        if is_held == self.is_held {
+            return;
+        }
+        let Some(input) = &mut self.input else {
+            return;
+        };
+        self.is_held = is_held;
+        let word = if is_held { Word::Hold } else { Word::Go };
+        if writeln!(input, "{}", word.text()).is_err() {
+            // Канал закрыт с той стороны: сейчас придёт итог или кончатся сообщения.
+            eprintln!("cache: помощник не слышит просьбу {word:?}");
+        }
+    }
+
+    fn follow(&mut self, minder: &dyn Minder, progress: &mut dyn FnMut(f32)) -> Ended {
+        let mut deadline = Instant::now() + SILENCE_PATIENCE;
+        loop {
+            let wish = minder.wish();
+            if wish == Wish::Leave && self.input.take().is_some() {
+                deadline = Instant::now() + CANCEL_PATIENCE;
             }
-            Err(RecvTimeoutError::Timeout) if is_held && input.is_some() => {
-                // Молчит, потому что так попросили.
-                deadline = Instant::now() + SILENCE_PATIENCE;
+            self.holds(wish == Wish::Hold);
+            let is_asked_to_leave = self.input.is_none();
+            let is_waiting = self.is_held && !is_asked_to_leave;
+            if is_waiting {
+                minder.rests();
             }
-            Err(RecvTimeoutError::Timeout) if Instant::now() < deadline => {}
-            Err(RecvTimeoutError::Timeout) if input.is_none() => return Err(Stop::Cancelled),
-            Err(RecvTimeoutError::Timeout) => {
-                return Err("The helper does not answer.".to_owned().into());
-            }
+            let made = match self.messages.recv_timeout(CHECK_INTERVAL) {
+                Ok(HelperMessage::Progress(done)) => {
+                    progress(done as f32);
+                    if !is_asked_to_leave {
+                        deadline = Instant::now() + SILENCE_PATIENCE;
+                    }
+                    continue;
+                }
+                // Так говорит только экспорт.
+                Ok(HelperMessage::Draft(_) | HelperMessage::Unimproved(_)) => continue,
+                Ok(HelperMessage::Rests(why)) => {
+                    let made = why.map_or(Ok(()), |why| Err(Stop::Skipped(why)));
+                    return if is_asked_to_leave {
+                        Ended::Leaves(made)
+                    } else {
+                        Ended::Rests(made)
+                    };
+                }
+                Ok(HelperMessage::Finished) => Ok(()),
+                Ok(HelperMessage::Skipped(why)) => Err(Stop::Skipped(why)),
+                Ok(HelperMessage::Cancelled) => Err(Stop::Cancelled),
+                Ok(HelperMessage::Failed(reason)) => Err(Stop::Failed(reason)),
+                Err(RecvTimeoutError::Disconnected) if is_asked_to_leave => Err(Stop::Cancelled),
+                Err(RecvTimeoutError::Disconnected) => {
+                    Err("The helper stopped unexpectedly.".to_owned().into())
+                }
+                Err(RecvTimeoutError::Timeout) if is_waiting => {
+                    // Молчит, потому что так попросили.
+                    deadline = Instant::now() + SILENCE_PATIENCE;
+                    continue;
+                }
+                Err(RecvTimeoutError::Timeout) if Instant::now() < deadline => continue,
+                Err(RecvTimeoutError::Timeout) if is_asked_to_leave => Err(Stop::Cancelled),
+                Err(RecvTimeoutError::Timeout) => {
+                    Err("The helper does not answer.".to_owned().into())
+                }
+            };
+            return Ended::Leaves(made);
         }
     }
 }

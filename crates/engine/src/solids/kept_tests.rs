@@ -1,8 +1,8 @@
 //! Закреплённая физика: файл играет то же самое, устаревший за верный не сходит, а испорченный ничего не ломает.
 #![allow(clippy::unwrap_used)]
 use super::{
-    FinalBodies, KeepFailure, KeepPlace, KeptShelf, KeptStanding, MontagePhysics, Recording,
-    ShownWorld, Stock,
+    FinalBodies, KeepFailure, KeptShelf, KeptStanding, MontagePhysics, Recording, ShownWorld,
+    Stock,
     hit_tests::timeline,
     on_purpose,
     picture_tests::VIEW,
@@ -15,16 +15,20 @@ use crate::{
     ahead::KnownKept,
     model::{
         ids::ClipId,
+        media::{MediaKind, MediaSourceSpec, MediaStreams},
         physics::{MatterKind, Physics, PhysicsKnob as Knob, PhysicsRole},
-        project::{ClipSpec, Project},
+        project::{ClipSpec, MediaPlace, NewTrackPlace, Project, Speed},
+        shape::{Shape, ShapeKind},
+        time::Time,
     },
     plan::{PlaybackPlan, Purpose},
     project_file,
+    test_support::DirectEdits as _,
     timeline::to_media_time,
 };
 use media_engine::{
     render::{FrameRenderer, RenderPace},
-    test_support::{gpu, read_pixels},
+    test_support::{gpu, media, read_pixels},
 };
 use std::{
     fs,
@@ -34,10 +38,10 @@ use std::{
 };
 
 /// Папка проекта, которая исчезает вместе с проверкой.
-struct Folder(PathBuf);
+pub(super) struct Folder(PathBuf);
 
 impl Folder {
-    fn new(name: &str) -> Self {
+    pub(super) fn new(name: &str) -> Self {
         let own = format!("fasticreator-kept-{name}-{}", std::process::id());
         let path = std::env::temp_dir().join(own);
         // Следы прошлого запуска, если он упал.
@@ -47,16 +51,11 @@ impl Folder {
     }
 
     fn shelf(&self) -> KeptShelf {
-        KeptShelf {
-            beside_project: Some(self.0.join("Film Physics")),
-            cache: Some(self.0.join("cache")),
-        }
+        KeptShelf::beside(Some(self.0.join("Film Physics")))
     }
 
-    fn files(&self) -> Vec<PathBuf> {
-        let folder = fs::read_dir(self.0.join("Film Physics"));
-        let files = folder.into_iter().flatten();
-        files.map(|file| file.unwrap().path()).collect()
+    pub(super) fn files(&self) -> Vec<PathBuf> {
+        KeptShelf::files_in(&self.0.join("Film Physics")).unwrap()
     }
 }
 
@@ -68,14 +67,14 @@ impl Drop for Folder {
 }
 
 /// Редактор, который только что открыл этот проект.
-struct Desk {
-    project: Project,
+pub(super) struct Desk {
+    pub(super) project: Project,
     works: SolidsWorks,
-    stock: Stock,
+    pub(super) stock: Stock,
 }
 
 impl Desk {
-    fn open(project: &Project, folder: &Folder) -> Self {
+    pub(super) fn open(project: &Project, folder: &Folder) -> Self {
         // Проект проходит через файл, как на другом компьютере.
         let project = project_file::decode(&project_file::encode(project).unwrap()).unwrap();
         let mut stock = stock();
@@ -95,41 +94,56 @@ impl Desk {
         }
     }
 
-    fn plan(&self) -> PlaybackPlan {
+    pub(super) fn plan(&self) -> PlaybackPlan {
         let maker = self.works.maker(self.stock.clone());
         PlaybackPlan::snapshot_with(&self.project, &Knowledge::default(), Some(maker)).unwrap()
     }
 
-    fn frame(&self, at: f64) -> Vec<u8> {
-        let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
-        let at = to_media_time(seconds(at));
-        let frame = renderer.render(&timeline(&self.plan()), at, VIEW).unwrap();
-        assert_eq!(frame.issues, vec![]);
-        read_pixels(&frame).tight()
+    pub(super) fn frame(&self, at: f64) -> Vec<u8> {
+        drawn(&self.plan(), at)
+    }
+
+    /// Тела этого монтажа, собранные как для файла.
+    pub(super) fn bodies(&self) -> FinalBodies {
+        let bodies = self.plan().bodies().unwrap();
+        let document = MontagePhysics::of_document(&self.project).unwrap();
+        let bodies = FinalBodies::of(&self.works, &bodies, document.document_print()).unwrap();
+        ended(&bodies.assemble(Arc::new(|| {}))).unwrap();
+        bodies
     }
 
     /// Пишет файл и ставит его на место, как это делает служба.
-    fn keep(&self, place: KeepPlace) {
+    fn keep(&self) -> PathBuf {
         let shelf = &self.stock.shelves.physics;
-        let bodies = self.plan().bodies().unwrap();
-        let bodies = FinalBodies::of(&self.works, &bodies).unwrap();
-        let path = bodies.place_on(shelf, place).unwrap();
-        shelf.make_room(place).unwrap();
+        let bodies = self.bodies();
+        let path = bodies.place_on(shelf).unwrap();
+        shelf.make_room().unwrap();
         let draft = path.with_extension("draft");
         let recording = bodies.record(&draft, Arc::new(|| {}));
         ended(&recording).unwrap();
         assert!((recording.share() - 1.0).abs() < 1e-6);
-        assert!(!bodies.is_ready_at(&path) && bodies.is_ready_at(&draft));
+        assert!(!path.exists(), "под своим именем файл один и навсегда");
         fs::rename(&draft, &path).unwrap();
-        bodies.stands_at(&path).unwrap();
+        bodies.stands_at(&path, shelf).unwrap();
+        assert_eq!(bodies.kept_on(shelf).unwrap().path(), path);
+        path
     }
 
     fn standing(&self) -> KeptStanding {
         let bodies = self.plan().bodies().unwrap();
-        ShownWorld::of(&bodies)
-            .unwrap()
-            .standing(&self.stock.shelves.physics)
-            .unwrap()
+        let shelf = &self.stock.shelves.physics;
+        let started = Instant::now();
+        loop {
+            let shown = ShownWorld::of(&bodies).unwrap();
+            if let Some(standing) = shown.standing((shelf, &[]), &|| false) {
+                return standing;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "тела не собраны"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     /// Взята ли физика из файла, а не посчитана.
@@ -141,8 +155,22 @@ impl Desk {
     }
 }
 
+pub(super) fn drawn(plan: &PlaybackPlan, at: f64) -> Vec<u8> {
+    let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
+    let at = to_media_time(seconds(at));
+    let frame = renderer.render(&timeline(plan), at, VIEW).unwrap();
+    assert_eq!(frame.issues, vec![]);
+    read_pixels(&frame).tight()
+}
+
+/// Дописан ли файл и сходятся ли в нём суммы.
+fn is_whole(path: &Path) -> bool {
+    let tape = KeptShelf::default().open(path);
+    tape.is_ok_and(|tape| tape.is_whole(&|| false).is_ok_and(|is_whole| is_whole))
+}
+
 /// Ждёт, чем кончится запись. Зависшей её зовут по молчанию, как и служба: программная карта на занятой машине считает долго, но доля растёт.
-fn ended(recording: &Recording) -> Result<(), KeepFailure> {
+pub(super) fn ended(recording: &Recording) -> Result<(), KeepFailure> {
     let mut last = (recording.share(), Instant::now());
     loop {
         if let Some(outcome) = recording.outcome() {
@@ -193,10 +221,10 @@ fn a_kept_fall_is_the_same_on_another_computer() {
     let first = Desk::open(&project, &folder);
     let counted = MOMENTS.map(|at| first.frame(at));
     assert_eq!(first.standing(), KeptStanding::default());
-    first.keep(KeepPlace::Project);
+    first.keep();
     let standing = first.standing();
     assert!(standing.kept.is_some_and(|bytes| bytes > 1000));
-    assert!(!standing.is_prepared && standing.outdated.is_empty());
+    assert!(standing.outdated.is_empty());
 
     let other = Desk::open(&project, &folder);
     assert!(other.is_read(3.9));
@@ -221,27 +249,17 @@ fn a_kept_file_is_named_as_in_earlier_versions() {
     let title = stage.title("FALL", [0.0, -300.0]);
     stage.set(title, Knob::Bounce, 60.0.into());
     stage.square(PhysicsRole::Brittle, [300.0, -200.0]);
-    Desk::open(&stage.project, &folder).keep(KeepPlace::Project);
+    Desk::open(&stage.project, &folder).keep();
     let names: Vec<_> = folder
         .files()
         .iter()
         .map(|path| path.file_stem().unwrap().to_owned())
         .collect();
-    assert_eq!(names, ["8ff2fdab0e8e3b78"]);
-}
-
-/// Посчитанное впрок ложится в кеш и там же находится.
-#[test]
-fn a_prepared_fall_waits_in_the_cache() {
-    let folder = Folder::new("cache");
-    let mut stage = Stage::new();
-    stage.square(PhysicsRole::Solid, [0.0, -300.0]);
-    let desk = Desk::open(&stage.project, &folder);
-    desk.keep(KeepPlace::Cache);
-    assert!(folder.files().is_empty(), "проекта это не касается");
-    let next = Desk::open(&stage.project, &folder);
-    assert!(next.is_read(1.0));
-    assert!(next.standing().is_prepared && next.standing().kept.is_none());
+    // Вторая часть имени — о собранных телах, и на каждой видеокарте она своя.
+    let [name] = &names[..] else {
+        panic!("файл один");
+    };
+    assert!(name.to_str().unwrap().starts_with("8ff2fdab0e8e3b78-"));
 }
 
 /// Лента не помещается в видеопамять: куски возвращают по одному, и файл всё равно дописывается.
@@ -251,7 +269,7 @@ fn a_fall_too_long_for_the_memory_is_kept_whole() {
     // Букв хватает: выбрасывают куски ленты целиком, что бы на них ни лежало.
     let project = letters();
     let roomy = Desk::open(&project, &Folder::new("cramped-roomy"));
-    Desk::cramped(&project, &folder).keep(KeepPlace::Project);
+    Desk::cramped(&project, &folder).keep();
     let next = Desk::cramped(&project, &folder);
     assert!(next.is_read(0.4));
     for at in MOMENTS {
@@ -265,7 +283,7 @@ fn an_outdated_fall_is_never_shown() {
     let folder = Folder::new("outdated");
     let mut stage = Stage::new();
     let load = stage.square(PhysicsRole::Solid, [0.0, -300.0]);
-    Desk::open(&stage.project, &folder).keep(KeepPlace::Project);
+    Desk::open(&stage.project, &folder).keep();
 
     stage.restyle(load, |style| style.opacity = 50.0);
     let pale = Desk::open(&stage.project, &folder);
@@ -295,7 +313,7 @@ fn a_broken_file_is_counted_again() {
     stage.set(load, Knob::Bounce, 70.0.into());
     let first = Desk::open(&stage.project, &folder);
     let counted = first.frame(4.5);
-    first.keep(KeepPlace::Project);
+    first.keep();
     let [file] = &folder.files()[..] else {
         panic!("файл один");
     };
@@ -327,7 +345,7 @@ fn a_hostile_file_cannot_hurt() {
     let mut stage = Stage::new();
     stage.square(PhysicsRole::Solid, [0.0, -300.0]);
     let desk = Desk::open(&stage.project, &folder);
-    desk.keep(KeepPlace::Project);
+    desk.keep();
     let files = folder.files();
     let whole = fs::read(&files[0]).unwrap();
     super::kept::survives(&whole, Path::new(&files[0]));
@@ -347,14 +365,14 @@ fn a_kept_final_replaces_the_draft() {
     let mut edited = Desk::open(&stage.project, &folder);
     edited.stock.purpose = Purpose::Editing;
     assert!(edited.frame(2.0) != last, "черновик грубее");
-    exported.keep(KeepPlace::Project);
+    exported.keep();
     let mut edited = Desk::open(&stage.project, &folder);
     edited.stock.purpose = Purpose::Editing;
     assert!(edited.frame(2.0) == last);
 }
 
 /// Монтаж, где падает одна буква с этим именем.
-fn letter(name: &str) -> Project {
+pub(super) fn letter(name: &str) -> Project {
     let mut stage = Stage::new();
     let letter = ClipSpec::text(name, "o", range(0.0, 6.0));
     let letter = letter.with_physics(Physics::new(PhysicsRole::Solid));
@@ -364,12 +382,11 @@ fn letter(name: &str) -> Project {
 }
 
 /// Пишет физику этого монтажа в черновик рядом с проектом.
-fn recorded(desk: &Desk, folder: &Folder) -> (Recording, FinalBodies, PathBuf) {
-    let bodies = desk.plan().bodies().unwrap();
-    let bodies = FinalBodies::of(&desk.works, &bodies).unwrap();
+fn recorded(desk: &Desk, folder: &Folder) -> (Recording, PathBuf) {
+    let bodies = desk.bodies();
     let draft = folder.0.join("draft");
     let recording = bodies.record(&draft, Arc::new(|| {}));
-    (recording, bodies, draft)
+    (recording, draft)
 }
 
 /// Пока видеокарта нужна глазам, ради файла не считают ни шага, а потом продолжают с того же места.
@@ -377,7 +394,7 @@ fn recorded(desk: &Desk, folder: &Folder) -> (Recording, FinalBodies, PathBuf) {
 fn a_recording_gives_way_and_goes_on() {
     let folder = Folder::new("held");
     let desk = Desk::open(&letters(), &folder);
-    let (recording, bodies, draft) = recorded(&desk, &folder);
+    let (recording, draft) = recorded(&desk, &folder);
     recording.hold(true);
     // Начатая порция дойдёт до конца, и дальше ничего не движется.
     let settled = || {
@@ -392,7 +409,7 @@ fn a_recording_gives_way_and_goes_on() {
     assert!(recording.share() < 1.0 && recording.outcome().is_none());
     recording.hold(false);
     ended(&recording).unwrap();
-    assert!(bodies.is_ready_at(&draft));
+    assert!(is_whole(&draft));
 }
 
 /// Бросили запись — расчёт жив, а новая доходит до конца.
@@ -400,13 +417,13 @@ fn a_recording_gives_way_and_goes_on() {
 fn an_abandoned_recording_lets_the_works_go_on() {
     let folder = Folder::new("left");
     let desk = Desk::open(&letters(), &folder);
-    let (recording, bodies, draft) = recorded(&desk, &folder);
+    let (recording, draft) = recorded(&desk, &folder);
     recording.hold(true);
     drop(recording);
-    assert!(!bodies.is_ready_at(&draft));
-    let (again, bodies, draft) = recorded(&desk, &folder);
+    assert!(!is_whole(&draft));
+    let (again, draft) = recorded(&desk, &folder);
     ended(&again).unwrap();
-    assert!(bodies.is_ready_at(&draft));
+    assert!(is_whole(&draft));
 }
 
 /// Физика сорвалась — файла нет: он врал бы, что предметы стоят. Считать нечего или некому — это тоже сказано.
@@ -414,16 +431,19 @@ fn an_abandoned_recording_lets_the_works_go_on() {
 fn a_broken_fall_is_never_kept() {
     let folder = Folder::new("failed");
     let desk = Desk::open(&letter(&on_purpose::named(30)), &folder);
-    let (recording, _, draft) = recorded(&desk, &folder);
+    let (recording, draft) = recorded(&desk, &folder);
     assert!(matches!(ended(&recording), Err(KeepFailure::Broken)));
     assert!(!draft.exists());
 
     let crashed = Desk::open(&letter(&on_purpose::crash(10)), &folder);
     let (recording, ..) = recorded(&crashed, &folder);
     assert!(matches!(ended(&recording), Err(KeepFailure::Gone)));
-    // Поток расчёта упал, и следующая запись ждать его не станет.
-    let (recording, ..) = recorded(&crashed, &folder);
-    assert!(matches!(ended(&recording), Err(KeepFailure::Gone)));
+    // Поток расчёта упал, и следующая просьба ждать его не станет.
+    let bodies = crashed.plan().bodies().unwrap();
+    let document = MontagePhysics::of_document(&crashed.project).unwrap();
+    let bodies = FinalBodies::of(&crashed.works, &bodies, document.document_print()).unwrap();
+    let gone = ended(&bodies.assemble(Arc::new(|| {})));
+    assert!(matches!(gone, Err(KeepFailure::Gone)));
 }
 
 /// Диска не хватило, папку убрали: беда названа, а расчёт работает дальше.
@@ -431,50 +451,11 @@ fn a_broken_fall_is_never_kept() {
 fn a_file_that_cannot_be_written_is_told() {
     let folder = Folder::new("nowhere");
     let desk = Desk::open(&letter("o"), &folder);
-    let bodies = desk.plan().bodies().unwrap();
-    let bodies = FinalBodies::of(&desk.works, &bodies).unwrap();
+    let bodies = desk.bodies();
     let nowhere = folder.0.join("no such folder/draft");
     let outcome = ended(&bodies.record(&nowhere, Arc::new(|| {})));
     assert!(matches!(outcome, Err(KeepFailure::Disk(_))));
-    desk.keep(KeepPlace::Project);
-}
-
-/// Чей это монтаж и что от него лежит рядом с проектом, видно и без расчёта. Испорченный файл «сохранённым» не назовут, но уберут вместе с остальными.
-#[test]
-fn the_disk_is_understood_without_the_card() {
-    let folder = Folder::new("shelved");
-    let mut stage = Stage::new();
-    let load = stage.square(PhysicsRole::Solid, [0.0, -300.0]);
-    let knowledge = Knowledge::default();
-    let physics = |project: &Project| MontagePhysics::of(project, &knowledge).unwrap();
-    let before = physics(&stage.project);
-    let desk = Desk::open(&stage.project, &folder);
-    let shelf = &desk.stock.shelves.physics;
-    assert_eq!(before.files_beside(shelf), Vec::<PathBuf>::new());
-    desk.keep(KeepPlace::Project);
-    assert_eq!(before.files_beside(shelf), folder.files());
-    assert!(before.standing(shelf).kept.is_some());
-
-    // Соседний титр ни с кем не встречается, и падению до него дела нет.
-    let title = ClipSpec::text("o", "o", range(0.0, 1.0));
-    stage.put(title, [0.0, 0.0]);
-    assert_eq!(physics(&stage.project).print(), before.print());
-    let throw = property::KnobValue::Vector2([400.0, 0.0]);
-    stage.set(load, Knob::Throw, throw);
-    let thrown = physics(&stage.project);
-    assert_ne!(thrown.print(), before.print());
-    assert_eq!(thrown.files_beside(shelf), folder.files(), "устарел");
-
-    // Чужое в этой папке не трогают, а своё узнают и испорченным.
-    fs::write(folder.0.join("Film Physics/notes.txt"), "mine").unwrap();
-    let own = folder.files().into_iter();
-    let own: Vec<_> = own
-        .filter(|path| path.extension().is_some_and(|it| it == "physics"))
-        .collect();
-    fs::write(&own[0], "spoiled").unwrap();
-    assert_eq!(before.standing(shelf).kept, None);
-    assert_eq!(before.files_beside(shelf), own);
-    assert!(MontagePhysics::of(&Project::new(Default::default()), &knowledge).is_none());
+    desk.keep();
 }
 
 /// Окно узнаёт о файлах из памяти: смотрят на диск один раз на монтаж и ещё раз, когда файлов стало больше.
@@ -487,22 +468,136 @@ fn the_window_hears_of_the_files_without_the_disk() {
     let known = KnownKept::default();
     let (tells, told) = std::sync::mpsc::channel();
     known.calls(Arc::new(move || tells.send(()).unwrap()));
-    let patience = Duration::from_secs(20);
-    known.seek(ShownWorld::of(&bodies), shelf);
-    told.recv_timeout(patience).unwrap();
-    assert_eq!(*known.standing(), KeptStanding::default());
+    let until = |what: &str, shelf: &KeptShelf, is_so: &dyn Fn(&KeptStanding) -> bool| {
+        let started = Instant::now();
+        loop {
+            known.seek(ShownWorld::of(&bodies), shelf, Vec::new());
+            if known.standing().is_some_and(|standing| is_so(&standing)) {
+                return;
+            }
+            let waited = started.elapsed();
+            assert!(waited < Duration::from_secs(20), "не узнали: {what}");
+            // Звонок мог относиться и к прежнему взгляду.
+            let _ = told.recv_timeout(Duration::from_millis(50));
+        }
+    };
+    assert_eq!(known.standing(), None, "ещё ни о чём не спросили");
+    until("пусто", shelf, &|standing| {
+        *standing == KeptStanding::default()
+    });
 
-    desk.keep(KeepPlace::Project);
+    desk.keep();
     let before = known.edition();
     known.look_at_disk();
     assert_ne!(known.edition(), before);
-    let started = Instant::now();
-    while known.standing().kept.is_none() {
-        assert!(started.elapsed() < patience, "о файле не узнали");
-        known.seek(ShownWorld::of(&bodies), shelf);
-        // Звонок мог относиться и к прежнему взгляду.
-        let _ = told.recv_timeout(Duration::from_millis(50));
-    }
-    known.seek(None, shelf);
-    assert_eq!(*known.standing(), KeptStanding::default(), "монтаж закрыли");
+    until("файл", shelf, &|standing| standing.kept.is_some());
+
+    // Проект сохранили в другом месте: о прежней папке больше не говорят ни мгновения.
+    let elsewhere = KeptShelf::beside(Some(folder.0.join("Other Physics")));
+    known.seek(ShownWorld::of(&bodies), &elsewhere, Vec::new());
+    assert!(
+        known
+            .standing()
+            .is_none_or(|standing| standing.kept.is_none())
+    );
+    until("новая папка", &elsewhere, &|standing| {
+        standing.kept.is_none()
+    });
+    known.seek(None, shelf, Vec::new());
+    assert_eq!(known.standing(), None, "монтаж закрыли");
+}
+
+/// Всё, что рисует кадр, обязано ответить: зависший показ хуже любого пересчёта.
+pub(super) fn answers<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    let (sender, answer) = std::sync::mpsc::channel();
+    // Не дождались — поток остаётся висеть, а проверка кончается отказом.
+    std::thread::spawn(move || sender.send(work()));
+    answer
+        .recv_timeout(Duration::from_secs(60))
+        .expect("кадр ждёт вечно")
+}
+
+/// Падение короче одного куска ленты: файл унесли, когда описание уже прочли, а до самой ленты дело не дошло.
+#[test]
+fn a_short_fall_survives_the_loss_of_its_file() {
+    let folder = Folder::new("short");
+    let mut stage = Stage::new();
+    let load = ClipSpec::shape(Shape::new(ShapeKind::Rectangle), range(0.0, 0.4));
+    stage.put(
+        load.with_physics(Physics::new(PhysicsRole::Solid)),
+        [0.0, -300.0],
+    );
+    let first = Desk::open(&stage.project, &folder);
+    let counted = first.frame(0.3);
+    first.keep();
+    let desk = Desk::open(&stage.project, &folder);
+    let plan = desk.plan();
+    fs::remove_file(&folder.files()[0]).unwrap();
+    let shown = answers(move || drawn(&plan, 0.3));
+    assert!(shown == counted);
+    drop(desk);
+}
+
+/// Испортили тот самый кусок, на который смотрят, а описание цело. Файл отвергнут до конца сеанса: пересчёт не берёт его снова, а запись не считает готовым.
+#[test]
+fn a_spoiled_piece_is_never_chosen_again() {
+    let folder = Folder::new("spoiled");
+    let mut stage = Stage::new();
+    stage.square(PhysicsRole::Solid, [0.0, -300.0]);
+    let first = Desk::open(&stage.project, &folder);
+    let counted = first.frame(0.3);
+    first.keep();
+    let file = folder.files().remove(0);
+    let mut spoiled = fs::read(&file).unwrap();
+    spoiled[40..60].fill(0xa5);
+    fs::write(&file, spoiled).unwrap();
+    let desk = Desk::open(&stage.project, &folder);
+    let plan = desk.plan();
+    let again = desk.plan();
+    assert!(answers(move || drawn(&plan, 0.3)) == counted);
+    assert!(answers(move || drawn(&again, 0.4)) == first.frame(0.4));
+    assert_eq!(
+        desk.standing().kept,
+        None,
+        "испорченное не выдают за сохранённое"
+    );
+    let bodies = desk.bodies();
+    assert!(bodies.kept_on(&desk.stock.shelves.physics).is_none());
+    KeptShelf::remove(&[file]).unwrap();
+    desk.keep();
+    assert!(desk.standing().kept.is_some());
+}
+
+/// Файл с тем же именем и того же размера кадра, а нарисовано другое: прежнее падение к нему не относится.
+#[test]
+fn another_picture_under_the_same_name_falls_anew() {
+    let folder = Folder::new("picture");
+    let file = folder.0.join("logo.png");
+    // Видно у второй картинки не всё: силуэт у неё узкий и стоит сбоку.
+    let draw = |name: &str, seen: u32| {
+        let alpha = format!("if(lt(X,{seen}),255,0)");
+        let picture = media(
+            name,
+            &format!(
+                "-f lavfi -i color=white:s=200x200,format=rgba,geq=r=200:g=40:b=40:a='{alpha}' -frames:v 1"
+            ),
+        );
+        fs::copy(picture, &file).unwrap();
+    };
+    draw("kept-whole.png", 200);
+    let mut stage = Stage::new();
+    let streams = MediaStreams::only(MediaKind::Video);
+    let source = MediaSourceSpec::new("logo.png", streams, seconds(60.0));
+    let source = source.with_path(file.to_str().unwrap()).into_still_image();
+    let source = stage.project.add_source(source).unwrap();
+    let logo = ClipSpec::media("Logo", source, range(0.0, 6.0), Time::ZERO, Speed::NORMAL);
+    let logo = logo.with_physics(Physics::new(PhysicsRole::Solid));
+    let place = MediaPlace::NewTrack(NewTrackPlace::Bottom);
+    let logo = stage.project.insert_media(logo, place).unwrap().main.clip;
+    stage.set(logo, Knob::Bounce, 60.0.into());
+    Desk::open(&stage.project, &folder).keep();
+    draw("kept-narrow.png", 60);
+    let fresh = Desk::open(&stage.project, &Folder::new("picture-alone"));
+    let counted = fresh.frame(3.0);
+    assert!(Desk::open(&stage.project, &folder).frame(3.0) == counted);
 }

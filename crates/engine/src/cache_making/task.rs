@@ -210,6 +210,14 @@ impl FramesTask {
 }
 
 impl CacheTask {
+    /// Монтаж, кадры которого рисуют. `None` — дело не о них.
+    pub(super) const fn drawn_montage(&self) -> Option<&OpenMontage> {
+        match self {
+            Self::Frames(task) => Some(&task.montage),
+            _ => None,
+        }
+    }
+
     pub fn edges(part: &EdgePart, style: FilmStyle) -> Self {
         Self::Edges(EdgesTask {
             source: part.source.clone(),

@@ -1,18 +1,24 @@
 //! «Prepare now», «Keep with project» и «Remove from project» от нажатия до файла и обратно в показ.
 #![allow(clippy::unwrap_used)]
 use crate::{
-    app::{DocumentOrigin, editing_tests::Window, picker::FilePicker},
+    app::{
+        DocumentOrigin, editing_tests::Window, picker::FilePicker, range_actions::FRAMES_ARE_OFF,
+    },
+    cache_making::CacheTask,
     editor::{EditorCommand, PhysicsEdit},
     engine::solids::{KeptShelf, SolidsWorks},
     model::{ids::ClipId, physics::PhysicsKnob, project::TrackKind},
     project_file::AtomicProjectWriter,
     session::services::ahead::physics::recorder::fake::falling_film,
+    state::kept_physics::KeptPhysicsFiles,
     test_support::TempDir,
     ui::file_menu::FileMenuChoice,
+    workspace::FrameChoice,
 };
 use egui_kittest::kittest::Queryable as _;
 use media_engine::test_support::gpu;
 use property::KnobValue;
+use protocol::VariantId;
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -59,8 +65,7 @@ impl Bench {
         let solids = SolidsWorks::new(gpu(), Arc::new(|| {})).unwrap();
         let neural = media_engine::Neural::start(gpu(), || {}).unwrap();
         app.card = Some((gpu(), neural));
-        app.playback
-            .count_physics_with(solids, folder.path().join("cache"));
+        app.playback.count_physics_with(solids);
         app.replace_document(falling_film(), DocumentOrigin::New);
         let names = ["second.fcreator", "film.fcreator"].map(|name| folder.file(name));
         let picker = Names(Mutex::new(names.into()));
@@ -78,6 +83,15 @@ impl Bench {
         let clips = self.window.clips(TrackKind::Text);
         let mut clips = clips.iter().filter(|clip| clip.name() == "Буква");
         clips.next().unwrap().id()
+    }
+
+    /// Другая упругость — другое падение.
+    fn bounces(&mut self, bounce: f32) {
+        let values = [(PhysicsKnob::Bounce.id(), KnobValue::Number(bounce))];
+        let edit = PhysicsEdit::Values(values.into());
+        let clip = self.letter();
+        let bouncier = EditorCommand::EditPhysics { clip, edit };
+        self.window.app().controller.apply(bouncier).unwrap();
     }
 
     /// Сохраняет проект под следующим именем.
@@ -109,7 +123,7 @@ impl Bench {
     }
 
     fn files_beside(&self, project: &str) -> Vec<PathBuf> {
-        KeptShelf::files_in(&self.folder.path().join(format!("{project} Physics")))
+        KeptShelf::files_in(&self.folder.path().join(format!("{project} Physics"))).unwrap()
     }
 
     /// Играет ли показ физику из файла, а не считает сам.
@@ -137,7 +151,8 @@ fn keep_with_project_reaches_the_file_and_the_show_takes_it_ready() {
 
     bench.saves_as();
     bench.window.wait_until("переезда", |window| {
-        window.app().state.kept_physics.kept.is_some()
+        let files = window.app().state.kept_physics.files;
+        matches!(files, KeptPhysicsFiles::Kept(_))
     });
     assert_eq!(bench.files_beside("second"), {
         let old = bench.files_beside("film").into_iter();
@@ -152,30 +167,108 @@ fn keep_with_project_reaches_the_file_and_the_show_takes_it_ready() {
     assert_eq!(bench.files_beside("film").len(), 1, "прежний проект цел");
 }
 
-/// Готовое в кеше годится, пока физику не поправили. Устаревшее рядом с проектом названо, а обновлённое его заменяет.
+/// Устаревшее рядом с проектом названо, а новое ложится рядом с прежним: на прежнее ещё ссылается записанный проект.
 #[test]
-fn an_outdated_file_is_named_and_updated() {
+fn an_outdated_file_is_named_and_the_new_one_lies_beside_it() {
     let mut bench = Bench::new();
     bench.saves_as();
-    bench.presses("Prepare now");
-    bench.waits_for("Ready in export quality on this computer");
-    assert!(
-        bench.files_beside("film").is_empty(),
-        "проекта это не касается"
-    );
     bench.presses("Keep with project");
     bench.waits_for("Kept with the project");
     let first = bench.files_beside("film");
 
-    let values = [(PhysicsKnob::Bounce.id(), KnobValue::Number(0.9))];
-    let edit = PhysicsEdit::Values(values.into());
-    let clip = bench.letter();
-    let bouncier = EditorCommand::EditPhysics { clip, edit };
-    bench.window.app().controller.apply(bouncier).unwrap();
+    bench.bounces(0.9);
     bench.waits_for("out of date");
     bench.presses("Update the kept physics");
     bench.waits_for("Kept with the project");
-    let second = bench.files_beside("film");
-    assert_eq!(second.len(), 1);
-    assert_ne!(second, first);
+    let both = bench.files_beside("film");
+    assert_eq!(both.len(), 2);
+    assert!(both.contains(&first[0]));
+}
+
+/// «Prepare now» рисует кадры всего места, где что-то падает. Физика при этом остаётся в видеопамяти помощника: ни рядом с проектом, ни в кеше её нет.
+#[test]
+fn prepare_now_renders_the_place_where_things_fall() {
+    let mut bench = Bench::new();
+    bench.saves_as();
+    let app = bench.window.app();
+    app.change_settings(|own| own.render_cache.frames = FrameChoice::Off);
+    bench.window.settle();
+    bench.presses("Prepare now");
+    bench.waits_for(FRAMES_ARE_OFF);
+
+    let app = bench.window.app();
+    app.change_settings(|own| own.render_cache.frames = FrameChoice::ByHand);
+    let fall = app.playback.shown_world().unwrap().reach().unwrap();
+    assert!(fall.end > fall.start);
+    bench.window.settle();
+    bench.presses("Prepare now");
+    bench.waits_for("Rendering the frames where things fall");
+    let drawn = |window: &mut Window| -> Vec<i64> {
+        let state = window.app().fake_cache_maker.state();
+        let frames = state.started.iter().filter_map(|task| match task {
+            CacheTask::Frames(task) => Some(task.part),
+            _ => None,
+        });
+        frames.collect()
+    };
+    bench.window.app().fake_cache_maker.state().always = Some(Ok(()));
+    let last = (fall.end.as_secs_f64() / 3.0).ceil() as i64;
+    bench.window.wait_until("всех кусков падения", |window| {
+        drawn(window).len() as i64 >= last
+    });
+    assert!(bench.files_beside("film").is_empty());
+}
+
+/// Пока физику одной ветки считали, её поправили, а человек уже смотрит другую. Просили о первой — первую и досчитывают.
+#[test]
+fn a_repeated_request_is_about_the_same_branch() {
+    let mut bench = Bench::new();
+    bench.saves_as();
+    let other = bench.window.app().controller.make_variant("Try").unwrap();
+    bench.presses("Keep with project");
+    bench.bounces(0.9);
+    assert!(bench.window.app().show_variant(other));
+    bench.window.wait_until("файла", |window| {
+        !window.app().engine_ports.ahead().physics.has_errands()
+            && window.app().state.kept_physics.working.is_none()
+    });
+    assert_eq!(bench.files_beside("film").len(), 1);
+    bench.waits_for("out of date");
+    assert!(bench.window.app().show_variant(VariantId::MAIN));
+    bench.waits_for("Kept with the project");
+}
+
+/// Физика нужна и другой ветке: сперва об этом говорят, а удаляют, только когда человек сказал «всё равно».
+#[test]
+fn removing_what_another_branch_needs_is_asked_about() {
+    let mut bench = Bench::new();
+    bench.saves_as();
+    bench.presses("Keep with project");
+    bench.waits_for("Kept with the project");
+    bench.window.app().controller.make_variant("Try").unwrap();
+    bench.presses("Remove from project");
+    bench.waits_for("uses the same kept physics");
+    assert_eq!(bench.files_beside("film").len(), 1);
+    bench.presses("Remove anyway");
+    bench.waits_for("Physics is calculated by itself");
+    assert!(bench.files_beside("film").is_empty());
+    assert!(!bench.says("uses the same kept physics"));
+}
+
+/// Папку рядом с прежним файлом не прочесть: физика к новому не доехала. Об этом сказано, а когда прочлась — её привозит кнопка.
+#[test]
+fn what_stayed_behind_is_brought_by_a_button() {
+    let mut bench = Bench::new();
+    bench.saves_as();
+    bench.presses("Keep with project");
+    bench.waits_for("Kept with the project");
+    // На новом месте папку не завести: под её именем лежит файл.
+    let taken = bench.folder.path().join("second Physics");
+    std::fs::write(&taken, "здесь лежит файл, а не папка").unwrap();
+    bench.saves_as();
+    bench.waits_for("stayed next to the former project file");
+    std::fs::remove_file(&taken).unwrap();
+    bench.presses("Bring it here");
+    bench.waits_for("Kept with the project");
+    assert_eq!(bench.files_beside("second").len(), 1);
 }

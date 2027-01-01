@@ -1,7 +1,7 @@
 //! Приготовленное впрок: пробы записи и физика файлом. Документа это не касается, поэтому след каждое намерение сверяет само.
 use super::*;
 use crate::{
-    cache_making::CacheTask, session::services::ahead::physics::keep::KeptIn,
+    cache_making::CacheTask, session::services::ahead::physics::forget::ForgetWhat,
     state::settings_window::RecipeCheck,
 };
 use media_engine::films::FilmFormat;
@@ -62,13 +62,10 @@ const NOTHING_FALLS: Intent = Intent {
     covers: &["physics.keep"],
     start: Start::plain,
     hand: |window, _| {
-        window.app().keep_physics(KeptIn::Cache);
+        window.app().keep_physics();
         says_of_physics(window, "Nothing here falls, flows or ripples.");
     },
-    program: |speaker, _| {
-        let input = json!({ "place": "cache" });
-        refused(speaker, "physics.keep", input, "physics.nothing")
-    },
+    program: |speaker, _| refused(speaker, "physics.keep", json!({}), "physics.nothing"),
     ends: Ends::Outside,
 };
 
@@ -80,7 +77,7 @@ const NOTHING_KEPT: Intent = Intent {
     hand: |window, _| {
         let kept = window.app().engine_ports.ahead().physics.kept.clone();
         let before = kept.edition();
-        window.app().forget_kept_physics();
+        window.app().forget_kept_physics(ForgetWhat::Montage);
         wait_until(window, "уборки", |_| kept.edition() != before);
         assert_eq!(window.app().state.kept_physics.problem, None);
     },

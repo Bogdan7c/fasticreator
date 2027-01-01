@@ -85,6 +85,17 @@ pub(crate) fn work_refusal_text(refusal: &Refusal, subject: Option<&str>) -> Str
             "Save the project first: this is kept next to its file."
         }
         Some(reasons::PHYSICS_NOTHING) => "Nothing here falls, flows or ripples.",
+        Some(reasons::PHYSICS_NEEDED_ELSEWHERE) => {
+            "Another variant, format or look of this project uses the same kept physics."
+        }
+        Some(reasons::PHYSICS_NOT_BROUGHT) => {
+            return format!(
+                "The kept physics next to the former project file could not be read{why}. It is still there."
+            );
+        }
+        Some(reasons::FILE_OPEN_ELSEWHERE | reasons::FILE_LOCK_UNREADABLE) => {
+            "This project is open somewhere else, and only that window may change the files next to it. Save the project under another name first."
+        }
         Some(reasons::PHYSICS_NOT_REMOVED) => {
             return format!("The kept physics could not be deleted{why}.");
         }
@@ -172,6 +183,8 @@ mod tests {
             reasons::JOB_FORGOTTEN,
             reasons::PHYSICS_NOTHING,
             reasons::PHYSICS_NOT_REMOVED,
+            reasons::PHYSICS_NEEDED_ELSEWHERE,
+            reasons::PHYSICS_NOT_BROUGHT,
         ] {
             texts.push(work_refusal_text(&told(reason), None));
         }

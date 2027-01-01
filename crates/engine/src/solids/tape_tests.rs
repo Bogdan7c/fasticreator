@@ -204,3 +204,23 @@ fn physics_tells_what_it_counted_and_what_it_had_to_count_again() {
     assert!(answers.contains(&(1, 0)), "{answers:?}");
     assert!(!answers.contains(&(0, 1)), "готовый мир назван промахом");
 }
+
+/// Видеокарту попросили другие — дальше не считают ни шага. Отпустили — считают с того же места и до конца.
+#[test]
+fn a_held_count_stands_still_and_goes_on() {
+    let mut stage = Stage::new();
+    stage.title("FALL", [0.0, -300.0]);
+    let valve = stage.works.valve();
+    valve.hold(true);
+    let plan = stage.plan();
+    let course = stage_of(&plan.bodies().unwrap()).unwrap().course().clone();
+    let share = || course.progress().share();
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(share() < f32::EPSILON);
+    valve.hold(false);
+    let started = Instant::now();
+    while share() < 1.0 {
+        assert!(started.elapsed() < Duration::from_secs(60), "так и стоит");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}

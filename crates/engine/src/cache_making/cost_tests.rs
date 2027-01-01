@@ -4,6 +4,7 @@
 //! Запускать по одному: видеокарта у замеров общая. Сводит их `tools/core_cost.py`.
 #![allow(clippy::unwrap_used)]
 use super::frames::timeline_of;
+use super::helper::Orders;
 use super::task::OpenMontage;
 use crate::{
     editor::{CommandOutcome, CompoundEdit, DocumentChange, EditorCommand, EditorController},
@@ -18,7 +19,7 @@ use crate::{
 };
 use media_engine::render::{FrameRenderer, RenderPace};
 use std::{
-    sync::{Arc, atomic::AtomicBool},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -207,7 +208,7 @@ fn scene_cost() {
 
     let gpu = media_engine::test_support::gpu();
     let montage = OpenMontage::of(&project, &Shelves::of_system(FootageLooks::usual())).unwrap();
-    let Ok(timeline) = timeline_of(&gpu, &montage, &AtomicBool::new(false)) else {
+    let Ok(timeline) = timeline_of(&gpu, &montage, &Orders::default()) else {
         panic!("монтаж не собрался");
     };
     let mut renderer = FrameRenderer::new(gpu.clone(), RenderPace::Offline);

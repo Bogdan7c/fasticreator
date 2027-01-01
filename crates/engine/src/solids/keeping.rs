@@ -1,6 +1,7 @@
 //! Запись посчитанного мира на диск. Идёт в потоке расчёта: только он умеет вернуть в видеопамять выброшенный кусок. Сам файл
 //! пишет другой поток, чтобы диск расчёту не мешал.
 use super::{
+    head::Key,
     kept::{QUEUED, TapeOrder, TapeWriter},
     recording::{KeepFailure, Told},
     track::{Course, REEL_STEPS},
@@ -9,12 +10,20 @@ use media_engine::{Gpu, playback::Wake};
 use physics::ReelShape;
 use std::{path::PathBuf, sync::Arc};
 
+/// О чём просят поток расчёта.
+pub(super) enum Goal {
+    /// Собрать тела: без них не узнать ни имени файла, ни того, годится ли лежащий.
+    Bodies,
+    /// Досчитать и записать ленту в этот черновик. `document` — отпечаток того же падения по одному документу.
+    File { draft: PathBuf, document: Key },
+}
+
 /// Просьба записать посчитанный мир на диск.
 pub(super) struct Keeping {
     course: Arc<Course>,
     /// Пока файл пишут, мир нужен, даже если его никто не показывает. `None` — велели подождать, и считать его ради файла незачем.
     ticket: Option<Arc<()>>,
-    draft: PathBuf,
+    goal: Goal,
     told: Arc<Told>,
     /// Будит поток расчёта, когда писатель освободился.
     wakes_works: Wake,
@@ -26,16 +35,11 @@ pub(super) struct Keeping {
 }
 
 impl Keeping {
-    pub(super) fn new(
-        course: Arc<Course>,
-        draft: PathBuf,
-        told: Arc<Told>,
-        wakes_works: Wake,
-    ) -> Self {
+    pub(super) fn new(course: Arc<Course>, goal: Goal, told: Arc<Told>, wakes_works: Wake) -> Self {
         Self {
             ticket: None,
             course,
-            draft,
+            goal,
             told,
             wakes_works,
             writer: None,
@@ -68,7 +72,11 @@ impl Keeping {
         // Расчёт ждать писателя не должен: полна очередь — кусок отдадут потом.
         let has_room = || self.sent.saturating_sub(self.told.written()) < QUEUED;
         // Писать начинают с готового: описание шагов стоит в файле одним куском.
-        let is_ready = || self.course.progress().is_over();
+        let is_ready = || {
+            let progress = self.course.progress();
+            let is_enough = matches!(self.goal, Goal::Bodies) && progress.layout().is_some();
+            is_enough || progress.is_over()
+        };
         self.told.is_left() || !self.told.is_held() && has_room() && is_ready()
     }
 
@@ -98,6 +106,11 @@ impl Keeping {
             return Err(KeepFailure::Broken);
         }
         let layout = progress.layout().cloned().ok_or(KeepFailure::Nothing)?;
+        let Goal::File { draft, document } = &self.goal else {
+            drop(progress);
+            self.told.finish(Ok(()));
+            return Ok(true);
+        };
         let steps = progress.steps().to_vec();
         let reel = progress.reel(self.sent);
         drop(progress);
@@ -123,13 +136,8 @@ impl Keeping {
         let shape = *self.shape.get_or_insert_with(|| layout.shape);
         if self.writer.is_none() {
             self.told.expect(reels);
-            let order = TapeOrder {
-                layout: layout.print,
-                first: layout.first,
-                shape,
-                steps: steps.clone(),
-                ..TapeOrder::about(&self.course.world, self.draft.clone())
-            };
+            let world = &self.course.world;
+            let order = TapeOrder::new(world, (&layout, steps.clone()), *document, draft.clone());
             let writer = TapeWriter::start(order, &self.told, &self.wakes_works)?;
             self.writer = Some(writer);
         }

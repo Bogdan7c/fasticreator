@@ -18,6 +18,7 @@ use crate::{
     project_file, recipe_check,
     shelves::{clean_shelf, detail_shelf, edges_folder, proxy_shelf, steady_shelf},
     smooth_frames::SmoothRecipe,
+    solids::Valve,
     steady_making::{ReadyPaths, needs_of, settled},
 };
 use media_engine::{
@@ -50,9 +51,9 @@ const MOTION_SHARE: f32 = 0.6;
 /// То же, когда ещё и вырезают предметы; столько же занимают накидки.
 const MOTION_SHARE_BESIDE_CUTOUTS: f32 = 0.1;
 
-/// Выполняет одно задание из stdin. Итог уходит последней строкой stdout.
+/// Выполняет задание из stdin, а иногда и следующие. Итог уходит последней строкой stdout.
 pub fn run() -> ExitCode {
-    let message = match read_task().and_then(|(task, orders)| perform(&task, &orders)) {
+    let message = match read_task().and_then(|(task, orders)| serve(task, &orders)) {
         Ok(()) => HelperMessage::Finished,
         Err(Failure::Skipped(why)) => HelperMessage::Skipped(why),
         Err(Failure::Cancelled) => HelperMessage::Cancelled,
@@ -99,6 +100,11 @@ pub(super) struct Orders {
     pub(super) is_cancelled: AtomicBool,
     is_held: Mutex<bool>,
     changed: Condvar,
+    /// Физика считается своим потоком, и подождать просят и её.
+    physics: Mutex<Option<Valve>>,
+    /// Следующее дело для того, кто доделал своё и не ушёл. `None` — его ещё не дали или уже взяли.
+    next: Mutex<Option<CacheTask>>,
+    asked: Condvar,
 }
 
 impl Orders {
@@ -107,13 +113,50 @@ impl Orders {
     }
 
     fn hold(&self, is_held: bool) {
-        *self.held() = is_held;
+        let mut held = self.held();
+        *held = is_held;
         self.changed.notify_all();
+        if let Some(physics) = &*self.physics() {
+            physics.hold(is_held);
+        }
+    }
+
+    fn physics(&self) -> MutexGuard<'_, Option<Valve>> {
+        self.physics.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Этот расчёт тоже слушается просьб.
+    pub(super) fn rule(&self, physics: Valve) {
+        // Замок просьбы держат и здесь: иначе та, что пришла как раз сейчас, до расчёта не дошла бы.
+        let held = self.held();
+        physics.hold(*held);
+        *self.physics() = Some(physics);
     }
 
     fn cancel(&self) {
         self.is_cancelled.store(true, Ordering::Relaxed);
         self.hold(false);
+        // Под замком: иначе тот, кто как раз собирается уснуть, проспал бы.
+        drop(self.next());
+        self.asked.notify_all();
+    }
+
+    fn next(&self) -> MutexGuard<'_, Option<CacheTask>> {
+        self.next.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn give(&self, task: CacheTask) {
+        *self.next() = Some(task);
+        self.asked.notify_all();
+    }
+
+    /// Ждёт следующего дела. `None` — больше их не будет.
+    fn wait_for_task(&self) -> Option<CacheTask> {
+        let is_idle = |next: &mut Option<CacheTask>| {
+            next.is_none() && !self.is_cancelled.load(Ordering::Relaxed)
+        };
+        let next = self.asked.wait_while(self.next(), is_idle);
+        next.unwrap_or_else(PoisonError::into_inner).take()
     }
 
     /// Стоит, пока просят подождать.
@@ -142,7 +185,11 @@ fn read_task() -> Result<(CacheTask, Arc<Orders>), Failure> {
                 match Word::of(&word) {
                     Some(Word::Hold) => heard.hold(true),
                     Some(Word::Go) => heard.hold(false),
-                    None => eprintln!("cache: непонятная просьба {word}"),
+                    // Всё остальное — следующее дело.
+                    None => match serde_json::from_str(&word) {
+                        Ok(task) => heard.give(task),
+                        Err(error) => eprintln!("cache: непонятная просьба {word}: {error}"),
+                    },
                 }
             }
             heard.cancel();
@@ -152,8 +199,36 @@ fn read_task() -> Result<(CacheTask, Arc<Orders>), Failure> {
     Ok((task, orders))
 }
 
-fn perform(task: &CacheTask, orders: &Arc<Orders>) -> Result<(), Failure> {
+/// Делает дело и, если нарисованное стоило долгого расчёта, ждёт следующего куска с ним в памяти.
+fn serve(first: CacheTask, orders: &Arc<Orders>) -> Result<(), Failure> {
     let gpu = Gpu::headless(Validation::from_environment()).map_err(EngineError::from)?;
+    let mut scene = None;
+    let mut task = first;
+    loop {
+        let made = perform(&gpu, &task, &mut scene, orders);
+        if !scene.as_ref().is_some_and(frames::Scene::is_worth_waiting) {
+            return made;
+        }
+        let why = match made {
+            Ok(()) => None,
+            Err(Failure::Skipped(why)) => Some(why),
+            Err(failure) => return Err(failure),
+        };
+        send(&HelperMessage::Rests(why))?;
+        let Some(next) = orders.wait_for_task() else {
+            // Всё, о чём просили, сделано.
+            return Err(Failure::Cancelled);
+        };
+        task = next;
+    }
+}
+
+fn perform(
+    gpu: &Gpu,
+    task: &CacheTask,
+    scene: &mut Option<frames::Scene>,
+    orders: &Arc<Orders>,
+) -> Result<(), Failure> {
     let mut spoken = Spoken::default();
     let mut report = |done: f32| {
         orders.wait();
@@ -166,9 +241,9 @@ fn perform(task: &CacheTask, orders: &Arc<Orders>) -> Result<(), Failure> {
         }
     };
     match task {
-        CacheTask::Edges(edges) => fill_edges(&gpu, edges, orders, &mut report),
+        CacheTask::Edges(edges) => fill_edges(gpu, edges, orders, &mut report),
         CacheTask::Clean { part, style } => Ok(make_clean(
-            &gpu,
+            gpu,
             &clean_shelf(part.look),
             part,
             &(*style).into(),
@@ -180,8 +255,8 @@ fn perform(task: &CacheTask, orders: &Arc<Orders>) -> Result<(), Failure> {
             // Как чистили, сказано в самой просьбе.
             let clean = clean_shelf(NoiseLook::default());
             Ok(make_detailed(
-                &gpu,
-                &neural(&gpu, orders)?,
+                gpu,
+                &neural(gpu, orders)?,
                 (&shelf, &clean),
                 part,
                 &(*style).into(),
@@ -189,18 +264,18 @@ fn perform(task: &CacheTask, orders: &Arc<Orders>) -> Result<(), Failure> {
                 &mut report,
             )?)
         }
-        CacheTask::Smooth { part, style } => draw_smooth(&gpu, part, *style, orders, &mut report),
-        CacheTask::Frames(task) => frames::make(&gpu, task, orders, &mut report),
-        CacheTask::Weigh(task) => frames::weigh(&gpu, task, orders, &mut report),
-        CacheTask::Trial { format } => measure(&gpu, *format),
-        CacheTask::Check { recipe } => check(&gpu, recipe),
+        CacheTask::Smooth { part, style } => draw_smooth(gpu, part, *style, orders, &mut report),
+        CacheTask::Frames(task) => frames::make(gpu, task, scene, orders, &mut report),
+        CacheTask::Weigh(task) => frames::weigh(gpu, task, orders, &mut report),
+        CacheTask::Trial { format } => measure(gpu, *format),
+        CacheTask::Check { recipe } => check(gpu, recipe),
         CacheTask::WeighFile { source, from } => {
-            weigh_file(&gpu, source, MediaTime::from_ticks(*from), orders)
+            weigh_file(gpu, source, MediaTime::from_ticks(*from), orders)
         }
         CacheTask::Proxy { part, recipe } => {
             let shelf = proxy_shelf(part.look);
             let cancel = &orders.is_cancelled;
-            make_proxy(&gpu, &shelf, part, recipe, cancel, &mut report).map_err(recipe_failure)
+            make_proxy(gpu, &shelf, part, recipe, cancel, &mut report).map_err(recipe_failure)
         }
         CacheTask::Montage {
             project,
@@ -209,7 +284,7 @@ fn perform(task: &CacheTask, orders: &Arc<Orders>) -> Result<(), Failure> {
         } => {
             let project = project_file::decode(project.as_bytes())
                 .map_err(|error| format!("The project cannot be read: {error:?}"))?;
-            prepare(&gpu, (project, *part), recipe, orders, &mut report)
+            prepare(gpu, (project, *part), recipe, orders, &mut report)
         }
     }
 }

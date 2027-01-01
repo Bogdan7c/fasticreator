@@ -63,6 +63,8 @@ use super::schema::{
     TrackKindFile, TransitionFile,
 };
 
+use std::path::PathBuf;
+
 /// Что записывают: проект целиком или выдержку из него.
 #[derive(Debug, Clone, Copy)]
 pub struct ProjectRecord<'a> {
@@ -71,6 +73,7 @@ pub struct ProjectRecord<'a> {
     view: WindowView,
     next_number: Option<u64>,
     variants: Option<&'a Variants>,
+    physics_left_at: &'a [PathBuf],
 }
 
 impl<'a> ProjectRecord<'a> {
@@ -82,6 +85,7 @@ impl<'a> ProjectRecord<'a> {
             view: WindowView::USUAL,
             next_number: Some(document.free_number()),
             variants: None,
+            physics_left_at: &[],
         }
     }
 
@@ -96,6 +100,15 @@ impl<'a> ProjectRecord<'a> {
     pub const fn with_variants(self, variants: &'a Variants) -> Self {
         Self {
             variants: Some(variants),
+            ..self
+        }
+    }
+
+    /// То же, а посчитанная физика осталась рядом с этими прежними файлами проекта: следующее открытие предложит её довезти.
+    #[must_use]
+    pub const fn with_physics_left_at(self, files: &'a [PathBuf]) -> Self {
+        Self {
+            physics_left_at: files,
             ..self
         }
     }
@@ -119,6 +132,7 @@ impl<'a> ProjectRecord<'a> {
             view: WindowView::USUAL,
             next_number: None,
             variants: None,
+            physics_left_at: &[],
         }
     }
 }
@@ -137,6 +151,7 @@ pub fn encode<'a>(record: impl Into<ProjectRecord<'a>>) -> Result<Vec<u8>, Write
         view,
         next_number,
         variants,
+        physics_left_at,
     } = record.into();
     let project = project_file(document, next_number);
     // Счёт номеров у веток общий с главной, поэтому и записан он у них одинаково: отличием он не станет.
@@ -157,6 +172,10 @@ pub fn encode<'a>(record: impl Into<ProjectRecord<'a>>) -> Result<Vec<u8>, Write
         // Описание документа.
         project,
         variants,
+        physics_left_at: physics_left_at
+            .iter()
+            .map(|file| file.to_string_lossy().into_owned())
+            .collect(),
     };
     // Печатаем читаемый JSON: файл проекта должен открываться глазами и сравниваться построчно.
     serde_json::to_vec_pretty(&envelope).map_err(WriteError::not_serializable)

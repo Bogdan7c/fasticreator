@@ -864,11 +864,10 @@ impl PlaybackBridge {
         self.solids.as_ref()
     }
 
-    /// То же окно, но физику считает вот этот, а готовую складывает сюда.
+    /// То же окно, но физику считает вот этот.
     #[cfg(test)]
-    pub(super) fn count_physics_with(&mut self, solids: SolidsWorks, cache: PathBuf) {
+    pub(super) fn count_physics_with(&mut self, solids: SolidsWorks) {
         self.solids = Some(solids);
-        self.shelves.physics.cache = Some(cache);
     }
 
     /// Где лежит посчитанное впрок.

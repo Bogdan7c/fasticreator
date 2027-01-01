@@ -26,8 +26,10 @@ use crate::{
     project_file::{AtomicProjectWriter, ProjectRecord, load_document, save_document},
     serve::Headless,
     session::{
-        ClientSettings, EnginePorts, ProgramPorts, project::ProjectActions,
-        services::objects::Objects, window::NoWindow,
+        ClientSettings, EnginePorts, ProgramPorts,
+        project::{Beside, ProjectActions, ProjectHome},
+        services::objects::Objects,
+        window::NoWindow,
     },
     shelves::{ShelvesHome, ShelvesPort},
     test_support::TempDir,
@@ -499,7 +501,13 @@ fn bare_kernel(opened: Opened, file: Option<PathBuf>, shelves_home: ShelvesHome)
     };
     lent.lend(Some(window), &shelves, &trials);
     let settings = SettingsHome::in_memory();
-    let workshop = as_asked(&settings, &fake::known_models(), lent, move || file.clone());
+    let home = ProjectHome::default();
+    if let Some(file) = file {
+        let (_, at) = home.read(file).unwrap().split();
+        home.begin_at(at);
+    }
+    let beside = Beside::of(home.clone());
+    let workshop = as_asked(&settings, &fake::known_models(), lent, move || home.path());
     let workshop = Arc::new(workshop);
     let runner = HelperProcess::new(Arc::new(|| ()));
     let limits = ClientSettings::default();
@@ -510,6 +518,7 @@ fn bare_kernel(opened: Opened, file: Option<PathBuf>, shelves_home: ShelvesHome)
         drafts: DraftBook::at(drafts.file("drafts")),
         objects: Objects::new(fake::prompt_objects(), usual.media.cache.gates()),
         models: fake::models_for_masks(),
+        ahead: usual.ahead.living_at(beside.clone()),
         ..usual
     };
     // Настройки службам — те же, что меняет стенд, как у окна и настоящей службы.
@@ -535,6 +544,7 @@ fn bare_kernel(opened: Opened, file: Option<PathBuf>, shelves_home: ShelvesHome)
     engine.start_works(&host).unwrap();
     settings.serve(&host);
     shelves_home.serve(&host);
+    beside.serve(&host, &engine.ahead().physics);
     let bare = Bare {
         engine,
         _keeper: SettingsKeeper::start(settings).unwrap(),

@@ -95,3 +95,6 @@ tests/export_helper.rs::hevc_mkv_is_written_by_a_separate_process | нужен �
 tests/export_helper.rs::hevc_mov_is_written_by_a_separate_process | нужен кодер видеокарты; запускать отдельно от остальных
 tests/serve_engine.rs::a_program_exports_a_video_without_a_window | нужен кодер видеокарты; запускать отдельно от остальных
 tests/serve_sdk.rs::an_outside_program_exports_a_range | нужен кодер видеокарты; запускать отдельно от остальных
+crates/engine/src/cache_making/fall_cost_tests.rs::fall_cost_of_films | замер: нужен кодер видеокарты
+crates/engine/src/cache_making/fall_cost_tests.rs::fall_cost_of_physics | замер
+crates/engine/src/solids/likeness_tests.rs::the_same_picture_on_two_cards | замер: нужны две видеокарты

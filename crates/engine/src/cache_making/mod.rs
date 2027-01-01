@@ -1,7 +1,8 @@
 //! Работа впрок, которой нужен отдельный процесс: достроенные края кадров и подготовка к экспорту.
 //!
 //! Отдельный он по той же причине, что и экспорт: кодер работает без сбоев только в свежем процессе,
-//! где до него не закрывали декодеров. Поэтому одно задание — один процесс.
+//! где до него не закрывали декодеров. Поэтому одно задание — один процесс. Исключение — куски, где что-то падает и нет видео: декодеров там не открывали, а следующему куску нужно всё падение
+//! с самого начала, и рисует их один помощник подряд.
 //!
 //! - [`task`] — что сделать; одна строка JSON в stdin помощника.
 //! - [`helper`] — сторона помощника.
@@ -12,6 +13,8 @@
 mod background;
 #[cfg(test)]
 mod cost_tests;
+#[cfg(test)]
+mod fall_cost_tests;
 mod frames;
 mod helper;
 mod needs;
@@ -25,7 +28,7 @@ pub use background::fake;
 pub use background::{CacheEvent, CacheMaker, CacheRun, ProcessMaker};
 pub use helper::run as run_helper;
 pub(crate) use needs::lacks_masks;
-pub use process::{Control, Minder, Stop, Wish, make};
+pub use process::{Control, Helper, Minder, Stop, Wish, make};
 pub use task::{CacheTask, FramesTask, OpenMontage, ProxiesInUse, WeighTask};
 
 /// Ключ запуска программы в роли помощника.

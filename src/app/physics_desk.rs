@@ -1,21 +1,25 @@
-//! Физика, сохранённая файлом, глазами окна: что от монтажа уже лежит, что пишут и о чём попросил человек.
+//! Физика, сохранённая файлом, и готовые кадры падения глазами окна: что от монтажа уже лежит, что делают и о чём попросил человек.
 //!
-//! Считают, пишут, удаляют и перевозят службы [`physics`](crate::session::services::ahead::physics). На диск окно не ходит.
-use super::EditorApp;
+//! Считают, пишут, удаляют и перевозят службы [`physics`](crate::session::services::ahead::physics), а кадры рисует `cache.prepare`. На диск окно не ходит.
+use super::{EditorApp, range_actions::FRAMES_ARE_OFF};
 use crate::{
-    engine::solids::KeepPlace,
+    engine::{ahead::frames::Verdict, to_media_time},
+    model::time::TimeRange,
     session::{
         services::ahead::physics::{
-            forget::{FORGET, ForgetInput},
-            keep::{KEEP, KeepInput, KeptIn},
+            forget::{FORGET, ForgetInput, ForgetWhat},
+            keep::{KEEP, KeepInput},
+            travel::{MOVE, MoveInput},
         },
         works::Ticket,
     },
-    state::kept_physics::{KeptPhysicsPlace, KeptPhysicsView},
+    state::kept_physics::{KeptPhysicsFiles, KeptPhysicsView, KeptPhysicsWork},
+    workspace::FrameChoice,
 };
-use kernel::ProjectTurn;
+use kernel::{ProjectTurn, reasons};
+use media_engine::time::MediaRange;
 use operations::place_name;
-use protocol::{JobState, Refusal};
+use protocol::{JobState, Place, Refusal};
 
 #[derive(Default)]
 pub(super) struct PhysicsDesk {
@@ -27,26 +31,22 @@ pub(super) struct PhysicsDesk {
 
 struct Asked {
     what: What,
+    /// О каком монтаже просили. Повторяют просьбу о нём же, хотя на экране уже другая ветка.
+    about: Place,
     ticket: Ticket,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum What {
-    Keep(KeptIn),
-    Forget,
-}
-
-impl From<KeepPlace> for KeptPhysicsPlace {
-    fn from(place: KeepPlace) -> Self {
-        match place {
-            KeepPlace::Cache => Self::Cache,
-            KeepPlace::Project => Self::Project,
-        }
-    }
+    /// Нарисовать кадры этого места.
+    Frames(TimeRange),
+    Keep,
+    Forget(ForgetWhat),
+    Bring,
 }
 
 impl EditorApp {
-    /// Показывает в инспекторе, что известно о файлах, и берёт готовое в показ, как только оно появилось.
+    /// Показывает в инспекторе, что известно о файлах и кадрах, и берёт готовое в показ, как только оно появилось.
     pub(super) fn follow_kept_physics(&mut self) {
         let known = self.engine_ports.ahead().physics.clone();
         let open = self.controller.project_turn();
@@ -59,89 +59,166 @@ impl EditorApp {
         let edition = known.kept.edition();
         self.playback.look_for_kept(project.as_deref(), edition);
         let world = self.playback.shown_world();
-        known.kept.seek(world, &self.playback.shelves().physics);
+        let left_at = known.trips().into_iter().map(|trip| trip.from);
+        let shelf = &self.playback.shelves().physics;
+        known.kept.seek(world, shelf, left_at.collect());
         self.ask_again_for_physics();
-        let standing = known.kept.standing();
-        let problem = known.problem().or_else(|| self.why_not_begun());
+        let files = known
+            .kept
+            .standing()
+            .map_or(KeptPhysicsFiles::Checking, |own| {
+                if let Some(bytes) = own.kept {
+                    KeptPhysicsFiles::Kept(bytes)
+                } else if own.left_at.is_some() {
+                    KeptPhysicsFiles::LeftBehind
+                } else if own.outdated.is_empty() {
+                    KeptPhysicsFiles::Nothing
+                } else {
+                    KeptPhysicsFiles::Outdated
+                }
+            });
+        let problem = self.trouble_with_physics(known.problem());
+        let is_shared = problem.as_ref().is_some_and(|refusal| {
+            refusal.reason.as_deref() == Some(reasons::PHYSICS_NEEDED_ELSEWHERE)
+        });
+        let writing = known.working().map(|share| (KeptPhysicsWork::File, share));
         self.state.kept_physics = KeptPhysicsView {
             is_project_saved: project.is_some(),
-            working: known
-                .working()
-                .map(|(place, share)| (place.into(), share))
-                .or_else(|| self.waits_to_be_kept()),
-            is_prepared: standing.is_prepared,
-            kept: standing.kept,
-            is_outdated: !standing.outdated.is_empty(),
+            working: writing.or_else(|| self.awaited_physics()),
+            is_prepared: self.fall().is_some_and(|range| self.is_rendered(range)),
+            files,
+            is_shared,
             problem: problem.map(|refusal| self.controller.refusal_text(&refusal)),
         };
     }
 
-    /// Просит посчитать физику монтажа на экране и сохранить.
-    pub(super) fn keep_physics(&mut self, place: KeptIn) {
+    /// Где на монтаже что-то падает. `None` — нигде.
+    fn fall(&self) -> Option<TimeRange> {
+        let reach = self.playback.shown_world()?.reach()?;
+        TimeRange::new(reach.start, reach.end).ok()
+    }
+
+    /// Нарисовано ли это место впрок целиком. Пока монтаж разбирают, думают, что нет.
+    fn is_rendered(&self, range: TimeRange) -> bool {
+        let Some(plan) = self.engine_ports.ahead().frames.settled() else {
+            return false;
+        };
+        let (start, end) = (to_media_time(range.start()), to_media_time(range.end()));
+        let mut parts = plan.within(MediaRange::new(start, end)).peekable();
+        parts.peek().is_some() && parts.all(|part| part.verdict == Verdict::Ready)
+    }
+
+    /// Просит нарисовать впрок всё место, где что-то падает. Физику для этого помощник считает сам, в своей видеопамяти, и на диск она не ложится.
+    pub(super) fn prepare_physics(&mut self) {
+        if self.workspace.settings().render_cache.frames == FrameChoice::Off {
+            return self.state.notify(FRAMES_ARE_OFF);
+        }
+        if let Some(range) = self.fall()
+            && self.state.kept_physics.working.is_none()
+        {
+            self.ask_about_physics(What::Frames(range), self.shown_place());
+        }
+    }
+
+    /// Просит посчитать физику монтажа на экране и сохранить рядом с проектом.
+    pub(super) fn keep_physics(&mut self) {
         if self.state.kept_physics.working.is_none() {
-            self.ask_about_physics(What::Keep(place));
+            self.ask_about_physics(What::Keep, self.shown_place());
         }
     }
 
     /// Убирает сохранённое рядом с проектом: дальше физику снова считает этот компьютер.
-    pub(super) fn forget_kept_physics(&mut self) {
-        self.ask_about_physics(What::Forget);
+    pub(super) fn forget_kept_physics(&mut self, what: ForgetWhat) {
+        self.ask_about_physics(What::Forget(what), self.shown_place());
     }
 
-    fn ask_about_physics(&mut self, what: What) {
-        let place = place_name(self.controller.place(), self.controller.variant());
+    /// Привозит физику, которая осталась рядом с прежним файлом проекта.
+    pub(super) fn bring_physics(&mut self) {
+        self.ask_about_physics(What::Bring, self.shown_place());
+    }
+
+    fn shown_place(&self) -> Place {
+        place_name(self.controller.place(), self.controller.variant())
+    }
+
+    fn ask_about_physics(&mut self, what: What, about: Place) {
+        let Place {
+            variant,
+            sequence,
+            look,
+            format,
+        } = about.clone();
         let ticket = match what {
-            What::Keep(kept_in) => self.controller.order(
+            What::Frames(range) => self.orders_frames_of(&about, range),
+            What::Keep => self.controller.order(
                 KEEP,
                 &KeepInput {
-                    place: kept_in,
-                    variant: Some(place.variant),
-                    sequence: place.sequence,
-                    look: place.look,
-                    format: place.format,
+                    variant: Some(variant),
+                    sequence,
+                    look,
+                    format,
                 },
             ),
-            What::Forget => self.controller.order(
+            What::Forget(what) => self.controller.order(
                 FORGET,
                 &ForgetInput {
-                    variant: Some(place.variant),
-                    sequence: place.sequence,
-                    look: place.look,
-                    format: place.format,
+                    what,
+                    variant: Some(variant),
+                    sequence,
+                    look,
+                    format,
                 },
             ),
+            What::Bring => self.controller.order(MOVE, &MoveInput {}),
         };
-        self.physics.asked = Some(Asked { what, ticket });
+        self.physics.asked = Some(Asked {
+            what,
+            about,
+            ticket,
+        });
     }
 
-    /// Пока считали, физику поправили: человек ждёт нынешней, и просят о ней.
+    /// Пока считали, физику поправили: человек ждёт нынешней, и просят о ней — в том же монтаже. Его больше нет — отказ об этом и скажет.
     fn ask_again_for_physics(&mut self) {
-        let Some(Asked { what, ticket }) = &self.physics.asked else {
+        let Some(Asked {
+            what,
+            about,
+            ticket,
+        }) = &self.physics.asked
+        else {
             return;
         };
-        let what = *what;
+        let (what, about) = (*what, about.clone());
         if self.controller.work_state(ticket) == JobState::Outdated {
-            self.ask_about_physics(what);
+            self.ask_about_physics(what, about);
         }
     }
 
-    /// О записи попросили, а очередь до неё ещё не дошла.
-    fn waits_to_be_kept(&self) -> Option<(KeptPhysicsPlace, f32)> {
+    /// О чём попросили и чего ещё ждут.
+    fn awaited_physics(&self) -> Option<(KeptPhysicsWork, f32)> {
         let asked = self.physics.asked.as_ref()?;
-        let What::Keep(place) = asked.what else {
-            return None;
+        let work = match asked.what {
+            What::Frames(_) => KeptPhysicsWork::Frames,
+            What::Keep => KeptPhysicsWork::File,
+            What::Forget(_) | What::Bring => return None,
         };
-        let is_waiting = !self.controller.work_state(&asked.ticket).is_over();
-        is_waiting.then_some((KeepPlace::from(place).into(), 0.0))
+        let share = match self.controller.work_state(&asked.ticket) {
+            JobState::Running { progress } | JobState::Publishing { progress } => progress,
+            state if state.is_over() => return None,
+            _ => None,
+        };
+        Some((work, share.unwrap_or(0.0)))
     }
 
-    /// До самого дела не дошло: просьбу не взяли.
-    fn why_not_begun(&self) -> Option<Refusal> {
-        let asked = self.physics.asked.as_ref()?;
-        match self.controller.work_state(&asked.ticket) {
-            JobState::Failed { refusal } => Some(refusal),
-            _ => None,
-        }
+    /// Почему не вышло последнее, о чём просили: служба говорит об этом сама, а до дела могло и не дойти.
+    fn trouble_with_physics(&self, known: Option<Refusal>) -> Option<Refusal> {
+        known.or_else(|| {
+            let asked = self.physics.asked.as_ref()?;
+            match self.controller.work_state(&asked.ticket) {
+                JobState::Failed { refusal } => Some(refusal),
+                _ => None,
+            }
+        })
     }
 }
 

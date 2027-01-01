@@ -1,86 +1,210 @@
-//! Физика файлом: от просьбы до файла на своём месте, уборка прежних, переезд вместе с проектом и всё, что бывает посреди дела.
+//! Физика файлом: от просьбы до файла на своём месте, уборка лишнего, переезд вместе с проектом и всё, что бывает посреди дела.
+mod random;
+
 use super::{card::still, *};
 use crate::{
     engine::{
         ahead::{KnownFrames, KnownProxies},
-        cache_gate::CacheGates,
-        cache_kind::CacheKind,
         ports::{Kit, Workshop},
         shelves::Shelves,
         solids::KeptShelf,
     },
     model::{ids::ClipId, physics::PhysicsKnob},
-    session::services::ahead::{
-        Ahead, Makers,
-        physics::{
-            forget::FORGET,
-            keep::KEEP,
-            recorder::{
-                Recorder, by_the_works,
-                fake::{Folders, Paper, falling_film},
+    session::{
+        project::{Beside, Destination, Next, ProjectHome, write},
+        services::ahead::{
+            Ahead, Makers,
+            physics::{
+                forget::FORGET,
+                keep::KEEP,
+                place::{Documents, Hold, Homestead},
+                recorder::{
+                    Recorder, by_the_works,
+                    fake::{Folders, Paper, falling_film},
+                },
+                travel::MOVE,
             },
-            travel::MOVE,
         },
     },
 };
 use document::editor::PhysicsEdit;
+use kernel::Cause;
 use property::KnobValue;
-use std::path::{Path, PathBuf};
+use protocol::{MakeVariant, VariantId};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
+/// Окно с настоящим файлом проекта и подставным расчётом.
 struct Lab {
     bench: Bench,
     paper: Paper,
     folders: Arc<Folders>,
-    gates: CacheGates,
+    home: ProjectHome,
+    /// Пока так, право и документы у места спрашивают через ворота проверки.
+    turnstile: Arc<Turnstile>,
 }
 
-/// Физику считает и пишет вот этот.
-fn records_with(tools: &mut Tools, folders: &Folders, recorder: Recorder) {
-    tools.drafts = DraftBook::at(folders.folder.path().join("drafts"));
+/// Настоящее место рядом с проектом, в дверях которого проверка может что-нибудь сделать: нажать «Стоп» именно теперь.
+struct Turnstile {
+    beside: Arc<Beside>,
+    at_documents: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+}
+
+impl Homestead for Turnstile {
+    fn hold(&self) -> Result<Hold, Refusal> {
+        self.beside.hold()
+    }
+
+    fn documents(&self) -> Option<Documents> {
+        if let Some(act) = self.at_documents.lock().unwrap().take() {
+            act();
+        }
+        self.beside.documents()
+    }
+
+    fn has_arrived(&self, from: &Path) {
+        self.beside.has_arrived(from);
+    }
+}
+
+/// Физику считает и пишет вот этот, а рядом с проектом хозяйничает `place`.
+fn records_with(
+    tools: &mut Tools,
+    (drafts, recorder): (PathBuf, Recorder),
+    place: Arc<dyn Homestead>,
+) {
+    tools.drafts = DraftBook::at(drafts);
     let makers = Makers {
         recorder,
         ..fake::makers()
     };
     let known = (KnownProxies::absent(), KnownFrames::absent());
     let gates = tools.media.cache.gates();
-    tools.ahead = Ahead::new(makers, known, gates, &tools.attention);
+    tools.ahead = Ahead::new(makers, known, place, gates, &tools.attention);
 }
 
 impl Lab {
-    fn new() -> Self {
-        let folders = Arc::new(Folders::new());
+    /// Проект открыт, но ещё не записан.
+    fn unsaved() -> Self {
+        Self::beside(Arc::new(Folders::new()))
+    }
+
+    /// Ещё одно окно в той же папке.
+    fn beside(folders: Arc<Folders>) -> Self {
         let paper = Paper::default();
-        let mut gates = None;
+        let home = ProjectHome::default();
+        let turnstile = Arc::new(Turnstile {
+            beside: Beside::of(home.clone()),
+            at_documents: Mutex::default(),
+        });
         let bench = Bench::with(|tools| {
             tools.workshop = folders.clone();
-            records_with(tools, &folders, paper.recorder());
-            gates = Some(tools.media.cache.gates().clone());
+            let drafts = folders.folder.path().join("drafts");
+            records_with(tools, (drafts, paper.recorder()), turnstile.clone());
         });
-        bench.host.open(Opened::new(falling_film())).unwrap();
-        Self {
+        let lab = Self {
             bench,
             paper,
             folders,
-            gates: gates.unwrap(),
-        }
+            home,
+            turnstile,
+        };
+        let film = Next::New(Box::new(falling_film()));
+        lab.replaces(film);
+        let known = &lab.bench.engine.ahead().physics;
+        lab.turnstile.beside.serve(&lab.bench.host, known);
+        lab
     }
 
-    fn beside(&self) -> Vec<PathBuf> {
-        KeptShelf::files_in(&self.folders.shelf().beside_project.unwrap())
+    fn new() -> Self {
+        let lab = Self::unsaved();
+        lab.saves_as("film");
+        lab
     }
 
-    fn asks(&self, place: &str) -> JobId {
-        let input = json!({ "place": place });
-        self.bench.orders(self.bench.owner, KEEP, input)
+    fn replaces(&self, next: Next) {
+        let host = &self.bench.host;
+        let parting = host.parting_with_all();
+        self.home.replace(host, next, parting).unwrap();
     }
 
-    fn keeps(&self, place: &str) -> Value {
-        done(self.bench.ended(self.asks(place)))
+    fn file(&self, name: &str) -> PathBuf {
+        self.folders.folder.path().join(format!("{name}.fcreator"))
     }
 
-    /// Ждёт, пока запись не встанет на половине.
-    fn waits_for_the_middle(&self, begun: usize) {
+    fn writes(&self, to: Destination<'_>) {
+        let host = &self.bench.host;
+        write(host, &self.home, to, host.project_turn(), Cause::kernel()).unwrap();
+    }
+
+    fn saves_as(&self, name: &str) {
+        self.writes(Destination::FreeFile(&self.file(name)));
+        self.settles();
+    }
+
+    fn saves(&self) {
+        self.writes(Destination::OwnFile);
+        self.settles();
+    }
+
+    /// Закрывает проект без записи и открывает его заново: отменять после этого нечего.
+    fn reopens(&self, name: &str) {
+        let blank = Next::New(Box::new(Project::new(Default::default())));
+        self.replaces(blank);
+        let file = self.home.read(self.file(name)).unwrap();
+        self.replaces(Next::File(Box::new(file)));
+    }
+
+    /// После записи прибираются сами, и физика едет за проектом тоже сама. Ждут, пока всё это кончится.
+    fn settles(&self) {
+        let known = &self.bench.engine.ahead().physics;
+        until("уборки", &|| !known.has_errands());
+        self.bench.quiet(KEEP);
+    }
+
+    fn beside_of(&self, name: &str) -> Vec<PathBuf> {
+        KeptShelf::files_in(&self.folders.beside(&format!("{name}.fcreator"))).unwrap()
+    }
+
+    fn asks(&self, action: &str, input: Value) -> JobId {
+        self.bench.orders(self.bench.owner, action, input)
+    }
+
+    fn keeps(&self) -> Value {
+        done(self.bench.ended(self.asks(KEEP, json!({}))))
+    }
+
+    /// Просит записать и ждёт, пока запись не встанет на половине.
+    fn begins(&self) -> JobId {
+        let begun = self.paper.begun();
+        self.paper.waits(true);
+        let job = self.asks(KEEP, json!({}));
         until("половины", &|| self.paper.begun() > begun);
+        job
+    }
+
+    fn stops(&self, job: JobId) {
+        let session = self.bench.host.session();
+        session.cancel_job(self.bench.owner, job).unwrap();
+        self.bench.ended(job);
+        self.bench.quiet(KEEP);
+    }
+
+    /// Другая упругость — другое падение.
+    fn bounces(&self, bounce: f32) {
+        let clip = falling(&self.bench);
+        let values = [(PhysicsKnob::Bounce.id(), KnobValue::Number(bounce))];
+        let edit = PhysicsEdit::Values(values.into());
+        self.bench.person(EditorCommand::EditPhysics { clip, edit });
+    }
+
+    fn why(&self, job: JobId) -> String {
+        match self.bench.ended(job) {
+            JobState::Failed { refusal } => refusal.reason.unwrap().into(),
+            other => panic!("ждали отказа: {other:?}"),
+        }
     }
 }
 
@@ -99,232 +223,345 @@ fn until(what: &str, is_so: &dyn Fn() -> bool) {
     }
 }
 
-/// Другая упругость — другое падение.
-fn bouncier(bench: &Bench) -> EditorCommand {
-    let clip = falling(bench);
-    let values = [(PhysicsKnob::Bounce.id(), KnobValue::Number(0.9))];
-    let edit = PhysicsEdit::Values(values.into());
-    EditorCommand::EditPhysics { clip, edit }
-}
-
 fn falling(bench: &Bench) -> ClipId {
     let film = bench.document();
     let mut clips = film.clips_everywhere();
     clips.find(|clip| clip.name() == "Буква").unwrap().id()
 }
 
-/// Файл встал рядом с проектом, второй раз его не пишут, а после правки остаётся один новый.
+/// Файл встал рядом с проектом, второй раз его не пишут, а новое падение ложится рядом с прежним. Закрыли, не записав, — расчёт записанного проекта на месте.
 #[test]
-fn the_physics_is_kept_once_and_replaced_when_it_changes() {
+fn a_new_fall_never_replaces_the_one_the_project_refers_to() {
     let lab = Lab::new();
-    let kept = lab.keeps("project");
+    let kept = lab.keeps();
     assert_eq!(kept["was_ready"], false);
-    let [file] = &lab.beside()[..] else {
+    let [first] = &lab.beside_of("film")[..] else {
         panic!("файл один");
     };
-    let print = file.file_stem().unwrap().to_str().unwrap();
-    assert_eq!(kept["physics"], print);
-    let again = lab.keeps("project");
-    assert_eq!((&again["was_ready"], lab.paper.begun()), (&json!(true), 1));
+    assert_eq!(
+        kept["physics"],
+        first.file_stem().unwrap().to_str().unwrap()
+    );
+    assert_eq!(
+        (&lab.keeps()["was_ready"], lab.paper.begun()),
+        (&json!(true), 1)
+    );
 
-    lab.bench.person(bouncier(&lab.bench));
-    let kept = lab.keeps("project");
-    assert_eq!(kept["removed_outdated"], 1);
-    assert_ne!(kept["physics"], again["physics"]);
-    assert!(!file.exists() && lab.beside().len() == 1);
+    lab.bounces(0.9);
+    assert_eq!(lab.keeps()["was_ready"], false);
+    assert_eq!(lab.beside_of("film").len(), 2);
+    lab.reopens("film");
+    assert_eq!(
+        lab.keeps()["was_ready"],
+        true,
+        "записанный проект играет из своего"
+    );
+}
 
-    // В кеше — свой файл, а рядом с проектом всё по-прежнему.
-    assert_eq!(lab.keeps("cache")["removed_outdated"], 0);
-    assert_eq!(lab.beside().len(), 1);
-    let cached = KeptShelf::files_in(&lab.folders.shelf().cache.unwrap());
-    assert_eq!(cached.len(), 1);
-
-    // Прежняя версия бросила запись на полпути, а рядом человек держит своё.
-    let beside = lab.folders.shelf().beside_project.unwrap();
+/// Прежний расчёт уходит только после записи проекта и только когда ни отмене, ни другой ветке он не нужен.
+#[test]
+fn what_nobody_refers_to_goes_after_the_project_is_saved() {
+    let lab = Lab::new();
+    lab.keeps();
+    let first = lab.beside_of("film");
+    lab.bounces(0.9);
+    lab.keeps();
+    let both = lab.beside_of("film");
+    lab.saves();
+    assert_eq!(lab.beside_of("film"), both, "отмена ещё вернёт прежнее");
+    lab.reopens("film");
+    lab.bench
+        .person(EditorCommand::AddMarker { at: Time::ZERO });
+    // Рядом человек держит своё, а прежняя версия программы бросила запись на полпути.
+    let beside = lab.folders.beside("film.fcreator");
     let left = beside.join(format!("00000000000000aa.{}-part", u32::MAX));
     let notes = beside.join("notes-part");
     for path in [&left, &notes] {
-        std::fs::write(path, "FASTICUT-FL1").unwrap();
-        let file = std::fs::File::options().write(true).open(path).unwrap();
+        fs::write(path, "FASTICUT-FL1").unwrap();
+        let file = fs::File::options().write(true).open(path).unwrap();
         let long_ago = std::time::SystemTime::now() - Duration::from_secs(3_600);
         file.set_modified(long_ago).unwrap();
     }
-    let forgets = || {
-        done(
-            lab.bench
-                .ended(lab.bench.orders(lab.bench.owner, FORGET, json!({}))),
-        )
-    };
-    let told = forgets();
-    assert_eq!(
-        (&told["removed"], &told["removed_abandoned"]),
-        (&json!(1), &json!(1))
-    );
+    lab.saves();
+    let after = lab.beside_of("film");
+    assert_eq!(after.len(), 1);
+    assert_ne!(after, first);
     assert!(notes.exists() && !left.exists());
-    std::fs::remove_file(notes).unwrap();
-    assert_eq!(forgets()["removed"], 0);
-    assert!(!lab.folders.shelf().beside_project.unwrap().exists());
+
+    // Другая ветка падает по-своему, и её расчёт главной не мешает.
+    let session = lab.bench.host.session();
+    let wanted = MakeVariant {
+        name: "Мягче".to_owned(),
+        parent: VariantId::MAIN,
+        at: None,
+    };
+    let branch = session.make_variant(lab.bench.owner, &wanted).unwrap().id;
+    lab.bounces(0.2);
+    lab.keeps();
+    lab.saves();
+    lab.reopens("film");
+    lab.bench.person(EditorCommand::AddMarker {
+        at: Time::try_from_secs_f64(0.5).unwrap(),
+    });
+    lab.saves();
+    assert_eq!(
+        lab.beside_of("film").len(),
+        2,
+        "ветке {branch:?} нужен прежний"
+    );
 }
 
-/// Велели остановиться — ни файла, ни черновика, ни пустой папки рядом с проектом. Прежний файл цел: новый его так и не сменил.
+/// «Remove from project» удаляет своё сразу, а о том, что нужно и другой ветке, сперва спрашивает.
+#[test]
+fn removing_a_shared_fall_needs_a_second_word() {
+    let lab = Lab::new();
+    lab.keeps();
+    let forgets = |what: &str| lab.asks(FORGET, json!({ "what": what }));
+    assert_eq!(done(lab.bench.ended(forgets("montage")))["removed"], 1);
+    assert!(
+        !lab.folders.beside("film.fcreator").exists(),
+        "папка опустела"
+    );
+    assert_eq!(done(lab.bench.ended(forgets("montage")))["removed"], 0);
+
+    lab.keeps();
+    let session = lab.bench.host.session();
+    let wanted = MakeVariant {
+        name: "Другая".to_owned(),
+        parent: VariantId::MAIN,
+        at: None,
+    };
+    let branch = session.make_variant(lab.bench.owner, &wanted).unwrap().id;
+    let refusal = match lab.bench.ended(forgets("montage")) {
+        JobState::Failed { refusal } => refusal,
+        other => panic!("ждали отказа: {other:?}"),
+    };
+    assert_eq!(
+        refusal.reason.as_deref(),
+        Some(kernel::reasons::PHYSICS_NEEDED_ELSEWHERE)
+    );
+    assert_eq!(refusal.details["variants"], json!([branch]));
+    assert_eq!(lab.beside_of("film").len(), 1);
+    assert_eq!(
+        done(lab.bench.ended(forgets("montage_anyway")))["removed"],
+        1
+    );
+}
+
+/// Второе окно с тем же проектом не пишет рядом с ним и ничего не удаляет: хозяин у папки один.
+#[test]
+fn the_second_window_leaves_the_folder_alone() {
+    let first = Lab::new();
+    first.keeps();
+    let second = Lab::beside(first.folders.clone());
+    second.reopens("film");
+    second.bounces(0.9);
+    let not_ours = kernel::reasons::FILE_OPEN_ELSEWHERE;
+    assert_eq!(*second.why(second.asks(KEEP, json!({}))), *not_ours);
+    assert_eq!(*second.why(second.asks(FORGET, json!({}))), *not_ours);
+    assert_eq!(first.beside_of("film").len(), 1);
+    // Первое закрыли — хозяин теперь второе.
+    first.home.let_go();
+    assert_eq!(second.keeps()["was_ready"], false);
+    assert_eq!(*first.why(first.asks(KEEP, json!({}))), *not_ours);
+}
+
+/// «Стоп» нажали, когда уже решили, что удалять: не удалено ничего.
+#[test]
+fn a_stopped_work_removes_nothing() {
+    let lab = Lab::new();
+    lab.keeps();
+    let (host, owner) = (lab.bench.host.clone(), lab.bench.owner);
+    let (names, named) = std::sync::mpsc::channel();
+    let stop = move || {
+        let job = named.recv().unwrap();
+        host.session().cancel_job(owner, job).unwrap();
+    };
+    *lab.turnstile.at_documents.lock().unwrap() = Some(Box::new(stop));
+    let job = lab.asks(FORGET, json!({}));
+    names.send(job).unwrap();
+    assert!(matches!(lab.bench.ended(job), JobState::Cancelled));
+    lab.bench.quiet(KEEP);
+    assert_eq!(lab.beside_of("film").len(), 1);
+}
+
+/// Велели остановиться — ни файла, ни черновика, ни пустой папки рядом с проектом, а прежний файл цел.
 #[test]
 fn a_stopped_recording_leaves_nothing_behind() {
     let lab = Lab::new();
-    lab.paper.waits(true);
-    let job = lab.asks("project");
-    lab.waits_for_the_middle(0);
-    let (_, share) = lab.bench.engine.ahead().physics.working().unwrap();
+    let job = lab.begins();
+    let share = lab.bench.engine.ahead().physics.working().unwrap();
     assert!((share - 0.5).abs() < f32::EPSILON);
-    lab.bench
-        .host
-        .session()
-        .cancel_job(lab.bench.owner, job)
-        .unwrap();
-    assert!(matches!(lab.bench.ended(job), JobState::Cancelled));
-    lab.bench.quiet(KEEP);
-    assert!(!lab.folders.shelf().beside_project.unwrap().exists());
+    lab.stops(job);
+    assert!(!lab.folders.beside("film.fcreator").exists());
     assert_eq!(lab.bench.engine.ahead().physics.working(), None);
 
     lab.paper.waits(false);
-    lab.keeps("project");
-    let before = lab.beside();
-    lab.paper.waits(true);
-    lab.bench.person(bouncier(&lab.bench));
-    let begun = lab.paper.begun();
-    let job = lab.asks("project");
-    lab.waits_for_the_middle(begun);
-    lab.bench
-        .host
-        .session()
-        .cancel_job(lab.bench.owner, job)
-        .unwrap();
-    lab.bench.ended(job);
-    lab.bench.quiet(KEEP);
-    assert_eq!(lab.beside(), before);
+    lab.keeps();
+    let before = lab.beside_of("film");
+    lab.bounces(0.9);
+    lab.stops(lab.begins());
+    assert_eq!(lab.beside_of("film"), before);
+}
+
+/// Проект сохранили в другом месте, пока физику писали: новая ложится рядом с новым файлом, а прежняя копия проекта цела.
+#[test]
+fn a_recording_follows_the_project_that_moved() {
+    let lab = Lab::new();
+    lab.keeps();
+    let before = lab.beside_of("film");
+    lab.bounces(0.9);
+    let job = lab.begins();
+    lab.writes(Destination::FreeFile(&lab.file("second")));
+    lab.paper.waits(false);
+    assert_eq!(done(lab.bench.ended(job))["was_ready"], false);
+    lab.settles();
+    assert_eq!(lab.beside_of("film"), before);
+    // И новое, и то, что приехало следом.
+    assert_eq!(lab.beside_of("second").len(), 2);
 }
 
 /// Правка, до которой падающим нет дела, записи не мешает. Другое падение — и прежнее уже никому не нужно.
 #[test]
 fn only_another_fall_makes_the_recording_outdated() {
     let lab = Lab::new();
-    lab.paper.waits(true);
-    let job = lab.asks("project");
-    lab.waits_for_the_middle(0);
+    let job = lab.begins();
     lab.bench
         .person(EditorCommand::AddMarker { at: Time::ZERO });
     std::thread::sleep(Duration::from_millis(30));
     assert!(!lab.bench.job(job).state.is_over());
-    lab.bench.person(bouncier(&lab.bench));
+    lab.bounces(0.9);
     assert!(matches!(lab.bench.ended(job), JobState::Outdated));
     lab.bench.quiet(KEEP);
-    assert_eq!(lab.beside(), Vec::<PathBuf>::new());
+    assert_eq!(lab.beside_of("film"), Vec::<PathBuf>::new());
     // Это не беда, о которой стоит рассказывать.
     assert_eq!(lab.bench.engine.ahead().physics.problem(), None);
 }
 
-/// Кеш очистили посреди записи: черновик стёрли вместе со всем, и запись начинают сначала.
+/// Файл испортили: «готово» о нём не говорят, а просьба пишет его заново под тем же именем.
 #[test]
-fn clearing_the_cache_only_makes_it_start_again() {
+fn a_spoiled_file_is_written_again() {
     let lab = Lab::new();
-    lab.paper.waits(true);
-    let job = lab.asks("cache");
-    lab.waits_for_the_middle(0);
-    let cache = lab.folders.shelf().cache.unwrap();
-    let erase = || std::fs::remove_dir_all(&cache).unwrap();
-    lab.gates.clears(&[CacheKind::Physics], erase);
-    lab.paper.waits(false);
-    assert_eq!(done(lab.bench.ended(job))["was_ready"], false);
-    assert_eq!(lab.paper.begun(), 2);
-    assert_eq!(KeptShelf::files_in(&cache).len(), 1);
+    lab.keeps();
+    let file = lab.beside_of("film").remove(0);
+    let whole = fs::read(&file).unwrap();
+    let mut spoiled = whole.clone();
+    spoiled[14] ^= 0x55;
+    fs::write(&file, spoiled).unwrap();
+    assert_eq!(lab.keeps()["was_ready"], false);
+    assert_eq!(fs::read(&file).unwrap(), whole);
 }
 
 /// Проект ещё не записывали, падать некому, папку не завести: каждая беда названа, и помнят последнюю.
 #[test]
 fn every_trouble_has_its_name() {
-    let lab = Lab::new();
-    let why = |state| match state {
-        JobState::Failed { refusal } => refusal.reason.unwrap(),
-        other => panic!("ждали отказа: {other:?}"),
-    };
-    let beside = lab.folders.shelf().beside_project.unwrap();
-    std::fs::write(&beside, "здесь лежит файл, а не папка").unwrap();
-    let state = lab.bench.ended(lab.asks("project"));
-    assert_eq!(*why(state), *kernel::reasons::RESULT_NOT_STORED);
+    let lab = Lab::unsaved();
+    let nameless = lab.why(lab.asks(KEEP, json!({})));
+    assert_eq!(*nameless, *kernel::reasons::PROJECT_NOT_NAMED);
+    lab.saves_as("film");
+    let beside = lab.folders.beside("film.fcreator");
+    fs::write(&beside, "здесь лежит файл, а не папка").unwrap();
+    let state = lab.why(lab.asks(KEEP, json!({})));
+    assert_eq!(*state, *kernel::reasons::RESULT_NOT_STORED);
     let known = &lab.bench.engine.ahead().physics;
     assert!(known.problem().is_some());
-    std::fs::remove_file(&beside).unwrap();
-    lab.keeps("project");
+    fs::remove_file(&beside).unwrap();
+    lab.keeps();
     assert_eq!(known.problem(), None);
 
-    let empty = Opened::new(Project::new(Default::default()));
-    lab.bench.host.open(empty).unwrap();
-    let state = lab.bench.ended(lab.asks("project"));
-    assert_eq!(*why(state), *kernel::reasons::PHYSICS_NOTHING);
-
-    let homeless = Bench::with(|tools| tools.workshop = Arc::new(Folders::of_unsaved()));
-    homeless.host.open(Opened::new(falling_film())).unwrap();
-    let job = homeless.orders(homeless.owner, KEEP, json!({ "place": "project" }));
-    assert_eq!(
-        *why(homeless.ended(job)),
-        *kernel::reasons::PROJECT_NOT_NAMED
-    );
+    let empty = Next::New(Box::new(Project::new(Default::default())));
+    lab.replaces(empty);
+    let state = lab.why(lab.asks(KEEP, json!({})));
+    assert_eq!(*state, *kernel::reasons::PHYSICS_NOTHING);
 }
 
-/// Проект сохранили под другим именем, и посчитанное едет за ним само. Чужого не берут, лежащего на новом месте не трогают, а прежнее остаётся.
+/// Проект сохранили под другим именем, и посчитанное едет за ним само. Чужого не берут, а прежнее остаётся. Не доехало — помнят об этом и после перезапуска.
 #[test]
 fn the_files_follow_the_project() {
     let lab = Lab::new();
-    let home = lab.folders.folder.path().to_owned();
-    let [one, two, three] =
-        ["one.fcreator", "two.fcreator", "three.fcreator"].map(|name| home.join(name));
-    let put = |place: &str, text: &str| {
-        let path = home.join(place);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
-    };
-    let read = |place: &str| std::fs::read_to_string(home.join(place)).ok();
-    put("one Physics/00000000000000aa.physics", "first");
-    put("one Physics/00000000000000bb.physics", "second");
-    put("one Physics/notes.txt", "mine");
-    put("two Physics/00000000000000bb.physics", "already here");
-
+    lab.keeps();
+    let beside = |name: &str| lab.folders.beside(&format!("{name}.fcreator"));
+    fs::write(beside("film").join("notes.txt"), "mine").unwrap();
     let known = lab.bench.engine.ahead().physics.clone();
     let edition = known.kept.edition();
-    known.has_moved(&one, &two);
-    known.has_moved(&two, &three);
-    until("переезда", &|| known.trips().is_empty());
-    let brought = |folder: &str| {
-        [
-            "00000000000000aa.physics",
-            "00000000000000bb.physics",
-            "notes.txt",
-        ]
-        .map(|name| read(&format!("{folder}/{name}")))
-    };
-    let here = |text: &str| Some(text.to_owned());
-    assert_eq!(
-        brought("two Physics"),
-        [here("first"), here("already here"), None]
-    );
-    assert_eq!(
-        brought("three Physics"),
-        [here("first"), here("already here"), None]
-    );
-    assert_eq!(read("one Physics/00000000000000aa.physics"), here("first"));
+    lab.saves_as("second");
+    assert_eq!(lab.beside_of("second").len(), 1);
+    assert!(!beside("second").join("notes.txt").exists());
+    assert_eq!(lab.beside_of("film").len(), 1);
     assert_ne!(known.kept.edition(), edition, "показ берёт монтаж заново");
 
-    // Не вышло — помнят и беду, и сам переезд: просьба довезёт.
-    put("four Physics", "здесь лежит файл, а не папка");
-    known.has_moved(&three, &home.join("four.fcreator"));
+    // Класть некуда: помнят и беду, и сам переезд.
+    fs::write(beside("third"), "здесь лежит файл, а не папка").unwrap();
+    lab.writes(Destination::FreeFile(&lab.file("third")));
     until("беды", &|| known.problem().is_some());
+    lab.bench.quiet(KEEP);
     assert_eq!(known.trips().len(), 1);
-    std::fs::remove_file(home.join("four Physics")).unwrap();
-    let told = done(
-        lab.bench
-            .ended(lab.bench.orders(lab.bench.owner, MOVE, json!({}))),
+    // Сохранили ещё раз: едут туда, где проект теперь, а не туда, где он был между делом.
+    fs::write(beside("fourth"), "и здесь файл").unwrap();
+    lab.writes(Destination::FreeFile(&lab.file("fourth")));
+    lab.bench.quiet(KEEP);
+    let sources: Vec<_> = known.trips().into_iter().map(|trip| trip.from).collect();
+    assert!(sources.contains(&beside("second")), "{sources:?}");
+
+    // Программу закрыли. О недовезённом сказано в самом файле, и просьба его довозит.
+    lab.reopens("fourth");
+    let sources: Vec<_> = known.trips().into_iter().map(|trip| trip.from).collect();
+    assert!(sources.contains(&beside("second")), "{sources:?}");
+    std::thread::sleep(Duration::from_millis(30));
+    assert!(beside("fourth").is_file(), "сама она в дорогу не пускается");
+    fs::remove_file(beside("fourth")).unwrap();
+    assert_eq!(
+        done(lab.bench.ended(lab.asks(MOVE, json!({}))))["copied"],
+        1
     );
-    assert_eq!(told["copied"], 2);
-    assert_eq!((known.trips().len(), known.problem()), (0, None));
+    assert_eq!(lab.beside_of("fourth").len(), 1);
+    assert!(known.trips().is_empty());
+    lab.bench
+        .person(EditorCommand::AddMarker { at: Time::ZERO });
+    lab.saves();
+    let text = fs::read_to_string(lab.file("fourth")).unwrap();
+    assert!(!text.contains("physics_left_at"));
+}
+
+/// Один из файлов испорчен ещё на прежнем месте. Остальным он не помеха, и переезд на этом кончен.
+#[test]
+fn a_spoiled_file_does_not_hold_the_others() {
+    let lab = Lab::new();
+    lab.keeps();
+    let spoiled = lab.beside_of("film").remove(0);
+    lab.bounces(0.9);
+    lab.keeps();
+    let mut bytes = fs::read(&spoiled).unwrap();
+    *bytes.last_mut().unwrap() ^= 0x40;
+    fs::write(&spoiled, bytes).unwrap();
+    lab.saves_as("second");
+    let [brought] = &lab.beside_of("second")[..] else {
+        panic!("доехал целый");
+    };
+    assert_ne!(brought.file_name(), spoiled.file_name());
+    assert_eq!(lab.beside_of("film").len(), 2);
+    let known = &lab.bench.engine.ahead().physics;
+    assert!(known.trips().is_empty() && known.problem().is_none());
+}
+
+/// Прежнюю папку не прочесть: переезд удавшимся не называют.
+#[test]
+fn an_unreadable_folder_is_not_an_empty_one() {
+    let lab = Lab::new();
+    lab.keeps();
+    let beside = lab.folders.beside("film.fcreator");
+    fs::remove_dir_all(&beside).unwrap();
+    fs::write(&beside, "вместо папки").unwrap();
+    lab.bench
+        .engine
+        .ahead()
+        .physics
+        .has_moved(&lab.file("film"), &lab.file("second"));
+    let known = &lab.bench.engine.ahead().physics;
+    until("беды", &|| known.problem().is_some());
+    let reason = known.problem().unwrap().reason.unwrap();
+    assert_eq!(*reason, *kernel::reasons::PHYSICS_NOT_BROUGHT);
+    assert_eq!(known.trips().len(), 1);
 }
 
 /// Видеокарта и полки проверки.
@@ -355,9 +592,11 @@ fn the_real_physics_gives_way_to_the_show_and_reaches_the_file() {
         solids: None,
     };
     let mut attention = None;
+    let home = Arc::new(fake::settled(&folders, falling_film()));
     let bench = Bench::with(|tools| {
         tools.workshop = Arc::new(Shop(kit));
-        records_with(tools, &folders, by_the_works());
+        let drafts = folders.folder.path().join("drafts");
+        records_with(tools, (drafts, by_the_works()), home);
         attention = Some(tools.attention.clone());
     });
     let attention = attention.unwrap();
@@ -367,23 +606,16 @@ fn the_real_physics_gives_way_to_the_show_and_reaches_the_file() {
             is_playing: true,
             ..still()
         });
-        let job = bench.orders(bench.owner, KEEP, json!({ "place": "project" }));
+        let job = bench.orders(bench.owner, KEEP, json!({}));
         bench.wait(job, "паузы", |state| *state == JobState::Paused);
         attention.watch(still());
         job
     };
     let kept = done(bench.ended(job));
     assert!(kept["bytes"].as_u64().unwrap() > 1_000, "{kept}");
-    let beside = folders.shelf().beside_project.unwrap();
-    let [file] = &KeptShelf::files_in(&beside)[..] else {
-        panic!("файл один");
-    };
-    assert!(is_whole(file));
-    let again = bench.orders(bench.owner, KEEP, json!({ "place": "project" }));
+    let files = KeptShelf::files_in(&folders.beside("film.fcreator")).unwrap();
+    assert_eq!(files.len(), 1);
+    // Второй раз файл читают до конца и сверяют суммы.
+    let again = bench.orders(bench.owner, KEEP, json!({}));
     assert_eq!(done(bench.ended(again))["was_ready"], true);
-}
-
-/// Файл начинается своей меткой и не пуст: целиком его проверяет сам движок, когда берёт готовым.
-fn is_whole(file: &Path) -> bool {
-    std::fs::read(file).is_ok_and(|bytes| bytes.starts_with(b"FASTICUT-FL1"))
 }

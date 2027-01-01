@@ -3,9 +3,14 @@
 //! За дело служба берётся сама: о переезде рассказывает тот, кто сохранил проект ([`KnownPhysics::has_moved`]). Прежнее остаётся на месте: там по-прежнему лежит прежний проект.
 //!
 //! [`KnownPhysics::has_moved`]: super::known::KnownPhysics::has_moved
-use super::{HAND, keep::RIGHTS, known::Trip};
+use super::{
+    HAND, confirmed,
+    keep::RIGHTS,
+    known::{Start, Trip},
+    place::Hold,
+};
 use crate::{
-    engine::solids::Luggage,
+    engine::solids::{Copied, KeptShelf, Luggage},
     model::{knowledge::Knowledge, project::Project},
     session::{
         services::ahead::measure::beside_projects,
@@ -18,7 +23,7 @@ use crate::{
     },
 };
 use kernel::reasons;
-use protocol::{ActsOn, HistoryEffect, Priority, Refusal};
+use protocol::{ActsOn, HistoryEffect, Priority, Refusal, RefusalCode};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, json};
@@ -47,7 +52,7 @@ impl Craft for Travel {
         Described {
             id: MOVE,
             summary: "Копирует физику, сохранённую рядом с прежним файлом проекта, к новому: проект сохранили под другим именем. Начинается это само; просят об этом, если в прошлый раз \
-                      не вышло. Лежащего на новом месте не заменяет.",
+                      не вышло или проект закрыли раньше. Прежнее место остаётся целым, а лежащего на новом не заменяет.",
             doing: "Bringing the kept physics along",
             occupation: HAND,
             signs: SignsOfLife::Given,
@@ -57,7 +62,12 @@ impl Craft for Travel {
             acts_on: ActsOn::Whole,
             history: HistoryEffect::None,
             answer: Map::new(),
-            refusals: &[reasons::RESULT_NOT_STORED],
+            refusals: &[
+                reasons::RESULT_NOT_STORED,
+                reasons::PHYSICS_NOT_BROUGHT,
+                reasons::PROJECT_NOT_NAMED,
+                reasons::FILE_OPEN_ELSEWHERE,
+            ],
         }
     }
 
@@ -67,6 +77,7 @@ impl Craft for Travel {
 
     fn wanted<'a>(&'a self, now: &Situation<'a>) -> Vec<Wanted<'a, MoveErrand>> {
         let trips = now.memory.ahead.physics.trips().into_iter();
+        let trips = trips.filter(|trip| trip.start == Start::ByItself);
         let wanted = trips.map(|trip| {
             let key = trip.number.to_string();
             Wanted::new(key, || {
@@ -81,10 +92,13 @@ impl Craft for Travel {
     }
 
     fn make(&self, errand: &MoveErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
-        let known = &underway.tools().ahead.known.physics;
-        let trips = match errand {
-            MoveErrand::Own(trip) => vec![trip.clone()],
-            MoveErrand::Asked => known.trips(),
+        let ahead = &underway.tools().ahead;
+        let known = &ahead.known.physics;
+        // Пока ждали очереди, проект мог переехать ещё раз: везут туда, где он теперь.
+        let trips = known.trips().into_iter();
+        let trips: Vec<Trip> = match errand {
+            MoveErrand::Own(own) => trips.filter(|trip| trip.number == own.number).collect(),
+            MoveErrand::Asked => trips.collect(),
         };
         let mut copied = 0;
         for trip in trips {
@@ -92,8 +106,13 @@ impl Craft for Travel {
             if !underway.should_stop() {
                 known.ended(&brought);
             }
-            copied += brought?;
+            // Проект уехал дальше, и о недовезённом уже знают под другим номером.
+            let Some(brought) = brought? else {
+                continue;
+            };
+            copied += brought;
             known.has_arrived(&trip);
+            ahead.place.has_arrived(&trip.from);
         }
         known.kept.look_at_disk();
         Ok(Made::told(Map::from_iter([(
@@ -108,14 +127,30 @@ impl Craft for Travel {
     }
 }
 
-/// Привозит всё, чего на новом месте ещё нет. Ответ — сколько файлов приехало.
-fn bring(trip: &Trip, underway: &Underway<'_>) -> Result<usize, Refusal> {
-    let luggage = Luggage::between(&trip.from, &trip.to);
+/// Привозит всё, чего на новом месте ещё нет. Ответ — сколько файлов приехало, а `None` — проект тем временем уехал дальше. Прежнее место не трогают: там по-прежнему лежит прежний проект.
+fn bring(trip: &Trip, underway: &Underway<'_>) -> Result<Option<usize>, Refusal> {
+    let not_read = |error: std::io::Error| {
+        eprintln!("Физика рядом с прежним файлом не прочиталась: {error}");
+        Refusal::new(RefusalCode::Failed)
+            .because(reasons::PHYSICS_NOT_BROUGHT)
+            .with("why", error.kind().to_string())
+    };
+    let luggage = Luggage::between(&trip.from, &trip.to).map_err(not_read)?;
     if luggage.pieces().is_empty() {
-        return Ok(0);
+        return Ok(Some(0));
     }
-    let room = luggage.make_room();
-    room.map_err(|error| not_written(&trip.to, &error))?;
+    // Папка наша, только пока проект живёт рядом с ней.
+    let holds = || -> Result<Option<Hold>, Refusal> {
+        let held = underway.tools().ahead.place.hold()?;
+        Ok(Some(held).filter(|held| held.folder == trip.to))
+    };
+    {
+        let Some(_held) = holds()? else {
+            return Ok(None);
+        };
+        let room = luggage.make_room();
+        room.map_err(|error| not_written(&trip.to, &error))?;
+    }
     let all = luggage.bytes().max(1) as f32;
     let (mut done, mut copied) = (0, 0);
     for piece in luggage.pieces() {
@@ -125,17 +160,29 @@ fn bring(trip: &Trip, underway: &Underway<'_>) -> Result<usize, Refusal> {
             underway.report_in_loop(done as f32 / all);
         };
         let written = piece.copy_into(draft.path(), &|| underway.should_stop(), &mut did);
-        written.map_err(|error| match error.kind() {
+        let copied_it = written.map_err(|error| match error.kind() {
             io::ErrorKind::Interrupted => left(),
             _ => not_written(&piece.target, &error),
         })?;
+        if copied_it == Copied::SpoiledBefore {
+            eprintln!("{} испорчен и на прежнем месте", piece.target.display());
+            continue;
+        }
         let ready = draft.seal()?;
+        let Some(_held) = holds()? else {
+            return Ok(None);
+        };
+        if piece.is_broken_there {
+            confirmed(underway)?;
+            let removed = KeptShelf::remove(std::slice::from_ref(&piece.target));
+            removed.map_err(|lost| not_written(&piece.target, &lost.why))?;
+        }
         match underway.publish(vec![ready]) {
             Ok(()) => copied += 1,
-            // Его только что положил сюда кто-то ещё: другое окно с тем же проектом.
+            // Его только что положил сюда кто-то ещё.
             Err(refusal) if refusal.reason.as_deref() == Some(reasons::PLACE_TAKEN) => {}
             Err(refusal) => return Err(refusal),
         }
     }
-    Ok(copied)
+    Ok(Some(copied))
 }

@@ -13,15 +13,17 @@ use super::{
     places::SafePlaces,
     queue::{FileQueue, NewestSafe, SnapshotNumber, Turn},
     reason_of,
-    saving::{Saving, StoreError, What},
+    saving::{Saving, StoreError, What, WholeSave},
 };
 use crate::{
     editor::{AutosaveScope, SaveTarget},
+    engine::solids::folder_beside,
     model::{project::Project, window_view::WindowView},
     project_file::{
         AtomicProjectWriter, Consent, FilePrint, FileTrouble, LoadError, OwnFile, ProjectWriter,
     },
     saving::Autosaving,
+    session::services::ahead::physics::known::KnownPhysics,
 };
 use kernel::{
     AutosaveStart, Cause, Host, Moment, Opened, Parting, ProjectTurn, Whole, WorkVersion, reasons,
@@ -47,11 +49,34 @@ struct Home {
     /// Куда класть работу, которой нет места в своём файле.
     safe_places: Mutex<SafePlaces>,
     /// Кому рассказать, что проект теперь живёт в другом файле.
-    follower: OnceLock<Follower>,
+    follower: OnceLock<Box<dyn Follower>>,
 }
 
-/// Слышит, откуда и куда переехал проект. Зовут его вне замков, а диска он касаться не вправе: ждёт его тот, кто сохраняет.
-type Follower = Box<dyn Fn(&Path, &Path) + Send + Sync>;
+/// Слышит, что случилось с файлом проекта. Зовут его вне замков, а диска он касаться не вправе: ждёт его тот, кто сохраняет.
+pub trait Follower: Send + Sync {
+    /// Открыли проект из этого файла. `left_at` — прежние его файлы, от которых физика ещё не доехала.
+    fn opens(&self, file: Option<&Path>, left_at: &[PathBuf]);
+
+    /// Проект жил в одном файле, а теперь живёт в другом.
+    fn moves(&self, from: &Path, to: &Path);
+
+    /// Работа всех веток легла в файл.
+    fn is_saved(&self);
+}
+
+impl Follower for KnownPhysics {
+    fn opens(&self, file: Option<&Path>, left_at: &[PathBuf]) {
+        Self::opens(self, file, left_at);
+    }
+
+    fn moves(&self, from: &Path, to: &Path) {
+        self.has_moved(from, to);
+    }
+
+    fn is_saved(&self) {
+        Self::is_saved(self);
+    }
+}
 
 #[derive(Debug, Default)]
 struct Place {
@@ -64,6 +89,10 @@ struct Place {
     chosen: Option<ChosenFile>,
     /// Взгляд, записанный в файле.
     look: Look,
+    /// Что в файле записано: на это ссылаются лежащие рядом расчёты.
+    in_file: Option<Whole>,
+    /// Прежние файлы проекта, рядом с которыми ещё лежит его физика.
+    physics_left_at: Vec<PathBuf>,
     /// Которым по счёту был выбор ветки, когда файл записали. Открытый проект начинает этот счёт с нуля.
     choices_in_file: u64,
     /// Как смотрит окно сейчас. `None` — окна нет.
@@ -88,6 +117,20 @@ impl Default for Look {
             window: WindowView::USUAL,
             variant: VariantId::MAIN,
         }
+    }
+}
+
+/// Файл проекта в один миг.
+pub(super) struct OwnPlace {
+    pub turn: ProjectTurn,
+    pub path: PathBuf,
+    pub file: Arc<OwnFile>,
+}
+
+impl OwnPlace {
+    /// Тот же ли это проект в том же файле.
+    pub fn is(&self, other: &Self) -> bool {
+        self.turn == other.turn && Arc::ptr_eq(&self.file, &other.file)
     }
 }
 
@@ -124,6 +167,9 @@ pub struct Reached {
 pub struct At {
     pub lives: Lives,
     pub look: Look,
+    /// `None` — это не файл проекта, а копия спасённой работы.
+    pub in_file: Option<Whole>,
+    pub physics_left_at: Vec<PathBuf>,
 }
 
 /// Где проект лежит.
@@ -193,10 +239,48 @@ impl ProjectHome {
         }))
     }
 
-    /// Рассказывать о переездах этому. Лежащее рядом с проектом едет за ним, а возит его служба.
-    pub fn is_followed_by(&self, follower: impl Fn(&Path, &Path) + Send + Sync + 'static) {
+    /// Рассказывать об этом файле ему. Лежащее рядом с проектом едет за ним, а возит его служба.
+    pub fn is_followed_by(&self, follower: impl Follower + 'static) {
         let is_first = self.0.follower.set(Box::new(follower)).is_ok();
         debug_assert!(is_first, "за проектом следует кто-то один");
+        self.tell_opened();
+    }
+
+    fn tell_opened(&self) {
+        let Some(follower) = self.0.follower.get() else {
+            return;
+        };
+        let (file, left_at) = {
+            let place = whole(&self.0.place);
+            let own = place.own.as_ref().map(|own| own.path.clone());
+            (own, place.physics_left_at.clone())
+        };
+        follower.opens(file.as_deref(), &left_at);
+    }
+
+    /// Файл, в котором проект живёт. `None` — его ещё не записывали.
+    pub(super) fn own_place(&self) -> Option<OwnPlace> {
+        let place = whole(&self.0.place);
+        let own = place.own.as_ref()?;
+        Some(OwnPlace {
+            turn: place.turn,
+            path: own.path.clone(),
+            file: own.file.clone(),
+        })
+    }
+
+    /// Проект, каким он лежит в файле и какой он сейчас. `None` вместо первого — файла у него нет или записали его не мы.
+    pub(super) fn everything(&self, host: &Host) -> (ProjectTurn, Option<Whole>, Whole) {
+        // Проект меняют под этим же замком.
+        let place = whole(&self.0.place);
+        (place.turn, place.in_file.clone(), host.work().0)
+    }
+
+    /// Физика, лежавшая рядом с этими прежними файлами, доехала. Из файла проекта память о них уйдёт со следующей записью.
+    pub(super) fn brought_from(&self, is_it: impl Fn(&Path) -> bool) {
+        whole(&self.0.place)
+            .physics_left_at
+            .retain(|file| !is_it(file));
     }
 
     pub fn writer(&self) -> &dyn ProjectWriter {
@@ -420,6 +504,7 @@ impl ProjectHome {
     /// С какого файла сессия начнёт. Документ этого файла ей отдадут при рождении: пока её нет, разойтись им не с чем.
     pub fn begin_at(&self, at: At) {
         *whole(&self.0.place) = Place::of(at);
+        self.tell_opened();
     }
 
     /// Открывает другой проект. Не открылся — не изменилось ничего: ни документ, ни место.
@@ -445,6 +530,7 @@ impl ProjectHome {
             own.file.let_go();
         }
         former.copies.iter().for_each(KeptCopy::leave);
+        self.tell_opened();
         Ok(())
     }
 
@@ -488,6 +574,12 @@ impl ProjectHome {
             };
             // Файлы сличают без замка: диск бывает и медленным. Место за это время сменилось — сличают заново.
             let target = Target::of(own.as_ref(), &copies, to)?;
+            // Физика за проектом едет уже после записи. Закроют программу раньше — о прежнем месте напомнит сам файл.
+            let leaves = own
+                .as_ref()
+                .filter(|own| !Arc::ptr_eq(&own.file, &target.own.file));
+            let leaves = leaves.filter(|own| folder_beside(&own.path).is_dir());
+            let leaves = leaves.map(|own| own.path.clone());
             let mut place = self.place_of(about)?;
             if !place.is_at_home(own.as_ref()) {
                 continue;
@@ -495,11 +587,9 @@ impl ProjectHome {
             let begin = host.begin_save(target.kind, cause).ok_or(NotBegun::Busy)?;
             place.claimed = Some(target.own.file.real().to_owned());
             let view = view.unwrap_or(place.look.window);
-            let what = What::Project {
-                begin,
-                view,
-                file: OnceLock::new(),
-            };
+            let mut physics_left_at = place.physics_left_at.clone();
+            physics_left_at.extend(leaves);
+            let what = What::Project(WholeSave::new(begin, view, physics_left_at));
             // Место ещё под замком: чей снимок взяли позже, у того и номер больше.
             return Ok(self.saving(about, target.own, target.consent, what));
         }
@@ -541,11 +631,7 @@ impl ProjectHome {
         let what = match begun? {
             AutosaveStart::Project(begin) => {
                 place.claimed = Some(own.file.real().to_owned());
-                What::Project {
-                    begin,
-                    view,
-                    file: OnceLock::new(),
-                }
+                What::Project(WholeSave::new(begin, view, place.physics_left_at.clone()))
             }
             AutosaveStart::Counter(begin) => What::Counter(begin),
         };
@@ -581,7 +667,8 @@ impl ProjectHome {
         }
         let (mut former, mut kept) = (None, None);
         let mut moved_in = Vec::new();
-        if let What::Project { begin, view, .. } = &saving.what {
+        if let What::Project(own) = &saving.what {
+            let begin = &own.begin;
             place.claimed = None;
             // Место занято не нами: повтор туда же ничего не изменит, и в следующий раз о месте спросят снова.
             let is_taken =
@@ -603,9 +690,14 @@ impl ProjectHome {
                     file: saving.file.clone(),
                 });
                 place.look = Look {
-                    window: *view,
+                    window: own.view,
                     variant: VariantId(begin.variants.shown),
                 };
+                place.in_file = Some(Whole {
+                    document: Project::clone(&begin.snapshot),
+                    variants: begin.variants.clone(),
+                });
+                place.physics_left_at.clone_from(&own.physics_left_at);
             }
         }
         match stored {
@@ -619,11 +711,14 @@ impl ProjectHome {
             _ => place.tell_trouble(host),
         }
         drop(place);
-        let moved_from = former.as_ref().map(|former| &*former.path);
-        if let (Some(from), Some(follower)) = (moved_from, self.0.follower.get())
-            && from != saving.path
-        {
-            follower(from, &saving.path);
+        if let Some(follower) = self.0.follower.get() {
+            let moved_from = former.as_ref().map(|former| &*former.path);
+            if let Some(from) = moved_from.filter(|from| *from != saving.path) {
+                follower.moves(from, &saving.path);
+            }
+            if kept.is_some() {
+                follower.is_saved();
+            }
         }
         // Проект переехал в другой файл: прежний отпускают уже без замка.
         if let Some(former) = former.filter(|former| !Arc::ptr_eq(&former.file, &saving.file)) {
@@ -674,6 +769,8 @@ impl Place {
             own,
             copies,
             look: at.look,
+            in_file: at.in_file,
+            physics_left_at: at.physics_left_at,
             ..Self::default()
         }
     }

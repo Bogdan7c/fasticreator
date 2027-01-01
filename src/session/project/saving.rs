@@ -33,15 +33,20 @@ pub struct Saving {
 }
 
 pub(super) enum What {
-    Project {
-        /// Все ветки, снятые разом.
-        begin: ProjectSave,
-        view: WindowView,
-        /// Текст файла: собирают его один раз.
-        file: OnceLock<Result<PreparedFile, WriteError>>,
-    },
+    Project(WholeSave),
     /// Один счёт номеров: человек об этой записи не просил.
     Counter(CountBegin),
+}
+
+/// Проект целиком и всё, что ложится в файл рядом с ним.
+pub(super) struct WholeSave {
+    /// Все ветки, снятые разом.
+    pub(super) begin: ProjectSave,
+    pub(super) view: WindowView,
+    /// Прежние файлы проекта, рядом с которыми ещё лежит его физика.
+    pub(super) physics_left_at: Vec<PathBuf>,
+    /// Текст файла: собирают его один раз.
+    text: OnceLock<Result<PreparedFile, WriteError>>,
 }
 
 /// Почему файл не записан. Прежний при этом цел.
@@ -55,7 +60,7 @@ pub enum StoreError {
 impl Saving {
     pub const fn ticket(&self) -> SaveTicket {
         match &self.what {
-            What::Project { begin, .. } => begin.ticket,
+            What::Project(own) => own.begin.ticket,
             What::Counter(begin) => begin.ticket,
         }
     }
@@ -70,9 +75,9 @@ impl Saving {
 
     /// Собирает файл в памяти. Диска не касается: кто ждёт его не дольше срока, зовёт это раньше, чем начинает ждать.
     pub fn prepare(&self) {
-        if let What::Project { begin, view, file } = &self.what {
+        if let What::Project(own) = &self.what {
             // Не собрался — об этом скажет сама запись.
-            let _ = prepared(begin, *view, file);
+            let _ = own.prepared();
         }
     }
 
@@ -92,7 +97,7 @@ impl Saving {
             return Err(StoreError::Superseded);
         }
         let stored = match &self.what {
-            What::Project { begin, view, file } => match prepared(begin, *view, file) {
+            What::Project(own) => match own.prepared() {
                 Ok(ready) => self.file.save(ready, self.consent, writer),
                 Err(why) => Err(NotStored::File(why.clone())),
             },
@@ -105,15 +110,28 @@ impl Saving {
     }
 }
 
-fn prepared<'a>(
-    begin: &ProjectSave,
-    view: WindowView,
-    file: &'a OnceLock<Result<PreparedFile, WriteError>>,
-) -> &'a Result<PreparedFile, WriteError> {
-    file.get_or_init(|| {
-        let record = ProjectRecord::of_project(&begin.snapshot, begin.identity);
-        PreparedFile::of(record.seen_as(view).with_variants(&begin.variants))
-    })
+impl WholeSave {
+    pub(super) const fn new(
+        begin: ProjectSave,
+        view: WindowView,
+        physics_left_at: Vec<PathBuf>,
+    ) -> Self {
+        Self {
+            begin,
+            view,
+            physics_left_at,
+            text: OnceLock::new(),
+        }
+    }
+
+    fn prepared(&self) -> &Result<PreparedFile, WriteError> {
+        self.text.get_or_init(|| {
+            let record = ProjectRecord::of_project(&self.begin.snapshot, self.begin.identity);
+            let record = record.seen_as(self.view);
+            let record = record.with_variants(&self.begin.variants);
+            PreparedFile::of(record.with_physics_left_at(&self.physics_left_at))
+        })
+    }
 }
 
 /// Почему проект не лёг в файл.

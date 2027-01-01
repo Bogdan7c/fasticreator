@@ -34,7 +34,7 @@ pub(crate) fn end_now() -> ! {
     std::process::abort()
 }
 
-/// Что помощник сообщает в stdout. Кончается рассказ итогом: `Finished`, `Skipped`, `Cancelled` или `Failed`.
+/// Что помощник сообщает в stdout. Кончается рассказ итогом: `Finished`, `Skipped`, `Rests`, `Cancelled` или `Failed`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum HelperMessage {
@@ -47,6 +47,9 @@ pub(crate) enum HelperMessage {
     Finished,
     /// Дело кончилось, но ничего не записано: что писать нечего или рано, помощник увидел, только собрав монтаж. Говорит только тот, кто рисует кадры впрок.
     Skipped(Skipped),
+    /// Дело кончилось, а помощник не уходит: он помнит посчитанное падение и ждёт следующего куска того же монтажа. Внутри — почему ничего не записано; `None` — записано.
+    /// Говорит только тот, кто рисует кадры впрок.
+    Rests(Option<Skipped>),
     Cancelled,
     Failed(HelperFailure),
 }
