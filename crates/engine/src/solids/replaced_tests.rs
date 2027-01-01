@@ -2,6 +2,7 @@
 #![allow(clippy::unwrap_used)]
 use super::{
     kept_tests::{Desk, Folder},
+    likeness::tests::shapes_of,
     tests::{Stage, near, range, seconds},
 };
 use crate::{
@@ -15,19 +16,28 @@ use crate::{
     test_support::{DirectEdits as _, TempDir},
 };
 use media_engine::test_support::media;
+use physics::Profile;
 use std::path::{Path, PathBuf};
 
-/// Размер картинки. Силуэт снимают уменьшенным: одна его точка — ровно 3,125 точки такой картинки по ширине. Сдвиг на 200 точек ложится на эту сетку без остатка, и на уменьшенные копии, из которых
-/// видеокарта берёт цвет, тоже: силуэт повторяется, где бы квадрат ни стоял.
-const SIZE: [u32; 2] = [400, 423];
+/// Размер картинки. Силуэт с неё снимают уменьшенным ровно в 3,125 раза, и двадцать пять её точек — это восемь точек силуэта.
+const SIZE: [u32; 2] = [750, 423];
 /// Сторона непрозрачного квадрата на ней.
-const SQUARE: u32 = 84;
-/// Слева и справа от середины картинки.
-const PLACES: [u32; 2] = [50, 250];
+const SQUARE: u32 = 75;
+/// Верхний край квадрата.
+const TOP: u32 = 175;
+/// Левый край квадрата до замены и после неё.
+///
+/// Всё по ширине кратно двадцати пяти: края попадают ровно между точками силуэта, и каждая из них либо занята целиком, либо пуста. Полутона видеокарты округляют по-своему, а здесь их нет, и квадрат
+/// на любой карте обводится одинаково, где бы он ни стоял.
+const PLACES: [u32; 2] = [125, 525];
+/// Масштаб клипа. От замены квадрат уходит на пять своих ширин: одной полки под ним хватает, чтобы два падения разошлись.
+const SCALE: f32 = 25.0;
+/// Где стоит вторая картинка.
+const SECOND: [f32; 2] = [600.0, -200.0];
 
 /// Рисует картинку, на которой квадрат начинается от `left`.
 fn draw(file: &Path, left: u32) {
-    let ([width, height], top) = (SIZE, 170);
+    let ([width, height], top) = (SIZE, TOP);
     let (right, bottom) = (left + SQUARE, top + SQUARE);
     let alpha = format!("255*gte(X,{left})*lt(X,{right})*gte(Y,{top})*lt(Y,{bottom})");
     let picture = media(
@@ -39,7 +49,14 @@ fn draw(file: &Path, left: u32) {
     std::fs::copy(picture, file).unwrap();
 }
 
-/// Две одинаковые картинки падают рядом. Под левой половиной второй стоит полка.
+/// Насколько середина квадрата с таким левым краем правее середины клипа, в точках кадра.
+fn aside(stage: &Stage, left: u32) -> f32 {
+    let frame = stage.project.settings().frame_size();
+    let point = frame.height() as f32 / SIZE[1] as f32 * SCALE / 100.0;
+    ((left + SQUARE / 2) as f32 - SIZE[0] as f32 / 2.0) * point
+}
+
+/// Две одинаковые картинки падают рядом. Полка стоит точно под прежним местом квадрата второй: её половина вдвое шире половины квадрата, а новое место от неё в полутора её ширинах.
 struct Pair {
     stage: Stage,
     second: ClipId,
@@ -63,14 +80,16 @@ impl Pair {
             let place = MediaPlace::NewTrack(NewTrackPlace::Bottom);
             stage.project.insert_media(clip, place).unwrap().main.clip
         });
-        for (clip, place) in falling.into_iter().zip([-600.0, 600.0]) {
+        let [x, y] = SECOND;
+        for (clip, place) in falling.into_iter().zip([-x, x]) {
             stage.restyle(clip, |style| {
-                style.set_scale_axes(50.0, 50.0);
-                (style.pos_x, style.pos_y) = (place, -200.0);
+                style.set_scale_axes(SCALE, SCALE);
+                (style.pos_x, style.pos_y) = (place, y);
             });
         }
         let [_, second] = falling;
-        stage.square(PhysicsRole::Obstacle, [500.0, 150.0]);
+        let under_the_former = x + aside(&stage, PLACES[0]);
+        stage.square(PhysicsRole::Obstacle, [under_the_former, 150.0]);
         let [_, file] = files;
         Self {
             stage,
@@ -87,16 +106,27 @@ fn the_same_square_in_another_place_falls_its_own_way() {
     let pair = Pair::new(&folder);
     let beside = Folder::new("replaced-picture");
     let kept = Desk::open(&pair.stage.project, &beside);
+    let former = shapes_of(&kept.plan()).profiles;
     kept.keep();
-    let held = kept.look(pair.second, 3.0);
+    let (former_place, _) = kept.look(pair.second, 3.0);
     draw(&pair.file, PLACES[1]);
-    let fresh = Desk::open(&pair.stage.project, &Folder::new("replaced-alone"));
-    let falls = fresh.look(pair.second, 3.0);
+    let alone = Folder::new("replaced-alone");
+    let fresh = Desk::open(&pair.stage.project, &alone);
+    // Форма у обеих картинок обязана быть одной: иначе прежнее отвергли бы из-за неё, и о месте эта проверка не сказала бы ничего.
+    let present = shapes_of(&fresh.plan()).profiles;
+    let forms = |own: &[Profile]| -> Vec<Profile> {
+        let nowhere = own.iter().map(|own| own.standing_at([0.0; 2]));
+        nowhere.collect()
+    };
+    assert_eq!(forms(&former), forms(&present), "форма другая");
+    // Как упадёт новая картинка, говорит расчёт, который о прежней ничего не знает.
+    let (present_place, _) = fresh.look(pair.second, 3.0);
+    let apart = (present_place.x - former_place.x).hypot(present_place.y - former_place.y);
     assert!(
-        falls.0.y > held.0.y + 100.0,
-        "{held:?} и {falls:?}: новый квадрат обязан пройти мимо полки"
+        apart > 100.0,
+        "{former_place:?} и {present_place:?}: сцена прежнее падение от нового не отличает"
     );
-    let shown = Desk::open(&pair.stage.project, &beside).look(pair.second, 3.0);
-    near(shown.0.x, falls.0.x, 0.5);
-    near(shown.0.y, falls.0.y, 0.5);
+    let (shown, _) = Desk::open(&pair.stage.project, &beside).look(pair.second, 3.0);
+    near(shown.x, present_place.x, 0.5);
+    near(shown.y, present_place.y, 0.5);
 }
