@@ -7139,9 +7139,9 @@
             "description": "Что под точкой, если это уже известно. Тогда на кадр не смотрят.",
             "properties": {
               "content": {
-                "description": "Каким тогда было содержимое файла: `content` из `media`. Не названо — за то, что файл не подменили, отвечаете вы.",
+                "description": "Каким тогда было содержимое файла: `content` из чтения медиа. Ещё не известно — не присылайте `seen` вовсе: неизвестный файл за прежний не считают.",
                 "pattern": "^[0-9]+-[0-9a-f]{32}$",
-                "type": ["string","null"]
+                "type": "string"
               },
               "corners": {
                 "description": "Углы на картинке файла, в долях её ширины от середины.",
@@ -7204,7 +7204,7 @@
                 "type": "string"
               }
             },
-            "required": ["subject","media","moment","corners"],
+            "required": ["subject","media","moment","content","corners"],
             "type": ["object","null"]
           },
           "stance": {
@@ -7257,6 +7257,7 @@
         "effect.not_found",
         "value.out_of_range",
         "track.locked",
+        "follow.rejected",
         "tracking.clip_cut",
         "media.has_no_picture",
         "tracking.nothing_here",
@@ -7732,6 +7733,24 @@
             "maxLength": 128,
             "minLength": 1,
             "type": ["string","null"]
+          },
+          "shown_on": {
+            "anyOf": [
+              {
+                "oneOf": [
+                  {"pattern":"^clip:[0-9]+$","type":"string","x-object":"clip"},
+                  {
+                    "additionalProperties": false,
+                    "properties": {"$created":{"type":"string"},"which":{"default":0,"minimum":0,"type":"integer"}},
+                    "required": ["$created"],
+                    "type": "object"
+                  }
+                ],
+                "x-object": "clip"
+              },
+              {"type":"null"}
+            ],
+            "description": "Клип, на котором предмет показали. Одно видео бывает в кадре дважды, и ведут тогда за этой копией. Не назван — за ближайшей."
           },
           "source": {
             "description": "Видео из библиотеки, в котором ищут.",

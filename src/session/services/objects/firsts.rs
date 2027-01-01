@@ -3,8 +3,16 @@
 //! Ищут его минуты, а монтаж за это время меняется, и просьбу повторяют: окно — само, чужая программа — если захочет. Повтор составляют уже по нынешнему монтажу, а спрос с него
 //! прежний: рамку обводили в том ролике, а не в любом, что встанет на его место, и ради целого клипа, а не половины. Поэтому повтор называет ключ прежней просьбы, и служба сверяет
 //! его с нею. Повторяют и повтор: спрос у всей цепочки один, сколько бы в ней ни было просьб и начались ли по ним работы.
-use super::{footage::file_changed, uncut::Uncut};
-use crate::model::{ids::MediaId, project::Project};
+use super::{
+    footage::{file_changed, print_of},
+    uncut::Uncut,
+};
+use crate::model::{
+    ids::MediaId,
+    keyframe::StyleParameter,
+    project::{Clip, Project},
+};
+use crate::session::works::craft::PriorEdit;
 use document::file_stamp::ContentMark;
 use kernel::{Asked, reasons};
 use protocol::{ClientId, OperationId, Refusal, RefusalCode};
@@ -14,6 +22,38 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
+/// К какой правке вправе дописаться следующая работа цепочки.
+#[derive(Clone, Copy, Debug, Default)]
+enum Joins {
+    /// К той, которую назовут.
+    #[default]
+    Named,
+    /// Прежняя ничего не изменила, и версия в её итоге — от чужой правки: дописаться можно только к той, к которой просили её саму. `None` — ни к какой.
+    Only(Option<PriorEdit>),
+}
+
+/// Место клипа на кадре: всё, что меняют, когда ставят его возле цели.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Stood([f32; 5]);
+
+impl Stood {
+    /// Отпечаток места: оно — вход того, кто клип ставит.
+    pub fn print(self) -> u64 {
+        print_of(&self.0.map(f32::to_bits))
+    }
+
+    pub fn of(clip: &Clip) -> Self {
+        let knobs = [
+            StyleParameter::PositionX,
+            StyleParameter::PositionY,
+            StyleParameter::Rotation,
+            StyleParameter::Scale,
+            StyleParameter::ScaleY,
+        ];
+        Self(knobs.map(|knob| knob.read(clip.style())))
+    }
+}
+
 /// Первая просьба цепочки.
 pub(super) struct First {
     /// Каким был клип, ради которого просили. `None` — просили не ради него.
@@ -22,6 +62,9 @@ pub(super) struct First {
     file: PathBuf,
     /// Каким его увидели, когда впервые открыли.
     seen: Mutex<Option<ContentMark>>,
+    /// Где стоял клип, которому ищут место. `None` — места ему не ищут.
+    stood: Option<Stood>,
+    joins: Mutex<Joins>,
 }
 
 impl First {
@@ -30,7 +73,19 @@ impl First {
             uncut,
             file,
             seen: Mutex::default(),
+            stood: None,
+            joins: Mutex::default(),
         }
+    }
+
+    /// Просят поставить клип, который сейчас стоит здесь.
+    pub fn standing(self, stood: Option<Stood>) -> Self {
+        Self { stood, ..self }
+    }
+
+    /// Не переставили ли клип с тех пор. Место, выбранное рукой после броска, важнее найденного.
+    pub fn is_moved(&self, clip: &Clip) -> bool {
+        self.stood.is_some_and(|stood| stood != Stood::of(clip))
     }
 
     pub const fn uncut(&self) -> Option<Uncut> {
@@ -49,6 +104,27 @@ impl First {
     /// Предмет нашли на кадре этого файла: искать его дальше — в том же ролике, куда бы тот ни переехал. Ходит на диск.
     pub fn found_in(&self, file: &Path) {
         *self.seen() = ContentMark::at(file);
+    }
+
+    /// Работа ложится в документ. `completes` — правка, к которой просили дописать её саму.
+    pub fn lays(&self, is_changed: bool, completes: Option<PriorEdit>) {
+        *self.joins() = match is_changed {
+            true => Joins::Named,
+            false => Joins::Only(completes),
+        };
+    }
+
+    /// Дописать ли найденное к этой правке: отменятся они вместе.
+    pub fn may_join(&self, edit: PriorEdit) -> bool {
+        match *self.joins() {
+            Joins::Named => true,
+            Joins::Only(own) => own == Some(edit),
+        }
+    }
+
+    fn joins(&self) -> MutexGuard<'_, Joins> {
+        // Под замком одно значение: паника соседа его не портит.
+        self.joins.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn seen(&self) -> MutexGuard<'_, Option<ContentMark>> {

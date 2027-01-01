@@ -16,7 +16,8 @@ use crate::model::{
 };
 use document::editor::{Batch, CommandOutcome};
 use kernel::{
-    Asked, Frozen, NotMade, Over, REPLACED, Reading, ReadingAsked, Warrant, WhileInHand, reasons,
+    AS_NEW, Asked, Frozen, NotMade, Over, REPLACED, Reading, ReadingAsked, Warrant, WhileInHand,
+    reasons,
 };
 use model_store::Catalogue;
 use protocol::{
@@ -463,17 +464,31 @@ impl Inputs {
 
 /// То, что лежит в документе и что работа заменит своим.
 pub struct Replaced {
-    name: &'static str,
+    name: String,
     print: u64,
 }
 
 impl Replaced {
-    /// `name` увидит заказчик, если это тем временем изменят: «path», «output». `now` — всё, что пропадёт, когда ляжет найденное.
-    pub fn of(name: &'static str, now: &impl Hash) -> Self {
+    /// `name` увидит заказчик, если это тем временем изменят: «path», «track:4». `now` — всё, что пропадёт, когда ляжет найденное.
+    pub fn of(name: impl Into<String>, now: &impl Hash) -> Self {
         let mut hasher = DefaultHasher::new();
         now.hash(&mut hasher);
-        let print = hasher.finish();
-        Self { name, print }
+        let print = match hasher.finish() {
+            AS_NEW => !AS_NEW,
+            print => print,
+        };
+        Self {
+            name: name.into(),
+            print,
+        }
+    }
+
+    /// То, чего ещё никто не касался, каким оно и появляется в проекте.
+    pub fn as_new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            print: AS_NEW,
+        }
     }
 }
 
@@ -553,6 +568,19 @@ pub trait Craft: Send + Sync + 'static {
     ) -> Vec<Replaced> {
         let _ = (errand, document, knowledge);
         Vec::new()
+    }
+
+    /// Отпечаток решения человека, которое работу не отменяет: найденное ложится вокруг него, а само оно остаётся, каким его приняли по ходу дела. Не вход: искать предмет минуты заново из-за
+    /// того, что титр сдвинули, незачем. Служба его читает, и молчать об этом нельзя: [`proof`](super::proof) проверяет, что итог его и правда не тронул. `None` — таких решений нет.
+    #[cfg(test)]
+    fn keeps(
+        &self,
+        errand: &Self::Errand,
+        document: &Project,
+        knowledge: &Knowledge,
+    ) -> Option<u64> {
+        let _ = (errand, document, knowledge);
+        None
     }
 
     /// Сам расчёт, вместе с диском, видеокартой и планом монтажа. Зовут в потоке своего рода. Остановиться велят через [`Underway`], и что

@@ -384,6 +384,7 @@ const GIVEN_AT_BIRTH: &[(&str, &str)] = &[
     ("tracked_object", "source"),
     ("tracked_object", "drawn_at"),
     ("tracked_object", "outline"),
+    ("tracked_object", "shown_on"),
     // Выход называет тот, кто инструмент ставит: ветвить звук проект ещё не умеет.
     ("instrument", "output"),
 ];
