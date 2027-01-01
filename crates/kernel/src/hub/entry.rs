@@ -7,7 +7,7 @@ use crate::{
     jobs::WhenClientLeaves,
     operations::Operations,
     reasons, record,
-    rights::Questions,
+    rights::{Questions, Warrant},
     time::Now,
 };
 use protocol::{ClientId, Delivery, EventBody, JobState, Refusal, RefusalCode, VERSION, Version};
@@ -26,7 +26,10 @@ impl Hub {
         let (id, welcomed) = match former {
             Some(id) => {
                 self.leave(id);
-                self.seat_again(id, &arrival, &deliveries);
+                // Пока его не было, соседа могли урезать: это такой же отзыв, как и любой другой.
+                if self.seat_again(id, &arrival, &deliveries) {
+                    self.apply_to(id, &Cause::kernel());
+                }
                 (id, Welcomed::Back)
             }
             None => (self.seat_new(&arrival, &deliveries), Welcomed::Anew),
@@ -117,24 +120,30 @@ impl Hub {
             turn: 1,
             presence: Presence::Here,
             deliveries: deliveries.to_vec(),
+            personal: self.accounts.of(&arrival.standing).newcomers.clone(),
             questions: Questions::default(),
             mailbox: None,
             operations: Operations::default(),
             gestures: BTreeMap::new(),
+            warrants: Vec::new(),
             refusals: Refusals::default(),
             bell: Bell::default(),
         });
         id
     }
 
-    fn seat_again(&mut self, id: ClientId, arrival: &Arrival, deliveries: &[Delivery]) {
+    /// Сажает вернувшегося на прежнее место. Возвращаются под тем же потолком, что и новые; отвечает, стало ли ему строже.
+    fn seat_again(&mut self, id: ClientId, arrival: &Arrival, deliveries: &[Delivery]) -> bool {
+        let newcomers = &self.accounts.of(&arrival.standing).newcomers;
         let Some(client) = self.clients.get_mut(id) else {
-            return;
+            return false;
         };
+        let is_tighter = client.personal.tighten_to(newcomers);
         client.kind = arrival.kind;
         client.name = arrival.greeting.name.clone();
         client.presence = Presence::Here;
         client.deliveries = deliveries.to_vec();
+        is_tighter
     }
 
     /// Всё, что держалось на живой связи.
@@ -148,6 +157,8 @@ impl Hub {
         self.spent.leave(client.mailbox.take());
         let gestures = std::mem::take(&mut client.gestures);
         let closed = client.questions.clear();
+        // Разрешённое «пока не отключится» кончается вместе со связью.
+        let visit_ended = client.personal.end_visit();
         // Старый слушатель проснётся и узнает, что его подключения больше нет.
         client.bell.ring();
         self.dropped_gestures
@@ -160,6 +171,9 @@ impl Hub {
             let goes = job.owner == Some(id) && job.when_client_leaves == WhenClientLeaves::Stop;
             goes.then_some(JobState::Cancelled)
         });
+        if visit_ended {
+            self.reconsider(id, Cause::client(id));
+        }
         record::left(id);
         self.post(News::new(Cause::client(id), EventBody::ClientLeft));
     }
@@ -198,6 +212,15 @@ impl Hub {
     }
 
     fn forget(&mut self, id: ClientId) {
+        // Забытому продолжать некому, и начатое от его имени тоже кончается.
+        if let Some(client) = self.clients.get(id) {
+            client.warrants.iter().for_each(Warrant::void);
+        }
+        self.jobs.stop_where(self.now.running, |job| {
+            let is_his_alone =
+                job.owner.is_none() && job.permit.is_some_and(|permit| permit.client == id);
+            is_his_alone.then_some(JobState::Cancelled)
+        });
         self.spent.leave(self.clients.remove(id));
         self.jobs.forget_client(id);
         record::forgotten(id);

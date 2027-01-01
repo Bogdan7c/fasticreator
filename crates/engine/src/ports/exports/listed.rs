@@ -109,6 +109,7 @@ pub(super) fn listed() -> Capability {
         input: input::schema_of::<Nothing>(),
         output: input::answer_schema_of::<Vec<Told>>(),
         rights: vec![Right::ReadProject],
+        rights_by_input: Vec::new(),
         acts_on: ActsOn::OneVariant,
         history: HistoryEffect::None,
         can_cancel: false,

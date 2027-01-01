@@ -9,6 +9,7 @@ mod words;
 
 pub use known::Speech;
 
+use crate::session::works::asker::{Asker, Whose};
 use crate::{
     engine::{
         automation::SoundAutomation,
@@ -37,7 +38,7 @@ use crate::{
         },
     },
 };
-use kernel::{Frozen, Reading, ReadingAsked, reasons};
+use kernel::{Frozen, Reading, ReadingAsked, Warrant, reasons};
 use known::{Asked, InHands, Settled, SpeechOrder, Talk, View};
 use media_engine::{
     Neural, SeenFile,
@@ -97,8 +98,8 @@ pub struct ListenErrand {
 enum Cause {
     /// Попросили. Здесь каждая ветка в миг просьбы.
     Asked(Vec<Frozen>),
-    /// Служба взялась сама, и чего хотят, она уже запомнила.
-    Ahead,
+    /// Служба взялась сама, и чего хотят, она уже запомнила. Здесь — на чьём праве.
+    Ahead(Option<Warrant>),
 }
 
 pub(super) struct Transcribe;
@@ -109,7 +110,7 @@ impl Transcribe {
         talk: Talk,
         documents: Vec<Frozen>,
         underway: &'a Underway<'_>,
-    ) -> Result<InHands<'a>, Refusal> {
+    ) -> Result<InHands<'a>, Unheard> {
         let tools = underway.tools();
         let catalogue = tools.models.known().catalogue();
         let settings = underway.settings();
@@ -118,13 +119,16 @@ impl Transcribe {
         let are_here = needed.map(|model| tools.models.look_at(model) == Presence::Ready);
         let known = tools.models.known();
         if are_here != [true; 2] {
-            return Err(absent(reasons::SPEECH_MODEL_MISSING, needed, known));
+            let refusal = absent(reasons::SPEECH_MODEL_MISSING, needed, known);
+            return Err(Unheard::Failed(refusal));
         }
+        // Права программы уже нет, пока просьба ждала очереди: слушать не за кого.
+        let asker = Asker::of(underway).ok_or(Unheard::Stopped)?;
         let speech = &tools.media.memory.speech;
         let project = documents.first().map(|frozen| frozen.project);
         let heard = project.map_or(0, |project| tools.heard.in_project(project).version());
         let view = View::new(documents, heard, listener(known, settings, speech.shelf()));
-        speech.begin(talk, view).ok_or_else(stopped)
+        speech.begin(talk, view, asker).ok_or(Unheard::CalledOff)
     }
 
     /// Собирает монтаж каждой ветки и говорит, какие места каких файлов слушать. Заказа не взяли — слово не в силе или дело у другого, и на этом всё кончено.
@@ -275,7 +279,8 @@ impl Craft for Transcribe {
             occupation: Occupation::Ahead("speech"),
             signs: SignsOfLife::Given,
             about: About::Project,
-            rights: &[Right::ReadContent],
+            // Расчёт для проекта, а его итог — слова монтажа.
+            rights: &[Right::EditDirectly, Right::ReadContent],
             acts_on: ActsOn::Whole,
             history: HistoryEffect::None,
             answer: Map::new(),
@@ -312,11 +317,12 @@ impl Craft for Transcribe {
         let model = chosen_model(models.catalogue(), media.speech_model.as_deref());
         let can_listen = models.presence(model) == Presence::Ready;
         let view = View::new(documents, heard, listener);
-        let talk = speech.follow(project, view, (can_listen, media.gaps));
-        let wanted = talk.map(|talk| {
-            let cause = Cause::Ahead;
+        let run = speech.follow(project, view, (can_listen, media.gaps));
+        let wanted = run.map(|run| {
+            let (talk, on_behalf) = (run.talk, run.on_behalf);
+            let cause = Cause::Ahead(on_behalf.clone());
             let order = move || Ordered::ahead(shown, ListenErrand { talk, cause });
-            Wanted::new(format!("{talk:?}"), order)
+            Wanted::new(format!("{talk:?}"), order).on_behalf(on_behalf)
         });
         wanted.into_iter().collect()
     }
@@ -330,20 +336,23 @@ impl Craft for Transcribe {
         let talk = errand.talk;
         let heard = match &errand.cause {
             Cause::Asked(documents) => {
-                let in_hands = Self::begin(talk, documents.clone(), underway)?;
-                let heard = Self::listen(talk, underway);
-                match &heard {
-                    Err(Unheard::Stopped) => in_hands.gives_way(),
-                    Err(Unheard::Failed(why)) => in_hands.has_failed(why),
-                    Ok(()) | Err(Unheard::CalledOff) => {}
-                }
-                heard
+                Self::begin(talk, documents.clone(), underway).and_then(|in_hands| {
+                    let heard = Self::listen(talk, underway);
+                    match &heard {
+                        Err(Unheard::Stopped) => in_hands.gives_way(),
+                        Err(Unheard::Failed(why)) => in_hands.has_failed(why),
+                        Ok(()) | Err(Unheard::CalledOff) => {}
+                    }
+                    heard
+                })
             }
-            Cause::Ahead => {
+            Cause::Ahead(on_behalf) => {
                 let heard = Self::listen(talk, underway);
                 match &heard {
-                    Err(Unheard::Failed(why)) => speech.gives_up(talk, Some(why)),
-                    Err(Unheard::Stopped) => speech.gives_up(talk, None),
+                    Err(Unheard::Failed(why)) => {
+                        speech.gives_up(talk, on_behalf.as_ref(), Some(why));
+                    }
+                    Err(Unheard::Stopped) => speech.gives_up(talk, on_behalf.as_ref(), None),
                     Ok(()) | Err(Unheard::CalledOff) => {}
                 }
                 heard
@@ -431,12 +440,13 @@ impl Craft for StopListening {
     fn described(&self) -> Described {
         Described {
             id: STOP,
-            summary: "Слушать новое больше не надо: `speech.transcribe` бросают на полуслове, и правок текст не догоняет. Расслышанное и скачанное остаётся.",
+            summary: "Слушать новое больше не надо: `speech.transcribe` бросают на полуслове, и правок текст не догоняет. Программа прекращает только то, что просила сама, хозяин окна — всё. Расслышанное и скачанное остаётся.",
             doing: "Stopping the transcription",
             occupation: Occupation::Files,
             signs: SignsOfLife::Given,
             about: About::Project,
-            rights: &[Right::ReadContent],
+            // Остановить своё вправе всякий, кто это просил: прав для этого не нужно, как и для `job.cancel`.
+            rights: &[],
             acts_on: ActsOn::Whole,
             history: HistoryEffect::None,
             answer: Map::new(),
@@ -454,7 +464,8 @@ impl Craft for StopListening {
     }
 
     fn make(&self, talk: &Talk, underway: &Underway<'_>) -> Result<Made, Refusal> {
-        underway.tools().media.memory.speech.stop(*talk);
+        let speech = &underway.tools().media.memory.speech;
+        speech.stop(*talk, Whose::stopped_by(underway));
         Ok(Made::told(Map::new()))
     }
 

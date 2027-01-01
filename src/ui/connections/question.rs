@@ -46,6 +46,11 @@ pub fn show(
             ui.set_max_width(WIDTH);
             let title = format!("{} {}", asked.name, words::wish(&asked.question));
             ui.label(fonts::strong(&title, 13.0, theme.text_primary));
+            // Разовое согласие достаётся только этому делу, поэтому называют и его, а не одно лишь право.
+            let action = asked.question.action.as_deref();
+            if let Some(wanted) = action.and_then(words::wanted) {
+                ui.colored_label(theme.text_secondary, format!("To {wanted}"));
+            }
             let left = Duration::from_millis(asked.question.expires_in_ms).as_secs();
             let more = match questions.len() - 1 {
                 0 => String::new(),

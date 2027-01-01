@@ -326,13 +326,13 @@ described! {
         #[setting(owner_only(Why::KeepsWatch).on(SettingsPage::Diagnostics))]
         pub black_box: BlackBoxSettings,
         /// Как считать кадры впрок.
-        #[setting(section::<RenderCacheSettings>())]
+        #[setting(section::<RenderCacheSettings>().engineering())]
         pub render_cache: RenderCacheSettings,
         /// Как проверять отрезок по исходникам.
         #[setting(section::<OriginalsSettings>())]
         pub originals: OriginalsSettings,
         /// Сколько отмен помнить.
-        #[setting(section::<HistorySettings>())]
+        #[setting(section::<HistorySettings>().engineering())]
         pub history: HistorySettings,
         /// Сколько ядро держит для окна и других программ, которые правят проект.
         #[setting(owner_only(Why::OpensAccess))]
@@ -347,7 +347,7 @@ described! {
         #[setting(section::<RecentSettings>())]
         pub recent: RecentSettings,
         /// Лёгкие копии тяжёлых файлов.
-        #[setting(section::<ProxySettings>())]
+        #[setting(section::<ProxySettings>().engineering())]
         pub proxies: ProxySettings,
     }
 }

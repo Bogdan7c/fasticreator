@@ -62,6 +62,7 @@ pub(super) fn described(limits: &ServingLimits) -> Capability {
         input: input::schema_of::<SoundInput>(),
         output: serde_json::json!({ "type": "null" }),
         rights: vec![Right::ReadSound],
+        rights_by_input: Vec::new(),
         acts_on: ActsOn::OneVariant,
         history: HistoryEffect::None,
         can_cancel: false,

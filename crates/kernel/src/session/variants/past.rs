@@ -9,7 +9,7 @@ use crate::{
     detail::Detail,
     operations::Kept,
     reasons, record,
-    rights::{Need, Permit},
+    rights::{Deed, Need, Permit},
     session::{
         bases::{Shift, Shifted},
         disputes::{Sight, refusal_of},
@@ -69,7 +69,9 @@ fn no_such_edit() -> Refusal {
 impl Inside {
     /// Правки ветки, от новых к старым. Чего каждая коснулась, скажут уже снаружи: документы под замком не сравнивают.
     fn past_for(&mut self, link: Link, variant: VariantId, now: Now) -> Result<Past, Refusal> {
-        let need = Need::new(Right::ReadProject).in_variant(variant);
+        let need = Need::new(Right::ReadProject)
+            .in_variant(variant)
+            .for_deed(&Deed::new("history.list", &variant.0));
         let _permit = self.hub.authorize(link, &need, now)?;
         let content = if self.detail_for(link, variant, now)? == Detail::Content {
             Content::Shown
@@ -132,7 +134,7 @@ impl Inside {
         self.begin_deed(case, now)?;
         let variant = work.variant;
         let site = self.site(link, variant, now)?;
-        let needs = [site.editing().for_operation(case.operation.clone())];
+        let needs = [case.need(site.editing())];
         let foreseen = self.hub.foresee_all(link, &needs, now);
         foreseen.map_err(Halted::Told)?;
         let author = self.author_of(link)?;

@@ -62,9 +62,8 @@ impl Hub {
             let Some(mut mailbox) = client.mailbox.take() else {
                 continue;
             };
-            let rights = &self.accounts.of(&client.standing).rights;
-            let eyes = client.eyes(rights, self.now);
-            if eyes.is_for_him(&posted, mailbox.topics()) {
+            let eyes = client.eyes(self.accounts.effective(client), self.now);
+            if mailbox.takes(&eyes, &posted) {
                 let put = mailbox.put(posted.clone(), self.limits.events.waiting);
                 if let Err(Overflow { gap, lost }) = put {
                     record::events_lost(client.id, &gap);
@@ -87,9 +86,9 @@ impl Hub {
     ) -> Result<Subscribed, Refusal> {
         let now = self.advance(now);
         let client = self.clients.here_mut(link)?;
-        let mut mailbox = Mailbox::new(wanted.topics.clone());
-        let eyes = client.eyes(&self.accounts.of(&client.standing).rights, now);
+        let eyes = client.eyes(self.accounts.effective(client), now);
         let closed = eyes.closed_topics(&wanted.topics);
+        let mut mailbox = Mailbox::new(wanted.topics.clone(), closed.clone());
         match wanted
             .after
             .map(|after| self.stream.after(after, &wanted.topics))
@@ -145,7 +144,7 @@ impl Hub {
         let Some(mut mailbox) = client.mailbox.take() else {
             return Err(Refusal::new(RefusalCode::NotFound).because(reasons::NOT_SUBSCRIBED));
         };
-        let eyes = client.eyes(&self.accounts.of(&client.standing).rights, now);
+        let eyes = client.eyes(self.accounts.effective(client), now);
         let batch = mailbox.read(most, &eyes, last);
         client.mailbox = Some(mailbox);
         Ok(batch)
@@ -154,7 +153,7 @@ impl Hub {
     /// Права, с которыми клиент сейчас работает.
     pub fn grants(&self, link: Link) -> Result<Vec<Grant>, Refusal> {
         let client = self.clients.here(link)?;
-        let rights = &self.accounts.of(&client.standing).rights;
+        let rights = self.accounts.effective(client);
         Ok(rights.grants(self.now.unix_seconds))
     }
 
@@ -162,7 +161,7 @@ impl Hub {
     pub fn snapshot(&mut self, link: Link, now: Now) -> Result<Snapshot, Refusal> {
         let now = self.advance(now);
         let client = self.clients.here(link)?;
-        let rights = &self.accounts.of(&client.standing).rights;
+        let rights = self.accounts.effective(client);
         let eyes = client.eyes(rights, now);
         let is_owner = client.is_owner();
         let participants = self.clients.iter().filter(|_| is_owner);
@@ -188,7 +187,7 @@ impl Hub {
                 .collect(),
             participants: participants
                 .map(|other| {
-                    let rights = &self.accounts.of(&other.standing).rights;
+                    let rights = self.accounts.effective(other);
                     let watcher = |variant| eyes.detail(variant);
                     other.participant(rights.grants(now.unix_seconds), watcher)
                 })

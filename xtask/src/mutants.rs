@@ -44,7 +44,8 @@ enum Needs {
 struct Mutant {
     title: &'static str,
     needs: Needs,
-    change: Change,
+    /// Обычно место одно. Проверку, которую программа делает дважды, убирают в обоих, иначе поломки нет.
+    changes: &'static [Change],
     caught: Caught,
 }
 
@@ -52,11 +53,11 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         title: "из языка пропала команда, которая есть в окне",
         needs: Needs::Portable,
-        change: Change::Rename(
+        changes: &[Change::Rename(
             "crates/operations/src/commands/timeline.rs",
             "\"track.set_muted\"",
             "\"track.set_muted_gone\"",
-        ),
+        )],
         caught: Caught::Language {
             file: "docs/core/language.json",
             name: "\"track.set_muted\"",
@@ -65,11 +66,11 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         title: "из ответа чтения пропало поле",
         needs: Needs::Portable,
-        change: Change::Rename(
+        changes: &[Change::Rename(
             "crates/protocol/src/variant.rs",
             "#[serde(default, skip_serializing_if = \"Option::is_none\")]\n    pub made_by",
             "#[serde(skip)]\n    pub made_by",
-        ),
+        )],
         caught: Caught::Language {
             file: "docs/core/protocol.json",
             name: "made_by",
@@ -78,11 +79,11 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         title: "отмена не опубликовала событие",
         needs: Needs::Portable,
-        change: Change::Rename(
+        changes: &[Change::Rename(
             "crates/kernel/src/session/history.rs",
             "composed, Some(body), now);",
             "composed, Some(body).filter(|_| false), now);",
-        ),
+        )],
         caught: Caught::Test {
             package: "kernel",
             target: &["--test", "history"],
@@ -92,11 +93,11 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         title: "замок дорожки делает обратное, а схема та же",
         needs: Needs::Portable,
-        change: Change::Rename(
+        changes: &[Change::Rename(
             "crates/document/src/model/project/editing.rs",
             "replace(&mut track.locked, locked)",
             "replace(&mut track.locked, !locked)",
-        ),
+        )],
         caught: Caught::Test {
             package: "document",
             target: &["--lib"],
@@ -104,13 +105,161 @@ const MUTANTS: &[Mutant] = &[
         },
     },
     Mutant {
+        title: "действие начинают без объявленного права",
+        needs: Needs::Portable,
+        // Сперва смотрят, есть ли оно вообще, а потом берут на него разрешение: убраны обе проверки.
+        changes: &[
+            Change::Rename(
+                "crates/kernel/src/session/actions.rs",
+                "let rights = rights.unwrap_or_default().iter().copied();",
+                "let rights = rights.unwrap_or_default().iter().copied().take(0);",
+            ),
+            Change::Rename(
+                "crates/kernel/src/session/actions.rs",
+                "let rights = capability.rights.iter();",
+                "let rights = capability.rights.iter().take(0);",
+            ),
+        ],
+        caught: Caught::Test {
+            package: "kernel",
+            target: &["--test", "roads"],
+            name: "an_action_stops_at_its_right",
+        },
+    },
+    Mutant {
+        title: "право, названное входом, не спрашивают",
+        needs: Needs::Portable,
+        changes: &[Change::Rename(
+            "crates/kernel/src/session/actions.rs",
+            ".chain(more))?;",
+            ".chain(more.into_iter().take(0)))?;",
+        )],
+        caught: Caught::Test {
+            package: "kernel",
+            target: &["--test", "roads"],
+            name: "a_right_named_by_the_input_is_demanded",
+        },
+    },
+    Mutant {
+        title: "чтение отдают без права",
+        needs: Needs::Portable,
+        changes: &[Change::Rename(
+            "crates/kernel/src/session/reads.rs",
+            "for right in &reading.rights {",
+            "for right in reading.rights.iter().take(0) {",
+        )],
+        caught: Caught::Test {
+            package: "kernel",
+            target: &["--test", "roads"],
+            name: "a_reading_stops_at_its_right",
+        },
+    },
+    Mutant {
+        title: "отданное до отзыва читают и после него",
+        needs: Needs::Portable,
+        changes: &[Change::Rename(
+            "crates/kernel/src/hub/access.rs",
+            ".end_without_right(id, |permit| honours(permit).is_ok());",
+            ".end_without_right(id, |_| true);",
+        )],
+        caught: Caught::Test {
+            package: "kernel",
+            target: &["--test", "roads"],
+            name: "what_was_lent_ends_with_the_right",
+        },
+    },
+    Mutant {
+        title: "начатая до отзыва работа идёт дальше",
+        needs: Needs::Portable,
+        changes: &[Change::Rename(
+            "crates/kernel/src/hub/access.rs",
+            "let refusal = honours(permit).err()?;",
+            "let refusal = honours(permit).err().filter(|_| false)?;",
+        )],
+        caught: Caught::Test {
+            package: "kernel",
+            target: &["--test", "roads"],
+            name: "work_ordered_before_the_right_was_taken_stops",
+        },
+    },
+    Mutant {
+        title: "подписка на настройки открыта без права",
+        needs: Needs::Portable,
+        changes: &[Change::Rename(
+            "crates/kernel/src/events/sight.rs",
+            "Topic::Settings => !self.sees(Right::ReadSettings, None),",
+            "Topic::Settings => false,",
+        )],
+        caught: Caught::Test {
+            package: "kernel",
+            target: &["--test", "roads"],
+            name: "a_subscription_hears_nothing_without_the_right",
+        },
+    },
+    Mutant {
+        title: "общий срок коннектора права не кончает",
+        needs: Needs::Portable,
+        changes: &[Change::Rename(
+            "crates/kernel/src/rights/decide.rs",
+            "return refused(Because::Expired);",
+            "let _ = refused(Because::Expired);",
+        )],
+        caught: Caught::Test {
+            package: "kernel",
+            target: &["--lib"],
+            name: "rights::tests::every_combination_of_sources_follows_the_written_order",
+        },
+    },
+    Mutant {
+        title: "за непрочитанной папкой решают нижние строки",
+        needs: Needs::Portable,
+        changes: &[Change::Rename(
+            "crates/kernel/src/rights/decide.rs",
+            "return refused(Because::FolderUnreadable);",
+            "continue;",
+        )],
+        caught: Caught::Test {
+            package: "kernel",
+            target: &["--lib"],
+            name: "rights::tests::several_lines_about_folders_agree_with_the_requests_they_answer",
+        },
+    },
+    Mutant {
+        title: "вернувшийся под потолком доделывает начатое",
+        needs: Needs::Portable,
+        changes: &[Change::Rename(
+            "crates/kernel/src/hub/entry.rs",
+            "self.apply_to(id, &Cause::kernel());",
+            "let _ = id;",
+        )],
+        caught: Caught::Test {
+            package: "kernel",
+            target: &["--test", "personal"],
+            name: "a_returning_client_is_stopped_by_the_limit_it_missed",
+        },
+    },
+    Mutant {
+        title: "отзыв не забирает непрочитанное",
+        needs: Needs::Portable,
+        changes: &[Change::Rename(
+            "crates/kernel/src/hub/access.rs",
+            "self.spent.leave_all(mailbox.revoke(&eyes));",
+            "let _ = (&mut mailbox, eyes);",
+        )],
+        caught: Caught::Test {
+            package: "kernel",
+            target: &["--test", "roads"],
+            name: "unread_news_leave_with_the_right",
+        },
+    },
+    Mutant {
         title: "из протокола пропало событие",
         needs: Needs::Portable,
-        change: Change::Rename(
+        changes: &[Change::Rename(
             "crates/protocol/src/event.rs",
             "    WindowChanged {\n",
             "    #[serde(rename = \"window_changed_gone\")]\n    WindowChanged {\n",
-        ),
+        )],
         caught: Caught::Language {
             file: "docs/core/protocol.json",
             name: "\"window_changed\"",
@@ -119,11 +268,11 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         title: "из программы пропало чтение",
         needs: Needs::App,
-        change: Change::Rename(
+        changes: &[Change::Rename(
             "crates/engine/src/ports/diagnostics.rs",
             "const PHYSICS: &str = \"engine.physics\";",
             "const PHYSICS: &str = \"engine.physics_gone\";",
-        ),
+        )],
         caught: Caught::Language {
             file: "docs/core/program.json",
             name: "\"engine.physics\"",
@@ -132,11 +281,11 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         title: "из ответа программы пропало поле, выведенное из типа",
         needs: Needs::App,
-        change: Change::Rename(
+        changes: &[Change::Rename(
             "crates/engine/src/ports/exports/listed.rs",
             "    is_own: bool,\n",
             "    #[serde(skip)]\n    is_own: bool,\n",
-        ),
+        )],
         caught: Caught::Language {
             file: "docs/core/program.json",
             name: "\"is_own\"",
@@ -145,11 +294,11 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         title: "из ответа программы пропало поле, которое порт собирает сам",
         needs: Needs::App,
-        change: Change::Rename(
+        changes: &[Change::Rename(
             "crates/engine/src/ports/diagnostics.rs",
             "        \"total_bytes\": usage.whole(),\n",
             "",
-        ),
+        )],
         caught: Caught::Test {
             package: "engine",
             target: &["--lib"],
@@ -245,7 +394,7 @@ fn try_mutants(workplace: &Workplace) -> Result<()> {
     println!("целая копия зелёная у всех проверок, вношу поломки");
     for mutant in &mutants {
         // Копию после прогона удаляют целиком: возвращать прежнее незачем.
-        apply(&workplace.tree, std::slice::from_ref(&mutant.change))?;
+        apply(&workplace.tree, mutant.changes)?;
     }
     let mut failed = 0;
     for mutant in &mutants {

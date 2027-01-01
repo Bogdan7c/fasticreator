@@ -495,6 +495,7 @@ fn reading(id: &str, summary: &str, output: Value, right: Right) -> Capability {
         output,
         rights: vec![right],
         // Окно у программы одно, и к одной ветке его не привязать.
+        rights_by_input: Vec::new(),
         acts_on: ActsOn::Whole,
         history: HistoryEffect::None,
         can_cancel: false,

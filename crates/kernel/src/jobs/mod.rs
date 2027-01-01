@@ -10,7 +10,7 @@ mod publishing;
 mod run;
 mod series;
 
-pub use errand::{Errand, Taken};
+pub use errand::{Errand, Over, Taken};
 pub use order::{InSeries, JobOrder, JobSeries, ResultIs, WhenClientLeaves};
 pub use overdue::{Overdue, Unawaited};
 pub use own::{Ending, OwnJob};
@@ -539,6 +539,15 @@ impl Jobs {
         Arc::ptr_eq(&entry.signal, &run.signal).then_some(entry)
     }
 
+    /// На каких правах идёт эта работа. `None` — прав она не требовала, или её уже нет.
+    pub(crate) fn permit_of(&mut self, run: &JobRun) -> Option<Permit> {
+        self.entry_of(run)?.permit.clone()
+    }
+
+    pub(crate) fn customer_of(&mut self, run: &JobRun) -> Option<ClientId> {
+        self.entry_of(run)?.owner()
+    }
+
     pub fn cancel(&mut self, id: JobId, now: Duration) -> Result<(), Refusal> {
         let Some(entry) = self.active.get(&id) else {
             return Err(self.why_not_active(id));
@@ -669,6 +678,9 @@ impl Jobs {
             let is_done = matches!(state, JobState::Done { .. });
             if let Some(ending) = Ending::of(&state) {
                 entry.signal.end(ending);
+            }
+            if let Some(over) = &entry.over {
+                over.mark();
             }
             let told = entry.view(state, now);
             self.changes.push(told.clone());

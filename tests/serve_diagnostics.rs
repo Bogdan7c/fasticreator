@@ -47,7 +47,8 @@ fn a_program_captures_a_frame_from_inside_a_service() {
     let machine = Machine::new("serve-captures");
     machine.write_settings(QUICK);
     let film = machine.film_with_a_tone();
-    let doctor = machine.connector(&["--level", "edit", "--diagnostics"]);
+    // Заказ съёмки меняет ход вычислений: кроме чтения нутра на него нужно инженерное право.
+    let doctor = machine.connector(&["--level", "edit", "--diagnostics", "--engineering"]);
     let stranger = machine.connector(&["--level", "edit"]);
     let service = machine.serve_on_a_card(Some(&film));
     let client = service.connect(&doctor).unwrap();
@@ -201,6 +202,7 @@ fn a_report_of_a_service_is_checked_without_the_service() {
         "--level",
         "edit",
         "--diagnostics",
+        "--engineering",
         "--folder",
         folder.to_str().unwrap(),
     ];

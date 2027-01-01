@@ -127,6 +127,25 @@ struct Bench {
     asked: std::cell::Cell<u32>,
 }
 
+fn allowing(rights: &[Right]) -> Rights {
+    let grants = rights.iter().map(|right| Grant {
+        right: *right,
+        decision: Decision::Allow,
+        scope: anywhere(*right),
+    });
+    Rights::read(&DiskFiles, grants.collect())
+}
+
+/// Права на файлы всегда выдают на папку, поэтому проверкам им названа вся файловая система.
+fn anywhere(right: Right) -> Scope {
+    let mut scope = Scope::default();
+    if kernel::names_a_place(right) {
+        let root = std::path::absolute("/").unwrap();
+        scope.folders = vec![root.display().to_string()];
+    }
+    scope
+}
+
 impl Bench {
     fn new() -> Self {
         Self::with(|_| ())
@@ -321,13 +340,7 @@ impl Bench {
 
     fn guest(&self, name: &str, rights: &[Right]) -> Link {
         let connector = ConnectorId::new(name).unwrap();
-        let grants = rights.iter().map(|right| Grant {
-            right: *right,
-            decision: Decision::Allow,
-            scope: Scope::default(),
-        });
-        let rights = Rights::read(&DiskFiles, grants.collect());
-        self.host.load_rights(&connector, rights).unwrap();
+        self.host.load_rights(&connector, allowing(rights)).unwrap();
         let joined = self.host.session().connect(Arrival {
             greeting: Greeting {
                 version: protocol::VERSION,
@@ -340,6 +353,12 @@ impl Bench {
             deliveries: Vec::new(),
         });
         joined.unwrap().link
+    }
+
+    /// Права коннектора с этого мига: ровно эти.
+    fn gives(&self, name: &str, rights: &[Right]) {
+        let connector = ConnectorId::new(name).unwrap();
+        self.host.set_rights(&connector, allowing(rights));
     }
 
     fn acts(&self, link: Link, action: &str, input: Value) -> Result<Value, Refusal> {

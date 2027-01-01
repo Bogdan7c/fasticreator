@@ -10,7 +10,7 @@
 use super::{
     Session,
     disputes::Sight,
-    files::{Demands, access_of_all},
+    files::{Demands, Purpose, access_of_all},
     lock::shielded,
     state::{Ground, Inside, Site, Where, told},
     waiting::Awaited,
@@ -21,7 +21,7 @@ use crate::{
     events::Cause,
     operations::{BasedOn, Fingerprint, Kept, Recall, Reply},
     reasons, record,
-    rights::{Need, Permit},
+    rights::{Deed, Need, Permit},
     time::Now,
 };
 use document::{
@@ -51,6 +51,8 @@ pub(super) struct Case {
     pub key: Option<Key>,
     /// Пробный прогон. Ключа он не занимает — под ним ещё придёт сама правка, — а об отказе знает один клиент.
     pub is_trial: bool,
+    /// Что делают и с чем: согласие «один раз» достаётся только этому.
+    pub deed: Deed,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -70,6 +72,12 @@ pub(super) enum Since {
 }
 
 impl Case {
+    /// Право, которого требует это дело: с именем операции и самим делом.
+    pub fn need(&self, need: Need) -> Need {
+        need.for_operation(self.operation.clone())
+            .for_deed(&self.deed)
+    }
+
     /// Чья это правка, какой операцией и когда.
     pub fn signature(&self, author: Author, now: Now) -> Signature {
         let signature = Signature::named(author, Named::new(self.operation.as_str()));
@@ -85,6 +93,7 @@ impl Case {
         operation: &OperationId,
         fingerprint: Fingerprint,
         based_on: Since,
+        deed: Deed,
     ) -> Self {
         record::received(link.client(), operation);
         Self {
@@ -95,17 +104,19 @@ impl Case {
                 based_on,
             }),
             is_trial: false,
+            deed,
         }
     }
 
     /// Просьба без ключа: повторить её нечем.
-    pub fn unnamed(link: Link, operation: OperationId) -> Self {
+    pub fn unnamed(link: Link, operation: OperationId, deed: Deed) -> Self {
         record::received(link.client(), &operation);
         Self {
             link,
             operation,
             key: None,
             is_trial: false,
+            deed,
         }
     }
 
@@ -317,12 +328,12 @@ impl Inside {
         self.check_sound()?;
         let variant = self.variant_at(link, order.variant)?;
         let site = self.site(link, variant, now)?;
-        let operation = Some(&order.case.operation);
+        let asked = Purpose::of(&order.case);
         let permits = match &order.means {
-            Means::Sent(demands) => self.permit(link, demands, operation, order.mode, now)?,
+            Means::Sent(demands) => self.permit(link, demands, asked, order.mode, now)?,
             Means::OwnCode => {
                 let demands = Demands::of(site.own_code());
-                self.permit(link, &demands, operation, order.mode, now)?
+                self.permit(link, &demands, asked, order.mode, now)?
             }
         };
         if let Some(Since::Seen(BasedOn::Revision(_, seen))) =
@@ -562,8 +573,10 @@ impl Session {
         } else {
             EditMode::DryRun
         };
-        let permits =
-            self.within(|inside, now| inside.permit(link, &demands, operation, mode, now))?;
+        let permits = self.within(|inside, now| {
+            let asked = Purpose::of(case);
+            inside.permit(link, &demands, asked, mode, now)
+        })?;
         is_real?;
         Ok(permits)
     }

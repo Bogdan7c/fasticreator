@@ -1,6 +1,6 @@
 //! Одна незаконченная работа: состояние и допустимые переходы.
 use super::{
-    Customer, JobOrder, JobView, WhenClientLeaves,
+    Customer, Errand, JobOrder, JobView, Over, WhenClientLeaves,
     run::Signal,
     series::{Membership, OrderNumber},
 };
@@ -25,6 +25,8 @@ pub(super) struct Entry {
     /// Сколько раз вперёд прошла срочная.
     pub passed_over: u32,
     pub signal: Arc<Signal>,
+    /// Где заказчик ждёт отметки о конце.
+    pub over: Option<Over>,
     /// Счёт до последней паузы.
     ran: Duration,
     running_since: Option<Duration>,
@@ -105,6 +107,7 @@ impl Entry {
         Self {
             id,
             signal,
+            over: order.errand.as_ref().and_then(Errand::over),
             order,
             customer,
             series: None,

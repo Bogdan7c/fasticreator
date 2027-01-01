@@ -85,6 +85,7 @@ impl Readings for Window {
     fn list(&self) -> Vec<Capability> {
         let rights = vec![Right::ReadProject];
         let state = Capability {
+            rights_by_input: Vec::new(),
             acts_on: ActsOn::Whole,
             ..capability(STATE, CapabilityKind::Query, rights)
         };

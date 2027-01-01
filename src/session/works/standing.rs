@@ -306,7 +306,11 @@ impl Follower {
             let mut order = (own.order)();
             limit(service, orders.silence, &mut order);
             // Рук сейчас нет, полна очередь, открыли другой проект или убрали ветку: обо всём этом ещё позвонят.
-            let Ok(job) = orders.host.order_job_about(now.open.project, order) else {
+            let on_behalf = own.on_behalf.as_ref();
+            let Ok(job) = orders
+                .host
+                .order_job_about(now.open.project, order, on_behalf)
+            else {
                 break;
             };
             self.begun.insert(own.key, job);

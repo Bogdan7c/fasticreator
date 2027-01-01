@@ -1,8 +1,37 @@
 //! Что нужно для действия и чем ядро отвечает.
-use super::{RealPath, names::Names};
-use crate::{events::Cause, reasons};
-use protocol::{ClientId, Decision, OperationId, Refusal, RefusalCode, Right, VariantId};
-use std::path::Path;
+use super::{Questions, RealPath, names::Names};
+use crate::{events::Cause, operations::Fingerprint, reasons};
+use protocol::{
+    ClientId, Decision, OperationId, QuestionId, Refusal, RefusalCode, Right, VariantId,
+};
+use serde::Serialize;
+use std::{hash::Hash, path::Path, sync::Arc, time::Duration};
+
+/// Дело, ради которого спрашивают право: что делают и с чем. Согласие «один раз» достаётся только ему.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Deed {
+    name: Arc<str>,
+    input: Fingerprint,
+}
+
+impl Deed {
+    /// `name` — действие или чтение по имени, `input` — всё, от чего зависит, что именно сделают.
+    pub fn new(name: &str, input: &impl Hash) -> Self {
+        Self {
+            name: name.into(),
+            input: Fingerprint::of_typed(input),
+        }
+    }
+
+    /// То же, когда вход не умеет в отпечаток сам. В текст он переводится всегда: это слова протокола.
+    pub(crate) fn of(name: &str, input: &impl Serialize) -> Self {
+        Self::new(name, &serde_json::to_value(input).unwrap_or_default())
+    }
+
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+}
 
 /// Право вместе с местом, где оно нужно. Неназванное место на ограниченное право не проходит.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -12,6 +41,8 @@ pub struct Need {
     pub(crate) path: Option<RealPath>,
     pub(crate) bytes: u64,
     pub(crate) operation: Option<OperationId>,
+    /// `None` — дело никак не названо: его согласие достаётся только такому же безымянному.
+    pub(crate) deed: Option<Deed>,
 }
 
 impl Need {
@@ -22,7 +53,18 @@ impl Need {
             path: None,
             bytes: 0,
             operation: None,
+            deed: None,
         }
+    }
+
+    /// Ради какого дела: владельцу называют его, а не только право.
+    pub fn for_deed(mut self, deed: &Deed) -> Self {
+        self.deed = Some(deed.clone());
+        self
+    }
+
+    pub(crate) fn has_same_deed(&self, other: &Self) -> bool {
+        self.deed == other.deed
     }
 
     pub fn in_variant(mut self, variant: VariantId) -> Self {
@@ -37,7 +79,7 @@ impl Need {
 
     /// Назовут ли потом файл: пока права спрашивают вообще, его ещё нет.
     pub(crate) const fn may_name_a_file(&self) -> bool {
-        self.variant.is_some() || matches!(self.right, Right::ReadFiles | Right::WriteFiles)
+        self.variant.is_some() || names_a_place(self.right)
     }
 
     /// Сколько байт уйдёт клиенту.
@@ -76,6 +118,11 @@ impl Need {
     }
 }
 
+/// Право, которое всегда выдают на место: на папки.
+pub const fn names_a_place(right: Right) -> bool {
+    matches!(right, Right::ReadFiles | Right::WriteFiles)
+}
+
 /// Почему решено именно так. Среди неподошедших выдач называется самая близкая: она подскажет, чего не
 /// хватило.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -86,8 +133,12 @@ pub enum Because {
     /// Номер ветки тот же, а проект другой.
     OtherProject,
     OutsideFolders,
+    /// Право на файлы, а у программы нет ни одной папки.
+    NeedsFolder,
     /// Право ограничено местом, а место в запросе не названо.
     PlaceNotNamed,
+    /// Папку выдачи не прочесть: что ею прикрыто, неизвестно.
+    FolderUnreadable,
     Expired,
     BytesSpent,
     /// Владелец запретил прямо.
@@ -96,6 +147,10 @@ pub enum Because {
     MustAsk,
     /// Владелец ответил на вопрос.
     OwnerAnswered,
+    /// Владелец разрешил этому подключению, пока оно не отключится.
+    AllowedWhileHere,
+    /// Владелец урезал это самое подключение.
+    ClientLimited,
     Granted,
 }
 
@@ -106,12 +161,16 @@ impl Because {
             Self::OtherVariant => reasons::OTHER_VARIANT,
             Self::OtherProject => reasons::OTHER_PROJECT,
             Self::OutsideFolders => reasons::OUTSIDE_FOLDERS,
+            Self::NeedsFolder => reasons::NEEDS_FOLDER,
             Self::PlaceNotNamed => reasons::PLACE_NOT_NAMED,
+            Self::FolderUnreadable => reasons::FOLDER_UNREADABLE,
             Self::Expired => reasons::EXPIRED,
             Self::BytesSpent => reasons::BYTES_SPENT,
             Self::Denied => reasons::DENIED,
             Self::MustAsk => reasons::OWNER_ASKED,
             Self::OwnerAnswered => "right.owner_answered",
+            Self::AllowedWhileHere => "right.allowed_while_here",
+            Self::ClientLimited => reasons::CLIENT_LIMITED,
             Self::Granted => "right.granted",
         }
     }
@@ -155,8 +214,10 @@ pub struct Permit {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Basis {
     Grant,
-    /// Ответ владельца: действует, пока о таком спрашивают, но не после запрета.
+    /// Ответ «один раз»: дело получило его целиком и держится, пока о таком спрашивают, но не после запрета.
     Answer,
+    /// Ответ на срок: вышел срок или ответ забыт — дело кончается, как от отобранного права.
+    Lasting(QuestionId),
 }
 
 impl Permit {
@@ -170,6 +231,13 @@ impl Permit {
 
     pub fn client(&self) -> ClientId {
         self.client
+    }
+
+    /// Право, которое держалось на ответе владельца, а ответа больше нет.
+    pub(crate) fn lapsed(&self, answers: &Questions, now: Duration) -> Option<&Need> {
+        let is_gone = matches!(self.basis, Basis::Lasting(id) if !answers.stands(id, now));
+        let also = || self.also.iter().find_map(|also| also.lapsed(answers, now));
+        is_gone.then_some(&self.need).or_else(also)
     }
 
     /// Всё, на что оно выдано.
