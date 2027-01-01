@@ -8,7 +8,6 @@
 // Импортируем стандартные коллекции: множество занятых номеров и дорожки групп связей.
 use super::frames::Formats;
 use super::{ClipEnds, EndLengths, TemplateMark};
-use crate::file_stamp::ContentMark;
 use crate::model::belonging::Belonging;
 use crate::model::beside::Beside;
 use crate::model::copies::{Copies, ZoneNumber};
@@ -51,7 +50,7 @@ use crate::model::ids::{
 // Импортируем маркер линейки: он принадлежит документу, а не дорожке.
 use crate::model::marker::{Marker, MarkerOpError, normalize_marker_name};
 // Импортируем источник и его реестр: уникальность источников держит реестр.
-use crate::model::media::{MediaKind, MediaLibrary, MediaSource, MediaStreams};
+use crate::model::media::{KnownContent, MediaKind, MediaLibrary, MediaSource, MediaStreams};
 // Импортируем настройки и размер видеокадра: source geometry уже проверена при чтении файла.
 use crate::model::settings::{FrameRate, FrameSize, ProjectSettings};
 use crate::model::speed_curve::{SpeedCurve, SpeedRendering};
@@ -91,8 +90,7 @@ pub struct SourceRestore {
     pub corrections: EffectStack,
     // Путь к файлу материала, если он записан в файле проекта.
     pub asset_path: Option<String>,
-    /// Каким содержимое файла видели в последний раз и каким — впервые.
-    pub content: [Option<ContentMark>; 2],
+    pub content: KnownContent,
 }
 
 // Описание клипа в прочитанном файле.
@@ -206,6 +204,14 @@ pub struct ProjectRestore {
     pub next_number: Option<u64>,
 }
 
+/// Документ, собранный из описания.
+#[derive(Debug)]
+pub struct Restored {
+    pub document: Project,
+    /// Клипы, которые в файле держались друг за друга по кругу: такую связь не удержать, и её сняли.
+    pub untied: Vec<ClipId>,
+}
+
 /// Один монтаж из файла: главный или содержимое составного клипа.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MontageRestore {
@@ -295,6 +301,11 @@ impl Project {
     // Проверки идут в том же порядке, что и монтаж: сначала источники, потом дорожки с клипами,
     // потом маркеры. Любая ошибка отменяет сборку: недособранный документ наружу не выходит.
     pub fn restore(parts: ProjectRestore) -> Result<Self, RestoreError> {
+        Self::restore_telling(parts).map(|restored| restored.document)
+    }
+
+    /// То же вместе с тем, чем пришлось поступиться.
+    pub fn restore_telling(parts: ProjectRestore) -> Result<Restored, RestoreError> {
         let mut claims = Claims::default();
         // Собираем реестр источников: клипы будут ссылаться на него.
         let mut media = MediaLibrary::default();
@@ -345,8 +356,7 @@ impl Project {
                 // Источник без пути остаётся непривязанным к файлу.
                 None => built,
             };
-            let [now, first] = source.content;
-            let built = built.with_content(now, first);
+            let built = built.with_content(source.content);
             // Кладём источник в реестр: повтор номера отсекает и сам реестр.
             media.add(built).map_err(RestoreError::SourceRejected)?;
         }
@@ -421,8 +431,7 @@ impl Project {
         // По найденному инструменту клип отвечает о своих ручках: без этого открытый проект молчал бы до первой правки.
         project.tie_instruments();
         // Привязка к предмету, которого в файле нет, не повод отнимать у человека проект.
-        project.drop_lost_follows();
-        project.drop_lost_parents_everywhere();
+        let untied = project.untie_what_cannot_hold();
         project.break_sound_circles();
         // Продолжаем нумерацию после самого большого номера документа и после всего, что в нём выдавали раньше:
         // иначе новые объекты получили бы уже занятые номера.
@@ -435,7 +444,10 @@ impl Project {
         project.follow_compounds();
         project.adopt_numbers();
         // Отдаём собранный документ.
-        Ok(project)
+        Ok(Restored {
+            document: project,
+            untied,
+        })
     }
 
     /// Собирает клип из описания. `link` — связь, которую ему оставили.
@@ -845,7 +857,7 @@ mod tests {
             // Путь запишем отдельным тестом.
             corrections: Default::default(),
             asset_path: None,
-            content: [None; 2],
+            content: KnownContent::default(),
         }
     }
 

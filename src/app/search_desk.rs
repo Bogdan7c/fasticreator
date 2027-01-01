@@ -3,26 +3,25 @@
 //! Ищет служба [`tracking.object.search`](crate::session::services::objects::search), а плохой кусок известного пути —
 //! [`tracking.object.repair`](crate::session::services::objects::repair): о починке говорит [`tracking_repair`](super::tracking_repair), а ждут обеих здесь. До конца поиска документ ничего не знает, а путь, который растёт на глазах, окно
 //! берёт из её памяти.
-use super::{EditorApp, aim_desk::WAS_CUT};
+use super::EditorApp;
 use crate::{
     editor::DocumentChange,
     engine::object_tracking::Sought,
     model::{
-        ids::ClipId,
-        media::{MediaContentKey, MediaSource},
+        ids::{ClipId, ObjectId},
         project::{
             DrawnBox, Follower, Place, Project, RepairSpot, TrackFor, TrackPlace, TrackRepair,
         },
         time::Time,
-        tracking::{Corners, MotionPath, Outline, Pose, WhenHidden},
+        tracking::{Corners, MotionPath, Outline, Pose, TrackedObject, WhenHidden},
     },
     session::{
         services::objects::{
             repair::{REPAIR, RepairInput},
-            search::{self, Followed, SEARCH, SearchInput, Subject},
-            uncut::Uncut,
+            search::{self, Followed, REPEATS, SEARCH, SearchInput, Subject},
+            track_again::{TRACK_AGAIN, TrackAgainInput},
         },
-        works::{PriorEdit, Ticket},
+        works::{Former, PriorEdit, Pursuit, Ticket},
     },
     state::{
         client_view::Seat,
@@ -31,7 +30,7 @@ use crate::{
     },
 };
 use kernel::{ProjectTurn, reasons};
-use protocol::{JobId, JobState, Refusal, Value, VariantId};
+use protocol::{JobState, Refusal, Value, VariantId};
 
 const NO_PICTURE: &str = "There is no video under the box. Draw it on the picture.";
 pub(super) const NO_FILE: &str = "The file of this clip is missing.";
@@ -65,8 +64,6 @@ pub(super) struct Quest {
 pub(super) struct Sake {
     /// Правка, к которой допишут путь.
     pub(super) completes: Option<PriorEdit>,
-    /// Каким был брошенный клип: разрежут — путь ему не доедет.
-    pub(super) uncut: Option<Uncut>,
 }
 
 /// Чего ждут.
@@ -104,8 +101,6 @@ struct Awaited {
     share: f32,
     /// Найденное, каким его видели в последний раз. Служба забывает путь вместе с концом работы, а предмет окно увидит кадром позже.
     path: Option<MotionPath>,
-    /// Файл, в котором обводили. У починки его нет: сама она не повторяется.
-    footage: Option<MediaContentKey>,
 }
 
 /// Поиск, который не повторили: видео на месте прежнего другое.
@@ -158,15 +153,19 @@ impl EditorApp {
                     Wish::Mend(mending) => self.show_mended(mending),
                 },
                 JobState::Failed { refusal } => match awaited.wish {
+                    // Видео или брошенное убрали сами, и говорить об этом незачем.
+                    Wish::Find(quest) if !self.still_needs(&quest) => {}
                     Wish::Find(quest) if is_other_video(&refusal) => {
                         self.ask_about_video(awaited.number, quest);
                     }
                     _ => self.state.notify(self.controller.refusal_text(&refusal)),
                 },
-                JobState::Outdated => match &awaited.wish {
-                    Wish::Find(_) => self.search_again(awaited),
-                    Wish::Mend(mending) => self.leave_as_put(mending),
-                },
+                // Поиск повторяется сам, а починка — нет.
+                JobState::Outdated => {
+                    if let Wish::Mend(mending) = &awaited.wish {
+                        self.leave_as_put(mending);
+                    }
+                }
                 // Остановил сам человек, отсюда или из общей полосы, либо убрали ветку: найденному лечь некуда.
                 JobState::Cancelled => {}
                 state => {
@@ -183,7 +182,18 @@ impl EditorApp {
             }
         }
         self.forget_needless_questions();
+        self.withdraw_needless_offer();
         self.show_searches();
+    }
+
+    /// Ищут ли прямо сейчас всё, чего здесь ждут.
+    #[cfg(test)]
+    pub(super) fn is_looking_for_all(&self) -> bool {
+        let mut awaited = self.searches.awaited.iter();
+        awaited.all(|own| {
+            let state = self.controller.work_state(&own.work);
+            matches!(state, JobState::Running { .. })
+        })
     }
 
     /// Что уже нашли. У починки это прежний путь, в который новый кусок уже вшит.
@@ -195,7 +205,10 @@ impl EditorApp {
             // В соседней ветке путь у предмета свой. Пока смотрят её, показывать починку негде.
             Wish::Mend(mending) if mending.variant == self.controller.variant() => {
                 let document = self.controller.document();
-                document.repaired_path(&mending.repair, &found)
+                match &mending.repair {
+                    Some(repair) => document.repaired_path(repair, &found),
+                    None => Some(found),
+                }
             }
             Wish::Mend(_) => None,
         }
@@ -240,7 +253,7 @@ impl EditorApp {
                     outline: mending.outline,
                     stage,
                     path,
-                    repairs: Some(mending.repair.object),
+                    repairs: Some(mending.object),
                     is_laying: false,
                 },
             });
@@ -278,11 +291,11 @@ impl EditorApp {
     /// Просит найти предмет. `false` — искать негде, и причина уже на экране.
     pub(super) fn search(&mut self, quest: Quest) -> bool {
         let number = self.searches.next_number();
-        self.order_search(number, quest, None)
+        self.order_search(number, quest)
     }
 
-    /// `repeats` — работа, которую повторяют: искать станут, только если видео то же, что смотрела она.
-    fn order_search(&mut self, number: u64, quest: Quest, repeats: Option<JobId>) -> bool {
+    /// Пока ищут, файл могут сменить, а формат, в котором обводили, — убрать. Человек предмета всё ещё ждёт, и поиск повторяется сам: то же ли видео в новом файле, узнаёт служба.
+    fn order_search(&mut self, number: u64, quest: Quest) -> bool {
         let Ok(document) = self.controller.read_near(quest.seen_from) else {
             return false;
         };
@@ -291,7 +304,6 @@ impl EditorApp {
             self.state.notify(NO_FILE);
             return false;
         }
-        let footage = source.map(MediaSource::content_key);
         let seat = quest.seen_from;
         let place = (seat.variant, seat.place);
         let completes = quest.sake.and_then(|own| own.completes);
@@ -303,12 +315,12 @@ impl EditorApp {
         });
         let input = SearchInput::of(place, &Sought::from(&quest.place), quest.called);
         let input = input.on_surface(quest.surface).leading(followed);
-        let input = input.repeating(repeats);
-        let work = self.controller.order(SEARCH, &input);
+        let pursuit = Pursuit {
+            variant: seat.variant,
+            former: Former::NamedIn(REPEATS),
+        };
+        let work = self.controller.pursue(SEARCH, &input, pursuit);
         self.await_search(number, work, Wish::Find(quest), None);
-        if let Some(own) = self.searches.awaited.last_mut() {
-            own.footage = footage;
-        }
         true
     }
 
@@ -317,7 +329,7 @@ impl EditorApp {
         &mut self,
         search: &SearchInput,
         work: Ticket,
-        (seen_from, asked, uncut): (Seat, ChoiceTurn, Option<Uncut>),
+        (seen_from, asked): (Seat, ChoiceTurn),
     ) {
         let Ok(document) = self.controller.read_near(seen_from) else {
             return;
@@ -346,18 +358,12 @@ impl EditorApp {
             surface: read.surface,
             sake: Some(Sake {
                 completes: followed.completes,
-                uncut,
             }),
             when_hidden: followed.when_hidden,
             asked,
         };
-        let source = document.media_source(read.sought.source);
-        let footage = source.map(MediaSource::content_key);
         let number = self.searches.next_number();
         self.await_search(number, work, Wish::Find(quest), None);
-        if let Some(own) = self.searches.awaited.last_mut() {
-            own.footage = footage;
-        }
         self.show_searches();
     }
 
@@ -370,47 +376,7 @@ impl EditorApp {
             wish,
             share: 0.0,
             path,
-            footage: None,
         });
-    }
-
-    /// Пока искали, файл сменили или убрали место, где стоит ведомый. Человек предмета всё ещё ждёт. Обвели его в видео: оно на месте — рамка по-прежнему верна, и ищут заново сами.
-    /// Поставили файл из другого места — то же ли в нём видео, узнаёт служба: переехало — ищет, другое — решает человек.
-    fn search_again(&mut self, own: Awaited) {
-        let Awaited {
-            number,
-            work,
-            wish: Wish::Find(quest),
-            footage,
-            ..
-        } = own
-        else {
-            return;
-        };
-        // Формат, в котором обводили, могли убрать: место берут из ближайшего.
-        let Ok(document) = self.controller.read_near(quest.seen_from) else {
-            return;
-        };
-        let uncut = quest.sake.and_then(|own| own.uncut);
-        if uncut.is_some_and(|own| own.is_cut(&document)) {
-            self.state.notify(WAS_CUT);
-            return;
-        }
-        let source = document.media_source(quest.place.source);
-        let Some(source) = source.filter(|_| quest.is_needed(&document)) else {
-            return;
-        };
-        let is_other_file = footage != Some(source.content_key());
-        let seen_from = quest.seen_from.at(document.place());
-        let quest = Quest { seen_from, ..quest };
-        match work.job() {
-            // Прежний поиск так и не начался: сказать, то ли видео, некому.
-            None if is_other_file => self.ask_about_video(number, quest),
-            job => {
-                let repeats = job.filter(|_| is_other_file);
-                self.order_search(number, quest, repeats);
-            }
-        }
     }
 
     /// Видео теперь другое, и рамку обводили не на нём. Само окно искать её здесь не станет.
@@ -428,7 +394,7 @@ impl EditorApp {
         let unsure = &mut self.searches.unsure;
         if let Some(place) = unsure.iter().position(|own| own.number == number) {
             let quest = unsure.remove(place).quest;
-            self.order_search(number, quest, None);
+            self.order_search(number, quest);
             self.show_searches();
         }
     }
@@ -440,11 +406,14 @@ impl EditorApp {
         }
         let project = self.controller.project_turn();
         let mut unsure = std::mem::take(&mut self.searches.unsure);
-        unsure.retain(|own| {
-            let document = self.controller.read_near(own.quest.seen_from);
-            own.project == project && document.is_ok_and(|document| own.quest.is_needed(&document))
-        });
+        unsure.retain(|own| own.project == project && self.still_needs(&own.quest));
         self.searches.unsure = unsure;
+    }
+
+    /// Есть ли ещё, где искать и ради чего. Формат, в котором обводили, могли убрать: смотрят на ближайший.
+    fn still_needs(&self, quest: &Quest) -> bool {
+        let document = self.controller.read_near(quest.seen_from);
+        document.is_ok_and(|document| quest.is_needed(&document))
     }
 
     /// Предмет в документе: его сразу видно на кадре.
@@ -510,8 +479,9 @@ impl EditorApp {
 pub(super) struct Mending {
     /// Рамка, поставленная рукой: момент монтажа и место на его кадре.
     moved: Option<(Time, Pose)>,
-    /// Что для этого ищут: по нему найденное вшивают в прежний путь.
-    repair: TrackRepair,
+    object: ObjectId,
+    /// Какой кусок ищут: по нему найденное вшивают в прежний путь. `None` — весь путь, по новому видео.
+    repair: Option<TrackRepair>,
     variant: VariantId,
     name: String,
     /// Первая рамка предмета.
@@ -550,7 +520,8 @@ impl EditorApp {
         };
         let wish = Wish::Mend(Mending {
             moved: self.state.track_tool.moved_anywhere(),
-            repair,
+            object: spot.object,
+            repair: Some(repair),
             variant,
             name: known.name().to_owned(),
             outline: *known.outline(),
@@ -567,6 +538,30 @@ impl EditorApp {
         true
     }
 
+    /// Просит найти весь путь предмета заново, по тому видео, которое в файле теперь.
+    pub(super) fn track_whole(
+        &mut self,
+        known: &TrackedObject,
+        AskedAt { asked_by, host }: AskedAt,
+    ) {
+        let variant = self.controller.variant();
+        let wish = Wish::Mend(Mending {
+            moved: self.state.track_tool.moved_anywhere(),
+            object: known.id(),
+            repair: None,
+            variant,
+            name: known.name().to_owned(),
+            outline: *known.outline(),
+            asked_by,
+            host,
+        });
+        let path = known.path().clone();
+        let input = TrackAgainInput::of(variant, known.id());
+        let work = self.controller.order(TRACK_AGAIN, &input);
+        let number = self.searches.next_number();
+        self.await_search(number, work, wish, Some(path));
+    }
+
     /// Пока чинили, сам кусок стал другим: его поправили рукой, отменили прежнюю правку или сменили файл. Рукой сделанное починка не трогает и сама за неё не берётся:
     /// решает человек, а рамка и кнопка остаются, где были. Предмета не стало — и говорить не о чем.
     fn leave_as_put(&mut self, mending: &Mending) {
@@ -576,7 +571,7 @@ impl EditorApp {
             place: Place::MAIN,
         };
         let document = self.controller.read_near(seat);
-        let object = mending.repair.object;
+        let object = mending.object;
         if document.is_ok_and(|document| document.tracked_objects().get(object).is_some()) {
             self.state.notify(CHANGED_MEANWHILE);
         }
@@ -588,7 +583,7 @@ impl EditorApp {
         self.follow_others();
         let tool = &mut self.state.track_tool;
         let is_here = mending.variant == self.controller.variant()
-            && tool.fixed_object() == Some(mending.repair.object);
+            && tool.fixed_object() == Some(mending.object);
         if is_here && tool.moved_anywhere() == mending.moved {
             tool.forget_moved_box();
         }

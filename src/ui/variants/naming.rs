@@ -1,5 +1,6 @@
 //! Вопросы о ветке: как её назвать и точно ли убрать.
 use super::{VariantWish, changes, free_name, name_of};
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::{
     config::AppConfig,
     state::variants::{Naming, NamingOf, Stood, VariantsView},
@@ -84,7 +85,9 @@ fn ask_removal(
     }
     let into = stood.into_at.map_or(0, |version| version.0);
     let about = AskedAbout::versions(stood.at.0, into);
-    let answer = confirm::show_removal(ui, config, &title, &question, about)?;
+    let answer = deed::leading(ui, &["variant.remove"], |ui| {
+        confirm::show_removal(ui, config, &title, &question, about)
+    })?;
     view.removing = None;
     (answer == RemovalAnswer::Remove).then_some(VariantWish::Remove(RemoveVariant {
         variant: asked,
@@ -101,9 +104,13 @@ enum NameAnswer {
 
 /// `usual` — как ветку назовут, если человек ничего не напишет.
 fn ask_name(ui: &mut Ui, config: &AppConfig, naming: &mut Naming, usual: &str) -> NameAnswer {
-    let (title, deed) = match naming.of {
-        NamingOf::New => ("New variant", "Create"),
-        NamingOf::Known(..) => ("Rename the variant", "Rename"),
+    let (title, deed, names) = match naming.of {
+        NamingOf::New => (
+            "New variant",
+            "Create",
+            &["variant.make", "variant.choose"][..],
+        ),
+        NamingOf::Known(..) => ("Rename the variant", "Rename", &["variant.rename"][..]),
     };
     let mut is_done = false;
     let mut is_dropped = false;
@@ -124,6 +131,7 @@ fn ask_name(ui: &mut Ui, config: &AppConfig, naming: &mut Naming, usual: &str) -
             .vertical_align(Align::Center);
         let field = ui.add(field);
         field.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, true, "Variant name"));
+        let field = field.leads_to(names);
         if std::mem::take(&mut naming.is_fresh) {
             field.request_focus();
             // Набранное сразу заменяет прежнее имя.
@@ -140,7 +148,8 @@ fn ask_name(ui: &mut Ui, config: &AppConfig, naming: &mut Naming, usual: &str) -
         let size = Vec2::new(ui.available_width(), BUTTON_HEIGHT);
         ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |line| {
             line.spacing_mut().item_spacing.x = 8.0;
-            let main = labelled_button(line, None, deed, ButtonLook::Contrast, ready, config);
+            let main = labelled_button(line, None, deed, ButtonLook::Contrast, ready, config)
+                .leads_to(names);
             is_done = (main.clicked() || is_entered) && ready.is_enabled();
             let look = ButtonLook::Raised;
             let cancel = Availability::enabled();

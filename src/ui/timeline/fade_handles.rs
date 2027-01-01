@@ -9,6 +9,7 @@ use crate::editor::{EditorAction, EditorCommand};
 use crate::model::motion::Edge;
 use crate::model::project::{Clip, ClipFades, MotionEdit};
 use crate::model::time::Time;
+use crate::widgets::deed::LeadsTo as _;
 use egui::{CursorIcon, Id, Pos2, Rect, Sense, Stroke, Ui, Vec2, WidgetInfo, WidgetType};
 
 /// На более узком клипе ручки закрыли бы края и тело.
@@ -182,6 +183,10 @@ fn show_handle(
         Side::Out => lengths_of(clip).fade_out(),
     };
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &label));
+    let response = response.leads_to(match clip.motion_subject() {
+        Some(_) => &["motion.stretch"],
+        None => &["clip.set_fades"],
+    });
     response.on_hover_text(format!("{label}: {:.2} s", length.as_secs_f64()));
 }
 

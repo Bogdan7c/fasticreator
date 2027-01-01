@@ -4,15 +4,17 @@
 use crate::{
     ahead::footage::{FootageKind, left_unimproved},
     helper_channel::Unimproved,
-    model::project::Project,
+    model::{project::Project, time::TimeRange},
     shelves::Shelves,
 };
+use document::file_stamp::ContentMark;
 use media_engine::{time::MediaRange, timeline::Timeline};
 
 /// Каждый клип отрезка один раз, даже если его графика стоит в монтаже много раз.
 pub(super) fn unimproved(
     project: &Project,
     (timeline, range): (&Timeline, MediaRange),
+    shown: TimeRange,
     shelves: &Shelves,
 ) -> Vec<Unimproved> {
     let left = left_unimproved((timeline, range), shelves).into_iter();
@@ -23,7 +25,92 @@ pub(super) fn unimproved(
             clip,
             name: own.map_or_else(|| format!("clip {clip}"), |own| own.name().to_owned()),
             lacks: lacks.into_iter().map(FootageKind::shelf).collect(),
+            is_from_former_video: false,
         }
     });
-    named.collect()
+    with_former_video(project, shown, named.collect())
+}
+
+/// Отмечает клипы, на которых что-то держится на прежнем видео.
+fn with_former_video(
+    project: &Project,
+    range: TimeRange,
+    mut told: Vec<Unimproved>,
+) -> Vec<Unimproved> {
+    for own in project.former_work_shown(range) {
+        let clip = own.id().value();
+        if let Some(known) = told.iter_mut().find(|own| own.clip == clip) {
+            known.is_from_former_video = true;
+            continue;
+        }
+        told.push(Unimproved {
+            clip,
+            name: own.name().to_owned(),
+            lacks: Vec::new(),
+            is_from_former_video: true,
+        });
+    }
+    told
+}
+
+/// Тот же проект, где о каждом видео известно, что лежит в его файле прямо сейчас. Экспорт верит диску, а не тому, что успело узнать окно: подменить файл могли за миг до него. Ходит
+/// на диск, но только за видео, по которым что-то посчитано.
+pub(super) fn with_contents_seen_now(mut project: Project) -> Project {
+    let sources = project.sources_with_works();
+    for source in sources {
+        let file = project
+            .media_source(source)
+            .and_then(|own| own.asset_path());
+        if let Some(now) = file.and_then(|file| ContentMark::at(file.as_ref())) {
+            project.sees_content(source, now);
+        }
+    }
+    project
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        editor::{EditorCommand, Rehearsal},
+        model::{knowledge::Knowledge, project::Place},
+    };
+    use crate::{
+        model::{
+            time::Time,
+            tracking::scene::{Scene, seconds},
+        },
+        test_support::TempDir,
+    };
+
+    /// Видео подменили за миг до экспорта, и окно об этом ещё не узнало: помощник видит это сам. Говорит он только о клипах, которые за предметом едут.
+    #[test]
+    fn a_video_replaced_right_before_the_export_is_noticed() {
+        let folder = TempDir::new("export-former-video");
+        let file = folder.file("car.mp4");
+        let mut scene = Scene::new();
+        let whole = TimeRange::new(Time::ZERO, seconds(10.0)).unwrap();
+        let told = |project: &Project| {
+            let seen = with_contents_seen_now(project.clone());
+            with_former_video(&seen, whole, Vec::new())
+        };
+        std::fs::write(&file, b"first film").unwrap();
+        scene.follow_from(0.0, |_| ());
+        let relink = EditorCommand::RelinkMediaSource {
+            media: scene.media,
+            path: file.to_str().unwrap().to_owned(),
+        };
+        let known = Knowledge::default();
+        let moved = Rehearsal::of(&scene.project, Place::MAIN, [relink], &known);
+        scene.project = moved.into_document();
+        scene
+            .project
+            .sees_content(scene.media, ContentMark::at(&file).unwrap());
+        assert!(told(&scene.project).is_empty());
+        std::fs::write(&file, b"other film").unwrap();
+        let clips = told(&scene.project);
+        let named: Vec<_> = clips.iter().map(|own| own.clip).collect();
+        assert_eq!(named, [scene.title.value()]);
+        assert!(clips[0].is_from_former_video && clips[0].lacks.is_empty());
+    }
 }

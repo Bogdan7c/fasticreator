@@ -5,6 +5,7 @@ use super::{
     rows::{Edits, TALL_ROW_HEIGHT, combo_row, label_column},
     selection_view::InspectorSelection,
 };
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::{
     config::AppConfig,
     editor::{EditorCommand, FamilyEdit},
@@ -41,7 +42,7 @@ pub(super) fn menu_item(
     let offered = selection.document().mattes_for(clip.id());
     let source = offered.first();
     let row = menu.add_enabled_ui(source.is_some(), |menu| {
-        menu_row(menu, "Another clip", config)
+        menu_row(menu, "Another clip", config).leads_to(&["clip.set_matte"])
     });
     let row = row.inner.on_disabled_hover_text(NO_CLIP);
     if let Some(source) = source
@@ -62,11 +63,15 @@ pub(super) fn show(
     edits: &mut Edits,
 ) {
     if let Some(matte) = clip.matte() {
-        source_rows(ui, config, selection, (clip, matte), availability, edits);
+        deed::leading(ui, &["clip.set_matte"], |ui| {
+            source_rows(ui, config, selection, (clip, matte), availability, edits)
+        });
     }
     let cut = selection.document().cut_by(clip.id());
     if !cut.is_empty() {
-        own_role(ui, config, &cut, availability, edits);
+        deed::leading(ui, &["clip.set_enabled"], |ui| {
+            own_role(ui, config, &cut, availability, edits)
+        });
     }
 }
 
@@ -190,7 +195,9 @@ fn title_with_trash(
     let line = Layout::right_to_left(Align::Center);
     ui.allocate_ui_with_layout(size, line, |end| {
         end.add_space(4.0);
-        let is_removed = small_button(end, IconKind::Trash, hint, availability, config);
+        let is_removed = deed::leading(end, &["clip.set_matte"], |end| {
+            small_button(end, IconKind::Trash, hint, availability, config)
+        });
         end.with_layout(Layout::left_to_right(Align::Center), |row| {
             let title = RichText::new(title).color(config.theme.text_primary);
             row.add(Label::new(title).truncate());

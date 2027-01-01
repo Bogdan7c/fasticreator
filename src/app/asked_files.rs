@@ -10,9 +10,12 @@ use crate::{
     library::{CardKey, ImportId, ImportJob, ImportPurpose},
     media::{MediaFailure, MediaPath},
     model::ids::ClipId,
-    session::services::media::{
-        import::{IMPORT, MediaImportInput, media_in},
-        pages::{CHANGED, drawings::GRAPHIC},
+    session::{
+        services::media::{
+            import::{IMPORT, MediaImportInput, media_in},
+            pages::{CHANGED, drawings::GRAPHIC},
+        },
+        works::Ticket,
     },
     ui::notices,
 };
@@ -46,8 +49,6 @@ pub(super) struct AskedFiles {
     asked: AskedIn,
     /// На месте каждого, о чьём конце уже сказано, — пусто.
     files: Vec<Option<AskedFile>>,
-    /// От каких человек отказался раньше, чем просьба стала работами.
-    unwanted: BTreeSet<usize>,
 }
 
 impl AskedFiles {
@@ -115,7 +116,6 @@ impl EditorApp {
         let files = AskedFiles {
             asked,
             files: files.into_iter().map(Some).collect(),
-            unwanted: BTreeSet::new(),
         };
         self.ask_work(IMPORT, &input, AskedFor::Files(files));
     }
@@ -177,6 +177,28 @@ impl EditorApp {
         added
     }
 
+    /// Этот файл уже просили ввезти: `import`. Карточка ждёт его, как и всякого другого, а лёг он раньше, чем окно об этом узнало, — ждать нечего.
+    pub(super) fn await_import(&mut self, file: &Path, import: Ticket) {
+        self.follow_others();
+        if self.is_in_library(file) {
+            return;
+        }
+        let asked = self.asked_here(super::file_requests::UseOf::AnotherThing);
+        let path = MediaPath::new(&written(file)).ok();
+        let card = path.and_then(|path| self.add_import_cards(&[path], None).pop());
+        let path = file.to_owned();
+        let files = AskedFiles {
+            asked,
+            files: vec![Some(AskedFile { path, card })],
+        };
+        self.await_work(import, AskedFor::Files(files));
+    }
+
+    fn is_in_library(&self, file: &Path) -> bool {
+        let mut sources = self.controller.document().media_sources().iter();
+        sources.any(|own| own.asset_path().is_some_and(|own| Path::new(own) == file))
+    }
+
     /// Человек выбрал файл, который станет картинкой частиц клипа.
     pub(super) fn import_particle_picture(&mut self, clip: ClipId, file: &Path) {
         let asked = self.asked_here(super::file_requests::UseOf::AnotherThing);
@@ -222,30 +244,19 @@ impl EditorApp {
             return;
         }
         let mut is_asked = false;
-        for asked in &mut self.asked_works {
-            if let AskedFor::Files(files) = &mut asked.what
+        for asked in &self.asked_works {
+            if let AskedFor::Files(files) = &asked.what
                 && let Some(at) = files.place_of(import)
             {
                 is_asked = true;
-                files.unwanted.insert(at);
+                self.controller.stop_nth_work(&asked.work, at);
             }
         }
         if is_asked {
             self.state.notify(notices::IMPORT_CANCEL_REQUESTED);
-            self.stop_unwanted_files();
         } else {
             self.imports.remove(import);
             self.resync_library_selection();
-        }
-    }
-
-    /// Останавливает работы о файлах, от которых отказались. Просьба, которую ещё составляют, работами не стала: её спросят в следующий кадр.
-    pub(super) fn stop_unwanted_files(&mut self) {
-        for asked in &mut self.asked_works {
-            if let AskedFor::Files(files) = &mut asked.what {
-                let stopped = |at: &usize| self.controller.stop_nth_work(&asked.work, *at);
-                files.unwanted.retain(|at| !stopped(at));
-            }
         }
     }
 

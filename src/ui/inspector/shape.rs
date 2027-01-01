@@ -6,6 +6,7 @@ use super::{
     rows::{Edits, combo_row, section_header, segmented_row},
     selection_view::{InspectorSelection, pack_commands},
 };
+use crate::widgets::deed;
 use crate::{
     config::AppConfig,
     editor::EditorCommand,
@@ -38,13 +39,11 @@ pub(super) fn show(
     if !selection.clips().all(|clip| clip.shape().is_some()) {
         return;
     }
-    if section_header(
-        ui,
-        config,
-        "Shape",
-        Some("Reset the shape, but keep its size"),
-        availability,
-    ) {
+    let is_reset = deed::leading(ui, &["shape.reset"], |ui| {
+        let label = "Reset the shape, but keep its size";
+        section_header(ui, config, "Shape", Some(label), availability)
+    });
+    if is_reset {
         edits
             .commands
             .extend(for_all(selection, |_| Some(ShapeEdit::Reset)));
@@ -53,21 +52,23 @@ pub(super) fn show(
     // У линии ключей на виде нет: линия и стрелка разнятся только концами. Остальным вид выбирают обычной
     // ручкой, а рисунку из файла выбирать не из чего.
     if shape.kind().build() == ShapeBuild::Line {
-        combo_row(
-            ui,
-            config,
-            "Kind",
-            shape.kind().label(),
-            availability,
-            |menu| {
-                for kind in shape.kind().relatives() {
-                    let is_current = kind == shape.kind();
-                    if menu_marked_row(menu, kind.label(), is_current, config).clicked() {
-                        chosen = Some(kind);
+        deed::leading(ui, &["shape.become"], |ui| {
+            combo_row(
+                ui,
+                config,
+                "Kind",
+                shape.kind().label(),
+                availability,
+                |menu| {
+                    for kind in shape.kind().relatives() {
+                        let is_current = kind == shape.kind();
+                        if menu_marked_row(menu, kind.label(), is_current, config).clicked() {
+                            chosen = Some(kind);
+                        }
                     }
-                }
-            },
-        );
+                },
+            )
+        });
     }
     if let Some(kind) = chosen {
         let become_it = |clip: &Clip| {
@@ -77,7 +78,9 @@ pub(super) fn show(
         edits.commands.extend(for_all(selection, become_it));
     }
     if shape.kind().build() == ShapeBuild::Line {
-        ends_row(ui, config, selection, shape, availability, edits);
+        deed::leading(ui, &["shape.set"], |ui| {
+            ends_row(ui, config, selection, shape, availability, edits)
+        });
     }
     family::size_row(ui, config, selection, shape, availability, edits);
     let owner = KnobOwner::Shape {
@@ -122,7 +125,9 @@ fn ends_row(
     let choices: Vec<_> = choices
         .map(|(index, (_, sign))| (Some(index), *sign))
         .collect();
-    let wanted = segmented_row(ui, config, "Ends", &choices, current, availability);
+    let wanted = deed::leading(ui, &["shape.set"], |ui| {
+        segmented_row(ui, config, "Ends", &choices, current, availability)
+    });
     let Some((tips, _)) = wanted
         .filter(|_| wanted != current)
         .and_then(|one| ENDS.get(one))

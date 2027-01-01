@@ -102,6 +102,15 @@ impl ContentMark {
         })
     }
 
+    /// То же ли содержимое у этого файла. Почти всегда отвечает размер, и тогда файла не открывают. `None` — его не прочесть.
+    pub fn is_in(self, path: &Path) -> Option<bool> {
+        let size = fs::metadata(path).ok()?.len();
+        if size != self.size {
+            return Some(false);
+        }
+        Self::at(path).map(|now| now == self)
+    }
+
     /// Сколько байтов в файле.
     pub const fn size(self) -> u64 {
         self.size
@@ -111,6 +120,13 @@ impl ContentMark {
 impl fmt::Display for ContentMark {
     fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(to, "{}-{:032x}", self.size, self.pieces)
+    }
+}
+
+/// По этой строке узнают содержимое и в файле проекта, поэтому другой она не станет.
+impl essence::Essence for ContentMark {
+    fn tell(&self, words: &mut essence::Words<'_>) {
+        words.text(&self.to_string());
     }
 }
 
@@ -149,17 +165,23 @@ mod tests {
             path
         };
         let first = ContentMark::at(&write("a.mkv", &film)).unwrap();
-        assert_eq!(ContentMark::at(&write("b.mkv", &film)), Some(first));
+        let moved = write("b.mkv", &film);
+        assert_eq!(ContentMark::at(&moved), Some(first));
+        assert_eq!(first.is_in(&moved), Some(true));
         for place in [0, 1_500_000, film.len() - 1] {
             // Кусок целиком: так отличаются и два кадра одного ролика.
             let mut other = film.clone();
             let end = (place + 200_000).min(film.len());
             other[place.saturating_sub(1)..end].fill(7);
-            assert_ne!(ContentMark::at(&write("c.mkv", &other)), Some(first));
+            let other = write("c.mkv", &other);
+            assert_ne!(ContentMark::at(&other), Some(first));
+            assert_eq!(first.is_in(&other), Some(false));
         }
         let short = ContentMark::at(&write("d.mkv", &film[..100]));
         assert!(short.is_some() && short != Some(first));
+        assert_eq!(first.is_in(&write("d.mkv", &film[..100])), Some(false));
         assert_eq!(ContentMark::at(&folder.file("nowhere")), None);
+        assert_eq!(first.is_in(&folder.file("nowhere")), None);
         assert_eq!(first.size(), film.len() as u64);
         assert_eq!(first.to_string().parse(), Ok(first));
     }

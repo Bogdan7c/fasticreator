@@ -24,10 +24,9 @@ use crate::{
                 beside::Stand,
                 target::Target,
             },
-            search::{SEARCH, Subject},
-            uncut::Uncut,
+            search::{REPEATS, SEARCH, Subject},
         },
-        works::{PriorEdit, Ticket},
+        works::{Former, Pursuit, Ticket},
     },
     state::{
         aim::{Aim, Cargo, FoundFace, Hand},
@@ -46,25 +45,15 @@ use media_engine::{
 use protocol::{JobState, Refusal, Value};
 
 const NOTHING_FLAT: &str = "No flat surface here, so it stays where you dropped it.";
-/// Разрезанному клипу путь не доехал бы: он достался бы одной половине.
-pub(super) const WAS_CUT: &str = "The clip was cut while its target was being tracked, so nothing follows it now. Select a part and use Track an object.";
 
 /// Брошенное, которому ищут цель.
 struct Pending {
     dropped: Dropped,
     hand: Hand,
-    /// На каком кадре монтажа целились: плеер могли уже увести.
-    moment: Time,
     /// Куда бросили: в какой ветке, монтаже, виде и формате. Рука целилась в этот кадр, что бы ни открыли с тех пор.
     seat: Seat,
     /// На каком ходу выбора бросили.
     asked: ChoiceTurn,
-    /// Правка, которой брошенное встало: к ней допишут остальное.
-    completes: Option<PriorEdit>,
-    /// Каким был клип: разрежут — ждать больше нечего.
-    uncut: Option<Uncut>,
-    /// Что было под рукой, если это успели разглядеть.
-    seen: Option<Target>,
     project: ProjectTurn,
     work: Ticket,
     /// Поиск пути. Его попросили вместе с первой работой, а начнётся он по её итогу.
@@ -339,7 +328,6 @@ impl EditorApp {
         let document = self.controller.document();
         let under = (moment, hand.at);
         let spot = dropped.spot_under(document, under, self.controller.knowledge());
-        let uncut = Uncut::of(document, dropped.clip());
         let seen = spot.map_or(UnderHand::Nothing, |spot| self.under_hand(&spot, &hand, to));
         let seen = match seen {
             UnderHand::Seen(target) => Some(target),
@@ -364,24 +352,24 @@ impl EditorApp {
         self.aim.pending.push(Pending {
             dropped,
             hand,
-            moment,
             seat,
             asked,
-            completes,
-            uncut,
-            seen,
             project: self.controller.project_turn(),
             work,
             path,
         });
     }
 
-    /// Обе просьбы сразу: вторая начнётся по итогу первой, даже если окно к тому мигу свернут.
+    /// Обе просьбы сразу: вторая начнётся по итогу первой, даже если окно к тому мигу свернут. Картинку под точкой подвинули или ролик переехал — каждая повторится сама.
     fn ask_to_attach(&self, seat: Seat, request: &Aimed) -> (Ticket, Ticket) {
+        let pursuit = Pursuit {
+            variant: seat.variant,
+            former: Former::NamedIn(REPEATS),
+        };
         let input = AttachInput::of((seat.variant, seat.place), request);
-        let work = self.controller.order(ATTACH, &input);
+        let work = self.controller.pursue(ATTACH, &input, pursuit);
         let next = |told: &Value| Attached::of(told)?.search;
-        let path = self.controller.order_with_result_of(&work, SEARCH, next);
+        let path = (self.controller).pursue_with_result_of(&work, SEARCH, next, pursuit);
         (work, path)
     }
 
@@ -441,38 +429,10 @@ impl EditorApp {
             match self.controller.work_state(&own.work) {
                 JobState::Done { result } => self.show_attached(own, result.as_ref()),
                 JobState::Failed { refusal } => self.tell_unattached(&own, &refusal),
-                JobState::Outdated => self.attach_again(own),
-                JobState::Cancelled => {}
+                JobState::Cancelled | JobState::Outdated => {}
                 _ => self.aim.pending.push(own),
             }
         }
-    }
-
-    /// Пока искали, картинку под точкой подвинули или брошенное убрали. Оно на месте — ищут заново.
-    fn attach_again(&mut self, own: Pending) {
-        self.follow_others();
-        let Ok(document) = self.controller.read_from(own.seat) else {
-            // Ветку, вид или формат, в который бросили, убрали: кадра, где искать, больше нет.
-            return;
-        };
-        if !own.dropped.is_here(&document) {
-            return;
-        }
-        if own.uncut.is_some_and(|uncut| uncut.is_cut(&document)) {
-            self.state.notify(WAS_CUT);
-            return;
-        }
-        let request = Aimed {
-            dropped: own.dropped,
-            at: own.moment,
-            point: own.hand.at,
-            to: wished(&own.dropped, own.hand.aim).unwrap_or_default(),
-            seen: own.seen,
-            stance: Some(stance_of(own.hand.cargo)),
-            completes: own.completes,
-        };
-        let (work, path) = self.ask_to_attach(own.seat, &request);
-        self.aim.pending.push(Pending { work, path, ..own });
     }
 
     fn show_attached(&mut self, own: Pending, told: Option<&Value>) {
@@ -492,25 +452,19 @@ impl EditorApp {
                 });
             }
         }
-        let Some(search) = &attached.search else {
-            return;
-        };
-        let document = self.controller.read_near(own.seat);
-        let is_cut = document.is_ok_and(|document| {
-            let uncut = own.uncut;
-            uncut.is_some_and(|uncut| uncut.is_cut(&document))
-        });
-        if is_cut {
-            // Разрезать успели между двумя работами, и поиск целого клипа уже не застал.
-            self.controller.stop_work(&own.path);
-            self.state.notify(WAS_CUT);
-            return;
+        if let Some(search) = &attached.search {
+            self.await_path(search, own.path, (own.seat, own.asked));
         }
-        self.await_path(search, own.path, (own.seat, own.asked, own.uncut));
     }
 
     /// Устроить не вышло, и брошенное осталось там, где его отпустили.
     fn tell_unattached(&mut self, own: &Pending, refusal: &Refusal) {
+        self.follow_others();
+        // Брошенное убрали или не стало самого кадра, в который целились: искать там больше нечего, и человек это знает.
+        let document = self.controller.read_from(own.seat);
+        if !document.is_ok_and(|document| own.dropped.is_here(&document)) {
+            return;
+        }
         let to = wished(&own.dropped, own.hand.aim).unwrap_or_default();
         let reason = refusal.reason.as_deref();
         let is_plain = [

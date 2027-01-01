@@ -2,6 +2,7 @@
 
 use super::rows::DragLifecycle;
 use crate::widgets::control::Availability;
+use crate::widgets::spoken;
 pub(super) use egui::widgets::color_picker::Alpha;
 use egui::{Color32, Ui, widgets::color_picker::color_edit_button_srgba};
 
@@ -19,7 +20,10 @@ pub(super) fn color_button(
     let mut picked = color;
     ui.push_id(label, |ui| {
         ui.add_enabled_ui(availability.is_enabled(), |ui| {
-            color_edit_button_srgba(ui, &mut picked, alpha).on_hover_text(label);
+            let button = spoken::called(ui, label, |ui| {
+                color_edit_button_srgba(ui, &mut picked, alpha)
+            });
+            button.on_hover_text(label);
         });
     });
     let changed = picked != color;

@@ -12,6 +12,7 @@ use crate::model::time::Time;
 use crate::theme::shape::icon_in;
 use crate::ui::name_field;
 use crate::widgets::curve_editor::curve_editor;
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::widgets::menu::{MENU_WIDTH, menu_header, menu_marked_row, menu_row, menu_separator};
 use crate::widgets::segmented::segmented;
 use crate::widgets::{
@@ -140,9 +141,13 @@ impl<'a> KeyMenu<'a> {
         menu_header(menu, &title.unwrap_or_default(), config);
         self.path_rows(menu, config, actions);
         if let Some((from, _)) = self.segment {
-            self.easing_rows(menu, from, &keys, config, actions);
+            deed::leading(menu, &["key.set_easing"], |menu| {
+                self.easing_rows(menu, from, &keys, config, actions);
+            });
             if let Some(shelf) = self.curves {
-                save_row(menu, opener, shelf, from.easing, config);
+                deed::leading(menu, &["shelf.put"], |menu| {
+                    save_row(menu, opener, shelf, from.easing, config);
+                });
             }
             menu_separator(menu, config);
         }
@@ -152,7 +157,11 @@ impl<'a> KeyMenu<'a> {
         } else {
             "Delete keyframe"
         };
-        if !keys.is_empty() && menu_row(menu, label, config).clicked() {
+        if !keys.is_empty()
+            && menu_row(menu, label, config)
+                .leads_to(&["key.delete"])
+                .clicked()
+        {
             let parts = keys
                 .iter()
                 .map(|(parameter, at)| EditorCommand::DeleteClipKeyframe {
@@ -164,7 +173,9 @@ impl<'a> KeyMenu<'a> {
             actions.push(EditorAction::Command(group));
             menu.close();
         }
-        if menu_row(menu, "Remove all keyframes", config).clicked()
+        if menu_row(menu, "Remove all keyframes", config)
+            .leads_to(&["knob.stop"])
+            .clicked()
             && let Some(value) = self.clip.parameter_at(self.parameter, self.playhead)
         {
             // Ведущая остаётся и прибавит своё сама.
@@ -193,7 +204,9 @@ impl<'a> KeyMenu<'a> {
         menu_header(menu, "After the last keyframe", config);
         let [again, back] = RepeatWay::ALL.map(|way| (Some(way), way.label()));
         let mut way = current;
-        segmented(menu, &[(None, "Stay"), again, back], &mut way, config);
+        deed::leading(menu, &["key.repeat"], |menu| {
+            segmented(menu, &[(None, "Stay"), again, back], &mut way, config);
+        });
         if way != current {
             actions.push(EditorAction::Command(EditorCommand::RepeatClipKeyframes {
                 clip: self.clip.id(),
@@ -215,7 +228,11 @@ impl<'a> KeyMenu<'a> {
                 if let Some(key) = self.key.and_then(|key| track.key_at(key.at)) {
                     for (bend, label) in [(Bend::Smooth, "Curve"), (Bend::Corner, "Corner")] {
                         let marked = key.value.bend() == bend;
-                        if menu_marked_row(menu, label, marked, config).clicked() && !marked {
+                        if menu_marked_row(menu, label, marked, config)
+                            .leads_to(&["path.bend"])
+                            .clicked()
+                            && !marked
+                        {
                             let edit = PathEdit::Bend { at: key.at, bend };
                             chosen = Some(EditorCommand::EditClipPath { clip, edit });
                         }
@@ -223,17 +240,25 @@ impl<'a> KeyMenu<'a> {
                 }
                 // Скорость выравнивают между ключами: у двух ключей она и так одна.
                 if track.keys().len() > 2
-                    && menu_row(menu, "Same speed all the way", config).clicked()
+                    && menu_row(menu, "Same speed all the way", config)
+                        .leads_to(&["path.even_out"])
+                        .clicked()
                 {
                     let edit = PathEdit::EvenOut;
                     chosen = Some(EditorCommand::EditClipPath { clip, edit });
                 }
-                if menu_row(menu, "Separate X and Y", config).clicked() {
+                if menu_row(menu, "Separate X and Y", config)
+                    .leads_to(&["clip.set_place_axes"])
+                    .clicked()
+                {
                     chosen = Some(axes(PlaceAxes::Apart));
                 }
             }
             KeyframeParameter::Style(StyleParameter::PositionX | StyleParameter::PositionY) => {
-                if menu_row(menu, "Join X and Y", config).clicked() {
+                if menu_row(menu, "Join X and Y", config)
+                    .leads_to(&["clip.set_place_axes"])
+                    .clicked()
+                {
                     chosen = Some(axes(PlaceAxes::Together));
                 }
             }
@@ -343,6 +368,7 @@ fn saved_rows(
             let button = menu.interact(place, row.id.with("delete"), Sense::click());
             let label = format!("Delete curve {}", curve.name);
             report_button_accessibility(&button, Availability::enabled(), &label);
+            let button = button.leads_to(&["shelf.remove"]);
             if row.contains_pointer() || button.hovered() {
                 let color = if button.hovered() {
                     config.theme.text_primary

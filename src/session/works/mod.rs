@@ -36,6 +36,7 @@ pub mod fake;
 mod helpers;
 pub(super) mod known_models;
 pub(super) mod model_draft;
+pub(super) mod of_project;
 mod own_draft;
 #[cfg(test)]
 pub(super) mod proof;
@@ -51,7 +52,7 @@ pub(super) mod tools;
 pub(super) mod turns;
 pub(super) mod underway;
 
-pub use clerk::{Clerk, Counted, Look, Ticket};
+pub use clerk::{Clerk, Counted, Former, Look, Pursuit, Ticket};
 pub use craft::PriorEdit;
 pub use crew::Patience;
 pub use draft_book::DraftBook;

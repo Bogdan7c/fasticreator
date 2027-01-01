@@ -3,9 +3,12 @@ use super::*;
 use crate::{
     editor::DocumentOrigin,
     library::LibraryTab,
-    model::ids::MediaId,
     model::sound_care::LoudnessTarget,
-    session::works::fake::{ENDLESS, spoken_film, spoken_film_from, voice},
+    model::{
+        ids::{MediaId, TrackId},
+        project::Project,
+    },
+    session::works::fake::{ENDLESS, older_spoken_film_from, spoken_film, spoken_film_from, voice},
     state::{player::TransportAction, track_tool::NetworkView, works::WorkStage},
     ui::{file_menu::FileMenuChoice, left_library::TranscriptAction},
 };
@@ -435,11 +438,21 @@ fn an_old_result_does_not_find_what_is_lost_again() {
 /// те же.
 #[test]
 fn a_result_of_the_former_project_finds_nothing_here() {
+    finds_nothing_in_the_next_project(spoken_film_from);
+}
+
+/// То же со старым проектом: примет он не знает, и файл его сверяют чтением, а читать уже нечего.
+#[test]
+fn a_result_of_an_older_project_finds_nothing_either() {
+    finds_nothing_in_the_next_project(older_spoken_film_from);
+}
+
+fn finds_nothing_in_the_next_project(film_from: fn(&Path) -> (Project, MediaId, TrackId)) {
     let mut bench = Bench::new();
     let found = bench.folder.file("found.wav");
     std::fs::copy(voice(), &found).unwrap();
     let found = std::fs::canonicalize(&found).unwrap();
-    let (film, media, _) = spoken_film_from(&found);
+    let (film, media, _) = film_from(&found);
     let path = bench.folder.file("again.fcreator");
     crate::project_file::save_document(&film, &path, &AtomicProjectWriter::new()).unwrap();
     let helper = bench.helper();

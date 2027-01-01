@@ -14,6 +14,7 @@ use super::{
     rows::{Edits, RIGHT_MARGIN, combo_row, key_slot, label_column, reset_beside, section_header},
     selection_view::InspectorSelection,
 };
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::{
     config::AppConfig,
     editor::EditorCommand,
@@ -140,7 +141,9 @@ impl CopyRows<'_> {
         let slot = key_slot(right, field.rect.top() + field.rect.height().min(ROW) / 2.0);
         if self.outside.is_changed(known.id) {
             dot(ui, config, slot.center().y);
-            if reset_beside(ui, config, slot, &known.name, availability) {
+            if deed::leading(ui, &["outside.reset"], |ui| {
+                reset_beside(ui, config, slot, &known.name, availability)
+            }) {
                 edits.commands.push(self.edit(OutsideEdit::Reset(known.id)));
                 return;
             }
@@ -199,7 +202,9 @@ impl CopyRows<'_> {
         ui.horizontal(|line| {
             let note = format!("{changed} changed in this copy");
             line.colored_label(config.theme.text_secondary, note);
-            let reset = line.add_enabled(availability.is_enabled(), egui::Link::new("Reset all"));
+            let reset = line
+                .add_enabled(availability.is_enabled(), egui::Link::new("Reset all"))
+                .leads_to(&["outside.reset_all"]);
             if reset.clicked() {
                 edits.commands.push(self.edit(OutsideEdit::ResetAll));
             }

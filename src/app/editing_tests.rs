@@ -25,17 +25,88 @@ use egui_kittest::{
 use std::time::{Duration, Instant};
 
 /// Дольше этого ничего здесь не ждут: проверка обязана упасть, а не зависнуть.
-const PATIENCE: Duration = Duration::from_secs(60);
+pub(super) const PATIENCE: Duration = Duration::from_secs(60);
 
 pub(super) fn seconds(value: f64) -> Time {
     Time::try_from_secs_f64(value).unwrap()
 }
 
-pub(super) struct Window {
-    pub(super) harness: Harness<'static, EditorApp>,
+/// Чем занято окно, пока проверка чего-нибудь ждёт.
+#[derive(Default)]
+enum Waits {
+    /// Рисует кадр за кадром.
+    #[default]
+    Drawing,
+    /// Свёрнуто, и кадров у него нет. Внутри — сколько раз оно так стояло.
+    Minimized(usize),
 }
 
+pub(super) struct Window {
+    pub(super) harness: Harness<'static, EditorApp>,
+    waits: Waits,
+}
+
+/// Сколько всё должно простоять, чтобы считать это концом: служба берётся за своё не в тот же миг, когда её позвали.
+const CALM: Duration = Duration::from_millis(100);
+
 impl Window {
+    pub(super) fn around(harness: Harness<'static, EditorApp>) -> Self {
+        let waits = Waits::default();
+        Self { harness, waits }
+    }
+
+    /// С этих пор окно, пока чего-нибудь ждут, стоит свёрнутым. Заказанное начинают только тогда: быстрая работа успела бы кончиться и при окне.
+    pub(super) fn minimizes_to_wait(&mut self) {
+        self.waits = Waits::Minimized(0);
+        self.app().controller.holds_works(true);
+    }
+
+    /// Больше его не сворачивают.
+    pub(super) fn stays_open(&mut self) {
+        self.waits = Waits::Drawing;
+        self.app().controller.holds_works(false);
+    }
+
+    /// Сколько раз его за это время сворачивали.
+    pub(super) fn times_minimized(&self) -> usize {
+        match self.waits {
+            Waits::Drawing => 0,
+            Waits::Minimized(times) => times,
+        }
+    }
+
+    /// Окно, которое сворачивают, стоит свёрнутым, пока все работы не кончатся. Ответ — сколько раз оно к этому мигу просило. Развернут его, и просить заново ему будет нечего.
+    fn rest_minimized(&mut self, what: &str) -> Option<u64> {
+        let Waits::Minimized(times) = &mut self.waits else {
+            return None;
+        };
+        *times += 1;
+        self.app().controller.holds_works(false);
+        let deadline = Instant::now() + PATIENCE;
+        let mut moved_at = Instant::now();
+        while moved_at.elapsed() < CALM {
+            let unfinished = self.app().controller.unfinished_works();
+            if !unfinished.is_empty() {
+                moved_at = Instant::now();
+            }
+            assert!(
+                Instant::now() < deadline,
+                "в свёрнутом окне не кончается: {what}: {unfinished:#?}"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        self.app().controller.holds_works(true);
+        Some(self.app().controller.asked_times())
+    }
+
+    /// Развёрнутое окно показало, что вышло, а заново ничего не заказало.
+    fn has_asked_no_more(&mut self, asked: Option<u64>, what: &str) {
+        if let Some(asked) = asked {
+            let now = self.app().controller.asked_times();
+            assert_eq!(now, asked, "работу довёл до конца только кадр окна: {what}");
+        }
+    }
+
     /// Видео со звуком от нуля до восьмой секунды.
     pub(super) fn new() -> Self {
         Self::with_first_seconds(8.0)
@@ -98,7 +169,7 @@ impl Window {
             .with_size(Vec2::new(1360.0, 780.0))
             .build_ui_state(|ui, app: &mut EditorApp| app.compose(ui), app);
         crate::theme::fonts::install(&harness.ctx);
-        let mut window = Self { harness };
+        let mut window = Self::around(harness);
         window.settle();
         window
     }
@@ -118,12 +189,35 @@ impl Window {
 
     /// Рисует кадры, пока не сбудется: работу делает другой поток, и когда он кончит, кадрам неизвестно.
     pub(super) fn wait_until(&mut self, what: &str, is_so: impl Fn(&mut Self) -> bool) {
+        let asked = self.rest_minimized(what);
         let deadline = Instant::now() + PATIENCE;
         self.settle();
         while !is_so(self) {
             assert!(Instant::now() < deadline, "так и не дождались: {what}");
             std::thread::sleep(Duration::from_millis(2));
             self.settle();
+        }
+        self.has_asked_no_more(asked, what);
+    }
+
+    /// Ждёт, не рисуя ни одного кадра: окно свёрнуто. Документ при этом виден таким, какой он есть.
+    pub(super) fn wait_while_minimized(
+        &mut self,
+        what: &str,
+        is_so: impl Fn(&mut EditorApp) -> bool,
+    ) {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let app = self.app();
+            app.controller.look();
+            if is_so(app) {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "в свёрнутом окне так и нет: {what}"
+            );
+            std::thread::sleep(Duration::from_millis(2));
         }
     }
 

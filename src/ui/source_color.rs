@@ -3,6 +3,7 @@ use crate::config::AppConfig;
 use crate::model::ids::MediaId;
 use crate::model::project::Project;
 use crate::model::source_color::SourceColor;
+use crate::widgets::deed::LeadsTo as _;
 use crate::widgets::menu::{menu_marked_row, menu_row, menu_separator};
 use color::Profile;
 use egui::Ui;
@@ -42,7 +43,10 @@ pub(crate) fn show_choices(
         // Одинаковой съёмке одного дня профиль назначают один раз, а не каждому файлу.
         if others.count() > 0 {
             let label = format!("Use for {} files in folder", folder.len());
-            if menu_row(menu, &label, config).clicked() {
+            if menu_row(menu, &label, config)
+                .leads_to(&["media.set_color"])
+                .clicked()
+            {
                 chosen = Some(ColorChoice {
                     sources: folder,
                     color,
@@ -63,7 +67,10 @@ pub(crate) fn show_choices(
         }
         for color in group {
             let is_current = current == Some(color);
-            if menu_marked_row(menu, color.label(), is_current, config).clicked() {
+            if menu_marked_row(menu, color.label(), is_current, config)
+                .leads_to(&["media.set_color"])
+                .clicked()
+            {
                 let sources = sources.to_vec();
                 chosen = Some(ColorChoice { sources, color });
             }

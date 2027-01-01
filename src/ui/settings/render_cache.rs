@@ -4,6 +4,7 @@ use super::{
     rows::{hint, row, wide},
 };
 use crate::preferences::touched::Touched;
+use crate::widgets::deed::LeadsTo as _;
 use crate::{
     config::AppConfig,
     engine::format_trials::{FormatTrials, Verdict},
@@ -197,7 +198,10 @@ fn heading(
             Availability::enabled()
         };
         let look = ButtonLook::Raised;
-        if labelled_button(line, None, "Measure again", look, availability, config).clicked() {
+        if labelled_button(line, None, "Measure again", look, availability, config)
+            .leads_to(&["cache.measure"])
+            .clicked()
+        {
             actions.push(SettingsAction::MeasureFormats);
         }
     });

@@ -14,6 +14,7 @@
 
 // Импортируем прямоугольник, живописец, отклик и текст: линейка только рисует и слушает ввод.
 use crate::widgets::clicks::Clicks as _;
+use crate::widgets::deed::LeadsTo as _;
 use egui::{Align2, FontId, Painter, Pos2, Rect, Sense, Stroke, Ui};
 
 // Импортируем конфиг: цвета делений и маркеров берутся из него.
@@ -127,6 +128,12 @@ pub fn show(
         // Перетаскивание даёт скраббинг и перетаскивание маркера.
         Sense::click_and_drag(),
     );
+    // Без маркеров линейка только ведёт просмотр: правки за ней нет.
+    let response = response.leads_to(if markers.is_empty() {
+        &["player.seek"]
+    } else {
+        &["player.seek", "marker.move"]
+    });
     // Живописец ограничен полосой времени: деления не вылезают в колонку заголовков.
     let painter = ui.painter_at(ruler_clips);
     // План делений выбирается по текущему масштабу и частоте кадров проекта.

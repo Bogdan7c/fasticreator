@@ -30,7 +30,6 @@ clip.trim	ещё не сделано
 clip.unlink	ещё не сделано
 copies.add	ещё не сделано
 copies.add_zone	ещё не сделано
-copies.remove	ещё не сделано
 copies.remove_zone	ещё не сделано
 copies.set	ещё не сделано
 copies.set_guide	ещё не сделано
@@ -97,7 +96,6 @@ look.add	ещё не сделано
 look.forget	ещё не сделано
 look.remove	ещё не сделано
 look.rename	ещё не сделано
-marker.delete	ещё не сделано
 marker.move	ещё не сделано
 marker.rename	ещё не сделано
 mask.add	ещё не сделано
@@ -115,6 +113,7 @@ media.recognize	нет пути в окне
 media.relink	ещё не сделано
 media.renew	нет пути в окне
 media.set_color	ещё не сделано
+media.source.check	нет пути в окне
 media.source.renew	нет пути в окне
 models.fetch	ещё не сделано
 motion.add	ещё не сделано
@@ -231,6 +230,7 @@ tracking.hold_line_end	ещё не сделано
 tracking.lay	ещё не сделано
 tracking.mend	ещё не сделано
 tracking.rename	ещё не сделано
+tracking.retrack	нет пути в окне
 tracking.surface.cover	нет пути в окне
 transition.add	ещё не сделано
 transition.remove	ещё не сделано

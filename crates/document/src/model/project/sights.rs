@@ -3,20 +3,18 @@
 //! Предмет принадлежит файлу, а не клипу. Поэтому титр спрашивает не «где клип, к которому меня
 //! прикрепили», а «какой клип сейчас показывает этот предмет»: ролик можно разрезать, вырезать из
 //! него паузы и переставить куски — титр останется при предмете.
-use super::{Clip, ClipMotion, Project, Track};
+use super::{Clip, ClipMotion};
 use crate::model::{
     belonging::{Hitch, Stance},
     clip_style::ClipStyle,
-    creative::EffectStack,
-    ids::{ClipId, MediaId, ObjectId},
-    knowledge::{Knowledge, Seen, SeenBodies},
-    mask::{Mask, MaskAnchor, MaskLook, MaskPlane, MaskStack, MaskVector},
-    media::MediaKind,
+    ids::{ClipId, MediaId},
+    knowledge::{Seen, SeenBodies},
+    mask::{Mask, MaskAnchor, MaskLook, MaskPlane, MaskVector},
     motion::{self, Actor, PosedLook, Shift, Subject},
     settings::{FrameSize, ProjectSettings},
     shape::{EndShifts, LineEnd},
     steadiness::SteadyPicture,
-    time::{TICKS_PER_SECOND, Time, TimeRange},
+    time::{TICKS_PER_SECOND, Time},
     tracking::{
         Absence, Carry, Corners, Follow, Pose, Sight, SurfaceSight, TrackedObject, Trust,
         WhenHidden, flattened, projected,
@@ -25,8 +23,10 @@ use crate::model::{
 use projection::Projection;
 use std::sync::Arc;
 
-/// Клип с предметом, до которого дальше этого, на привязанное не влияет.
-const NEARBY: Time = Time::from_ticks(TICKS_PER_SECOND);
+#[cfg(test)]
+mod agreement;
+mod seeing;
+
 /// За сколько привязанное гаснет перед тем, как предмет скроется, и загорается после. Это время
 /// монтажа: замедленный клип не должен растягивать исчезновение.
 const FADE: Time = Time::from_ticks(TICKS_PER_SECOND / 5);
@@ -130,6 +130,8 @@ pub struct ClipSights {
     frame: FrameSize,
     /// Куда упал сам клип. `None` — он не падает.
     pub(super) bodies: Option<SeenBodies>,
+    /// Плашка, которая меряет себя по этому титру: езда посчитана до неё, а её собственного движения здесь нет. `None` — езда вся.
+    pub(super) carried_up_to: Option<ClipId>,
 }
 
 essence::essence! {
@@ -138,6 +140,7 @@ essence::essence! {
     }
     apart {
         bodies: "это уже ответ расчёта",
+        carried_up_to: "следует из связей самих клипов, а они уже названы",
     }
 }
 
@@ -157,6 +160,7 @@ impl Default for ClipSights {
             steady: Seen::default(),
             frame: ProjectSettings::default().frame_size(),
             bodies: None,
+            carried_up_to: None,
         }
     }
 }
@@ -721,211 +725,6 @@ impl Clip {
             None => own,
         }
     }
-}
-
-/// Среди чего ищут соседей клипа и что об этом посчитано.
-#[derive(Clone, Copy)]
-struct Around<'a> {
-    tracks: &'a [Track],
-    knowledge: &'a Knowledge,
-}
-
-impl Project {
-    /// Предметы, за которыми едет клип открытого монтажа.
-    pub fn sights_of(&self, clip: super::ClipId, knowledge: &Knowledge) -> ClipSights {
-        self.clip(clip)
-            .map(|clip| self.sights_among(self.tracks(), clip, knowledge))
-            .unwrap_or_default()
-    }
-
-    /// Кадр монтажа с дорожками `tracks`. Открытый монтаж бывает показан в другом формате, а вложенные живут в
-    /// кадре материала.
-    pub fn frame_of(&self, tracks: &[Track]) -> FrameSize {
-        if std::ptr::eq(tracks, self.tracks()) {
-            self.settings().frame_size()
-        } else {
-            self.settings().material_frame()
-        }
-    }
-
-    /// То же для клипа любого монтажа: `tracks` — дорожки, среди которых он стоит.
-    pub fn sights_among(&self, tracks: &[Track], clip: &Clip, knowledge: &Knowledge) -> ClipSights {
-        let around = Around { tracks, knowledge };
-        self.sights_seen_by(around, clip, &mut Vec::new())
-    }
-
-    /// `ancestors` — клипы, которые ждут этого ответа. Два клипа, едущие друг за другом, иначе
-    /// спрашивали бы без конца.
-    fn sights_seen_by(
-        &self,
-        around: Around<'_>,
-        clip: &Clip,
-        ancestors: &mut Vec<ClipId>,
-    ) -> ClipSights {
-        let mut sights = ClipSights {
-            steady: self.steady_picture(around.tracks, clip, around.knowledge),
-            frame: self.frame_of(around.tracks),
-            bodies: clip
-                .asks_physics()
-                .then(|| around.knowledge.seen_bodies(self)),
-            ..ClipSights::default()
-        };
-        ancestors.push(clip.id());
-        if let Some(follow) = clip.follow() {
-            let view = self.view_of_others(around, clip, follow.object, ancestors);
-            sights.carrier = view.map(Arc::new);
-        }
-        for end in LineEnd::BOTH {
-            let tie = clip.shape().and_then(|shape| shape.tie(end));
-            let view =
-                tie.and_then(|follow| self.view_of_others(around, clip, follow.object, ancestors));
-            sights.ends[end as usize] = view.map(Arc::new);
-        }
-        let grips = clip.physics().filter(|_| clip.tether().is_some());
-        for (end, grip) in grips.into_iter().flat_map(|own| own.grips()).enumerate() {
-            let pieces = grip.as_ref().map(|grip| grip.pieces.as_slice());
-            sights.grips[end] =
-                pieces.and_then(|pieces| self.view_of_pieces(around, pieces, ancestors));
-        }
-        if let Some(own) = clip.belonging() {
-            sights.parent = self.view_of_pieces(around, &own.pieces, ancestors);
-        }
-        if let Some(beside) = clip.beside() {
-            sights.neighbour = self.view_of_pieces(around, &beside.pieces, ancestors);
-        }
-        for pieces in clip.shape().into_iter().flat_map(|shape| shape.wraps()) {
-            let view = self.view_of_pieces(around, pieces, ancestors);
-            sights.wrapped.extend(view);
-        }
-        if let Some(copies) = clip.copies() {
-            sights.guide = self.view_of_pieces(around, copies.guide(), ancestors);
-        }
-        if let Some(simulation) = clip.simulation() {
-            sights.source = self.view_of_pieces(around, simulation.source(), ancestors);
-        }
-        let mut wanted: Vec<ObjectId> = Vec::new();
-        for (_, mask) in clip.all_masks() {
-            if let Some(follow) = mask.follow()
-                && !wanted.contains(&follow.object)
-            {
-                wanted.push(follow.object);
-            }
-        }
-        for object in wanted {
-            let view = self.view_for_masks(around, clip, object, &sights, ancestors);
-            sights.masks.extend(view.map(Arc::new));
-        }
-        ancestors.pop();
-        sights
-    }
-
-    /// Куски одного клипа. Кусок, который сам ждёт этого ответа, закрывает и остальные: иначе титр
-    /// мерил бы свою плашку по чужой её половине.
-    fn view_of_pieces(
-        &self,
-        around: Around<'_>,
-        pieces: &[ClipId],
-        ancestors: &mut Vec<ClipId>,
-    ) -> Option<Arc<PiecesView>> {
-        if pieces.iter().any(|piece| ancestors.contains(piece)) {
-            return None;
-        }
-        let clips = around.tracks.iter().flat_map(|track| track.clips());
-        let mut stages: Vec<Stage> = Vec::new();
-        for piece in clips.filter(|clip| pieces.contains(&clip.id())) {
-            let sights = self.sights_seen_by(around, piece, ancestors);
-            stages.push(Stage::new(piece, sights));
-        }
-        stages.sort_by_key(|stage| stage.clip.start().ticks());
-        (!stages.is_empty()).then(|| Arc::new(PiecesView { pieces: stages }))
-    }
-
-    /// Предмет для маски. На клипе с файлом она знает только предметы этого файла: общая правка
-    /// несёт маску и на клипы с другими файлами, а там её предмета нет.
-    fn view_for_masks(
-        &self,
-        around: Around<'_>,
-        clip: &Clip,
-        object: ObjectId,
-        own: &ClipSights,
-        ancestors: &mut Vec<ClipId>,
-    ) -> Option<ObjectView> {
-        let Some(media) = clip.media_source() else {
-            return self.view_of_others(around, clip, object, ancestors);
-        };
-        let known = self.objects.get(object)?;
-        (known.source() == media).then_some(())?;
-        Some(ObjectView {
-            object: known.clone(),
-            picture_width: self.picture_width(known)?,
-            stages: vec![Stage::new(clip, own.clone())],
-            is_own: true,
-        })
-    }
-
-    /// Предмет на других клипах: сначала под этим, от ближнего к дальнему, затем над ним.
-    fn view_of_others(
-        &self,
-        around: Around<'_>,
-        clip: &Clip,
-        object: ObjectId,
-        ancestors: &mut Vec<ClipId>,
-    ) -> Option<ObjectView> {
-        let object = self.objects.get(object)?;
-        let tracks = around.tracks;
-        let own = tracks
-            .iter()
-            .position(|track| track.clip(clip.id()).is_some())?;
-        // Верхняя дорожка в списке первая.
-        let (above, below) = tracks.split_at(own);
-        let near = nearby(clip.timeline());
-        let shows = |other: &&Clip| {
-            other.media_source() == Some(object.source())
-                && other.stream() == MediaKind::Video
-                && other.enabled()
-                && other.start() < near.1
-                && near.0 < other.end()
-        };
-        let mut stages = Vec::new();
-        for track in below.iter().chain(above.iter().rev()) {
-            for other in track.clips().iter().filter(shows) {
-                if !ancestors.contains(&other.id()) {
-                    let sights = self.sights_seen_by(around, other, ancestors);
-                    stages.push(Stage::new(other, sights));
-                }
-            }
-        }
-        (!stages.is_empty()).then_some(ObjectView {
-            object: object.clone(),
-            picture_width: self.picture_width(object)?,
-            stages,
-            is_own: false,
-        })
-    }
-}
-
-impl Stage {
-    fn new(clip: &Clip, sights: ClipSights) -> Self {
-        let mut clip = clip.clone();
-        clip.effects = EffectStack::default();
-        clip.masks = MaskStack::default();
-        clip.silhouette = MaskStack::default();
-        Self {
-            clip,
-            sights: ClipSights {
-                masks: Vec::new(),
-                ..sights
-            },
-        }
-    }
-}
-
-fn nearby(range: TimeRange) -> (Time, Time) {
-    let near = NEARBY.ticks();
-    (
-        Time::from_ticks(range.start().ticks().saturating_sub(near)),
-        Time::from_ticks(range.end().ticks().saturating_add(near)),
-    )
 }
 
 #[cfg(test)]

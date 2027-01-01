@@ -5,6 +5,7 @@ use crate::config::AppConfig;
 use crate::model::project::{Project, SequenceId, TrackKind};
 use crate::model::sound_care::LoudnessTarget;
 use crate::widgets::control::{Availability, Selection};
+use crate::widgets::deed::LeadsTo as _;
 use crate::widgets::menu::{MENU_WIDTH, menu_header, menu_hint_row};
 use crate::widgets::timeline_icons::TimelineIconKind;
 use egui::{Popup, Rect, Response, Ui, Vec2};
@@ -49,7 +50,7 @@ pub(super) fn show(
         let enabled = Availability::enabled();
         let response = tool_response(row, icon, label, Selection::Selected, enabled, config);
         paint_progress(row, &response, progress, config);
-        if response.clicked() {
+        if response.leads_to(&["job.cancel"]).clicked() {
             actions.push(TimelineAction::StopBalancingSound);
         }
         return;
@@ -60,7 +61,10 @@ pub(super) fn show(
         menu_header(menu, "Balance sound for", config);
         for target in LoudnessTarget::ALL {
             let loudness = format!("{:.0} LUFS", target.lufs());
-            if menu_hint_row(menu, target_name(target), &loudness, config).clicked() {
+            if menu_hint_row(menu, target_name(target), &loudness, config)
+                .leads_to(&["sound.balance"])
+                .clicked()
+            {
                 actions.push(TimelineAction::BalanceSound(target));
                 menu.close();
             }

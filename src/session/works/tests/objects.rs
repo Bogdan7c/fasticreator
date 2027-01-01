@@ -27,7 +27,7 @@ const PATH: &str = "tracking.path";
 /// Стенд с роликом, титром над ним и трекером, который ведёт проверка.
 pub(super) struct Street {
     pub(super) bench: Bench,
-    tracker: FakeObjectTracking,
+    pub(super) tracker: FakeObjectTracking,
     pub(super) video: MediaId,
     pub(super) clip: ClipId,
     pub(super) title: ClipId,
@@ -35,11 +35,11 @@ pub(super) struct Street {
 }
 
 impl Street {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self::with(|_| ())
     }
 
-    fn with(change: impl FnOnce(&mut Tools)) -> Self {
+    pub(super) fn with(change: impl FnOnce(&mut Tools)) -> Self {
         let tracker = FakeObjectTracking::default();
         let bench = Bench::with(|tools| {
             tools.objects = fake::objects(&tracker);
@@ -113,16 +113,31 @@ impl Street {
         }
     }
 
+    /// Ещё одно видео в библиотеке.
+    pub(super) fn adds_video(&self, file: &std::path::Path) -> MediaId {
+        let length = Time::from_ticks(TICKS_PER_SECOND * 8);
+        let spec = MediaSourceSpec::new("alley.mp4", MediaStreams::only(MediaKind::Video), length);
+        let spec = spec.with_video_frame_size(FrameSize::new(1920, 1080).unwrap());
+        self.bench.person(EditorCommand::AddMediaSource {
+            spec: spec.with_path(file.to_str().unwrap()),
+        });
+        self.bench.document().media_sources().last().unwrap().id()
+    }
+
     /// Рамка посередине первого кадра. Клип или титр назвать не нужно: ищут в файле.
     pub(super) fn input(&self) -> Value {
+        self.input_in(self.video)
+    }
+
+    pub(super) fn input_in(&self, video: MediaId) -> Value {
         json!({
-            "source": format!("media:{}", self.video.value()),
+            "source": format!("media:{}", video.value()),
             "drawn_at": "0s",
             "outline": { "center": { "x": 0.0, "y": 0.0 }, "size": { "x": 0.2, "y": 0.1 }, "rotation": 0.0 },
         })
     }
 
-    fn leading_title(&self) -> Value {
+    pub(super) fn leading_title(&self) -> Value {
         let mut input = self.input();
         input["attach"] = json!({ "who": { "clip": named(self.title) }, "at": "0s" });
         input
@@ -191,7 +206,7 @@ pub(super) fn named(clip: ClipId) -> String {
 }
 
 /// Предмет едет вправо по сотой доле картинки за кадр.
-fn sighting(order: &TrackOrder, frame: i64) -> Sighting {
+pub(super) fn sighting(order: &TrackOrder, frame: i64) -> Sighting {
     let [x, y] = order.outline.center;
     let center = [x + 0.001 * frame as f64, y];
     Sighting {
@@ -720,7 +735,8 @@ fn points_put_by_hand_meanwhile_are_not_covered_by_a_repair() {
 #[test]
 fn a_file_replaced_on_the_disk_meanwhile_gives_no_object() {
     let folder = TempDir::new("street-replaced");
-    let file = folder.file("street.mp4");
+    // Слежение тоже видит подмену и узнало бы о ней раньше поиска. Такой файл читают, пока не остановят, и проект остаётся при прежнем.
+    let file = folder.file(&format!("{}.mp4", fake::ENDLESS));
     std::fs::write(&file, b"one film").unwrap();
     let street = Street::over(&file);
     let job = street.searches(street.input());
@@ -746,7 +762,8 @@ fn a_file_replaced_on_the_disk_meanwhile_gives_no_object() {
 #[test]
 fn a_file_replaced_while_the_result_waits_is_noticed_too() {
     let folder = TempDir::new("street-waits");
-    let file = folder.file("street.mp4");
+    // Слежение тоже видит подмену и узнало бы о ней раньше поиска. Такой файл читают, пока не остановят, и проект остаётся при прежнем.
+    let file = folder.file(&format!("{}.mp4", fake::ENDLESS));
     std::fs::write(&file, b"one film").unwrap();
     let street = Street::over(&file);
     let session = street.bench.host.session();

@@ -1,6 +1,7 @@
 //! Меню под «+»: плитки готовых движений. Пока мышь стоит на плитке, движение играет на ней и на
 //! самом клипе в просмотре; воспроизведение при этом не включается, и звука нет.
 use super::{MotionRows, audition, physics, tile_art};
+use crate::widgets::deed::LeadsTo as _;
 use crate::{
     config::AppConfig,
     editor::EditorCommand,
@@ -182,6 +183,7 @@ fn physics_row(ui: &mut Ui, rows: &mut MotionRows<'_, '_>, roles: &[(PhysicsRole
             let (place, response) = ui.allocate_exact_size(size, Sense::click());
             let label = format!("Physics: {name}");
             response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &label));
+            let response = response.leads_to(&["physics.add", "physics.set"]);
             let playing = response.hovered().then(|| watched_for(ui, response.id));
             let art = Rect::from_min_size(place.min, TILE);
             let painter = ui.painter().with_clip_rect(art.intersect(ui.clip_rect()));
@@ -324,6 +326,7 @@ fn tile(ui: &mut Ui, rows: &mut MotionRows<'_, '_>, subject: Subject, offer: &Of
         _ => format!("Animate: {}", offer.label()),
     };
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &name));
+    let response = response.leads_to(rows.led(&["motion.add"]));
     if !ui.is_rect_visible(place) {
         return;
     }

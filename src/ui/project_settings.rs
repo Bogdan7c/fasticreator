@@ -3,6 +3,7 @@
 //! Открывается из меню File и щелчком по размеру в нижней строке. Поля — черновик: проект меняется одной
 //! правкой по кнопке Apply, и один Ctrl+Z возвращает всё как было.
 use super::export::form;
+use crate::widgets::deed::LeadsTo as _;
 use crate::{
     config::AppConfig,
     model::{
@@ -174,7 +175,8 @@ fn buttons(ui: &mut Ui, config: &AppConfig) -> Option<Answer> {
     ui.with_layout(Layout::right_to_left(Align::Center), |row| {
         let mut button =
             |label, look| labelled_button(row, None, label, look, Availability::enabled(), config);
-        if button("Apply", ButtonLook::Accent).clicked() {
+        let apply = button("Apply", ButtonLook::Accent);
+        if apply.leads_to(&["project.set"]).clicked() {
             answer = Some(Answer::Apply);
         }
         if button("Cancel", ButtonLook::Raised).clicked() {

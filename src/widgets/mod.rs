@@ -3,11 +3,14 @@
 
 // Подмодуль рисованных значков вкладок через Painter.
 pub mod curve_editor;
+pub mod deed;
 pub mod dialog;
 pub mod diamond;
+mod drawn;
 pub mod icons;
 /// Кривая, градиент и сетка.
 pub mod shapes;
+pub mod spoken;
 // Подмодуль рисованных значков таймлайна через Painter.
 pub mod timeline_icons;
 // Подмодуль рисованной миниатюры кадра с бейджем.

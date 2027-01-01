@@ -71,6 +71,7 @@ src/app/icon_sheet_tests.rs::capture_icon_sheet | Рисует лист знач
 src/app/load_tests.rs::selection_cost_of_three_thousand_clips | замер, а не проверка
 src/app/window_cost_tests.rs::window_cost | замер, а не проверка
 src/app/window_cost_tests.rs::window_cost_beside_a_branch | замер, а не проверка
+src/app/window_cost_tests.rs::window_cost_beside_the_inspector | замер, а не проверка
 src/app/playback_tests.rs::write_live_project | готовит файл для ручного запуска
 src/app/title_tests.rs::title_inspector_picture | пишет картинку в FASTICREATOR_GALLERY
 src/app/visual_tests.rs::capture_visual_candidates | Explicit candidate generator; inspect images before copying any accepted golden
@@ -90,6 +91,7 @@ crates/engine/src/solids/waves_tests.rs::wave_scenes | рисует картин
 crates/engine/src/tool_tests.rs::waiting_for_the_first_frame | замер, а не проверка
 src/shell/gpu_tests.rs::native_empty_demo_refuse_and_submit | Requires Linux desktop and Vulkan/NV12 GPU; run explicitly for S19 acceptance
 src/shell/gpu_tests.rs::native_input_platform_editor_submit | Requires X11/XWayland desktop and Vulkan/NV12 GPU; synthetic WindowEvent IME is not OS candidates
+tests/export_helper.rs::a_finished_film_waits_for_the_word_of_the_editor | нужен кодер видеокарты; запускать отдельно от остальных
 tests/export_helper.rs::av1_full_hd_has_no_black_edge | нужен кодер видеокарты; запускать отдельно от остальных
 tests/export_helper.rs::av1_mp4_is_written_by_a_separate_process | нужен кодер видеокарты; запускать отдельно от остальных
 tests/export_helper.rs::closed_channel_stops_the_export_and_keeps_the_previous_file | нужен кодер видеокарты; запускать отдельно от остальных

@@ -214,3 +214,83 @@ pub enum LibraryAction {
         effect: Id,
     },
 }
+
+impl LibraryAction {
+    /// Имена языка, до которых доводит нажатие. Пусто — оно открывает что-то в самом окне и проекта не трогает.
+    pub fn leads_to(&self) -> &'static [&'static str] {
+        match self {
+            Self::PlaceSource { .. } => &["material.place"],
+            Self::SetProxyWish { .. } | Self::ToggleFavorite { .. } => &["settings.set"],
+            Self::ImportFiles | Self::ImportDrawing | Self::RetryImport { .. } => &["media.import"],
+            Self::PlaceTemplate(_) => &["template.accept"],
+            Self::RenameTemplate { .. } => &["shelf.rename"],
+            Self::RemoveTemplate(_) => &["shelf.remove"],
+            Self::DeleteSource { .. } => &["media.remove"],
+            Self::DeleteCompound { .. } => &["graphic.remove"],
+            Self::RelinkTable(_) => &["table.refresh", "table.set_file"],
+            Self::DeleteTable(_) => &["table.remove"],
+            Self::SetSourceColor(_) => &["media.set_color"],
+            Self::RelinkSource { .. } => &["media.source.relink"],
+            Self::CreateTitle
+            | Self::CreateSubtitle
+            | Self::CreateStyledTitle(_)
+            | Self::CreateShape(_)
+            | Self::CreateCounter
+            | Self::PlaceDrawing(_)
+            | Self::CreateParticles(_)
+            | Self::CreateWorldPiece(_) => &["clip.connect"],
+            Self::PlaceInstrument(_) => &["instrument.place"],
+            Self::CreateChart { .. } => &["chart.add", "clip.connect"],
+            Self::PickLutFile | Self::AddLut { .. } | Self::AddClipEffect { .. } => {
+                &["effect.add", "effect.add_layer", "motion.add"]
+            }
+            Self::AddEffectLayer { .. } => &["effect.add_layer"],
+            Self::UseEffect { action, .. } => action.leads_to(),
+            // На свободном краю клипа переход — это движение самого клипа.
+            Self::AddTransition { .. } => &["transition.add", "motion.add"],
+            Self::Transcript(action) => action.leads_to(),
+            Self::CancelImport { .. }
+            | Self::OpenTemplateFolder
+            | Self::OpenTable(_)
+            | Self::OpenCompound { .. }
+            | Self::PreviewEffect { .. }
+            | Self::OpenEffectFolder(_)
+            | Self::CheckEffectAgain { .. } => &[],
+        }
+    }
+}
+
+impl TranscriptAction {
+    /// Имена языка, до которых доводит нажатие.
+    pub const fn leads_to(&self) -> &'static [&'static str] {
+        match self {
+            Self::Start => &["speech.transcribe", "models.fetch"],
+            Self::Stop => &["speech.stop"],
+            Self::ChooseModel(_) => crate::widgets::deed::OWNER_ONLY,
+            Self::ToggleKeepMusic => &["settings.set"],
+            Self::Cut => &["timeline.remove_ranges"],
+            Self::Restore => &["timeline.restore_cuts"],
+            Self::Correct | Self::Fix(_) => &["media.fix_speech"],
+            Self::CreateCaptions(_) => &["captions.place"],
+            Self::ExportSubtitles => &["captions.export"],
+            Self::Gaps(action) => action.leads_to(),
+            Self::GoTo(_) => &["player.seek"],
+            Self::Select(_) | Self::StopCorrecting => &[],
+        }
+    }
+}
+
+impl GapsAction {
+    /// Имена языка, до которых доводит нажатие.
+    pub const fn leads_to(&self) -> &'static [&'static str] {
+        match self {
+            Self::SetRules(_) => &["settings.set"],
+            Self::Return(_) => &["timeline.restore_cuts"],
+            Self::Shorten => &["timeline.remove_ranges"],
+            Self::Toggle(_) => &["player.seek"],
+            Self::Listen => &["player.play", "player.seek"],
+            Self::StopListening => &["player.pause"],
+            Self::Open | Self::Close => &[],
+        }
+    }
+}

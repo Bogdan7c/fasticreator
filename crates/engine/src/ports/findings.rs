@@ -13,7 +13,7 @@ use crate::{
         creative::EffectKind,
         ear::{Ear, EarTrouble, HeardSounds},
         ids::ClipId,
-        project::{Clip, KeptApart, Place, Project},
+        project::{Clip, FormerWork, KeptApart, Place, Project},
         time::Time,
     },
     project_file::unresolved_sources,
@@ -100,6 +100,23 @@ enum Problem {
         /// То же слово, что `why` в `effect.trials`: `broken`, `interrupted`, `not_started`, `stopped`.
         because: &'static str,
     },
+    /// Видео подменили другим под тем же именем, а это осталось от прежнего: маска может идти мимо лица, которое закрывала. Найти путь заново — `tracking.object.track_again`, оставить
+    /// как есть — `tracking.looks_right` и `mask.looks_right`.
+    MadeForFormerVideo {
+        /// Предметы, за которыми едет клип, его маски и концы линий.
+        paths: Vec<String>,
+        /// Маски, вырезающие предмет, который показали на прежнем видео.
+        cut_outs: Vec<String>,
+    },
+    /// Клип ждёт своего же места: его держат те, кого держит он сам. Он стоит, как его нарисовали, пока одну из связей не снимут.
+    WaitsInCircle {
+        /// Клипы круга по порядку: каждый ждёт следующего, последний — первого. Один клип ждёт сам себя: плашка стоит рядом с текстом, по которому
+        /// себя меряет.
+        circle: Vec<String>,
+    },
+    /// В файле этот клип держался за другие по кругу: за родителя, соседа или маску. Такую связь не удержать, и при открытии её сняли. Сказано об
+    /// этом, пока проект открыт; привязать клип заново можно сразу.
+    TieLetGo,
     /// Движение ничего не слышит.
     NothingHeard {
         #[serde(flatten)]
@@ -207,20 +224,41 @@ fn problems(
             say(graphic.id().name(), problem);
         }
     }
+    for (clip, circle) in document.circles_everywhere() {
+        let circle = circle.into_iter().map(|clip| clip.name()).collect();
+        say(clip.name(), Problem::WaitsInCircle { circle });
+    }
     let heard = frozen.knowledge.heard();
     for clip in document.clips_everywhere() {
+        if frozen.untied.contains(&clip.id()) {
+            say(clip.id().name(), Problem::TieLetGo);
+        }
         let kept = document.kept_apart(clip).filter(|_| clip.joins_in());
         let kept = kept.map(|because| Problem::InsideKeptApart {
             because: because.into(),
         });
         let own = kept
             .into_iter()
+            .chain(of_former_video(&document, clip))
             .chain(of_effects(clip, effects, content))
             .chain(of_formulas(clip, content))
             .chain(of_ears(clip, heard));
         own.for_each(|problem| say(clip.id().name(), problem));
     }
     Ok(ProblemsTold(found))
+}
+
+/// Что на клипе держится на видео, которого в файле уже нет.
+fn of_former_video(document: &Project, clip: &Clip) -> Option<Problem> {
+    let (mut paths, mut cut_outs) = (Vec::new(), Vec::new());
+    for work in document.former_work_on(clip) {
+        match work {
+            FormerWork::Path(object) => paths.push(object.name()),
+            FormerWork::CutOut(mask) => cut_outs.push(mask.name()),
+        }
+    }
+    let has_any = !(paths.is_empty() && cut_outs.is_empty());
+    has_any.then_some(Problem::MadeForFormerVideo { paths, cut_outs })
 }
 
 fn of_effects<'a>(
@@ -408,8 +446,8 @@ impl Readings for Findings {
         vec![
             described::<Nothing, ProblemsTold>(
                 PROBLEMS,
-                "Что в проекте не в порядке: пропавшие файлы и шрифты, диаграммы без чисел, формулы с ошибкой, эффекты, которых нет или которые не прошли пробу, связи, которым нечего \
-                 слушать или не за кем следовать. Пусто — всё в порядке.",
+                "Что в проекте не в порядке: пропавшие файлы и шрифты, диаграммы без чисел, формулы с ошибкой, эффекты, которых нет или которые не прошли пробу, пути и маски от прежнего видео, связи, которым нечего \
+                 слушать или не за кем следовать, клипы, которые держатся друг за друга по кругу. Пусто — всё в порядке.",
                 Right::ReadProject,
                 &ABOUT_NOTHING,
             ),

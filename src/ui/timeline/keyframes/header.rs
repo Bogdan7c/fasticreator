@@ -1,5 +1,6 @@
 //! Заголовок панели: что показывать, держать ли края клипа, какая у ключей плавность.
 use super::{LaneContext, ends, place_in};
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::{
     config::AppConfig,
     editor::{EditorAction, EditorCommand},
@@ -100,9 +101,11 @@ pub(super) fn tools(
         let is_on = context.ends.is_some() || ends::is_asked(context.clip);
         let kept = Selection::of(is_on);
         let label = "Keep ends";
-        let toggled = toggle_switch_with(row, kept, label, availability, config).on_hover_text(
-            "When the clip gets longer or shorter, its entrance and exit keep their speed",
-        );
+        let toggled = toggle_switch_with(row, kept, label, availability, config)
+            .leads_to(&["clip.set_ends"])
+            .on_hover_text(
+                "When the clip gets longer or shorter, its entrance and exit keep their speed",
+            );
         row.colored_label(config.theme.text_secondary, label);
         if toggled.clicked() {
             let ends = ends::switched(context.clip, is_on);
@@ -171,7 +174,9 @@ fn reach_field(
         .range(0.0..=100.0)
         .suffix("%")
         .width(FIELD_WIDTH);
-    let answer = NumberField::new(spec, value, context.config).show(row, availability);
+    let answer = deed::leading(row, &["key.set_easing"], |row| {
+        NumberField::new(spec, value, context.config).show(row, availability)
+    });
     let NumberEdit::Changed(entered) = answer.edit else {
         return;
     };
@@ -263,10 +268,18 @@ pub(super) fn draw_navigation(
     let seek = |key: ShownKey| {
         TimelineAction::Transport(TransportAction::Seek(clip.key_on_timeline(key.at)))
     };
-    if previous.on_hover_text("Previous keyframe").clicked() {
+    if previous
+        .leads_to(&["player.seek"])
+        .on_hover_text("Previous keyframe")
+        .clicked()
+    {
         actions.extend(neighbouring_key(clip, state, local, Neighbour::Previous).map(seek));
     }
-    if next.on_hover_text("Next keyframe").clicked() {
+    if next
+        .leads_to(&["player.seek"])
+        .on_hover_text("Next keyframe")
+        .clicked()
+    {
         actions.extend(neighbouring_key(clip, state, local, Neighbour::Next).map(seek));
     }
 }

@@ -12,6 +12,7 @@ use super::rows::{
     number_row,
 };
 use super::selection_view::{InspectorSelection, PropertyValue};
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::{
     config::AppConfig,
     editor::{EditorAction, EditorCommand},
@@ -200,8 +201,12 @@ pub(super) fn show(
                     right: 0,
                 })
                 .show(ui, |ui| match lead {
-                    Some(lead) => rows.lead(ui, shown, lead, edits),
-                    None => rows.leader(ui, shown, None, edits),
+                    Some(lead) => {
+                        deed::leading(ui, &["knob.lead"], |ui| rows.lead(ui, shown, lead, edits));
+                    }
+                    None => {
+                        deed::leading(ui, &["knob.lead"], |ui| rows.leader(ui, shown, None, edits));
+                    }
                 });
         });
     }
@@ -219,16 +224,22 @@ pub(super) fn offers(
     let Some(clip) = selection.single_clip() else {
         return;
     };
-    outside::offer_row(menu, config, selection, parameter, ready);
+    deed::leading(menu, &["outside_list.show", "outside_list.hide"], |menu| {
+        outside::offer_row(menu, config, selection, parameter, ready)
+    });
     if !clip.takes_lead(parameter) {
         return;
     }
     let open = |menu: &Ui| open(menu, Some(usual_view(clip.id(), parameter)));
-    if formula::offer_row(menu, config, selection, parameter, ready) {
+    if deed::leading(menu, &["knob.lead"], |menu| {
+        formula::offer_row(menu, config, selection, parameter, ready)
+    }) {
         open(menu);
     }
     if let Some(number) = number_of(clip, parameter)
-        && menu_row(menu, "Follow sound", config).clicked()
+        && menu_row(menu, "Follow sound", config)
+            .leads_to(&["knob.lead"])
+            .clicked()
     {
         let lead = sound_lead(selection, clip, number);
         ready.push(EditorAction::Command(EditorCommand::LeadClipKnob {
@@ -254,7 +265,9 @@ pub(super) fn offer_formula(
     ready: &mut Vec<EditorAction>,
 ) {
     if let Some(clip) = selection.single_clip()
-        && formula::offer_row(menu, config, selection, parameter, ready)
+        && deed::leading(menu, &["knob.lead"], |menu| {
+            formula::offer_row(menu, config, selection, parameter, ready)
+        })
     {
         open(menu, Some(usual_view(clip.id(), parameter)));
     }
@@ -407,6 +420,7 @@ impl LeadRows<'_> {
             if can_bake
                 && row
                     .link("Turn into keyframes")
+                    .leads_to(&["knob.bake"])
                     .on_hover_text(kept)
                     .clicked()
             {

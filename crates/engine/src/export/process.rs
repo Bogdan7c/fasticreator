@@ -51,8 +51,12 @@ impl HelperProcess {
 }
 
 impl ExportRunner for HelperProcess {
-    fn start(&mut self, snapshot: &ExportSnapshot) -> Result<Box<dyn ExportRun>, String> {
-        let task = to_line(&ExportTask::new(snapshot)?)?;
+    fn start(
+        &mut self,
+        snapshot: &ExportSnapshot,
+        word_wait: Duration,
+    ) -> Result<Box<dyn ExportRun>, String> {
+        let task = to_line(&ExportTask::new(snapshot, word_wait)?)?;
         let cannot_start = |error: std::io::Error| format!("Cannot start the exporter: {error}");
         let mut child = share_cache_home(&mut Command::new(&self.program))
             .args(&self.arguments)

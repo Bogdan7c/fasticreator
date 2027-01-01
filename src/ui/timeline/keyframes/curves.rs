@@ -10,6 +10,7 @@ use super::{
     strokes::{WHOLE_CLIP_POINTS, moved_line, paint_grid, paint_line, paint_motions, tag, told},
 };
 use crate::widgets::clicks::Clicks as _;
+use crate::widgets::deed::LeadsTo as _;
 use crate::{
     editor::{EditorAction, EditorCommand},
     model::{
@@ -206,7 +207,9 @@ fn ground(
     actions: &mut Vec<TimelineAction>,
 ) -> Response {
     let id = ui.make_persistent_id("curve-ground");
-    let response = ui.interact(plot.area, id, Sense::click_and_drag());
+    let response = ui
+        .interact(plot.area, id, Sense::click_and_drag())
+        .leads_to(&["key.set"]);
     let kind = state.timeline.keys.curve;
     let context = plot.context;
     let reach = context.config.layout.curves.reach;
@@ -355,6 +358,7 @@ fn keys(
             let name = format!("Curve key: {label} at {:.2} s", key.at.as_secs_f64());
             WidgetInfo::labeled(WidgetType::Button, true, name)
         });
+        let response = response.leads_to(&["key.move", "key.set"]);
         let is_chosen = state.timeline.keys.is_selected(selection);
         let color = if is_chosen {
             theme.accent
@@ -489,6 +493,7 @@ fn handles(
                 Whisker::Leaving => "Curve handle out",
             };
             response.widget_info(|| WidgetInfo::labeled(WidgetType::DragValue, true, name));
+            let response = response.leads_to(&["key.set_easing"]);
             let is_held = response.hovered() || response.dragged();
             let color = if is_held {
                 theme.accent

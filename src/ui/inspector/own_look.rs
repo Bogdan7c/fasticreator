@@ -1,5 +1,6 @@
 //! Что у клипа своё в открытом виде графики: точка у ручки и строка, которая возвращает всё как в первом.
 use super::{outside, selection_view::InspectorSelection};
+use crate::widgets::deed::LeadsTo as _;
 use crate::{
     config::AppConfig,
     editor::{CompoundEdit, EditorCommand},
@@ -112,5 +113,8 @@ pub(super) fn summary(
         }
         _ => return None,
     };
-    reset.clicked().then_some(edit)
+    reset
+        .leads_to(&["look.forget", "format.forget"])
+        .clicked()
+        .then_some(edit)
 }

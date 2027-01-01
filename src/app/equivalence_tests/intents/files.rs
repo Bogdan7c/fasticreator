@@ -327,6 +327,8 @@ const CUT_OFF: Intent = Intent {
     hand: |window, _| {
         let home = cut_off_again(TO_RESTORE);
         window.app().data_folder = Some(home);
+        // Ищет окно само, в ближайшем кадре.
+        window.settle();
         wait_until(window, "вопроса", |window| {
             window.app().modal_blocks_editor_input()
         });
@@ -354,6 +356,8 @@ const UNWANTED: Intent = Intent {
     hand: |window, _| {
         let home = cut_off_again(TO_DISCARD);
         window.app().data_folder = Some(home);
+        // Ищет окно само, в ближайшем кадре.
+        window.settle();
         wait_until(window, "вопроса", |window| {
             window.app().modal_blocks_editor_input()
         });

@@ -9,6 +9,7 @@ use super::{
     sections::SWITCH_INSET,
     selection_view::InspectorSelection,
 };
+use crate::widgets::deed;
 use crate::{
     config::AppConfig,
     editor::{CompoundEdit, EditorCommand},
@@ -91,7 +92,9 @@ pub(super) fn colors(
     };
     let is_painted = clip.repaint().is_some_and(|repaint| !repaint.is_empty());
     let reset = is_painted.then_some("Return the colors the graphic was made with");
-    if section_header(ui, config, "Colors", reset, availability) {
+    if deed::leading(ui, &["graphic.reset_paint"], |ui| {
+        section_header(ui, config, "Colors", reset, availability)
+    }) {
         let reset = EditorCommand::ResetPaint { clip: clip.id() };
         edits.commands.push(reset);
     }
@@ -131,7 +134,11 @@ pub(super) fn file(
         row.label(FOLLOW);
         row.add_space(SWITCH_INSET);
         let state = Selection::of(file.is_followed);
-        if toggle_switch_with(row, state, FOLLOW, availability, config).clicked() {
+        if deed::leading(row, &["graphic.set_followed"], |row| {
+            toggle_switch_with(row, state, FOLLOW, availability, config)
+        })
+        .clicked()
+        {
             let follow = CompoundEdit::FollowFile {
                 compound: known.id(),
                 is_followed: !file.is_followed,

@@ -304,6 +304,11 @@ fn files() -> Vec<Act> {
             ..PLAIN
         },
         Act {
+            name: "media.source.check",
+            input: |_, _| json!({}),
+            ..PLAIN
+        },
+        Act {
             name: "media.import",
             input: |_, scene| json!({ "paths": [scene.film.file("voice.wav")] }),
             ..PLAIN
@@ -541,6 +546,12 @@ fn services() -> Vec<Act> {
         Act {
             name: "tracking.object.repair",
             input: |_, scene| json!({ "object": scene.film.car, "at": "1s" }),
+            apart: NO_CARD,
+            ..PLAIN
+        },
+        Act {
+            name: "tracking.object.track_again",
+            input: |_, scene| json!({ "object": scene.film.car }),
             apart: NO_CARD,
             ..PLAIN
         },

@@ -3,6 +3,7 @@ use super::{super::rows::switch_header, rows::TitleRows};
 use crate::model::text::{
     PlateShape, SpokenShape, TextEdit, TextInk, TextLayer, TextParameter as Knob,
 };
+use crate::widgets::deed;
 use egui::Ui;
 
 /// Одна часть: её цвет и ручки. Подписи короткие, потому что раздел уже назван.
@@ -78,17 +79,23 @@ fn show_layer(ui: &mut Ui, rows: &mut TitleRows<'_, '_>, part: &LayerRows) {
     let shown = rows.selection.title_style(|style| style.look.is_on(layer));
     // У части титров включено, у части нет: щелчок включает всем.
     let on = shown.single() == Some(&true);
-    if switch_header(ui, rows.config, part.title, on, rows.availability) {
+    if deed::leading(ui, rows.led(&["title.set_layer_enabled"]), |ui| {
+        switch_header(ui, rows.config, part.title, on, rows.availability)
+    }) {
         rows.apply(TextEdit::Switch { layer, on: !on });
     }
     if !on {
         return;
     }
     if layer == TextLayer::Plate {
-        plate_shape(ui, rows);
+        deed::leading(ui, rows.led(&["title.set_plate"]), |ui| {
+            plate_shape(ui, rows)
+        });
     }
     if layer == TextLayer::Spoken {
-        spoken_shape(ui, rows);
+        deed::leading(ui, rows.led(&["title.set_spoken"]), |ui| {
+            spoken_shape(ui, rows)
+        });
     }
     rows.color(ui, TextInk::Layer(layer), part.color);
     for (knob, label) in part.knobs {

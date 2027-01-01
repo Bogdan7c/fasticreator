@@ -230,6 +230,12 @@ impl MotionPath {
         }
     }
 
+    /// Какую часть файла он прошёл. У единственного кадра конца нет.
+    pub fn span(&self) -> TimeSpan {
+        let first = self.points().first().map_or(Time::ZERO, |point| point.from);
+        TimeSpan::new(first, self.end())
+    }
+
     /// Среднее по соседним кадрам. Окно всегда симметрично, иначе привязанное отставало бы.
     fn smooth<T: Blend>(
         &self,

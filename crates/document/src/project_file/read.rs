@@ -64,15 +64,15 @@ use crate::model::ids::{
 use crate::model::mask::MaskOwner;
 // Импортируем маркер и его реестр в документе.
 // Импортируем вид содержимого источника.
-use crate::model::media::MediaKind;
 use crate::model::media::MediaStreams;
+use crate::model::media::{KnownContent, MediaKind};
 // Импортируем типы документа.
 use crate::model::creative::Joint;
 use crate::model::project::{ClipContent, ClipOpError, Project, TrackKind};
 // Импортируем сборку документа из описания.
 use crate::model::project::restore::{
-    ClipRestore, MarkerRestore, MontageRestore, ProjectRestore, RestoreError, SourceRestore,
-    TrackRestore, TransitionRestore,
+    ClipRestore, MarkerRestore, MontageRestore, ProjectRestore, RestoreError, Restored,
+    SourceRestore, TrackRestore, TransitionRestore,
 };
 // Импортируем точную дробь: скорость и частота кадров читаются дробью.
 use crate::model::rational::Rational;
@@ -108,6 +108,8 @@ const MAX_REPORTED_FORMAT_LENGTH: usize = 32;
 pub struct LoadedProject {
     // Прочитанный документ: он уже проверен целиком.
     pub document: Project,
+    /// Клипы, которые в файле держались друг за друга по кругу: их пришлось отпустить.
+    pub untied: Vec<ClipId>,
     /// Рабочие ветки проекта.
     pub variants: Variants,
     /// Личность проекта. `None` — файл записан раньше, чем они появились, или документ записали без неё.
@@ -131,6 +133,7 @@ pub fn load_document(path: &Path) -> Result<LoadedProject, LoadError> {
     let (decoded, print) = read_record(path)?;
     let Decoded {
         document,
+        untied,
         variants,
         identity,
         view,
@@ -157,6 +160,7 @@ pub fn load_document(path: &Path) -> Result<LoadedProject, LoadError> {
     Ok(LoadedProject {
         // Проверенный документ.
         document,
+        untied,
         variants,
         identity,
         view,
@@ -216,6 +220,7 @@ enum Reads {
 /// Всё, что рассказал файл.
 pub(super) struct Decoded {
     pub(super) document: Project,
+    pub(super) untied: Vec<ClipId>,
     pub(super) variants: Variants,
     pub(super) identity: Option<ProjectIdentity>,
     pub(super) view: WindowView,
@@ -257,7 +262,7 @@ fn decode_record(bytes: &[u8], reads: Reads) -> Result<Decoded, LoadError> {
         preview_quality: former.unwrap_or_default(),
     });
     let left_at = envelope.physics_left_at;
-    let document = document_of(envelope.project)?;
+    let Restored { document, untied } = restored_of(envelope.project)?;
     let written = envelope.variants.filter(|_| reads == Reads::Everything);
     let variants = match written {
         Some(written) if !written.list.is_empty() => {
@@ -270,6 +275,7 @@ fn decode_record(bytes: &[u8], reads: Reads) -> Result<Decoded, LoadError> {
     };
     Ok(Decoded {
         document,
+        untied,
         variants,
         identity,
         view: view.into(),
@@ -286,10 +292,14 @@ struct ProjectOnly {
 }
 
 fn document_of(file: ProjectFile) -> Result<Project, LoadError> {
+    restored_of(file).map(|restored| restored.document)
+}
+
+fn restored_of(file: ProjectFile) -> Result<Restored, LoadError> {
     // Превращаем описание файла в описание документа: здесь проверяются отдельные значения.
     let parts = restore_parts(file)?;
     // Собираем документ: здесь проверяются связи, диапазоны и занятые номера.
-    Project::restore(parts).map_err(LoadError::Restore)
+    Project::restore_telling(parts).map_err(LoadError::Restore)
 }
 
 fn identity_of(file: &IdentityFile) -> Option<ProjectIdentity> {
@@ -488,12 +498,12 @@ fn source_of(file: &SourceFile, shelf: &Shelf) -> Result<SourceRestore, LoadErro
         corrections: effects_of(&file.corrections, &[], shelf)?,
         // Путь к файлу материала, если он записан.
         asset_path: file.path.clone(),
-        content: [&file.content, &file.first_content].map(|text| mark_of(text.as_deref())),
+        content: KnownContent::read(file.content.as_deref(), file.first_content.as_deref()),
     })
 }
 
 /// Испорченная примета — то же, что неизвестная: снимут её заново, и терять из-за неё проект незачем.
-fn mark_of(text: Option<&str>) -> Option<ContentMark> {
+pub(super) fn mark_of(text: Option<&str>) -> Option<ContentMark> {
     text?.parse().ok()
 }
 

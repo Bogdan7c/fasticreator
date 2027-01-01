@@ -71,6 +71,31 @@ fn window_cost() {
     answer.print();
 }
 
+/// Окно, где управлений больше всего: образцовый проект и клип с открытым инспектором. Дерева доступности никто не читает, как и у человека без чтеца
+/// экрана, поэтому имена языка на управлениях не должны стоить ничего.
+#[test]
+#[ignore = "замер, а не проверка"]
+fn window_cost_beside_the_inspector() {
+    let clock = Clock::from_environment();
+    let project = operations::demo::Demo::new().project;
+    let clips = project.tracks().iter().flat_map(|track| track.clips());
+    let pictures: Vec<_> = clips.filter(|clip| clip.has_picture()).collect();
+    let clip = pictures[0].id();
+    let mut app = EditorApp::for_tests_with_project(AppConfig::default(), project);
+    app.state.select_clip(clip);
+    let context = Context::default();
+    let mut time = 0.0;
+    let mut frame = |_| {
+        time += 1.0 / 60.0;
+        let output = run_frame_output(&context, &mut app, raw_input(Vec::new(), time));
+        std::hint::black_box(output);
+    };
+    (0..30).for_each(&mut frame);
+    let mut answer = Answer::about("inspector");
+    answer.times("still", clock.timed(FRAMES * 5, &mut frame));
+    answer.print();
+}
+
 /// То же окно с веткой, где поменяли каждый ролик: панель ветки закрыта и открыта. Прежняя сборка веток не знала.
 #[test]
 #[ignore = "замер, а не проверка"]

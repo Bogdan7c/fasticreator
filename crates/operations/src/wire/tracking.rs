@@ -390,6 +390,8 @@ impl Wire for ObjectSpec {
             surface,
             path: field!(around, self.path, "path"),
             checked,
+            // По какому видео это найдено, знает документ.
+            made_from: None,
         })
     }
 
@@ -402,6 +404,7 @@ impl Wire for ObjectSpec {
             surface,
             path,
             checked,
+            made_from: _,
         } = model;
         Self {
             name: name.clone(),

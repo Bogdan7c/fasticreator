@@ -273,6 +273,39 @@ fn by_hand_renders_the_range_that_was_asked_for() {
     assert_eq!(ready, ReadyFrames::Ignored);
 }
 
+/// Велели приготовить отрезок и свернули окно. Куски пишутся один за другим, и просьба кончается без единого кадра.
+#[test]
+fn a_minimized_window_still_gets_its_range() {
+    let mut bench = Bench::new("frames-minimized");
+    bench.set(|settings| settings.frames = FrameChoice::ByHand);
+    bench.stays_with(0);
+    bench.window.seek(3.5);
+    bench.window.press(Modifiers::NONE, Key::I);
+    bench.window.press(Modifiers::CTRL, Key::Slash);
+    let frames = bench.home.path().join("frames");
+    bench.window.wait_while_minimized("кадров отрезка", |app| {
+        let plan = app.engine_ports.ahead().frames.plan();
+        let mut maker = app.fake_cache_maker.state();
+        let writes = maker.started.last().filter(|_| maker.is_busy);
+        if let Some(CacheTask::Frames(task)) = writes {
+            let print = task.print();
+            let print = print.unwrap_or_else(|| plan.part(task.part).unwrap().whole);
+            let film = frames.join(format!("{:016x}", print.number()));
+            put_film(&film, &task.order(print));
+            maker.events = vec![CacheEvent::Ended(Ok(()))];
+        }
+        drop(maker);
+        app.controller.unfinished_works().is_empty()
+    });
+    let written = bench.maker().started.clone();
+    let parts = written.iter().map(|task| match task {
+        CacheTask::Frames(task) => task.part,
+        other => panic!("{other:?}"),
+    });
+    assert_eq!(parts.collect::<Vec<_>>(), [1, 2]);
+    bench.shows(&[Readiness::Ready]);
+}
+
 /// Отрезку не хватило места, и просьба ждёт его без работы. Снимают её той же кнопкой, что и любую работу, и появившееся место её уже не будит.
 #[test]
 fn a_range_that_waits_for_room_is_stopped_by_its_button() {

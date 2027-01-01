@@ -13,7 +13,7 @@ use crate::{
     },
     session::{
         services::media::captions::{CaptionsInput, EXPORT_CAPTIONS},
-        works::{FileSeen, WARNING},
+        works::{FileSeen, Former, Pursuit, WARNING},
     },
     state::{client_view::Seat, title_tool::CaptionScope, transcript::SubtitlesView},
     ui::notices,
@@ -28,8 +28,6 @@ const SUBTITLE_EXTENSION: &str = "srt";
 #[derive(Debug)]
 pub(super) struct SubtitlesOrder {
     file: PathBuf,
-    agreed: Option<FileSeen>,
-    seat: Seat,
 }
 
 /// Имя, выбранное в системном диалоге, и файл, который под ним лежит. Расширение дописывает окно, и о файле с полным именем человека никто не спрашивал:
@@ -86,18 +84,15 @@ impl EditorApp {
     /// Пишет субтитры такими, какие они сейчас: пока диалог был открыт, их могли поправить. `agreed` — файл, который лежал под этим именем, когда его
     /// выбрали: заменить согласились его, а не любой другой.
     pub(super) fn save_subtitles(&mut self, file: &Path, agreed: Option<FileSeen>) {
-        self.order_subtitles(SubtitlesOrder {
-            file: file.to_owned(),
-            agreed,
-            seat: self.controller.seat(),
-        });
-    }
-
-    fn order_subtitles(&mut self, order: SubtitlesOrder) {
-        let path = order.file.to_string_lossy().into_owned();
-        let from = (order.seat.variant, order.seat.place);
-        let input = CaptionsInput::of(path, order.agreed.clone(), from);
-        self.ask_work(EXPORT_CAPTIONS, &input, AskedFor::Subtitles(order));
+        let Seat { variant, place } = self.controller.seat();
+        let path = file.to_string_lossy().into_owned();
+        let input = CaptionsInput::of(path, agreed, (variant, place));
+        // Поправят субтитры, пока файл пишется, — записать надо нынешние. Согласие на замену при этом о том же файле: подменили его — спросят снова.
+        let former = Former::Unnamed;
+        let pursuit = Pursuit { variant, former };
+        let work = self.controller.pursue(EXPORT_CAPTIONS, &input, pursuit);
+        let file = file.to_owned();
+        self.await_work(work, AskedFor::Subtitles(SubtitlesOrder { file }));
     }
 
     pub(super) fn end_subtitles(&mut self, order: SubtitlesOrder, ending: Ending) {
@@ -112,8 +107,6 @@ impl EditorApp {
                 };
                 return self.state.notify(said);
             }
-            // Субтитры поправили, пока файл писался: записать надо нынешние.
-            JobState::Outdated if ending.is_same_project => return self.order_subtitles(order),
             JobState::Failed { refusal } => refusal,
             // Остановил сам человек.
             _ => return,

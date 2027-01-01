@@ -3,7 +3,8 @@
 //! Редактор пишет задание первой строкой stdin и держит канал открытым. Закрытый канал значит
 //! «отмена»: так помощник узнаёт и о кнопке Cancel, и о том, что редактора больше нет. Дописав ролик, помощник спрашивает
 //! [`ReadyToPlace`](crate::helper_channel::HelperMessage::ReadyToPlace) и ставит файл на место только после строки
-//! [`PLACE_WORD`]: так право на файл редактор сверяет перед самым переездом.
+//! [`PLACE_WORD`]: так право на файл редактор сверяет перед самым переездом. Слова он ждёт не дольше названного в задании:
+//! редактор, который жив, но молчит, не оставляет процесс с черновиком навсегда.
 use super::queue::ExportSnapshot;
 use super::request::ExportFormat;
 use crate::model::project::Project;
@@ -19,7 +20,7 @@ use media_engine::{
     reshape::SpareSpace,
 };
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Duration};
 
 /// Ключ запуска программы в роли помощника.
 pub const HELPER_FLAG: &str = "--export-helper";
@@ -59,10 +60,12 @@ pub(super) struct ExportTask {
     pub(super) sound: SoundChoices,
     /// Папка с физикой, закреплённой за проектом.
     pub(super) kept_physics: Option<PathBuf>,
+    /// Сколько, дописав ролик, ждать слова редактора о переезде. Столько же, сколько редактор ждёт молчащего помощника.
+    pub(super) word_wait: Duration,
 }
 
 impl ExportTask {
-    pub(super) fn new(snapshot: &ExportSnapshot) -> Result<Self, String> {
+    pub(super) fn new(snapshot: &ExportSnapshot, word_wait: Duration) -> Result<Self, String> {
         let request = snapshot.request();
         let project = project_file::encode(ProjectRecord::excerpt(snapshot.project()))
             .map_err(|error| format!("The project cannot be handed over: {error:?}"))?;
@@ -89,6 +92,7 @@ impl ExportTask {
             noise: snapshot.noise(),
             detail: snapshot.detail(),
             sound: snapshot.sound(),
+            word_wait,
         })
     }
 

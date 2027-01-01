@@ -12,7 +12,8 @@ use crate::{
 };
 use std::path::{Path, PathBuf};
 
-/// Что делает помощник на каждый кусок. `$at` — какой он у этого процесса по счёту.
+/// Что делает помощник на каждый кусок. `$at` — какой он у этого процесса по счёту. Проба формата, которую служба замеров заводит после
+/// неудачи, куском не считается: она идёт своим чередом и в журнал кусков не пишется.
 struct Script(&'static str);
 
 /// Нарисовал и ждёт следующего.
@@ -26,7 +27,10 @@ impl Lab {
         let script = format!(
             r#"at=0; log={}
             while read -r line; do
-                case "$line" in hold|go) continue;; esac
+                case "$line" in
+                    hold|go) continue;;
+                    *'"kind":"trial"'*) echo $$ >> $log.trials; echo '{{"rests":null}}'; continue;;
+                esac
                 at=$((at+1)); echo $$ >> $log
                 {}
             done"#,
@@ -69,6 +73,11 @@ fn processes(log: &Path) -> Vec<u32> {
     text.lines().map(|line| line.parse().unwrap()).collect()
 }
 
+/// Сколько раз перепроверяли формат.
+fn trials(log: &Path) -> usize {
+    processes(&log.with_extension("trials")).len()
+}
+
 fn is_alive(process: u32) -> bool {
     Path::new("/proc").join(process.to_string()).exists()
 }
@@ -103,6 +112,8 @@ fn a_part_that_nobody_can_draw_is_named_failed() {
     let fails = r#"[ "${line#*\"part\":1,}" != "$line" ] && exit 3; echo '{"rests":null}'"#;
     let (lab, log) = Lab::falling(Script(fails));
     assert_eq!(lab.ready(lab.prepares()), 2);
+    // Подозрение падает и на формат: его перепроверяет ещё один помощник, уже после просьбы. Дожидаются и его, чтобы счёт кусков от него не зависел.
+    until("пробы формата", || trials(&log) == 1);
     assert_eq!(processes(&log).len(), 4, "его пробуют дважды");
 }
 

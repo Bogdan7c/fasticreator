@@ -13,6 +13,9 @@ pub(super) fn words_for(reason: &str) -> Option<&'static str> {
         reasons::TRACKING_REPAIRING => {
             "This object is already being fixed. Wait for that to finish or stop it first."
         }
+        reasons::TRACKING_FRAME_GONE => {
+            "The new video ends before the frame where this object was outlined. Track the object again with a new box."
+        }
         reasons::TRACKING_NOT_SEARCHING => "This search is already over.",
         reasons::TRACKING_NOTHING_TO_COVER => {
             "Nothing can pass in front of this clip now: it does not lie on a surface or is not shown."
@@ -25,6 +28,9 @@ pub(super) fn words_for(reason: &str) -> Option<&'static str> {
         }
         reasons::TRACKING_NOTHING_HERE => {
             "There is nothing to follow at this point of the picture."
+        }
+        reasons::TRACKING_CLIP_CUT => {
+            "The clip was cut while its target was being tracked, so nothing follows it now. Select a part and use Track an object."
         }
         reasons::MASKS_NOTHING_HERE => "There is nothing to cut out at this place of the picture.",
         reasons::MASKS_OTHER_FRAME => {
@@ -58,11 +64,13 @@ mod tests {
             reasons::TRACKING_MODEL_ABSENT,
             reasons::MEDIA_FILE_CHANGED,
             reasons::TRACKING_REPAIRING,
+            reasons::TRACKING_FRAME_GONE,
             reasons::TRACKING_NOT_SEARCHING,
             reasons::TRACKING_NOTHING_TO_COVER,
             reasons::MASKS_NOT_SHOWN,
             reasons::CLIP_NOT_STEADIED,
             reasons::TRACKING_NOTHING_HERE,
+            reasons::TRACKING_CLIP_CUT,
             reasons::MASKS_NOTHING_HERE,
             reasons::MASKS_OTHER_FRAME,
             reasons::MASKS_FIXED_BY_HAND,

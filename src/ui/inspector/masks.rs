@@ -3,6 +3,7 @@
 //! Открыта всегда одна: у неё видны настройки здесь и ручки в просмотре.
 use super::creative::small_button;
 use super::follow::FollowSubject;
+use super::former::former_mask;
 use super::keys::keyframe_controls;
 use super::lead;
 use super::matte;
@@ -38,6 +39,7 @@ use crate::ui::notices;
 use crate::widgets::chrome::SliderTrack;
 use crate::widgets::chrome::toggle_switch_with;
 use crate::widgets::control::{Availability, Selection};
+use crate::widgets::deed;
 use crate::widgets::icons::IconKind;
 use crate::widgets::menu::{MENU_WIDTH, menu_row};
 use crate::widgets::segmented::{self, segmented};
@@ -111,7 +113,9 @@ pub(super) fn show_clip_masks(
     };
     if let Some(button) = section_header_with(ui, config, "Masks", Some(button), availability) {
         Popup::menu(&button).show(|menu| {
-            shape_rows(menu, config, clip, MaskOwner::Clip, panel, edits);
+            deed::leading(menu, &["mask.add", "mask.show_object"], |menu| {
+                shape_rows(menu, config, clip, MaskOwner::Clip, panel, edits)
+            });
             matte::menu_item(menu, config, selection, clip, edits);
         });
     }
@@ -187,7 +191,11 @@ pub(super) fn add_mask_menu(
     panel: MaskPanel<'_>,
     edits: &mut Edits,
 ) {
-    Popup::menu(button).show(|menu| shape_rows(menu, config, clip, owner, panel, edits));
+    Popup::menu(button).show(|menu| {
+        deed::leading(menu, &["mask.add", "mask.show_object"], |menu| {
+            shape_rows(menu, config, clip, owner, panel, edits)
+        })
+    });
 }
 
 fn shape_rows(
@@ -251,18 +259,23 @@ fn show_masks(
         }
         let shown = ui.push_id(("mask", mask.id().value()), |ui| {
             mask_header(ui, config, clip, mask, is_open, availability, edits);
+            former_mask(ui, config, panel.tracks, (clip, mask), availability, edits);
             if is_open {
                 let top = ui.next_widget_position().y;
-                mask_settings(ui, config, selection, stack, mask, availability, edits);
-                mask_follow(
-                    ui,
-                    config,
-                    selection,
-                    panel.tracks,
-                    mask,
-                    availability,
-                    edits,
-                );
+                deed::leading(ui, &["mask.set_settings"], |ui| {
+                    mask_settings(ui, config, selection, stack, mask, availability, edits)
+                });
+                deed::leading(ui, &["mask.follow"], |ui| {
+                    mask_follow(
+                        ui,
+                        config,
+                        selection,
+                        panel.tracks,
+                        mask,
+                        availability,
+                        edits,
+                    )
+                });
                 object_rows(
                     ui,
                     config,
@@ -293,15 +306,17 @@ fn show_masks(
                         edits.mask = Some(MaskRequest::ShowPlace(!is_shown));
                     }
                 }
-                mask_knobs(
-                    ui,
-                    config,
-                    selection,
-                    (owner, mask),
-                    panel.frame,
-                    availability,
-                    edits,
-                );
+                deed::leading(ui, &["mask.set", "key.set"], |ui| {
+                    mask_knobs(
+                        ui,
+                        config,
+                        selection,
+                        (owner, mask),
+                        panel.frame,
+                        availability,
+                        edits,
+                    )
+                });
                 let settings = ui.min_rect().with_min_y(top);
                 let is_pressed = ui.input(|input| input.pointer.any_pressed());
                 edits.touches_mask |= is_pressed && ui.rect_contains_pointer(settings);
@@ -352,7 +367,11 @@ fn mask_header(
     ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |row| {
         let state = Selection::of(settings.enabled);
         let hint = format!("{name} mask");
-        if toggle_switch_with(row, state, &hint, availability, config).clicked() {
+        if deed::leading(row, &["mask.set_settings"], |row| {
+            toggle_switch_with(row, state, &hint, availability, config)
+        })
+        .clicked()
+        {
             let settings = MaskSettings {
                 enabled: !settings.enabled,
                 ..settings
@@ -374,7 +393,9 @@ fn mask_header(
         }
         row.with_layout(Layout::right_to_left(Align::Center), |end| {
             end.add_space(4.0);
-            if small_button(end, IconKind::Trash, "Remove mask", availability, config) {
+            if deed::leading(end, &["mask.remove"], |end| {
+                small_button(end, IconKind::Trash, "Remove mask", availability, config)
+            }) {
                 push(edits, clip.id(), MaskEdit::Remove { mask: mask.id() });
             }
         });

@@ -19,6 +19,7 @@ use crate::state::{UiState, sound_drag::FaderTarget};
 use crate::theme::fonts;
 use crate::theme::shape::{SMALL_RADIUS, TOOL_ICON};
 use crate::widgets::control::{Availability, ControlState, Selection, focus_stroke};
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::widgets::fader::FaderAxis;
 use crate::widgets::level_meter::{MeterAxis, MeterReading, follow_level, paint_beside_fader};
 use crate::widgets::number_field::{NumberEdit, NumberField, NumberSpec, NumberValue};
@@ -339,7 +340,9 @@ fn show_value(
         .decimals(1)
         .width(rect.width());
     let value = NumberValue::Single(volume.db());
-    let field = NumberField::new(spec, value, config).show(&mut cell, Availability::enabled());
+    let field = deed::leading(&mut cell, target.leads_to(), |cell| {
+        NumberField::new(spec, value, config).show(cell, Availability::enabled())
+    });
     if field.response.drag_started() {
         actions.push(EditorAction::BeginGesture.into());
     }
@@ -364,13 +367,16 @@ fn show_buttons(
     let solo = Rect::from_min_size(rect.min, half);
     let mute = solo.translate(Vec2::new(half.x + GAP, 0.0));
     let (is_solo, is_muted) = (track.mix().solo, track.muted());
-    for (place, letter, verb, on, state) in [
-        (solo, "S", "Solo", is_solo, TrackState::Solo(!is_solo)),
-        (mute, "M", "Mute", is_muted, TrackState::Muted(!is_muted)),
+    let solo_state = TrackState::Solo(!is_solo);
+    let mute_state = TrackState::Muted(!is_muted);
+    for (place, letter, verb, on, state, name_of_deed) in [
+        (solo, "S", "Solo", is_solo, solo_state, "track.set_solo"),
+        (mute, "M", "Mute", is_muted, mute_state, "track.set_muted"),
     ] {
         let id = Id::new(("mixer_button", track.id(), letter));
         let tooltip = format!("{verb} {name} in mixer");
-        if letter_button(ui, (place, id), letter, Selection::of(on), &tooltip, config) {
+        let button = letter_button(ui, (place, id), letter, Selection::of(on), &tooltip, config);
+        if button.leads_to(&[name_of_deed]).clicked() {
             request(track.id(), state, actions);
         }
     }
@@ -462,6 +468,7 @@ fn show_limiter(
         ink,
     );
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "Peak limit"));
+    let response = response.leads_to(&["project.set"]);
     let hint = "Turns down the loudest moments so the sound never crackles.\n\
         Click to switch between 0 dB and -1 dB: the margin helps after upload.";
     if response.on_hover_text(hint).clicked() {

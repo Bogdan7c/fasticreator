@@ -246,6 +246,20 @@ fn a_layer_switch_opens_its_rows() {
     click(&mut window, "Words");
 }
 
+/// Как выделять произносимое слово, выбирают в строке, которая появляется вместе с самим выделением.
+#[test]
+fn the_shape_of_a_spoken_word_is_chosen() {
+    use crate::model::text::SpokenShape;
+    let (mut window, clip) = window("Привет");
+    press(&mut window, SWITCH, "Spoken word");
+    let shape = |window: &Window| title(window, clip).style().look.spoken.shape;
+    let before = shape(&window);
+    let other = SpokenShape::ALL.into_iter().find(|own| *own != before);
+    let other = other.expect("видов выделения больше одного");
+    click(&mut window, other.label());
+    assert_eq!(shape(&window), other);
+}
+
 #[test]
 fn a_project_with_an_absent_font_names_it() {
     let (mut window, clip) = window("Привет");
@@ -298,6 +312,7 @@ fn an_absent_font_does_not_hide_absent_files() {
             seen: None,
             marks: Default::default(),
             is_older_than_its_file: false,
+            untied: vec![clip],
             physics_left_at: Vec::new(),
         }),
         leaving: parting.into(),
@@ -305,6 +320,11 @@ fn an_absent_font_does_not_hide_absent_files() {
     let notice = app.state.last_notice.clone().unwrap();
     assert!(
         notice.contains("1 source file is unavailable") && notice.contains("Нет такого"),
+        "{notice}"
+    );
+    // Связь по кругу файл не сохранит, и об этом сказано там же.
+    assert!(
+        notice.contains("was tied to itself through other clips"),
         "{notice}"
     );
 }

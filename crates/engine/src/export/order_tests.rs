@@ -72,7 +72,7 @@ fn task_of(project: &Project, output: &Path) -> ExportTask {
     queue
         .submit(order, project, FilmStyle::default(), &shelves)
         .unwrap();
-    let mut task = ExportTask::new(queue.jobs()[0].snapshot()).unwrap();
+    let mut task = ExportTask::new(queue.jobs()[0].snapshot(), Duration::MAX).unwrap();
     task.end_ticks = MediaTime::from_secs_f64(WRITTEN).ticks();
     (task.width, task.height) = (320, 180);
     (task.frame_rate_numerator, task.frame_rate_denominator) = (30, 1);
@@ -121,7 +121,7 @@ fn the_coder_opens_before_physics_opens_a_video() {
         has_opened.set(true);
         Ok(ExportCoder::ready_picture())
     };
-    let heard = (&Control::default(), &agreed_beforehand());
+    let heard = (&Control::default(), agreed_beforehand().heard);
     perform(&task, heard, &open).unwrap();
     assert!(has_opened.get() && output.is_file());
     assert!(has_opened_video(folder.path()), "видео никто не читал");

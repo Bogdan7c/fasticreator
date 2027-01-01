@@ -17,8 +17,9 @@ use crate::model::settings::{FrameRate, FrameSize};
 // Сессионные адреса содержимого отделены от данных источника.
 mod content;
 mod parts;
-use content::{ContentRevision, KnownContent, RevisionSequence};
-pub use content::{MediaContentKey, MediaRevision, PictureKey};
+pub use content::KnownContent;
+use content::{ContentRevision, RevisionSequence};
+pub use content::{MadeFrom, MediaContentKey, MediaRevision, PictureKey};
 // Импортируем точное время: длительность источника — это время документа.
 use crate::model::shared::{Shared, points_to_shared};
 use crate::model::source_color::SourceColor;
@@ -259,7 +260,7 @@ impl MediaSource {
         // Прежние миниатюра и форма волны относятся к другому файлу и больше не актуальны.
         self.revision.advance();
         // Что за файл там лежит, скажет тот, кто его прочтёт.
-        self.content.look(None);
+        self.content.moves();
         Ok(true)
     }
 
@@ -273,23 +274,38 @@ impl MediaSource {
         self.content.first()
     }
 
+    /// По этому ли содержимому посчитано то, что помнит примету `mark`. `None` — посчитали раньше, чем приметы стали записывать.
+    pub fn made_from(&self, mark: Option<ContentMark>) -> MadeFrom {
+        self.content.made_from(mark)
+    }
+
     /// Файл не меняли, а примету с него сняли только теперь. Известной это не меняет, и посчитанное остаётся верным.
     pub(crate) fn recognize(&mut self, mark: ContentMark) -> bool {
         let is_new = self.content.now().is_none();
         if is_new {
-            self.content.look(Some(mark));
+            self.content.is_seen(mark);
         }
         is_new
     }
 
+    /// Каким содержимое видно сейчас, что бы о нём ни знали раньше.
+    pub(crate) fn sees(&mut self, now: ContentMark) {
+        self.content.is_seen(now);
+    }
+
+    /// Каким стал файл, который подменили под прежним именем. `None` — в нём то же, что и в первый раз, или его ещё не смотрели.
+    pub fn replaced_by(&self) -> Option<ContentMark> {
+        self.content.replaced_by()
+    }
+
     /// Что о содержимом записано в файле проекта.
+    pub(crate) fn known_content(&self) -> KnownContent {
+        self.content
+    }
+
     #[must_use]
-    pub(crate) fn with_content(
-        mut self,
-        now: Option<ContentMark>,
-        first: Option<ContentMark>,
-    ) -> Self {
-        self.content = KnownContent::of(now, first);
+    pub(crate) fn with_content(mut self, content: KnownContent) -> Self {
+        self.content = content;
         self
     }
 
@@ -297,7 +313,8 @@ impl MediaSource {
     /// и описание остаётся прежним.
     pub(crate) fn renew(&mut self, found: Option<FileContent>) {
         self.revision.advance();
-        self.content.look(found.and_then(|found| found.mark));
+        self.content
+            .is_rewritten(found.and_then(|found| found.mark));
         let Some(found) = found else {
             return;
         };

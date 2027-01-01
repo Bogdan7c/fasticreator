@@ -56,6 +56,7 @@ fn desk() -> Desk {
         document: film(folder.path()),
         origin: DocumentOrigin::New,
         variants: Variants::NONE,
+        untied: Vec::new(),
     };
     let host = crate::ports::tests::host_of(opened);
     black_box.watch_project(&host);
@@ -131,6 +132,7 @@ fn a_report_holds_the_project_of_that_moment_and_not_a_later_one() {
         document: Project::new(Default::default()),
         origin: DocumentOrigin::New,
         variants: Variants::NONE,
+        untied: Vec::new(),
     };
     desk.host.open(other).unwrap();
     let mut draft = desk.draft(incident);

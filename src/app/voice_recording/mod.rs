@@ -14,6 +14,7 @@ use crate::engine::recorder::VoiceRun;
 use crate::model::project::TakePlace;
 use crate::model::settings::FrameRate;
 use crate::model::time::Time;
+use crate::session::door::Hurry;
 use crate::state::client_view::Seat;
 use crate::state::last_choice::ChoiceTurn;
 use crate::state::voice::{MicrophoneSound, PEAKS_PER_SECOND, VoiceStage, VoiceView};
@@ -46,6 +47,9 @@ pub(super) enum StartedBy {
     Program {
         connector: ConnectorId,
         allowed: Warrant,
+        /// Пока запись жива, об отзыве из другого окна узнают за секунду, даже если новость о нём потерялась.
+        #[expect(dead_code, reason = "держат ради того, чтобы оно было живо")]
+        watched: Hurry,
     },
 }
 

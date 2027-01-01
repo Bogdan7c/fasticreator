@@ -29,6 +29,7 @@ const COPIED_FOLDERS: &[&str] = &[
     "docs/core/language.json",
     "docs/core/protocol.json",
     "docs/core/program.json",
+    "docs/core/pump.md",
 ];
 const EXCEPTIONS: &str = architecture::ratchet::EXCEPTIONS;
 const IGNORED: &str = architecture::ignored::LIST;
@@ -63,6 +64,14 @@ const CASES: &[Case] = &[
             "\n// self.controller.apply(command); use egui::Vec2;\n#[cfg(test)]\nfn probe() { use crate::app::EditorApp; }\n",
         )],
         expected: &[],
+    },
+    Case {
+        title: "в стенде забыли задержку с пометкой отладки",
+        changes: &[Change::Append(
+            "crates/document/src/model/ids.rs",
+            "\n#[cfg(test)]\nfn wait() {} /\u{2f} ПРОБА\n",
+        )],
+        expected: &["забытое после отладки: ПРОБА"],
     },
     Case {
         title: "новая запрещённая зависимость крейта",
@@ -370,6 +379,15 @@ const CASES: &[Case] = &[
             "новое нарушение: service | src/app/preview.rs | Request::Act",
             "новое нарушение: service | src/app/services.rs | dyn BeatCounting",
         ],
+    },
+    Case {
+        title: "кадр окна взялся двигать ещё одно дело: у свёрнутого оно встанет",
+        changes: &[Change::After(
+            "src/app/mod.rs",
+            "        self.tell_screen();",
+            "        self.push_work_forward();",
+        )],
+        expected: &["compose_content зовёт `push_work_forward`"],
     },
     Case {
         title: "служба, которая ходит на диск мимо инструментов",

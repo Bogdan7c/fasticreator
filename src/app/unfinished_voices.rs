@@ -8,9 +8,15 @@ use super::{
 };
 use crate::{
     engine::recorder::folders_for,
-    session::services::media::unfinished::{
-        DISCARD, FIND, FindInput, FoundVoice, RESTORE, UnwantedVoice, VoiceFile, found_in,
-        look_again_in, restored_in,
+    session::{
+        services::media::{
+            import::{IMPORT, MediaImportInput},
+            unfinished::{
+                DISCARD, FIND, FindInput, FoundVoice, RESTORE, UnwantedVoice, VoiceFile, found_in,
+                look_again_in, restored_in,
+            },
+        },
+        works::Ticket,
     },
     ui::{
         confirm::{self, UnfinishedAnswer, UnwantedAnswer},
@@ -19,7 +25,7 @@ use crate::{
 };
 use egui::Context;
 use kernel::reasons;
-use protocol::JobState;
+use protocol::{JobState, Value};
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
@@ -156,9 +162,17 @@ impl EditorApp {
             self.unfinished_voices.put_off.extend(put_off);
             return;
         }
+        let variant = self.controller.variant();
         for own in found {
             let input = VoiceFile::of(own.file);
-            self.ask_work(RESTORE, &input, AskedFor::RestoredVoice);
+            let work = self.controller.order(RESTORE, &input);
+            // В библиотеку она ложится следом сама, даже если окно к тому мигу свёрнуто.
+            let next = move |told: &Value| {
+                let file = restored_in(Some(told))?;
+                Some(MediaImportInput::of(vec![file], None, variant))
+            };
+            let import = self.controller.order_with_result_of(&work, IMPORT, next);
+            self.await_work(work, AskedFor::RestoredVoice(import));
         }
     }
 
@@ -181,7 +195,8 @@ impl EditorApp {
     }
 
     /// Запись снова обычная: она ложится в библиотеку открытого проекта, а на монтаж её ставит человек.
-    pub(super) fn end_voice_restoring(&mut self, ending: Ending) {
+    /// `import` — просьба ввезти её.
+    pub(super) fn end_voice_restoring(&mut self, import: Ticket, ending: Ending) {
         let restored = match &ending.state {
             JobState::Done { result } => restored_in(result.as_ref()),
             _ => None,
@@ -191,7 +206,12 @@ impl EditorApp {
         };
         let file = PathBuf::from(file);
         self.state.notify(notices::voice_restored(&file));
-        self.import_files(&[file]);
+        if ending.is_same_project {
+            self.await_import(&file, import);
+        } else {
+            // Просили для прежнего проекта, а запись нужна тому, который открыт.
+            self.import_files(&[file]);
+        }
     }
 
     pub(super) fn end_voice_discarding(&mut self, ending: &Ending) {

@@ -57,6 +57,8 @@ impl EditorApp {
         if self.voice_takes_over(action) {
             return;
         }
+        #[cfg(test)]
+        super::reached::note_transport(action, self.state.player.is_playing());
         self.route_playback_transport(action);
     }
 

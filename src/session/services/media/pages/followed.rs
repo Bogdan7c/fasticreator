@@ -2,6 +2,7 @@
 //!
 //! Помнит это одна память на программу. Пишут в неё службы ввоза и обновления, а читают окно, чужие программы и службы же, когда решают, не пора ли обновить. На диск
 //! ходит только наблюдатель, в своём потоке.
+use crate::session::works::of_project::{OfProject, Turned};
 use crate::{
     file_watch::{FileWatch, Standing, Stood, Unsettled},
     model::per_row::Whereabouts,
@@ -33,7 +34,7 @@ struct Memory {
     kept: Mutex<BTreeMap<&'static str, BTreeSet<PathBuf>>>,
     troubles: Mutex<BTreeMap<PathBuf, Refusal>>,
     /// О каком проекте эти неудачи.
-    project: Mutex<Option<ProjectTurn>>,
+    project: Mutex<OfProject>,
     /// Кого звать, когда файл сменился: службы решат, что с этим делать.
     services: Afresh,
     /// И окно: беда с файлом видна и там.
@@ -123,11 +124,8 @@ impl Followed {
     /// Открыт этот проект: с чем не вышло в прежнем, прочитают заново.
     pub(in crate::session::services::media) fn opens(&self, project: ProjectTurn) {
         let mut known = lock(&self.0.project);
-        if known.is_none_or(|own| own < project) {
-            if known.is_some() {
-                lock(&self.0.troubles).clear();
-            }
-            *known = Some(project);
+        if known.turn_to(project) == Turned::Newer {
+            lock(&self.0.troubles).clear();
         }
     }
 
@@ -141,7 +139,7 @@ impl Followed {
     ) {
         // Замок держат до конца: проект не сменят между вопросом и записью.
         let known = lock(&self.0.project);
-        if known.zip(project).is_some_and(|(known, own)| own < known) {
+        if known.is_former(project) {
             return;
         }
         let is_followed = lock(&self.0.kept).values().any(|own| own.contains(path));

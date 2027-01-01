@@ -24,6 +24,7 @@ use crate::widgets::chrome::{
     IconButtonSpec, SliderTrack, icon_button_with, report_button_accessibility, toggle_switch_with,
 };
 use crate::widgets::control::{Availability, Selection};
+use crate::widgets::deed;
 use crate::widgets::icons::IconKind;
 use crate::widgets::menu::menu_marked_row;
 use crate::widgets::number_field::{NumberEdit, NumberField, NumberSpec, NumberValue};
@@ -62,6 +63,11 @@ pub(super) struct Row {
 }
 
 pub(super) fn show(ui: &mut Ui, panel: &KnobPanel<'_>, edits: &mut Edits) {
+    let names = panel.owner.leads_to();
+    deed::leading(ui, names, |ui| show_sections(ui, panel, edits));
+}
+
+fn show_sections(ui: &mut Ui, panel: &KnobPanel<'_>, edits: &mut Edits) {
     let knobs = open_page(ui, panel, panel.owner.shown_knobs());
     for section in sections(knobs) {
         let title = section

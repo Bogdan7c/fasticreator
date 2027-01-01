@@ -118,7 +118,7 @@ fn a_take_goes_on() {
 #[test]
 fn a_title_being_typed_stays_open() {
     let (harness, clip) = typing_tests::typing_in("Title");
-    let mut desk = Desk::around(Window { harness });
+    let mut desk = Desk::around(Window::around(harness));
     is_refused(&mut desk, WindowBusy::Typing);
     let writing = *desk.app().state.title_tool.writing().unwrap();
     assert_eq!(writing.clip, clip);

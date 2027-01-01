@@ -9,14 +9,14 @@ use super::WindowController;
 use crate::{
     identity::SystemIdentities,
     model::{identity::IdentitySource as _, ids::ClipId, ids::MediaId},
-    session::works::{Clerk, Ticket, Works},
+    session::works::{Clerk, Pursuit, Ticket, Works},
     state::works::AwaitedWork,
     ui::notices,
 };
 use kernel::{ProjectTurn, reasons};
 use operations::wire::ids::Numbered;
 use protocol::{
-    Action, ClientId, JobId, JobState, OperationId, Refusal, RefusalCode, Request, RequestId,
+    Action, ClientId, Job, JobId, JobState, OperationId, Refusal, RefusalCode, Request, RequestId,
     ServerMessage, Value, VariantId,
 };
 use serde::Serialize;
@@ -38,6 +38,21 @@ pub(super) fn new_operation() -> Result<OperationId, String> {
     name.map_err(|error| format!("{error:?}"))
 }
 
+/// Просьба, вход которой станет известен по чужому итогу.
+fn by_result<Input: Serialize>(
+    asked: Action,
+    next: impl FnOnce(&Value) -> Option<Input> + Send + 'static,
+) -> impl FnOnce(&Value) -> Option<Action> + Send + 'static {
+    move |told| {
+        let input = serde_json::to_value(next(told)?);
+        let input = input.inspect_err(|error| eprintln!("Вход {}: {error}", asked.action));
+        Some(Action {
+            input: input.ok()?,
+            ..asked
+        })
+    }
+}
+
 impl WindowController {
     /// Просит службу взяться за дело. Просьба относится к проекту, который сейчас на экране: пока её составят, могут открыть другой, и тогда
     /// её не примут.
@@ -52,7 +67,12 @@ impl WindowController {
         })
     }
 
-    /// То же, когда вход второй известен только по итогу первой: `next` читает его. Ответил `None` — просить не о чем. Окно может быть и свёрнуто.
+    /// Просит о деле, а не об одной работе: поменялся посреди неё монтаж — её сделают снова, уже о нынешнем. Кадров окна и для этого не нужно.
+    pub fn pursue(&self, action: &str, input: &impl Serialize, pursuit: Pursuit) -> Ticket {
+        self.order_with(action, input, |clerk, action| clerk.pursue(action, pursuit))
+    }
+
+    /// Просит вслед за `first`, по её итогу: `next` читает его. Ответил `None` — просить не о чем. Окно к тому мигу может быть и свёрнуто.
     pub fn order_with_result_of<Input: Serialize>(
         &self,
         first: &Ticket,
@@ -60,15 +80,26 @@ impl WindowController {
         next: impl FnOnce(&Value) -> Option<Input> + Send + 'static,
     ) -> Ticket {
         self.order_with(action, &Value::Null, |clerk, asked| {
-            clerk.ask_with_result_of(first, move |told| {
-                let input = serde_json::to_value(next(told)?);
-                let input = input.inspect_err(|error| eprintln!("Вход {action}: {error}"));
-                Some(Action {
-                    input: input.ok()?,
-                    ..asked
-                })
-            })
+            clerk.ask_with_result_of(first, by_result(asked, next))
         })
+    }
+
+    /// То же, но о деле, а не об одной работе.
+    pub fn pursue_with_result_of<Input: Serialize>(
+        &self,
+        first: &Ticket,
+        action: &'static str,
+        next: impl FnOnce(&Value) -> Option<Input> + Send + 'static,
+        pursuit: Pursuit,
+    ) -> Ticket {
+        self.order_with(action, &Value::Null, |clerk, asked| {
+            clerk.pursue_with_result_of(first, by_result(asked, next), pursuit)
+        })
+    }
+
+    /// Зовёт `act`, когда эта работа кончится, даже если кадров у окна нет. Зовут не в потоке окна.
+    pub fn when_over(&self, work: &Ticket, act: impl FnOnce(&JobState) + Send + 'static) {
+        self.clerk.when_over(work, act);
     }
 
     fn order_with(
@@ -77,6 +108,8 @@ impl WindowController {
         input: &impl Serialize,
         ask: impl FnOnce(&Clerk, Action) -> Ticket,
     ) -> Ticket {
+        #[cfg(test)]
+        crate::app::reached::note(action);
         let failed = |why: String| {
             eprintln!("Окно не заказало {action}: {why}");
             Ticket::refused(Refusal::new(RefusalCode::Failed))
@@ -126,9 +159,9 @@ impl WindowController {
         }
     }
 
-    /// Останавливает её одну. `false` — просьба ещё не стала работами.
-    pub fn stop_nth_work(&self, work: &Ticket, at: usize) -> bool {
-        work.give_up_nth(&self.session, self.link, at)
+    /// Останавливает её одну, даже если просьба работами ещё не стала.
+    pub fn stop_nth_work(&self, work: &Ticket, at: usize) {
+        work.give_up_nth(&self.session, self.link, at);
     }
 
     /// Просьбы окна, которые ещё не кончились, в том порядке, в каком их сделали. `name_of` называет чужую программу.
@@ -210,17 +243,51 @@ impl WindowController {
     /// Часть новостей потерялась: окно за ними не успевало. О каких работах они были, уже не узнать, поэтому концом считают все, которые ядро
     /// ещё помнит: узнать о конце второй раз безвредно, а не узнать вовсе — нет.
     pub(super) fn recall_ended_works(&mut self) {
-        match self
-            .session
-            .handle(self.link, RequestId(0), Request::Situation)
-        {
-            ServerMessage::Situation { situation, .. } => {
-                self.wanted.hear_all(&situation.jobs);
-                let ended = situation.jobs.into_iter();
-                self.ended_works = ended.filter(|job| job.state.is_over()).collect();
-            }
-            other => eprintln!("Работы не перечитались: {other:?}"),
+        if let Some(jobs) = self.known_jobs() {
+            self.wanted.hear_all(&jobs);
+            let ended = jobs.into_iter();
+            self.ended_works = ended.filter(|job| job.state.is_over()).collect();
         }
+    }
+
+    /// Работы, которые ядро ещё помнит, чьи бы они ни были.
+    fn known_jobs(&self) -> Option<Vec<Job>> {
+        let asked = Request::Situation;
+        match self.session.handle(self.link, RequestId(0), asked) {
+            ServerMessage::Situation { situation, .. } => Some(situation.jobs),
+            other => {
+                eprintln!("Работы не перечитались: {other:?}");
+                None
+            }
+        }
+    }
+
+    /// Что ещё не кончилось: и то, о чём просило окно, и то, за что службы взялись сами.
+    #[cfg(test)]
+    pub fn unfinished_works(&self) -> Vec<String> {
+        let (tickets, _) = self.wanted.known();
+        // Новостей свёрнутое окно не читает, поэтому спрашивают само ядро, а не то, что окно уже увидело.
+        let asked = tickets
+            .iter()
+            .map(|own| own.state(&self.session, self.link));
+        let asked = asked.filter(|state| !state.is_over());
+        let asked = asked.map(|state| format!("просьба: {state:?}"));
+        let jobs = self.known_jobs().unwrap_or_default().into_iter();
+        let jobs = jobs.filter(|job| !job.state.is_over());
+        let jobs = jobs.map(|job| format!("{}: {:?}", job.kind, job.state));
+        asked.chain(jobs).collect()
+    }
+
+    /// Просьбы окна стоят, пока их не отпустят.
+    #[cfg(test)]
+    pub fn holds_works(&self, is_held: bool) {
+        self.clerk.holds(is_held);
+    }
+
+    /// Сколько раз окно о чём-нибудь просило.
+    #[cfg(test)]
+    pub fn asked_times(&self) -> u64 {
+        self.wanted.known().1
     }
 }
 

@@ -161,9 +161,13 @@ impl EditorApp {
     /// правами.
     pub(super) fn change_settings(&mut self, edit: impl FnOnce(&mut WorkspaceSettings)) {
         let cause = self.settings_signature();
+        #[cfg(test)]
+        let before = self.workspace.settings().clone();
         let home = self.workspace.home();
         home.change_as_owner(cause, self.workspace.settings(), edit);
         self.follow_settings();
+        #[cfg(test)]
+        super::reached::note_settings(&before, self.workspace.settings());
     }
 
     /// То же для раздела, который панель отдаёт целиком: из него берут только то, что человек тронул. Сличают с тем, что ему
@@ -176,11 +180,15 @@ impl EditorApp {
         let mut shown = WorkspaceSettings::clone(self.workspace.settings());
         *section(&mut shown) = touched.shown;
         let cause = self.settings_signature();
+        #[cfg(test)]
+        let before = self.workspace.settings().clone();
         let home = self.workspace.home();
         home.change_as_owner(cause, &shown, |own| {
             *section(own) = touched.wanted;
         });
         self.follow_settings();
+        #[cfg(test)]
+        super::reached::note_settings(&before, self.workspace.settings());
     }
 
     /// Одна на всё движение руки: ползунок меняет настройку каждый кадр, а операция у этого одна.

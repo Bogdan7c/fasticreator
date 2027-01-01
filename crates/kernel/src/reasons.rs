@@ -163,12 +163,14 @@ operations::reasons! {
     MODEL_NOT_STORED = "model.not_stored", "Модель не легла на диск. Подробности видит владелец.";
     // Службы: предметы.
     TRACKING_REPAIRING = "tracking.repairing", "Путь этого предмета уже чинит другая работа, она названа в job. Дождитесь её или остановите.";
+    TRACKING_FRAME_GONE = "tracking.frame_gone", "Нынешнее видео кончается раньше кадра, на котором предмет обвели: искать в нём не от чего. Обведите его заново, tracking.object.search.";
     TRACKING_MODEL_ABSENT = "tracking.model_absent", "Названной нейросети на этом компьютере нет. Скачать её — models.fetch со входом из fetch, искать без неё — looks: never.";
     TRACKING_NOT_SEARCHING = "tracking.not_searching", "Эта работа сейчас ничего не ищет: стоит в очереди, уже кончилась или занята другим. Готовый путь читают у самого предмета, tracked_object.path.";
     TRACKING_NOTHING_TO_COVER = "tracking.nothing_to_cover", "Этот клип не ждёт, что перед ним пройдут: он не лежит на поверхности, не просит уходить за проходящих или его сейчас не показывают.";
     MASKS_NOT_SHOWN = "masks.not_shown", "Эту маску сейчас ничто не показывает: клип или дорожка выключены либо силуэт никому не нужен. Вырезать её начнут, когда она понадобится.";
     CLIP_NOT_STEADIED = "clip.not_steadied", "Тряску у этого клипа не убирают, и изучать у него нечего. Включает стабилизацию clip.set_steadiness.";
     TRACKING_NOTHING_HERE = "tracking.nothing_here", "В этой точке кадра нет того, что просили найти: лица, предмета или плоской поверхности. Картинки под ней может не быть вовсе.";
+    TRACKING_CLIP_CUT = "tracking.clip_cut", "Клип, ради которого искали, тем временем разрезали: за целью поехала бы одна половина. Выберите часть и найдите предмет для неё: tracking.object.search.";
     MASKS_NOTHING_HERE = "masks.nothing_here", "Здесь вырезать нечего: точка или рамка лежат мимо картинки клипа, либо сеть не видит под ними предмета. Помогает рамка вокруг него, around.";
     MASKS_OTHER_FRAME = "masks.other_frame", "Предмет показали на другом кадре, и на этом точки легли бы на чужое место. Момент файла, где он показан, назван в shown_at.";
     MASKS_FIXED_BY_HAND = "masks.fixed_by_hand", "Этот кадр поправлен кистью, и точки его уже не меняют. Поправки кадров — fixes в mask.show_object.";

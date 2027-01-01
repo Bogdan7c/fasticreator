@@ -35,6 +35,7 @@ fn words_of(
         "sound.balance" => ("Balanced the sound", "balance the sound"),
         "media.source.relink" => ("Located a missing file", "locate a missing file"),
         "media.source.renew" => ("Read a changed file again", "read a changed file again"),
+        "media.source.check" => ("Check the project’s files", "check the project’s files"),
         "models.fetch" => ("Downloaded a model", "download a model"),
         "effect.check" => ("Checked an effect", "check an effect"),
         "cache.measure" => ("Measured the video formats", "measure the video formats"),
@@ -89,6 +90,10 @@ fn words_of(
         "captions.export" => ("Saved subtitles to a file", "save subtitles to a file"),
         "tracking.object.search" => ("Looked for an object", "look for an object"),
         "tracking.object.repair" => ("Fixed the path of an object", "fix the path of an object"),
+        "tracking.object.track_again" => (
+            "Tracked an object again in the new video",
+            "track an object again in the new video",
+        ),
         "tracking.surface.cover" => ("Studied a surface", "study a surface"),
         "stabilize.study" => ("Studied the camera", "study the camera"),
         "masks.cut_out" => ("Cut out an object", "cut out an object"),

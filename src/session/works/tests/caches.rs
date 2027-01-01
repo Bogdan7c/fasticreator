@@ -280,17 +280,18 @@ fn puts_old(folder: &TempDir, kind: CacheKind) -> std::path::PathBuf {
 #[test]
 fn a_tidy_leaves_alone_what_an_export_needs() {
     let (cache, desk) = Cache::beside_export(1_000);
-    let tidied = |times| {
-        cache.until("уборки", |own| own.ended(TIDY).len() == times);
-    };
-    tidied(1);
+    cache.until("первой уборки", |own| {
+        own.ended(TIDY).len() == 1
+    });
     let mask = puts_old(&cache.folder, CacheKind::Cutouts);
     let shelf = cache.bench.engine.cache();
     cache.rules(|rules| rules.limit = 10);
     shelf.has_grown();
-    tidied(2);
+    // Уборок выходит одна или две: о выросшем кеше могли услышать раньше, чем о новом пределе. Остальное прибирают и под экспортом.
+    cache.until("освобождённого места", |own| {
+        !own.is_kept() && own.ended(TIDY).len() == own.bench.jobs_of(TIDY).len()
+    });
     assert!(mask.exists(), "маску убрали из-под экспорта");
-    assert!(!cache.is_kept(), "остальное прибирают и под ним");
     assert_eq!(shelf.era(CacheKind::Cutouts), 0);
     assert_ne!(shelf.era(CacheKind::Frames), 0, "о стёртом не сказали");
     let before = shelf.era(CacheKind::Frames);
@@ -303,8 +304,9 @@ fn a_tidy_leaves_alone_what_an_export_needs() {
         !own.bench.engine.attention().is_exporting()
     });
     shelf.has_grown();
-    tidied(3);
-    assert!(!mask.exists());
+    cache.until("уборки маски", |own| {
+        !mask.exists() && own.ended(TIDY).len() == own.bench.jobs_of(TIDY).len()
+    });
     assert_ne!(shelf.era(CacheKind::Cutouts), 0);
     assert_eq!(
         shelf.era(CacheKind::Frames),

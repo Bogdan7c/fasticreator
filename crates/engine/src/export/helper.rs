@@ -1,7 +1,7 @@
 //! Процесс-помощник: читает задание, собирает тот же монтаж, что показывает превью, и пишет файл.
 use super::protocol::{ExportTask, PLACE_WORD};
 use super::request::{ExportCodec, ExportContainer};
-use super::shortfall::unimproved;
+use super::shortfall::{unimproved, with_contents_seen_now};
 use crate::black_box::{Errand, Settings};
 use crate::broken_physics::{Halt, PhysicsGuard, PhysicsWatch};
 use crate::cache_making::{self, CacheTask, Control, lacks_masks, make};
@@ -50,9 +50,9 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
-        mpsc::{Receiver, channel},
+        mpsc::{Receiver, RecvTimeoutError, channel},
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 /// Выполняет одно задание из stdin. Итог уходит последней строкой stdout. `black_box` — что помнить о работе:
@@ -60,7 +60,7 @@ use std::{
 pub fn run(black_box: &Settings) -> ExitCode {
     let errand = Errand::start(black_box);
     let done = read_task()
-        .and_then(|(task, control, word)| perform(&task, (&control, &word), &ExportCoder::open));
+        .and_then(|(task, control, word)| perform(&task, (&control, word), &ExportCoder::open));
     let message = match done {
         Ok(()) => HelperMessage::Finished,
         Err(Stop::Cancelled) => HelperMessage::Cancelled,
@@ -161,14 +161,20 @@ fn read_task() -> Result<(ExportTask, Arc<Control>, Receiver<()>), Stop> {
 /// Чем пишут: проверкам кодер видеокарты недоступен.
 type OpenCoder<'a> = &'a dyn Fn(&ExportErrand, &ExportSettings) -> Result<ExportCoder, EngineError>;
 
+/// Слово редактора о переезде готового файла: откуда оно придёт и сколько его ждать.
+struct EditorWord {
+    heard: Receiver<()>,
+    wait: Duration,
+}
+
 /// `word` — сюда приходит слово редактора о переезде готового файла.
 fn perform(
     task: &ExportTask,
-    (control, word): (&Control, &Receiver<()>),
+    (control, word): (&Control, Receiver<()>),
     open_coder: OpenCoder<'_>,
 ) -> Result<(), Stop> {
     let cancel = &control.cancel;
-    let project = task.montage()?;
+    let project = with_contents_seen_now(task.montage()?);
     // Движения под звук нужны уже первому снимку монтажа: по нему видно, что показать.
     let (project, knowledge) = hear_for_motions(project, &Knowledge::default(), cancel)?;
     let range = TimeRange::new(
@@ -239,7 +245,7 @@ fn perform(
         report(before + done);
     })?;
     // Всё, что могли, уже сделано. Чего не вышло, того в файле не будет, и узнать об этом надо не от зрителей.
-    let left = unimproved(&project, (&timeline, settings.range), shelves);
+    let left = unimproved(&project, (&timeline, settings.range), range, shelves);
     if !left.is_empty() && send(&HelperMessage::Unimproved(left)).is_err() {
         cancel.store(true, Ordering::Relaxed);
     }
@@ -274,7 +280,11 @@ fn perform(
     };
     let timeline = timeline.in_shape_of(settings.size, spare);
     let mut report = |done| report(cleaned + (1.0 - cleaned) * done);
-    write_down(&project, &physics, (cancel, word), &mut report, |watch| {
+    let word = EditorWord {
+        heard: word,
+        wait: task.word_wait,
+    };
+    write_down(&project, &physics, (cancel, &word), &mut report, |watch| {
         export_for(errand, coder, &gpu, &timeline, &settings, cancel, watch)
     })
 }
@@ -284,7 +294,7 @@ fn perform(
 fn write_down(
     project: &Project,
     physics: &PhysicsWatch,
-    (cancel, word): (&AtomicBool, &Receiver<()>),
+    (cancel, word): (&AtomicBool, &EditorWord),
     report: &mut dyn FnMut(f64),
     export: impl FnOnce(&mut dyn ExportWatch) -> Result<(), EngineError>,
 ) -> Result<(), Stop> {
@@ -293,6 +303,7 @@ fn write_down(
         cancel,
         physics: PhysicsGuard::new(physics, cancel),
         word,
+        is_unanswered: false,
     };
     // Инструменты, которые отвечают на удары, дождались расчёта, ещё когда собирали монтаж: бывает, что рисовать уже и незачем.
     let written = if telling.physics.may_go_on() {
@@ -307,6 +318,10 @@ fn write_down(
             Halt::Recounted => EngineRefusal::PhysicsLost,
         };
         return Err(Stop::Failed(refusal.into()));
+    }
+    // Редактор жив, но так и не ответил: это не отмена, и человеку говорят, почему ролика нет.
+    if telling.is_unanswered {
+        return Err(Stop::Failed(EngineRefusal::EditorSilent.into()));
     }
     written.map_err(|error| match error {
         // Номер клипа человеку ничего не говорит.
@@ -326,7 +341,9 @@ struct Telling<'a> {
     cancel: &'a AtomicBool,
     physics: PhysicsGuard<'a>,
     /// Сюда приходит слово редактора о переезде.
-    word: &'a Receiver<()>,
+    word: &'a EditorWord,
+    /// Слова не дождались за отведённое время.
+    is_unanswered: bool,
 }
 
 impl ExportWatch for Telling<'_> {
@@ -346,7 +363,12 @@ impl ExportWatch for Telling<'_> {
 
     /// Право на файл сверяет редактор: помощник о правах не знает. Закрытый канал — слова не будет.
     fn may_place(&mut self) -> bool {
-        send(&HelperMessage::ReadyToPlace).is_ok() && self.word.recv().is_ok()
+        if send(&HelperMessage::ReadyToPlace).is_err() {
+            return false;
+        }
+        let answer = self.word.heard.recv_timeout(self.word.wait);
+        self.is_unanswered = matches!(answer, Err(RecvTimeoutError::Timeout));
+        answer.is_ok()
     }
 }
 
@@ -725,6 +747,9 @@ mod physics_tests;
 #[cfg(test)]
 #[path = "unsteady_tests.rs"]
 mod unsteady_tests;
+#[cfg(test)]
+#[path = "word_tests.rs"]
+mod word_tests;
 
 #[cfg(test)]
 mod tests {
@@ -746,7 +771,7 @@ mod tests {
             queue
                 .submit(request, project, FilmStyle::default(), window)
                 .unwrap();
-            let handed = ExportTask::new(queue.jobs()[0].snapshot()).unwrap();
+            let handed = ExportTask::new(queue.jobs()[0].snapshot(), Duration::MAX).unwrap();
             let text = serde_json::to_string(&handed).unwrap();
             let heard: ExportTask = serde_json::from_str(&text).unwrap();
             let project = heard.montage().unwrap();

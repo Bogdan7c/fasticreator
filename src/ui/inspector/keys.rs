@@ -15,6 +15,7 @@ use crate::model::time::Time;
 use crate::ui::key_menu::{KeyMenu, MenuButton};
 use crate::widgets::chrome::report_button_accessibility;
 use crate::widgets::control::Availability;
+use crate::widgets::deed::LeadsTo as _;
 use crate::widgets::diamond::{DiamondFill, paint_diamond};
 use egui::{Color32, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2};
 
@@ -110,6 +111,11 @@ pub(super) fn keyframe_controls(
     };
     paint_diamond(ui.painter(), slot.center(), color, fill);
     report_button_accessibility(&response, availability, &hint);
+    let response = response.leads_to(match (edit, parameter) {
+        (KeyEdit::Remove, _) => &["key.delete"],
+        (KeyEdit::Add, KeyframeParameter::Position) => &["path.set_point"],
+        (KeyEdit::Add, _) => &["key.set"],
+    });
     let hint = availability.reason().map_or(hint, str::to_owned);
     if response.clicked() {
         edits.commands.extend(match edit {
@@ -171,6 +177,7 @@ fn neighbour_arrows(
         let response = ui.interact(place, id, Sense::click());
         let hint = format!("{name} {label} keyframe");
         report_button_accessibility(&response, Availability::enabled(), &hint);
+        let response = response.leads_to(&["player.seek"]);
         let color = if response.hovered() {
             config.theme.text_primary
         } else {

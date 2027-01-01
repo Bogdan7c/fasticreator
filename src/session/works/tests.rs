@@ -20,6 +20,7 @@ mod frames;
 mod hands;
 mod hearing;
 mod importing;
+mod lasting;
 mod masks;
 mod matching;
 mod moved_footage;
@@ -42,6 +43,7 @@ mod speech;
 mod stands;
 mod steady;
 mod switching;
+mod track_again;
 mod unfinished;
 mod voices;
 
@@ -191,7 +193,6 @@ impl Bench {
                 let told = chosen.lock().unwrap().clone();
                 let gate = read.lock().unwrap().take();
                 gate.into_iter().for_each(|gate| gate.pass());
-                std::thread::sleep(Duration::from_millis(20)); // ПРОБА
                 told
             })
         };

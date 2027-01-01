@@ -7,11 +7,9 @@
 extern | src/scene/materials.rs | media_engine | 4 | CORE-02 | разбор материалов сценария идёт через порт ядра, а не движок
 
 # Службы, которыми ещё распоряжается окно (services.rs). Уходят, когда служба становится работой ядра: src/session/services.
-service | src/app/effect_preview.rs | thread | 1 | CORE-05 | свой поток в окне: служба должна стать работой ядра
 service | src/app/file_requests.rs | background.poll_interval | 1 | CORE-05 | службу опрашивают по таймеру кадра: должна стать работой ядра
 service | src/app/mod.rs | background.poll_interval | 3 | CORE-05 | службу опрашивают по таймеру кадра: должна стать работой ядра
 service | src/app/picker.rs | is_dir | 1 | CORE-05 | диск под кадром окна: уйдёт вместе со своей службой
 service | src/app/services.rs | dyn MediaProvider | 1 | CORE-05 | исполнителем распоряжается окно: служба должна стать работой ядра
 service | src/app/template_desk.rs | fs | 1 | CORE-05 | диск под кадром окна: уйдёт вместе со своей службой
-service | src/app/variant_comparer.rs | thread | 1 | CORE-05 | свой поток в окне: служба должна стать работой ядра
 service | src/ui/file_menu.rs | is_file | 1 | CORE-05 | диск под кадром окна: уйдёт вместе со своей службой

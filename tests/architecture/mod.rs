@@ -11,7 +11,9 @@
 //! - `service` — в окне не заводят новых служб ([`services`]);
 //! - `crate` — направление зависимостей крейтов по `cargo metadata` ([`crates`]);
 //! - `window` — у каждого состояния окна из инвентаря есть просьба чужой программы или причина, почему её нет ([`window`]);
+//! - `frame` — каждый шаг кадра окна назван в `docs/core/pump.md` вместе с причиной ([`frame`]);
 //! - `ignored` — список выключенных тестов совпадает с `tests/ignored.txt` ([`ignored`]);
+//! - `leftover` — в коде не осталось временных строк отладки ([`leftovers`]);
 //! - `mandatory` — обязательные шаги проверки, задания CI и тесты-сторожа на месте ([`mandatory`]).
 //!
 //! Первые пять правил работают храповиком: нынешние нарушения лежат в `exceptions.txt`, и список
@@ -19,8 +21,10 @@
 
 pub mod bypass;
 pub mod crates;
+pub mod frame;
 pub mod ignored;
 pub mod layers;
+mod leftovers;
 pub mod lexer;
 pub mod mandatory;
 pub mod paths;
@@ -75,6 +79,7 @@ pub fn check(root: &Path, lockfile: Lockfile) -> Result<Report> {
     let mut findings = Vec::new();
     layers::check(&program, &engine, &document, &mut findings, &mut problems);
     services::check(&program, &document, &mut findings);
+    frame::check(root, &program, &mut problems)?;
     // Владельцы записи живут и в документе, и в программе, а обойти их может и движок: методы и обходы ищутся везде.
     let everything = [program, engine, document].concat();
     bypass::check(&everything, &mut findings, &mut problems);
@@ -82,6 +87,7 @@ pub fn check(root: &Path, lockfile: Lockfile) -> Result<Report> {
     window::check(root, &mut problems)?;
     ratchet::compare(root, &findings, &mut problems)?;
     ignored::check(root, &workspace, &mut problems)?;
+    leftovers::check(&workspace, &mut problems)?;
     mandatory::check(root, &mut problems)?;
     Ok(Report {
         problems,

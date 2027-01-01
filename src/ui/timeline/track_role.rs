@@ -11,6 +11,7 @@ use crate::model::project::{Track, TrackState};
 use crate::model::sound_care::{Ducking, RoleChoice, SoundRole};
 use crate::theme::shape::SMALL_RADIUS;
 use crate::widgets::control::{Availability, ControlState, Selection, focus_stroke};
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::widgets::icons::{IconKind, draw_icon};
 use crate::widgets::menu::{
     MENU_WIDTH, ROW_HEIGHT, menu_header, menu_marked_row, menu_separator, menu_switch_row,
@@ -118,18 +119,25 @@ fn show_menu(
         (RoleChoice::Guessed, Some(role)) => format!("Auto: {}", role_name(role).to_lowercase()),
         _ => "Auto".to_owned(),
     };
-    if menu_marked_row(menu, &guess, chosen == RoleChoice::Guessed, config).clicked() {
+    if menu_marked_row(menu, &guess, chosen == RoleChoice::Guessed, config)
+        .leads_to(&["track.set_role"])
+        .clicked()
+    {
         set(TrackState::Role(RoleChoice::Guessed));
     }
     for role in SoundRole::ALL {
         let choice = RoleChoice::Chosen(role);
-        if menu_marked_row(menu, role_name(role), chosen == choice, config).clicked() {
+        if menu_marked_row(menu, role_name(role), chosen == choice, config)
+            .leads_to(&["track.set_role"])
+            .clicked()
+        {
             set(TrackState::Role(choice));
         }
     }
     menu_separator(menu, config);
     let ducking = track.mix().ducking;
-    let switch = menu_switch_row(menu, "Quieter under voice", ducking.is_on(), config);
+    let switch = menu_switch_row(menu, "Quieter under voice", ducking.is_on(), config)
+        .leads_to(&["track.set_ducking"]);
     if switch
         .on_hover_text("Goes down while someone speaks on a voice track and comes back after.")
         .clicked()
@@ -142,7 +150,9 @@ fn show_menu(
         set(TrackState::Ducking(next));
     }
     if ducking.is_on() {
-        show_depth(menu, track, config, actions);
+        deed::leading(menu, &["track.set_ducking"], |menu| {
+            show_depth(menu, track, config, actions)
+        });
     }
     menu_separator(menu, config);
     track_effects::show(menu, track, config, actions);

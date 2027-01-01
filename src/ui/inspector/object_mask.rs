@@ -3,6 +3,7 @@ use super::{
     masks::MaskRequest,
     rows::{Edits, RIGHT_MARGIN, TALL_ROW_HEIGHT, label_column},
 };
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::{
     config::AppConfig,
     editor::EditorCommand,
@@ -46,7 +47,9 @@ pub(super) fn object_rows(
                 place.disable();
             }
             let choices = ObjectEdge::ALL.map(|edge| (edge, edge.label()));
-            segmented(place, &choices, &mut edge, config);
+            deed::leading(place, &["mask.show_object"], |place| {
+                segmented(place, &choices, &mut edge, config)
+            });
         });
     });
     row.response.on_hover_text(EDGE_HINT);
@@ -86,7 +89,9 @@ pub(super) fn progress_row(
     let secondary = config.theme.text_secondary;
     let button = |ui: &mut Ui, label| {
         let ready = Availability::enabled();
-        labelled_button(ui, None, label, ButtonLook::Raised, ready, config).clicked()
+        labelled_button(ui, None, label, ButtonLook::Raised, ready, config)
+            .leads_to(&["masks.cut_out"])
+            .clicked()
     };
     match view.masks.get(&mask.id()) {
         // О ходе счёта говорит строка с кистями: отдельная сдвигала бы их под мышью после каждого мазка.

@@ -1,6 +1,9 @@
 //! Нейросеть для слежения в настоящем окне: предложение, скачивание и заказ с её помощью.
 use super::{
-    super::{editing_tests::Window, tracking_desk::tests as tracking},
+    super::{
+        editing_tests::{PATIENCE, Window},
+        tracking_desk::tests as tracking,
+    },
     *,
 };
 use crate::{
@@ -13,11 +16,22 @@ use crate::{
 use egui_kittest::kittest::{By, Queryable as _};
 use media_engine::tracking::{LookPace, TrackOrder};
 use model_store::{Presence, StoreError};
-use std::num::NonZeroU32;
+use std::{
+    num::NonZeroU32,
+    time::{Duration, Instant},
+};
 
 const MODEL: &str = "edgetam";
 const SURFACES: &str = "da3-base";
 const OFFER: &str = "finds the object again after it was hidden";
+const FAILED: &str = "check the internet connection";
+
+fn network_failure() -> StoreError {
+    StoreError::Network {
+        file: "model".into(),
+        reason: "timeout".into(),
+    }
+}
 
 fn is_shown(window: &Window, text: &str) -> bool {
     let text = By::new().label_contains(text);
@@ -94,15 +108,32 @@ fn a_download_can_be_stopped_resumed_and_can_fail() {
     assert!(is_shown(&window, "(571 MB)"));
 
     window.click("Resume download");
-    let failure = StoreError::Network {
-        file: "model".into(),
-        reason: "timeout".into(),
-    };
-    models.finish(MODEL, Err(failure));
-    waits_for(&mut window, "check the internet connection");
+    models.finish(MODEL, Err(network_failure()));
+    waits_for(&mut window, FAILED);
     window.click("Resume download");
     models.wait_for(MODEL);
-    assert!(!is_shown(&window, "check the internet connection"));
+    assert!(!is_shown(&window, FAILED));
+}
+
+/// Скачивание оборвалось, а курсор так и лежит там, где нажали «Download»: строка хода сменяется отказом с кнопкой, и всё ниже съезжает.
+/// Инспектор от этого не прыгает: кнопка сразу там, где останется, и щелчок по ней не пропадает.
+#[test]
+fn a_failed_download_does_not_jolt_the_inspector() {
+    let (mut window, models) = opened();
+    window.click("Download");
+    waits_for(&mut window, "Downloading");
+    models.finish(MODEL, Err(network_failure()));
+    // По одному кадру: первый же, где отказ виден, и есть тот, что мог съехать.
+    let deadline = Instant::now() + PATIENCE;
+    while !is_shown(&window, FAILED) {
+        assert!(Instant::now() < deadline, "отказа так и не показали");
+        std::thread::sleep(Duration::from_millis(2));
+        window.harness.step();
+    }
+    let button = |window: &Window| window.harness.get_by_label("Download").rect();
+    let first = button(&window);
+    window.harness.step();
+    assert_eq!(button(&window), first);
 }
 
 /// Модель удалили мимо программы: поиск идёт без неё, а панель предлагает скачать снова.

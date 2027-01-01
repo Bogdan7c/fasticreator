@@ -11,6 +11,7 @@
 //! | `numbers` | Номера, свои у каждого прогона, в порядковые |
 //! | `shelf` | Что лежит на полках и с чем связана графика |
 //! | `intents` | Сами намерения |
+//! | `minimized` | Те же намерения рукой, но окно сворачивают, едва оно что-нибудь заказало |
 //! | `process` | Три намерения ещё и через отдельный процесс службы: файл байт в байт |
 //! | `roads` | Каждое имя языка по трём дорогам без окна: прямой вызов, служба, отдельный процесс |
 //! | `coverage` | Что не сравнивается: список в `uncovered.txt` только убывает |
@@ -27,9 +28,11 @@ use protocol::VariantId;
 
 mod compare;
 mod compare_tests;
+mod controls;
 mod coverage;
 mod eye;
 mod intents;
+mod minimized;
 mod numbers;
 #[cfg(unix)]
 mod process;

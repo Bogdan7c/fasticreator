@@ -14,6 +14,7 @@ use crate::{
     model::{
         ids::{ClipId, MaskId},
         mask::{MaskObject, MaskOwner, MaskTemplate, ObjectEdge},
+        media::FileContent,
         project::{ClipSpec, LinkPolicy, MaskEdit, Speed},
         time::{TICKS_PER_SECOND, TimeRange},
     },
@@ -956,6 +957,45 @@ fn a_film_replaced_meanwhile_is_begun_anew_by_itself() {
         std::fs::write(&film, "another video").unwrap();
         studio.until("готового", || state() == "ready");
     }
+}
+
+/// Маска и накидка готовы, а файл под тем же именем стал другим видео. Как только служба это увидела, готовыми они больше не зовутся, а новые считают без просьбы.
+#[test]
+fn ready_films_belong_to_their_own_video_only() {
+    let folder = TempDir::new("masks-another-video");
+    let film = folder.file("street.mp4");
+    std::fs::write(&film, "video").unwrap();
+    let studio = Studio::new();
+    let source = studio.bench.document().media_sources()[0].clone();
+    let media = source.id();
+    studio.bench.person(EditorCommand::RelinkMediaSource {
+        media,
+        path: film.to_str().unwrap().to_owned(),
+    });
+    let answers = |progress: MakingProgress| {
+        let mut state = studio.making.state();
+        state.progress = Some(progress.clone());
+        state.veil_progress = Some(progress);
+    };
+    let states = || {
+        let cover = studio.progress("tracking.surface.progress", studio.title);
+        [json!(studio.state()), cover[0]["state"].clone()]
+    };
+    answers(MakingProgress::Ready);
+    studio.until("готового", || states() == ["ready", "ready"]);
+    answers(MakingProgress::Working(0.5));
+    std::fs::write(&film, "another video").unwrap();
+    let found = FileContent::new(source.streams(), source.duration()).unwrap();
+    let found = found.with_frame_size(source.frame_size().unwrap()).unwrap();
+    studio.bench.person(EditorCommand::RenewMediaSource {
+        media,
+        found: Some(found),
+    });
+    // О ходе рассказывают по последнему кругу службы, и на миг он отстаёт от правки.
+    studio.until("замены", || !states().contains(&json!("ready")));
+    studio.until("счёта", || states().contains(&json!("working")));
+    answers(MakingProgress::Ready);
+    studio.until("новых", || states() == ["ready", "ready"]);
 }
 
 /// Маска вырезана, а накидка перед титром изучена.

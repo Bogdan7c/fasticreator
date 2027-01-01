@@ -5,6 +5,7 @@
 //! а надписи приходят из `notices`: панель не сочиняет текст по месту.
 
 // Импортируем геометрию окна и модальный слой egui.
+use crate::widgets::deed::LeadsTo as _;
 use egui::{Id, Ui};
 
 // Импортируем конфиг темы и размеров.
@@ -441,8 +442,54 @@ pub fn show_removal(
     )
 }
 
+/// Ответ на вопрос. Если он сам доводит до ядра, он и называет, до чего.
+trait Answers: Copy {
+    fn leads_to(self) -> &'static [&'static str] {
+        &[]
+    }
+}
+
+impl Answers for UnsavedAnswer {
+    fn leads_to(self) -> &'static [&'static str] {
+        match self {
+            Self::Save => &["project.save", "project.save_as"],
+            // Дальше идёт то, о чём просили до вопроса.
+            Self::Discard | Self::Cancel => &[],
+        }
+    }
+}
+
+impl Answers for ExportCloseAnswer {}
+impl Answers for FileChoice {}
+impl Answers for HomelessAnswer {}
+impl Answers for CopyAnswer {}
+
+impl Answers for UnfinishedAnswer {
+    fn leads_to(self) -> &'static [&'static str] {
+        match self {
+            Self::Restore => &["voice.restore"],
+            // Об этом ещё переспросят.
+            Self::Discard | Self::Later => &[],
+        }
+    }
+}
+
+impl Answers for UnwantedAnswer {
+    fn leads_to(self) -> &'static [&'static str] {
+        match self {
+            Self::ToTrash => &["voice.discard"],
+            Self::Keep => &[],
+        }
+    }
+}
+
+/// Такой вопрос закрывают, и больше в нём выбирать нечего.
+impl Answers for () {}
+impl Answers for RemovalAnswer {}
+impl Answers for bool {}
+
 // Общее окно вопроса: затемняет рабочую область, забирает ввод и отдаёт выбранный ответ.
-fn ask<Answer: Copy>(
+fn ask<Answer: Answers>(
     ui: &mut Ui,
     config: &AppConfig,
     id: Id,
@@ -468,7 +515,14 @@ fn ask<Answer: Copy>(
                 row.spacing_mut().item_spacing.x = 8.0;
                 for (label, role, choice) in choices {
                     let enabled = Availability::enabled();
-                    if labelled_button(row, None, label, role.look(), enabled, config).clicked() {
+                    let button = labelled_button(row, None, label, role.look(), enabled, config);
+                    let names = choice.leads_to();
+                    let button = if names.is_empty() {
+                        button
+                    } else {
+                        button.leads_to(names)
+                    };
+                    if button.clicked() {
                         answer = Some(*choice);
                     }
                 }

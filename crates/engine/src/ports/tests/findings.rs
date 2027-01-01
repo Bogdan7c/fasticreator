@@ -2,7 +2,7 @@
 use super::{sounds::tone_of, *};
 use crate::{
     ears::hear_for_motions,
-    model::knowledge::Knowledge,
+    model::{ids::ClipId, knowledge::Knowledge, tracking::scene::Scene},
     music_tests::{after, clip_named, opened, wire},
     project_file::{decode, encode},
 };
@@ -353,4 +353,121 @@ fn an_effect_that_failed_its_trial_is_a_problem() {
         (&json!(own.id().as_str()), &json!("interrupted"))
     );
     assert_eq!(told(operations::Content::Hidden)[0]["kind"], Value::Null);
+}
+
+/// Видео подменили другим: программа видит, на каком клипе и чей путь от прежнего, а сказала, что он верен, — и говорить больше не о чем.
+#[test]
+fn what_was_made_for_the_former_video_is_named_with_its_clip() {
+    let mut scene = Scene::new();
+    scene.follow_from(0.0, |_| ());
+    let media = format!("media:{}", scene.media.value());
+    let object = format!("tracked_object:{}", scene.object.value());
+    let title = wire(scene.title);
+    let film = |number: u64| format!("{number}-{number:032x}");
+    let known = after(
+        &scene.project,
+        json!([{"op": "media.recognize", "input": { "media": media, "content": film(1) }}]),
+    );
+    let former = |project: &Project| {
+        let all = problems(project).into_iter();
+        all.filter(|own| own["problem"] == "made_for_former_video")
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(former(&known), Vec::<Value>::new());
+    let file = json!({
+        "has_video": true, "duration": "20s",
+        "frame_size": { "width": 1920, "height": 1080 }, "content": film(2),
+    });
+    let replaced = after(
+        &known,
+        json!([{"op": "media.renew", "input": { "media": media, "file": file }}]),
+    );
+    assert_eq!(
+        former(&replaced),
+        [json!({
+            "about": title, "problem": "made_for_former_video",
+            "paths": [object], "cut_outs": [],
+        })]
+    );
+    let listed = read(replaced.clone(), "tracked_object.list", json!({})).unwrap();
+    assert_eq!(listed[0]["made_from"], "former_video");
+    let accepted = after(
+        &replaced,
+        json!([{"op": "tracking.looks_right", "input": { "object": object }}]),
+    );
+    assert_eq!(former(&accepted), Vec::<Value>::new());
+    let listed = read(accepted, "tracked_object.list", json!({})).unwrap();
+    assert_eq!(listed[0]["made_from"], "current_video");
+}
+
+/// Верёвка держится за плашку, а плашка стоит рядом с верёвкой: сказано о каждой, и круг назван целиком. Одной из связей нет — говорить не о чем.
+#[test]
+fn clips_that_wait_for_each_other_are_named() {
+    let shape = |key: &str, kind: &str| {
+        json!({"op": "clip.connect", "as": key, "input": {"new": {
+            "name": key, "content": {"shape": {"kind": kind}},
+            "timeline": {"start": "0s", "end": "3s"}}}})
+    };
+    let film = |ties: &[&Value]| {
+        let mut commands = vec![
+            shape("rope", "line"),
+            shape("plate", "rectangle"),
+            json!({"op": "physics.add", "input": {
+                "clip": {"$created": "rope"}, "physics": {"values": {"acts": "rope"}}}}),
+        ];
+        commands.extend(ties.iter().map(|tie| (*tie).clone()));
+        opened(Value::Array(commands))
+    };
+    let grip = json!({"op": "physics.grip", "input": {
+        "clip": {"$created": "rope"}, "end": "start", "seen_at": "0s",
+        "held": {"clip": {"$created": "plate"}, "place": {"x": 0.0, "y": 0.0}}}});
+    let row = json!({"op": "clip.stand_beside", "input": {
+        "clip": {"$created": "plate"}, "at": "0s",
+        "beside": {"pieces": [{"$created": "rope"}], "side": "below", "gap": 20.0}}});
+    for alone in [&grip, &row] {
+        assert_eq!(problems(&film(&[alone])), Vec::<Value>::new());
+    }
+    let tied = film(&[&grip, &row]);
+    let found = problems(&tied);
+    let named = ["rope", "plate"].map(|name| wire(clip_named(&tied, name)));
+    assert_eq!(found.len(), named.len(), "{found:?}");
+    for clip in &named {
+        let told = found.iter().find(|told| told["about"] == *clip).unwrap();
+        assert_eq!(told["problem"], "waits_in_circle");
+        let circle = told["circle"].as_array().unwrap();
+        assert_eq!(circle.len(), named.len());
+        assert!(
+            named.iter().all(|clip| circle.contains(&json!(clip))),
+            "{told}"
+        );
+    }
+}
+
+/// Кого отпустили, открывая файл, сказано, пока открыт этот проект, и только о тех, кто ещё на монтаже.
+#[test]
+fn a_tie_let_go_on_opening_is_told_until_the_project_is_closed() {
+    let project = blurred();
+    let star = clip_named(&project, "Звезда");
+    let bench = Bench::without_card(project.clone());
+    let program = bench.program("reader", &TO_READ);
+    let told = || {
+        program
+            .read("project.problems", json!({}), None)
+            .unwrap()
+            .items
+    };
+    assert_eq!(told(), json!([]));
+    let gone = ClipId::from_value(7_000);
+    let untied = vec![gone, star];
+    let with_untied = Opened {
+        untied,
+        ..Opened::new(project.clone())
+    };
+    bench.host.open(with_untied).unwrap();
+    assert_eq!(
+        told(),
+        json!([{ "about": wire(star), "problem": "tie_let_go" }])
+    );
+    bench.host.open(Opened::new(project)).unwrap();
+    assert_eq!(told(), json!([]), "это было о прежнем проекте");
 }

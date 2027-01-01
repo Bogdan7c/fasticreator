@@ -16,7 +16,7 @@ use crate::{
     model::{
         ids::{ClipId, ObjectId},
         knowledge::Told,
-        media::{MediaKind, MediaSourceSpec, MediaStreams},
+        media::{FileContent, MediaKind, MediaSourceSpec, MediaStreams},
         project::{ClipSpec, Speed, TrackKind, TrackingEdit},
         settings::FrameSize,
         steadiness::{Steadiness, SteadyMode, SteadyPicture},
@@ -189,6 +189,28 @@ fn a_slider_never_drops_the_measurement() {
     assert_eq!(studio.measured(), 1);
 }
 
+/// Круг потока служб начат при прежнем проекте, а кончается, когда в новом по просьбе человека уже всё посчитано. Опоздавший круг не стирает посчитанное:
+/// ни замерять, ни придумывать путь заново не идут.
+#[test]
+fn a_round_begun_in_the_former_project_does_not_wipe_what_the_new_one_knows() {
+    let studio = Studio::new();
+    studio.answers(path_of(1.1));
+    // Поток служб встаёт со снимком прежнего проекта в руках.
+    let round = studio.bench.holds_next_settings_read();
+    let scene = Scene::new();
+    studio.bench.host.open(Opened::new(scene.project)).unwrap();
+    studio.smooths(50.0);
+    let job = studio.orders(studio.bench.owner);
+    assert!(matches!(studio.bench.ended(job), JobState::Done { .. }));
+    let studied = (studio.measured(), studio.asked());
+    round.open();
+    // Два круга следом: в них поток служб уже знает о новом проекте и кончил всё, что в нём заказал.
+    studio.bench.holds_next_settings_read().open();
+    studio.bench.holds_next_settings_read().open();
+    studio.is("ready");
+    assert_eq!((studio.measured(), studio.asked()), studied);
+}
+
 /// Держать не за что. Это тоже ответ: документ его знает, сама служба второй раз не пробует, а программа просит — и пробуют снова.
 #[test]
 fn a_hopeless_clip_is_left_alone_until_asked() {
@@ -281,6 +303,33 @@ fn edges_that_arrive_make_a_better_path() {
     studio.until("нового пути", || studio.progress()["zoom"] == 1.1);
     assert!(steady.lacking_edges().is_empty());
     assert_eq!((studio.measured(), studio.asked()), (1, 2));
+}
+
+/// Путь камеры готов, а файл под тем же именем стал другим видео. Прежний под новое не ложится и на время: вопрос теперь о другом файле. Новый считают без просьбы.
+#[test]
+fn a_ready_path_is_not_laid_over_another_film() {
+    let studio = Studio::new();
+    studio.answers(path_of(1.3));
+    studio.smooths(50.0);
+    studio.is("ready");
+    let told = || studio.told_in(VariantId::MAIN);
+    assert!(matches!(told(), Told::Exact(Some(_))));
+    studio.making.state().progress = None;
+    let source = studio.bench.document().media_sources()[0].clone();
+    let found = FileContent::new(source.streams(), source.duration()).unwrap();
+    let found = found.with_frame_size(source.frame_size().unwrap()).unwrap();
+    studio.bench.person(EditorCommand::RenewMediaSource {
+        media: source.id(),
+        found: Some(found),
+    });
+    assert!(
+        matches!(told(), Told::NotReady),
+        "прежний путь под новым видео"
+    );
+    assert_ne!(studio.progress()["state"], "ready");
+    studio.answers(path_of(1.1));
+    studio.until("нового пути", || studio.progress()["zoom"] == 1.1);
+    assert!(matches!(told(), Told::Exact(Some(_))));
 }
 
 /// Кусок лёг на диск, как раз пока придумывали путь без него. Второй раз о нём не скажут, а путь всё равно считают заново.

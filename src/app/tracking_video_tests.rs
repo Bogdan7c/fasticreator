@@ -3,9 +3,12 @@
 use crate::{
     app::{
         editing_tests::Window,
-        tracking_desk::tests::{draw_box, finish, objects, opened, ordered, wait_for_rest},
+        tracking_desk::tests::{
+            FRAMES, draw_box, finish, objects, opened, ordered, sightings, wait_for_rest,
+        },
     },
     editor::EditorCommand,
+    engine::object_tracking::fake::TrackingProgress,
     state::track_tool::SearchStage,
     test_support::TempDir,
 };
@@ -73,6 +76,58 @@ fn a_search_goes_on_in_a_moved_video_and_asks_about_another_one() {
     looks_in(&mut window, another);
     finish(&mut window);
     assert_eq!(objects(&window).len(), 1);
+}
+
+/// Окно свернули, и кадров у него нет, а файл переехал. Искать продолжают в нём же, и предмет ложится в проект.
+#[test]
+fn a_minimized_window_goes_on_looking_in_a_moved_video() {
+    let folder = TempDir::new("tracked-minimized");
+    let put = |name: &str| {
+        let file = folder.file(name);
+        std::fs::write(&file, vec![1; 300_000]).unwrap();
+        file
+    };
+    let (mut window, clip) = opened();
+    let media = window.app().document().clip(clip).unwrap().media_source();
+    let media = media.unwrap();
+    let relink = |window: &mut Window, file: &Path| {
+        let path = file.to_str().unwrap().to_owned();
+        let relinked = EditorCommand::RelinkMediaSource { media, path };
+        window.app().controller.apply(relinked).unwrap();
+    };
+    let first = put("street.mp4");
+    relink(&mut window, &first);
+    window.settle();
+    window.click("Track an object");
+    draw_box(&mut window);
+    assert_eq!(ordered(&mut window).file, first);
+
+    let moved = put("moved.mp4");
+    relink(&mut window, &moved);
+    window.wait_while_minimized("поиска в новом файле", |app| {
+        let state = app.fake_tracker.state();
+        let mut orders = state.orders.values();
+        state.orders.len() == 1 && orders.all(|order| order.file == moved)
+    });
+    answers_in_full(&mut window);
+    window.wait_while_minimized("предмета", |app| {
+        let document = app.controller.stored_document();
+        document.tracked_objects().iter().next().is_some()
+    });
+    wait_for_rest(&mut window);
+    assert!(window.app().state.track_tool.searches.is_empty());
+}
+
+/// Трекер ответил на всё, а окна для этого не нужно.
+fn answers_in_full(window: &mut Window) {
+    let mut state = window.app().fake_tracker.state();
+    let number = *state.orders.keys().next().unwrap();
+    let found = TrackingProgress {
+        sightings: sightings(FRAMES),
+        share: 1.0,
+        outcome: Some(Ok(())),
+    };
+    state.progress.insert(number, found);
 }
 
 /// Передумали искать на новом видео или убрали его: вопрос уходит вместе с причиной.

@@ -6,7 +6,8 @@
 //! Заодно можно повести за предметом титр, маску или конец линии: [`SearchInput::attach`]. Не станет его к концу поиска — предмет всё равно останется, ведь путь
 //! ждали не ради одной привязки. А кто бросил клип на лицо и передумал, тому и путь не нужен: это говорит [`Attach::completes`].
 use super::{
-    footage::{Footage, Part, Witnessed, out_of_range, print_of},
+    firsts::{First, Firsts},
+    footage::{Footage, Part, Witnessed, file_changed, out_of_range, print_of},
     known_paths::{OwnPath, Seeker},
     networks::{Called, NetworkInput},
     path,
@@ -48,7 +49,7 @@ use operations::{
         tracking as wire,
     },
 };
-use protocol::{ActsOn, HistoryEffect, JobId, Refusal, Right, Value, VariantId};
+use protocol::{ActsOn, HistoryEffect, OperationId, Refusal, RefusalCode, Right, Value, VariantId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, json};
@@ -58,6 +59,9 @@ use std::{
 };
 
 pub const SEARCH: &str = "tracking.object.search";
+
+/// Поле входа, которым повтор называет прежнюю просьбу: здесь и у привязки.
+pub const REPEATS: &str = "repeats";
 
 /// Под каким именем в итоге лежит найденный предмет.
 const OBJECT: &str = "object";
@@ -144,10 +148,10 @@ pub struct SearchInput {
     network: Option<NetworkInput>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     attach: Option<Attach>,
-    /// Повтор этой работы: пока она искала, видео поставили из другого файла. Искать станут, только если ролик в нём тот же, иначе ответ — `media.file_changed`: рамку обводили не
-    /// на нём.
+    /// Ключ прежней просьбы, operation, которую эта повторяет или продолжает: пока ту исполняли, монтаж поменялся. Ищут уже по нынешнему, но в том же ролике и ради целого клипа:
+    /// переехал ролик — ищут, стал другим — ответ `media.file_changed`, разрезали клип из `attach` — `tracking.clip_cut`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    repeats: Option<JobId>,
+    repeats: Option<OperationId>,
 }
 
 impl SearchInput {
@@ -214,9 +218,10 @@ impl SearchInput {
         })
     }
 
-    /// Искать, только если ролик тот же, что смотрела эта работа.
+    /// Спрос с поиска тот же, что с этой просьбы.
     #[must_use]
-    pub fn repeating(self, repeats: Option<JobId>) -> Self {
+    pub(super) fn repeating(self, repeats: OperationId) -> Self {
+        let repeats = Some(repeats);
         Self { repeats, ..self }
     }
 }
@@ -255,15 +260,13 @@ pub struct SearchErrand {
     name: Option<String>,
     network: Option<Called>,
     followed: Option<Followed>,
-    /// Каким он был в миг просьбы. `None` — путь нужен не только ради него.
-    uncut: Option<Uncut>,
     /// Где он стоит.
     place: Place,
     variant: VariantId,
-    repeats: Option<JobId>,
+    first: Arc<First>,
 }
 
-pub(super) struct Search;
+pub(super) struct Search(pub Firsts);
 
 impl Craft for Search {
     type Input = SearchInput;
@@ -286,6 +289,7 @@ impl Craft for Search {
                 MEDIA_HAS_NO_PICTURE,
                 VALUE_OUT_OF_RANGE,
                 FOLLOW_REJECTED,
+                reasons::TRACKING_CLIP_CUT,
                 reasons::MEDIA_FILE_MISSING,
                 reasons::MEDIA_FILE_CHANGED,
                 reasons::MODEL_UNKNOWN,
@@ -323,6 +327,17 @@ impl Craft for Search {
         let place = input.place.as_ref();
         let place = place.map_or(Ok(Place::MAIN), operations::place_of);
         let place = place.map_err(gone)?;
+        let asked = asking.asked;
+        let first = input.repeats.as_ref().map(|former| {
+            let first = self.0.of(asked, former);
+            first.ok_or_else(|| file_changed(source).in_field("repeats"))
+        });
+        let first = first.transpose()?;
+        // Формат, в котором обводили, могли убрать. Того, кого ведут, видно и в ближайшем.
+        let place = match first {
+            Some(_) => frozen.document.nearest_place(place),
+            None => place,
+        };
         let seen = frozen.document.seen_from(place, &frozen.knowledge);
         let seen = seen.map_err(|error| gone(operations::fault_of_place(error)))?;
         let around = Around::new(&seen, &names, &frozen.knowledge);
@@ -332,10 +347,21 @@ impl Craft for Search {
             &asking.settings.objects.searching,
             asking.models,
         )?;
+        // Путь нужен только ради него: нет его — и искать незачем.
         let only_for = followed.filter(|own| own.completes.is_some());
-        let uncut = only_for.and_then(|own| Uncut::of(&seen, own.who.clip()));
+        if only_for.is_some_and(|own| !is_here(&seen, own.who)) {
+            let refusal = Refusal::new(RefusalCode::NotFound).because(FOLLOW_REJECTED);
+            return Err(refusal.in_field("attach.who"));
+        }
+        let first = first.unwrap_or_else(|| {
+            let uncut = only_for.and_then(|own| Uncut::of(&seen, own.who.clip()));
+            Arc::new(First::about(footage.file.clone(), uncut))
+        });
+        if only_for.is_some() {
+            first.check_uncut(&frozen.document)?;
+        }
+        self.0.remember(asked, &first);
         let errand = SearchErrand {
-            uncut,
             sought: Sought {
                 source,
                 drawn_at,
@@ -351,7 +377,7 @@ impl Craft for Search {
             followed,
             place,
             variant: frozen.variant,
-            repeats: input.repeats,
+            first,
         };
         Ok(Ordered::about(frozen, errand))
     }
@@ -362,7 +388,8 @@ impl Craft for Search {
         let whose = errand.followed.filter(|own| own.completes.is_some());
         let whose = whose.filter(|own| is_anywhere(document, own.who));
         // Разрезали — путь доехал бы до одной половины, а вторая осталась бы стоять.
-        let whose = whose.filter(|_| !errand.uncut.is_some_and(|own| own.is_cut(document)));
+        let uncut = errand.first.uncut();
+        let whose = whose.filter(|_| !uncut.is_some_and(|own| own.is_cut(document)));
         let whose = whose.map(|own| ("follower".to_owned(), print_of(&own.who)));
         // Формат или графику, где он стоит, убрали: вести его там больше негде, и заказчик решает, что дальше.
         let place = errand.followed.map(|_| errand.place);
@@ -378,9 +405,7 @@ impl Craft for Search {
         let sought = errand.sought;
         // Раньше сетей: чужой ролик узнают сразу, а не через минуту загрузки.
         let file = Witnessed::before(&errand.file, sought.source);
-        let whose = (underway.job(), errand.repeats);
-        let footage = &tools.objects.memory.footage;
-        footage.look_at(&errand.file, sought.source, whose)?;
+        errand.first.check_footage(&errand.file, sought.source)?;
         let called = errand.network.as_ref();
         let recognition = called.map(|own| own.recognition(tools)).transpose()?;
         let order = order_for(
@@ -469,6 +494,7 @@ impl SearchErrand {
                     }),
                     path,
                     checked: Vec::new(),
+                    made_from: None,
                 });
                 let edit = TrackingEdit::Add {
                     object,

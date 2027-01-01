@@ -8,6 +8,8 @@ use crate::model::ids::CompoundId;
 use crate::model::project::{Clip, Project};
 use crate::ui::editor_request::EditorActionRequest;
 use crate::widgets::control::Availability;
+use crate::widgets::deed::LeadsTo as _;
+use crate::widgets::spoken;
 use egui::{Align, Button, Key, TextEdit, Ui, Vec2};
 
 const NAME_HEIGHT: f32 = 22.0;
@@ -50,7 +52,11 @@ pub(super) fn show(
             if request == EditorActionRequest::MakeCompoundIndependent && !shared {
                 continue;
             }
-            if row.add_enabled(offered, Button::new(label)).clicked() {
+            if row
+                .add_enabled(offered, Button::new(label))
+                .leads_to(request.leads_to())
+                .clicked()
+            {
                 edits.request = Some(request);
             }
         }
@@ -134,7 +140,7 @@ fn name_row(
         label_column(row, "Name", config);
         let size = Vec2::new(row.available_width(), NAME_HEIGHT);
         let edit = TextEdit::singleline(&mut draft.text).vertical_align(Align::Center);
-        let field = row.add_sized(size, edit);
+        let field = spoken::called(row, "Name", |row| row.add_sized(size, edit));
         if field.has_focus() {
             row.data_mut(|kept| kept.insert_temp(NameDraft::id(), draft));
             return;
