@@ -243,7 +243,17 @@ impl ProjectHome {
             return false;
         };
         let is_free = whole(&self.0.place).is_free_of(copy);
-        is_free && copy.remove()
+        is_free && self.take_away(copy)
+    }
+
+    /// Всё, что есть в этой копии, лежит и в другом месте: её убирают. Папку закрыли — копию из неё не убрать и рядом с ней ничего не записать, поэтому о том, что спрашивать о
+    /// ней незачем, помнят в другом месте. Иначе человек отказался бы от новой работы, а ему предложили бы старую.
+    pub(super) fn take_away(&self, copy: &KeptCopy) -> bool {
+        let is_gone = copy.remove();
+        if !is_gone && copy.will_be_offered() {
+            self.safe_places().remembers_told(&copy.as_left());
+        }
+        is_gone
     }
 
     /// Работа, которая от них пошла, легла в настоящий файл: копии прошлых запусков больше не нужны ни одна. Чужое на их месте, изменённое и

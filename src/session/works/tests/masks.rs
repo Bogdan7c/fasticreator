@@ -54,6 +54,22 @@ impl Studio {
 
     /// `gates` — полки, на которые ложится готовое: проверка их очищает.
     fn beside(gates: &CacheGates, choose: impl FnOnce(&mut Chosen)) -> Self {
+        let table = Table::set(gates);
+        choose(&mut table.bench.chosen.lock().unwrap());
+        table.opens_the_film()
+    }
+}
+
+/// Всё, что нужно до монтажа: службы, подставные сети и экспорт.
+struct Table {
+    bench: Bench,
+    making: FakeMaskMaking,
+    runner: FakeRunner,
+    desk: ExportDesk,
+}
+
+impl Table {
+    fn set(gates: &CacheGates) -> Self {
         let making = FakeMaskMaking::default();
         // Накидка здесь ни при чём, пока о ней не спросят.
         making.state().veil_progress = Some(MakingProgress::Ready);
@@ -68,20 +84,31 @@ impl Studio {
             // Проснуться по сроку здесь нельзя: словам окна верят дольше, чем длится проверка.
             tools.attention = attention::Attention::trusting(desk.clone(), PATIENCE * 10);
         });
-        choose(&mut bench.chosen.lock().unwrap());
-        let (scene, film, mask) = cut_film();
-        bench.host.open(Opened::new(film)).unwrap();
         Self {
             bench,
             making,
             runner,
             desk,
+        }
+    }
+
+    /// Открывает монтаж с маской, которую пора вырезать.
+    fn opens_the_film(self) -> Studio {
+        let (scene, film, mask) = cut_film();
+        self.bench.host.open(Opened::new(film)).unwrap();
+        Studio {
+            bench: self.bench,
+            making: self.making,
+            runner: self.runner,
+            desk: self.desk,
             clip: scene.clip,
             title: scene.title,
             mask,
         }
     }
+}
 
+impl Studio {
     fn until(&self, what: &str, is_so: impl Fn() -> bool) {
         let deadline = Instant::now() + PATIENCE;
         while !is_so() {
@@ -417,6 +444,26 @@ fn a_failure_after_an_ask_is_left_to_the_person() {
     };
     assert_eq!(ask(), 1);
     assert_eq!(ask(), 2);
+}
+
+/// Настройку сменили и открыли монтаж, пока поток служб был посреди круга. Прежняя настройка новому монтажу не указ: иначе маску вырезали бы
+/// сами вопреки только что выбранному.
+#[test]
+fn a_film_opened_mid_round_is_not_read_with_former_settings() {
+    let table = Table::set(&CacheGates::default());
+    let round = table.bench.holds_next_settings_read();
+    table
+        .bench
+        .chosen
+        .lock()
+        .unwrap()
+        .objects
+        .cutting
+        .starts_at_once = false;
+    let studio = table.opens_the_film();
+    round.open();
+    studio.is_heard();
+    assert_eq!(studio.begun(), 0);
 }
 
 /// Не вышло — причину слышит и программа, а сами второй раз не берутся. Просят снова — берутся.
