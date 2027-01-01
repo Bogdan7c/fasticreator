@@ -131,6 +131,8 @@ struct Bench {
     stock: Arc<Stock>,
     /// Настройки, какими их видят службы.
     chosen: Arc<Mutex<Chosen>>,
+    /// Ворота для того, кто прочтёт настройки следующим: см. [`holds_next_settings_read`](Bench::holds_next_settings_read).
+    settings_read: Arc<Mutex<Option<Gate>>>,
     asked: std::cell::Cell<u32>,
 }
 
@@ -183,9 +185,16 @@ impl Bench {
         tools.models = ModelShelf::new(Arc::new(models.clone()));
         change(&mut tools);
         let chosen = Arc::new(Mutex::new(fake::settings().now()));
+        let settings_read = Arc::<Mutex<Option<Gate>>>::default();
         let settings = {
-            let chosen = Arc::clone(&chosen);
-            Choices::of(move || chosen.lock().unwrap().clone())
+            let (chosen, read) = (Arc::clone(&chosen), Arc::clone(&settings_read));
+            Choices::of(move || {
+                let told = chosen.lock().unwrap().clone();
+                let gate = read.lock().unwrap().take();
+                gate.into_iter().for_each(|gate| gate.pass());
+                std::thread::sleep(Duration::from_millis(20)); // ПРОБА
+                told
+            })
         };
         let mut engine = EnginePorts::new(tools.clone(), settings.clone(), desk, &limits);
         let mut services = all();
@@ -261,8 +270,18 @@ impl Bench {
             processes,
             stock,
             chosen,
+            settings_read,
             asked: Default::default(),
         }
+    }
+
+    /// Следующий, кто прочтёт настройки, встанет у ворот с прочитанным в руках. Так поток служб задерживают посреди круга.
+    fn holds_next_settings_read(&self) -> Gate {
+        let gate = Gate::default();
+        *self.settings_read.lock().unwrap() = Some(gate.clone());
+        self.engine.attention().stir();
+        gate.wait_for_work();
+        gate
     }
 
     /// Ряд, который ждёт зависших одну секунду и заменяет разом не больше стольких.
