@@ -2,7 +2,7 @@
 use super::{sounds::tone_of, *};
 use crate::{
     ears::hear_for_motions,
-    model::knowledge::Knowledge,
+    model::{ids::ClipId, knowledge::Knowledge},
     music_tests::{after, clip_named, opened, wire},
     project_file::{decode, encode},
 };
@@ -396,4 +396,33 @@ fn clips_that_wait_for_each_other_are_named() {
             "{told}"
         );
     }
+}
+
+/// Кого отпустили, открывая файл, сказано, пока открыт этот проект, и только о тех, кто ещё на монтаже.
+#[test]
+fn a_tie_let_go_on_opening_is_told_until_the_project_is_closed() {
+    let project = blurred();
+    let star = clip_named(&project, "Звезда");
+    let bench = Bench::without_card(project.clone());
+    let program = bench.program("reader", &TO_READ);
+    let told = || {
+        program
+            .read("project.problems", json!({}), None)
+            .unwrap()
+            .items
+    };
+    assert_eq!(told(), json!([]));
+    let gone = ClipId::from_value(7_000);
+    let untied = vec![gone, star];
+    let with_untied = Opened {
+        untied,
+        ..Opened::new(project.clone())
+    };
+    bench.host.open(with_untied).unwrap();
+    assert_eq!(
+        told(),
+        json!([{ "about": wire(star), "problem": "tie_let_go" }])
+    );
+    bench.host.open(Opened::new(project)).unwrap();
+    assert_eq!(told(), json!([]), "это было о прежнем проекте");
 }
