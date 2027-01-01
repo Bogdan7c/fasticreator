@@ -9,7 +9,11 @@ pub(super) fn edits_while_saving(life: &mut Life) {
     if is_busy || life.app.save.question().is_some() || life.app.save.stuck().is_some() {
         return;
     }
-    acts::person_edits(life);
+    // Отменённая метка свой номер уже потратила, и след от неё в проекте остаётся. А отменённый размер кадра возвращает всё ровно как было.
+    match life.dice.roll(2) {
+        0 => acts::person_edits(life),
+        _ => acts::person_resizes(life),
+    }
     life.disk.becomes(|now| now.is_held = true);
     match life.dice.roll(2) {
         0 => acts::person_saves(life),

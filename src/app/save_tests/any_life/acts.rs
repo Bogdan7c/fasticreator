@@ -136,7 +136,7 @@ fn program_edits(life: &mut Life) {
     life.has_edited();
 }
 
-fn person_resizes(life: &mut Life) {
+pub(super) fn person_resizes(life: &mut Life) {
     life.unique += 1;
     let size = FrameSize::new(1000 + life.unique * 2, 500).unwrap();
     let edits = vec![SettingsEdit::FrameSize(size)];
