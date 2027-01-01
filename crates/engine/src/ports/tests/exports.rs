@@ -195,6 +195,8 @@ fn the_video_is_put_in_place_only_while_the_right_stands() {
         let input = json!({ "path": target(&bench, "film.mp4") });
         program.act("one", "export.video", input).unwrap();
         wait_for_start(&bench, 1);
+        // Помощнику сказано ждать слова столько же, сколько редактор ждёт его самого.
+        assert_eq!(bench.runner.script().word_waits, [PATIENCE]);
         if is_revoked {
             let connector = ConnectorId::new("maker").unwrap();
             let nothing = Rights::read(&DiskFiles, Vec::new());

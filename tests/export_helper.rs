@@ -178,6 +178,8 @@ fn task_with_tracks(output: &Path, video: &Path, movie: Movie, tracks: Value) ->
         // Чем готовить кадры впрок: в этих роликах готовить нечего, поэтому всё по умолчанию.
         "prepared": FilmStyle::default(), "noise": NoiseLook::default(),
         "detail": DetailLook::default(), "kept_physics": null,
+        // Столько ждать слова о переезде: проверка отвечает сразу.
+        "word_wait": {"secs": 60, "nanos": 0},
         "sound": {"graph": GraphSettings::default(), "longest_tail": {"secs": 30, "nanos": 0}},
         "smooth": {"look": SmoothLook::default(), "shutter": 0.5},
         "recipe": {

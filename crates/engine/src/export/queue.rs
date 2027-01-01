@@ -32,7 +32,12 @@ use std::{
 
 /// Кто умеет выполнить экспорт. Настоящий исполнитель — процесс-помощник.
 pub trait ExportRunner: Send {
-    fn start(&mut self, snapshot: &ExportSnapshot) -> Result<Box<dyn ExportRun>, String>;
+    /// `word_wait` — сколько, дописав файл, помощнику ждать [`ExportRun::place`].
+    fn start(
+        &mut self,
+        snapshot: &ExportSnapshot,
+        word_wait: Duration,
+    ) -> Result<Box<dyn ExportRun>, String>;
 }
 
 /// Один идущий экспорт. Брошенное значение отменяет работу.
@@ -285,8 +290,8 @@ pub struct ExportJob {
 enum LastWord {
     /// Сама очередь, как только помощник спросит: сверять нечего.
     Queue,
-    /// Тот, кто несёт работу ядра: прежде он сверит право. `is_asked` — помощник уже спросил.
-    Carrier { is_asked: bool },
+    /// Тот, кто несёт работу ядра: прежде он сверит право. `is_asked` — помощник уже спросил, `waits` — сколько он ждёт ответа.
+    Carrier { is_asked: bool, waits: Duration },
 }
 
 /// Дошла ли до задачи очередь ядра.
@@ -497,17 +502,21 @@ impl ExportQueue {
         job.phase == ExportPhase::Queued
     }
 
-    /// Слово о переезде файла этой попытки скажет тот, кто зовёт: перед этим он сверит право.
-    pub(crate) fn guard(&mut self, attempt: &Attempt) {
+    /// Слово о переезде файла этой попытки скажет тот, кто зовёт: перед этим он сверит право. `waits` — сколько помощнику ждать,
+    /// пока тот ответит.
+    pub(crate) fn guard(&mut self, attempt: &Attempt, waits: Duration) {
         if let Some(job) = self.job_of(attempt) {
-            job.last_word = LastWord::Carrier { is_asked: false };
+            job.last_word = LastWord::Carrier {
+                is_asked: false,
+                waits,
+            };
         }
     }
 
     /// Ждёт ли помощник этой попытки слова от того, кто её [охраняет](Self::guard).
     pub(crate) fn awaits_word(&mut self, attempt: &Attempt) -> bool {
         let job = self.job_of(attempt);
-        job.is_some_and(|job| job.last_word == LastWord::Carrier { is_asked: true })
+        job.is_some_and(|job| matches!(job.last_word, LastWord::Carrier { is_asked: true, .. }))
     }
 
     /// Право на месте: файл ставят. Отменённому за это время слова уже не говорят.
@@ -515,7 +524,9 @@ impl ExportQueue {
         let Some(job) = self.job_of(attempt) else {
             return;
         };
-        job.last_word = LastWord::Carrier { is_asked: false };
+        if let LastWord::Carrier { is_asked, .. } = &mut job.last_word {
+            *is_asked = false;
+        }
         let (id, is_going) = (job.id, job.phase != ExportPhase::Cancelling);
         let run = self.active.as_mut().filter(|(active, _)| *active == id);
         if let Some((_, run)) = run.filter(|_| is_going) {
@@ -690,7 +701,7 @@ impl ExportQueue {
                 self.heard += 1;
                 let job = self.jobs.iter_mut().find(|job| job.id == id);
                 match job.map(|job| &mut job.last_word) {
-                    Some(LastWord::Carrier { is_asked }) => *is_asked = true,
+                    Some(LastWord::Carrier { is_asked, .. }) => *is_asked = true,
                     _ => run.place(),
                 }
                 continue;
@@ -705,7 +716,12 @@ impl ExportQueue {
             let Some(job) = queued.find(|job| job.is_ready()) else {
                 break;
             };
-            match self.runner.start(&job.snapshot) {
+            // Сама очередь отвечает в том же шаге, что и услышала вопрос: ждать ей отвечающего незачем.
+            let word_wait = match job.last_word {
+                LastWord::Carrier { waits, .. } => waits,
+                LastWord::Queue => Duration::MAX,
+            };
+            match self.runner.start(&job.snapshot, word_wait) {
                 Ok(run) => {
                     job.enter(ExportPhase::Running { progress: 0.0 });
                     self.active = Some((job.id, run));
@@ -830,6 +846,8 @@ pub mod fake {
         pub cancelled: usize,
         /// Сколько раз исполнителю велели поставить файл.
         pub placed: usize,
+        /// Сколько каждому запущенному ждать этого слова.
+        pub word_waits: Vec<Duration>,
         pub(crate) refusal: Option<String>,
     }
 
@@ -852,11 +870,16 @@ pub mod fake {
     }
 
     impl ExportRunner for FakeRunner {
-        fn start(&mut self, snapshot: &ExportSnapshot) -> Result<Box<dyn ExportRun>, String> {
+        fn start(
+            &mut self,
+            snapshot: &ExportSnapshot,
+            word_wait: Duration,
+        ) -> Result<Box<dyn ExportRun>, String> {
             if let Some(reason) = self.script().refusal.take() {
                 return Err(reason);
             }
             self.script().started.push(snapshot.clone());
+            self.script().word_waits.push(word_wait);
             Ok(Box::new(self.clone()))
         }
     }

@@ -53,7 +53,7 @@ fn a_film_sounds_as_the_montage_does() {
     queue
         .submit(order, &project, FilmStyle::default(), &shelves)
         .unwrap();
-    let mut task = ExportTask::new(queue.jobs()[0].snapshot()).unwrap();
+    let mut task = ExportTask::new(queue.jobs()[0].snapshot(), Duration::MAX).unwrap();
     task.end_ticks = MediaTime::from_secs_f64(SECONDS).ticks();
     (task.width, task.height) = (320, 180);
     (task.frame_rate_numerator, task.frame_rate_denominator) = (30, 1);

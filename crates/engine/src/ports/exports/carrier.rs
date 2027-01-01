@@ -305,7 +305,7 @@ impl Carrier {
             .caused_by(trace::RevisionId::new(revision.0))
             .value(trace::Value::count(frames))
             .send();
-        queue.guard(enlisted.attempt());
+        queue.guard(enlisted.attempt(), self.patience);
         self.carried = Some(Carried {
             frames,
             run,

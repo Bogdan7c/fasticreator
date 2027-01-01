@@ -64,6 +64,9 @@ pub(super) fn engine_refusal_text(refusal: &EngineRefusal) -> String {
         EngineRefusal::HelperSilent => {
             "The exporter stopped answering and was closed. Check the disk and the graphics driver, then try again."
         }
+        EngineRefusal::EditorSilent => {
+            "The video was written, but the editor did not confirm putting it in place, so it was not saved. Try again."
+        }
         EngineRefusal::FilmBusy => {
             "This object is still being cut out by another copy of the editor. Wait for it to finish, then try again."
         }
