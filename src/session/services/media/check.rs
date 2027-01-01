@@ -31,7 +31,7 @@ use crate::{
 };
 use document::{file_stamp::ContentMark, model::media::MediaContentKey};
 use kernel::{Frozen, WhileInHand};
-use protocol::{ActsOn, HistoryEffect, ObjectId, Refusal, Right, Value, VariantId};
+use protocol::{ActsOn, HistoryEffect, ObjectId, Refusal, RefusalCode, Right, Value, VariantId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, json};
@@ -53,7 +53,7 @@ pub struct CheckInput {
 }
 
 pub struct CheckErrand {
-    document: Project,
+    frozen: Frozen,
     sources: Vec<MediaId>,
 }
 
@@ -98,8 +98,11 @@ impl Craft for Check {
         let sources = frozen.document.media_sources().iter();
         let sources = sources.filter(|source| source.asset_path().is_some());
         let sources = sources.map(MediaSource::id).collect();
-        let document = frozen.document.clone();
-        Ok(Ordered::about(frozen, CheckErrand { document, sources }))
+        let errand = CheckErrand {
+            frozen: frozen.clone(),
+            sources,
+        };
+        Ok(Ordered::about(frozen, errand))
     }
 
     /// Одна работа на ветку, сколько бы файлов в ней ни было, и не раньше, чем на каждый посмотрели: иначе их вышло бы столько же, сколько файлов. Пропавший не сверяют: вернётся — его
@@ -131,8 +134,11 @@ impl Craft for Check {
         }
         let wanted = batches.into_values().map(|(frozen, sources)| {
             Wanted::new(key_of(frozen, &sources), move || {
-                let document = frozen.document.clone();
-                Ordered::ahead(frozen.clone(), CheckErrand { document, sources })
+                let errand = CheckErrand {
+                    frozen: frozen.clone(),
+                    sources,
+                };
+                Ordered::ahead(frozen.clone(), errand)
             })
         });
         wanted.collect()
@@ -153,10 +159,11 @@ impl Craft for Check {
 
     fn make(&self, errand: &CheckErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
         let files = underway.tools().media.memory.files.clone();
+        let (document, project) = (&errand.frozen.document, errand.frozen.project);
         let (mut found, mut unread, mut marks) = (Vec::new(), Vec::new(), Vec::new());
         for media in &errand.sources {
             underway.step();
-            let source = errand.document.media_source(*media);
+            let source = document.media_source(*media);
             let Some((source, path)) = source.and_then(|own| Some((own, own.asset_path()?))) else {
                 continue;
             };
@@ -166,7 +173,7 @@ impl Craft for Check {
             let checked = match files.checked(content, &path) {
                 // Другая ветка его уже прочла.
                 Some(Checked::Same(mark)) if is_unknown => Some(Checked::Same(mark)),
-                _ => check(&errand.document, source, &files, underway)?,
+                _ => check(document, source, &files, underway)?,
             };
             let Some(checked) = checked else {
                 unread.push(*media);
@@ -190,10 +197,11 @@ impl Craft for Check {
             .map(|own| ((own.content, own.path), own.checked))
             .collect();
         if marks.is_empty() {
-            files.are_checked(found);
+            files.are_checked(project, found);
             return Ok(Made::told(told));
         }
-        Ok(Made::edit(recognizing(marks, (files, found), told)))
+        let remember = move || files.are_checked(project, found.iter().cloned());
+        Ok(Made::edit(recognizing(marks, remember, told)))
     }
 
     #[cfg(test)]
@@ -232,7 +240,7 @@ fn print_of(own: &impl Hash) -> u64 {
     hasher.finish()
 }
 
-/// `None` — файла не видно тому, кто просит, и запоминать тут нечего.
+/// `None` — до файла не дойти, и запоминать тут нечего.
 fn check(
     document: &Project,
     source: &MediaSource,
@@ -242,8 +250,7 @@ fn check(
     let path = source.asset_path().unwrap_or_default();
     let real = match underway.enter(Right::ReadFiles, path) {
         Ok(real) => real,
-        Err(refusal) if underway.should_stop() => return Err(refusal),
-        // Не на месте, или просит тот, кого в эту папку не пускают.
+        Err(refusal) if underway.should_stop() || is_about_rights(&refusal) => return Err(refusal),
         Err(_) => return Ok(None),
     };
     if let Some(known) = source.content_mark() {
@@ -265,6 +272,14 @@ fn check(
         Some(_) if renewal.is_another_file() => Checked::Other,
         Some(mark) => Checked::Same(mark),
     }))
+}
+
+/// Просит тот, кого к этому файлу не пускают. Промолчать нельзя: он счёл бы файл испорченным, а владельцу в этот миг задан вопрос.
+fn is_about_rights(refusal: &Refusal) -> bool {
+    matches!(
+        refusal.code,
+        RefusalCode::Forbidden | RefusalCode::NeedsConfirmation
+    )
 }
 
 fn compared(known: ContentMark, path: &Path) -> Checked {
@@ -300,12 +315,10 @@ fn told(found: &[Finding], mut unread: Vec<MediaId>) -> Map<String, Value> {
     ])
 }
 
-type Records = Vec<((MediaContentKey, PathBuf), Checked)>;
-
 /// Дописывает приметы источникам, которые их ещё не знали.
 fn recognizing(
     marks: Vec<(MediaId, ContentMark)>,
-    (files, found): (KnownFiles, Records),
+    remember: impl Fn() + Send + 'static,
     told: Map<String, Value>,
 ) -> Edit {
     Edit {
@@ -315,7 +328,7 @@ fn recognizing(
         completes: None,
         told: Box::new(move |_| {
             // Вместе с правкой, не раньше: увидят, что файл сверен, а приметы у источника нет, — закажут ещё раз.
-            files.are_checked(found.iter().cloned());
+            remember();
             told.clone()
         }),
         last_look: Box::new(|| Ok(())),

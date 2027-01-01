@@ -180,11 +180,16 @@ impl KnownFiles {
         self.known().checked.get(&record).copied()
     }
 
+    /// `project` — чьи это записи. Открыт уже другой — сказанное к нему не относится, даже если номера и пути те же.
     pub(super) fn are_checked(
         &self,
+        project: ProjectTurn,
         found: impl IntoIterator<Item = ((MediaContentKey, PathBuf), Checked)>,
     ) {
-        self.known().checked.extend(found);
+        let mut known = self.known();
+        if known.project == Some(project) {
+            known.checked.extend(found);
+        }
     }
 
     /// Которая по счёту перемена этого файла была последней.
@@ -228,6 +233,7 @@ mod tests {
         project::Project,
     };
     use crate::test_support::{DirectEdits as _, TempDir};
+    use kernel::Opened;
 
     /// Записи об одном файле: одна о прежнем, другую прочитали позже.
     fn records(path: &Path) -> [MediaContentKey; 2] {
@@ -277,6 +283,54 @@ mod tests {
         known.is_read(first, &path, (2, None));
         assert_eq!(ask(&[first], Standing::Gone), [None]);
         assert_eq!(ask(&[first], third), [Some(3)]);
+    }
+
+    /// Проект и тот, что открыли после него.
+    fn two_projects() -> (ProjectTurn, ProjectTurn) {
+        let film = || Project::new(Default::default());
+        let limits = crate::session::ClientSettings::default();
+        let host = crate::session::open(film(), &limits, Default::default()).unwrap();
+        let former = host.project_turn();
+        host.open(Opened::new(film())).unwrap();
+        (former, host.project_turn())
+    }
+
+    /// Сверяют то, с чем проект открыли, и то, о чём приметы нет. Сказанное о прежнем проекте к новому не относится, хотя номера и пути те же.
+    #[test]
+    fn what_was_brought_is_checked_once_in_each_project() {
+        let folder = TempDir::new("known-files-checked");
+        let path = folder.file("voice.wav");
+        std::fs::write(&path, "whole").unwrap();
+        let mark = ContentMark::at(&path);
+        let [first, second] = records(&path);
+        let known = KnownFiles::default();
+        let (former, next) = two_projects();
+        let asks = |project, own: &[(MediaContentKey, Option<ContentMark>)]| {
+            let own: Vec<_> = own
+                .iter()
+                .map(|(content, mark)| ((*content, path.as_path()), *mark))
+                .collect();
+            known.unchecked(project, &own)
+        };
+        assert_eq!(asks(former, &[(first, mark)]), [true]);
+        // Ввезли уже при открытом проекте: его только что прочли.
+        assert_eq!(
+            asks(former, &[(first, mark), (second, mark)]),
+            [true, false]
+        );
+        assert_eq!(asks(former, &[(second, None)]), [true], "приметы нет");
+        let same = Checked::Same(mark.unwrap());
+        let found = || [(first, same), (second, same)].map(|(own, how)| ((own, path.clone()), how));
+        known.are_checked(former, found());
+        assert_eq!(
+            asks(former, &[(first, mark), (second, None)]),
+            [false, true]
+        );
+        assert_eq!(asks(next, &[(first, mark)]), [true]);
+        known.are_checked(former, found());
+        assert_eq!(asks(next, &[(first, mark)]), [true], "сказано о прежнем");
+        known.are_checked(next, [((first, path.clone()), Checked::Unclear)]);
+        assert_eq!(asks(next, &[(first, None)]), [false]);
     }
 
     /// О первом взгляде услышали поздно: машина была занята, и файл успел смениться. Прочитали прежний, и новый ещё читать.

@@ -493,6 +493,26 @@ fn a_program_may_ask_whether_the_files_are_the_same() {
     let guest = bench.guest("helper", &[Right::EditDirectly]);
     let refused = bench.acts(guest, CHECK, json!({})).unwrap_err();
     assert_eq!(refused.missing_right, Some(Right::ReadFiles));
+    // О файлах велено спрашивать — спрашивают, а не называют их нечитаемыми.
+    let grants = [
+        (Right::ReadProject, Decision::Allow),
+        (Right::EditDirectly, Decision::Allow),
+        (Right::ReadFiles, Decision::Ask),
+    ];
+    let grants = grants.map(|(right, decision)| Grant {
+        right,
+        decision,
+        scope: anywhere(right),
+    });
+    let careful = bench.guest("careful", &[]);
+    let connector = ConnectorId::new("careful").unwrap();
+    let rights = Rights::read(&DiskFiles, grants.to_vec());
+    bench.host.set_rights(&connector, rights);
+    let job = bench.orders(careful, CHECK, json!({}));
+    let JobState::Failed { refusal } = bench.ended(job) else {
+        panic!("владельца не спросили");
+    };
+    assert_eq!(refusal.code, RefusalCode::NeedsConfirmation);
 }
 
 /// Открытый проект, в котором рядом с главной веткой стоит её точная копия под вторым номером.
