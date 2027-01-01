@@ -5,14 +5,14 @@
 //! поэтому опоздавшая свежую не затирает, а подтверждают ровно то, что клиент видел.
 use super::{
     Session,
-    files::{Purpose, access_of_all},
+    files::{Barred, Purpose, access_of_all},
     hands::{Hand, HandKind, NewHand, Told, lost},
     lock::shielded,
     package::{check_size, moves_on},
     sent::{of_hand, run_sent},
     state::{Inside, Site, told},
 };
-use crate::{clients::Link, operations::Fingerprint, reasons, time::Now};
+use crate::{clients::Link, operations::Fingerprint, reasons, rights::Warrant, time::Now};
 use document::{
     editor::GestureDraft,
     model::{
@@ -153,6 +153,7 @@ impl Inside {
         link: Link,
         show: &Show,
         shown: Shown,
+        used: &[Warrant],
     ) -> Result<Option<Preview>, Refusal> {
         let checked = self.check_sound().and_then(|()| {
             let (_, hand) = self.hand_of(link, show.gesture)?;
@@ -173,6 +174,8 @@ impl Inside {
         let (_, hand) = self.hand_of(link, show.gesture)?;
         hand.number = show.number;
         hand.shown = Some(show.fingerprint);
+        // Права прежней пробы ушли вместе с её командами.
+        hand.used = used.to_vec();
         let former = (
             std::mem::replace(&mut hand.told, told),
             std::mem::replace(&mut hand.names, names),
@@ -257,6 +260,8 @@ impl Session {
         // Право на саму правку клиент получил, когда нажал: из-за каждой пробы владельца заново не спрашивают.
         let mut demands = self.demands_of(site, access)?;
         demands.needs.retain(|need| *need != site.editing());
+        // Права сверх самой правки, на которые эта проба уже опирается.
+        let mut used = Vec::new();
         if !demands.is_empty() {
             // Прав проба не тратит: спросят их, когда жест подтвердят.
             let deed = of_hand(show.gesture);
@@ -264,7 +269,11 @@ impl Session {
                 operation: None,
                 deed: &deed,
             };
-            self.within(|inside, now| inside.permit(link, &demands, asked, EditMode::DryRun, now))?;
+            used = self.within(|inside, now| {
+                inside.permit(link, &demands, asked, EditMode::DryRun, now)?;
+                let used = inside.hub.warrants_for_open(link, &demands.needs, now);
+                used.map_err(Barred::Told)
+            })?;
             demands.settle(&mut show.commands);
         }
         let attempts = match look {
@@ -280,7 +289,8 @@ impl Session {
             })?;
             let shown = shielded(|| show.run_over(draft, site.variant))?;
             let shown = shown.map_err(|unshown| self.refuse_show(link, *unshown))?;
-            if let Some(preview) = self.within(|inside, _| inside.put_shown(link, &show, shown))? {
+            let put = self.within(|inside, _| inside.put_shown(link, &show, shown, &used))?;
+            if let Some(preview) = put {
                 return Ok(preview);
             }
         }

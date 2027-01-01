@@ -83,6 +83,13 @@ impl Mailbox {
             && (!self.cut.contains(&posted.event.body.topic()) || eyes.is_own(&posted.event))
     }
 
+    /// Закрытая с подписки тема открылась: дальше она отзывается как все. Замечать это надо в тот же миг: открыть её может и
+    /// временный ответ владельца, выдач не меняющий, а кончится он отзывом.
+    pub fn notice_opened(&mut self, eyes: &Eyes<'_>) {
+        let shut = eyes.closed_topics(&self.topics);
+        self.closed.retain(|topic| shut.contains(topic));
+    }
+
     /// Права стали у клиента другими: отозванные темы обрываются, а из очереди уходит всё, чего ему больше не видно.
     /// Вернувшееся до чтения право этого не возвращает. Отдаёт выброшенное, чтобы его освободили вне замка.
     pub fn revoke(&mut self, eyes: &Eyes<'_>) -> Vec<Posted> {
@@ -92,8 +99,7 @@ impl Mailbox {
                 self.cut.push(*topic);
             }
         }
-        // Открывшаяся позже тема дальше отзывается как все.
-        self.closed.retain(|topic| shut.contains(topic));
+        self.notice_opened(eyes);
         let cut = &self.cut;
         let kept = |posted: &Posted| {
             let is_cut = cut.contains(&posted.event.body.topic());

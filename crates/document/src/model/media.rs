@@ -3,6 +3,7 @@
 //! а клип хранит только ссылку на источник по устойчивому `MediaId`.
 
 // Импортируем причину отказа модели: источник тоже валидируется.
+use crate::file_stamp::ContentMark;
 use crate::model::creative::EffectStack;
 use crate::model::difference::{Compare, DocumentObject, Property};
 use crate::model::error::ModelError;
@@ -16,7 +17,7 @@ use crate::model::settings::{FrameRate, FrameSize};
 // Сессионные адреса содержимого отделены от данных источника.
 mod content;
 mod parts;
-use content::{ContentRevision, RevisionSequence};
+use content::{ContentRevision, KnownContent, RevisionSequence};
 pub use content::{MediaContentKey, MediaRevision, PictureKey};
 // Импортируем точное время: длительность источника — это время документа.
 use crate::model::shared::{Shared, points_to_shared};
@@ -93,6 +94,7 @@ pub struct FileContent {
     duration: Time,
     frame_size: Option<FrameSize>,
     frame_rate: Option<FrameRate>,
+    mark: Option<ContentMark>,
 }
 
 impl FileContent {
@@ -109,7 +111,18 @@ impl FileContent {
             duration,
             frame_size: None,
             frame_rate: None,
+            mark: None,
         })
+    }
+
+    /// По какой примете это содержимое потом узнают. `None` — её не снимали.
+    #[must_use]
+    pub const fn with_mark(self, mark: Option<ContentMark>) -> Self {
+        Self { mark, ..self }
+    }
+
+    pub const fn mark(&self) -> Option<ContentMark> {
+        self.mark
     }
 
     pub fn with_frame_size(self, frame_size: FrameSize) -> Result<Self, ModelError> {
@@ -206,6 +219,7 @@ impl MediaSource {
             asset_path: None,
             // Новый источник начинает с исходной ревизии: содержимого ещё никто не менял.
             revision: ContentRevision::new(),
+            content: KnownContent::default(),
             corrections: EffectStack::default(),
         }
         .into())
@@ -240,13 +254,46 @@ impl MediaSource {
         self.asset_path = Some(path.to_owned());
         // Прежние миниатюра и форма волны относятся к другому файлу и больше не актуальны.
         self.revision.advance();
+        // Что за файл там лежит, скажет тот, кто его прочтёт.
+        self.content.look(None);
         Ok(true)
+    }
+
+    /// Примета содержимого, каким файл видели в последний раз. `None` — ещё не знаем.
+    pub fn content_mark(&self) -> Option<ContentMark> {
+        self.content.now()
+    }
+
+    /// К какому содержимому относится посчитанное, у которого своей приметы нет.
+    pub fn first_content_mark(&self) -> Option<ContentMark> {
+        self.content.first()
+    }
+
+    /// Файл не меняли, а примету с него сняли только теперь. Известной это не меняет, и посчитанное остаётся верным.
+    pub(crate) fn recognize(&mut self, mark: ContentMark) -> bool {
+        let is_new = self.content.now().is_none();
+        if is_new {
+            self.content.look(Some(mark));
+        }
+        is_new
+    }
+
+    /// Что о содержимом записано в файле проекта.
+    #[must_use]
+    pub(crate) fn with_content(
+        mut self,
+        now: Option<ContentMark>,
+        first: Option<ContentMark>,
+    ) -> Self {
+        self.content = KnownContent::of(now, first);
+        self
     }
 
     /// Файл под прежним путём теперь другой: посчитанное по нему больше не о нём, что бы внутри ни оказалось. `found` — что в нём нашли; `None` — прочесть его не вышло,
     /// и описание остаётся прежним.
     pub(crate) fn renew(&mut self, found: Option<FileContent>) {
         self.revision.advance();
+        self.content.look(found.and_then(|found| found.mark));
         let Some(found) = found else {
             return;
         };
@@ -412,6 +459,7 @@ pub struct MediaSourceSpec {
     color: SourceColor,
     // Путь к файлу материала, если источник пришёл из файла.
     asset_path: Option<String>,
+    mark: Option<ContentMark>,
 }
 
 // Реализация сборки описания источника.
@@ -440,7 +488,19 @@ impl MediaSourceSpec {
             color: SourceColor::AsRecorded,
             // Пути нет: источник не привязан к файлу.
             asset_path: None,
+            mark: None,
         }
+    }
+
+    /// По какой примете содержимое файла потом узнают. `None` — её не снимали.
+    #[must_use]
+    pub const fn with_mark(mut self, mark: Option<ContentMark>) -> Self {
+        self.mark = mark;
+        self
+    }
+
+    pub const fn mark(&self) -> Option<ContentMark> {
+        self.mark
     }
 
     // Приписываем описанию путь к файлу материала.
@@ -668,6 +728,7 @@ impl MediaLibrary {
                 && !self.sources[place].is_same(known)
                 && self.sources[place] == *known
                 && self.sources[place].content_key() == known.content_key()
+                && self.sources[place].content.is_same(known.content)
             {
                 self.sources[place] = known.clone();
             }
@@ -731,7 +792,15 @@ impl MediaLibrary {
                 }
                 (false, false) => is_other(own),
             };
-            let mut merged = if takes_own { own } else { now }.clone();
+            let (taken, other) = if takes_own { (own, now) } else { (now, own) };
+            let mut merged = taken.clone();
+            // Файл тот же, а примету с него успел снять только один.
+            if merged.content_key() == other.content_key() {
+                let known = merged.content.or(other.content);
+                if !known.is_same(merged.content) {
+                    merged.content = known;
+                }
+            }
             let color = pick(&own.color, &was.color, &now.color);
             if merged.color != color {
                 merged.color = color;

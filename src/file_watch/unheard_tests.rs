@@ -70,6 +70,58 @@ fn a_file_on_a_network_disk_is_looked_at_as_often_as_asked() {
     assert!(bench.believed_within(QUIET / 2));
 }
 
+/// Сервер отвалился, и зависли сразу десять его файлов. За местными смотрят как прежде: рук у них своих хватает.
+#[test]
+fn a_dead_server_does_not_take_the_hands_of_local_files() {
+    const SOON: Duration = Duration::from_millis(5);
+    let folder = TempDir::new("watch-server");
+    let server = folder.file("server");
+    fs::create_dir(&server).unwrap();
+    let far = (0..10).map(|number| server.join(format!("{number}.mov")));
+    let mut files: BTreeSet<PathBuf> = far.collect();
+    files.iter().for_each(|file| fs::write(file, "1").unwrap());
+    let near = folder.file("voice.wav");
+    fs::write(&near, "1").unwrap();
+    files.insert(near.clone());
+    let _remote = Deaf::remote(&server);
+    let (ring, rung) = channel();
+    let watch = FileWatch::start(move || {
+        let _ = ring.send(());
+    })
+    .unwrap();
+    let (wake, asleep) = channel::<()>();
+    let asleep = Mutex::new(asleep);
+    let dead = server.clone();
+    watch.before_look(move |path| {
+        if path.starts_with(&dead) {
+            let _ = asleep.lock().unwrap().recv();
+        }
+    });
+    watch.keep(&files, SOON);
+    let until = |what: &str, is_so: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !is_so() {
+            assert!(Instant::now() < deadline, "не дождались: {what}");
+            let _ = rung.recv_timeout(SOON);
+        }
+    };
+    let is_silent = |path: &PathBuf| watch.unsettled(path) == Some(Unsettled::DiskIsSilent);
+    until("слова о сервере", &|| {
+        files.iter().filter(|path| is_silent(path)).count() > MOST_SILENT
+    });
+    fs::write(&near, "12").unwrap();
+    until("перемены местного", &|| {
+        watch.settled(&near) == Some(Standing::at(&near))
+    });
+    // Сервер ожил.
+    drop(wake);
+    until("всех", &|| {
+        files
+            .iter()
+            .all(|path| watch.settled(path) == Some(Standing::at(path)))
+    });
+}
+
 /// Папку по дороге к файлу перевели на другую ссылкой. Об этом система молчит, и находит перемену редкий взгляд, а следят дальше уже за новой папкой.
 #[cfg(unix)]
 #[test]

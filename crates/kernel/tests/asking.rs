@@ -178,3 +178,76 @@ fn questions_are_numbered_from_the_given_one() {
     let questions = desk.session.questions(desk.window).unwrap();
     assert_eq!(questions[0].id, QuestionId(501));
 }
+
+/// Согласие «один раз» на чтение — на это самое чтение: другому запросу той же ветки и тому же с другим входом оно не
+/// достаётся.
+#[test]
+fn one_consent_to_a_reading_serves_that_reading_only() {
+    let desk = Desk::new();
+    let ann = desk.join("ann", vec![grant(Right::ReadProject, Decision::Ask)]);
+    let asked = ann.read("project.get", json!(null)).unwrap_err();
+    assert_eq!(asked.code, RefusalCode::NeedsConfirmation);
+    let questions = desk.session.questions(desk.window).unwrap();
+    desk.session
+        .answer(desk.window, questions[0].id, Answer::Once)
+        .unwrap();
+
+    let other = ann.read("clip.list", json!(null)).unwrap_err();
+    assert_eq!(other.code, RefusalCode::NeedsConfirmation);
+    ann.read("project.get", json!(null)).unwrap();
+    let again = ann.read("project.get", json!(null)).unwrap_err();
+    assert_eq!(again.code, RefusalCode::NeedsConfirmation);
+}
+
+/// Подписка открыта раньше временного права. Право открыло тему, вышел срок — тема отозвана, и новое согласие её само не
+/// открывает: подписываются заново.
+#[test]
+fn a_subscription_older_than_a_temporary_right_is_cut_when_it_ends() {
+    let desk = Desk::new();
+    let ann = desk.join("ann", vec![grant(Right::ReadProject, Decision::Ask)]);
+    let owner = desk.owner();
+    let clips = clips(&desk.document());
+    ann.listen(&[Topic::Document]);
+    let allow_for_a_minute = || {
+        let asked = ann.read("project.get", json!(null)).unwrap_err();
+        assert_eq!(asked.code, RefusalCode::NeedsConfirmation);
+        let questions = desk.session.questions(desk.window).unwrap();
+        let minute = Answer::For(std::time::Duration::from_secs(60));
+        desk.session
+            .answer(desk.window, questions[0].id, minute)
+            .unwrap();
+    };
+    let edits_heard = |key: &str, opacity: f64| {
+        owner.send(key, vec![fade(&clips[0], opacity)]).unwrap();
+        let news = ann.news().into_iter();
+        news.filter(|body| body.topic() == Topic::Document).count()
+    };
+
+    allow_for_a_minute();
+    assert!(edits_heard("first", 40.0) > 0);
+    desk.clock.pass(120);
+    assert_eq!(edits_heard("second", 41.0), 0, "срок вышел");
+    allow_for_a_minute();
+    assert_eq!(edits_heard("third", 42.0), 0, "прежняя подписка отозвана");
+    ann.listen(&[Topic::Document]);
+    assert!(edits_heard("fourth", 43.0) > 0);
+}
+
+/// Пока о чтении ещё надо спрашивать, снимок состояния о ветке молчит так же, как при запрете.
+#[test]
+fn the_situation_says_nothing_of_a_branch_that_is_still_to_be_asked_about() {
+    let desk = Desk::new();
+    let ann = desk.join("ann", vec![grant(Right::ReadProject, Decision::Ask)]);
+    let owner = desk.owner();
+    let clips = clips(&desk.document());
+    owner.send("edit", vec![fade(&clips[0], 40.0)]).unwrap();
+    assert_eq!(ann.situation().revision, Revision(0));
+    let asked = ann.read("project.get", json!(null)).unwrap_err();
+    assert_eq!(asked.code, RefusalCode::NeedsConfirmation);
+    let questions = desk.session.questions(desk.window).unwrap();
+    let minute = Answer::For(std::time::Duration::from_secs(60));
+    desk.session
+        .answer(desk.window, questions[0].id, minute)
+        .unwrap();
+    assert_eq!(ann.situation().revision, desk.revision());
+}

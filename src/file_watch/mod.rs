@@ -3,7 +3,11 @@
 //! Что файл сменился, решает взгляд на него, а не событие файловой системы: он одинаково работает и на сетевых дисках, и когда программа подменяет файл целиком.
 //! События только говорят, что посмотреть пора ([`listening`]): пока их нет, обходят редко. О переменах наблюдатель лишь помнит и звонит: читать и править — дело
 //! того, кому он звонит.
+mod crews;
 mod listening;
+mod mounts;
+
+pub(crate) use crews::FileWatch;
 
 use crate::disk_news::{Found, Heard, LookPace, Looks};
 use document::file_stamp::FileStamp;
@@ -239,12 +243,11 @@ impl Shared {
     }
 }
 
-/// Наблюдатель. Поток, который зависнет вместе с диском, держит один файл, а за остальными смотрит следующий.
-pub(crate) struct FileWatch(Arc<Shared>);
+/// Горстка смотрящих. Поток, который зависнет вместе с диском, держит один файл, а за остальными смотрит следующий.
+struct Crew(Arc<Shared>);
 
-impl FileWatch {
-    /// `ring` зовут из чужого потока, когда о каком-нибудь файле есть что сказать.
-    pub(crate) fn start(ring: impl Fn() + Send + Sync + 'static) -> io::Result<Self> {
+impl Crew {
+    fn start(ring: impl Fn() + Send + Sync + 'static) -> io::Result<Self> {
         let shared = Arc::new(Shared {
             state: Mutex::default(),
             moved: Condvar::new(),
@@ -258,17 +261,6 @@ impl FileWatch {
         let guard = Builder::new().name("files-guard".to_owned());
         guard.spawn(move || guard_lookers(&shared))?;
         Ok(watch)
-    }
-
-    /// Следит ровно за этими файлами и смотрит на каждый раз в `every`. На новый — сразу. Диска здесь нет: зовут откуда угодно.
-    pub(crate) fn keep(&self, paths: &BTreeSet<PathBuf>, every: Duration) {
-        self.keep_as(paths, every, Known::default);
-    }
-
-    /// То же о файлах, которые только что менялись: первому взгляду не верят и на новых. Пока два взгляда подряд не застанут такой файл одинаковым, он стоит как
-    /// [`Standing::Gone`].
-    pub(crate) fn keep_restless(&self, paths: &BTreeSet<PathBuf>, every: Duration) {
-        self.keep_as(paths, every, Known::restless);
     }
 
     fn keep_as(&self, paths: &BTreeSet<PathBuf>, every: Duration, fresh: fn() -> Known) {
@@ -290,13 +282,17 @@ impl FileWatch {
         self.0.moved.notify_all();
     }
 
-    /// Каким он стоит. `None` — на него ещё не смотрели.
-    pub(crate) fn settled(&self, path: &Path) -> Option<Standing> {
+    /// Сколько смотрящих уже зависало.
+    fn hung(&self) -> u64 {
+        self.0.state().looker
+    }
+
+    fn settled(&self, path: &Path) -> Option<Standing> {
         self.0.state().files.get(path)?.settled
     }
 
     /// То же вместе с первым взглядом.
-    pub(crate) fn stood(&self, path: &Path) -> Option<Stood> {
+    fn stood(&self, path: &Path) -> Option<Stood> {
         let state = self.0.state();
         let known = state.files.get(path)?;
         Some(Stood {
@@ -306,19 +302,19 @@ impl FileWatch {
     }
 
     /// Каким он стоит и под каким настоящим путём. `None` — на него ещё не смотрели.
-    pub(crate) fn place(&self, path: &Path) -> Option<(Standing, Option<PathBuf>)> {
+    fn place(&self, path: &Path) -> Option<(Standing, Option<PathBuf>)> {
         let state = self.0.state();
         let known = state.files.get(path)?;
         Some((known.settled?, known.real.clone()))
     }
 
-    pub(crate) fn unsettled(&self, path: &Path) -> Option<Unsettled> {
+    fn unsettled(&self, path: &Path) -> Option<Unsettled> {
         self.0.state().files.get(path)?.unsettled()
     }
 
     /// Смотрит на всё сейчас же, в этом потоке.
     #[cfg(test)]
-    pub(crate) fn look_now(&self) {
+    fn look_now(&self) {
         let paths: Vec<PathBuf> = self.0.state().files.keys().cloned().collect();
         for path in paths {
             let (now, real) = (Standing::at(&path), fs::canonicalize(&path).ok());
@@ -331,12 +327,12 @@ impl FileWatch {
 
     /// Каждый взгляд на диск начнётся с этого: так он зависает.
     #[cfg(test)]
-    pub(crate) fn before_look(&self, deed: impl Fn(&Path) + Send + Sync + 'static) {
-        *self.0.before_look.lock().unwrap() = Some(Arc::new(deed));
+    fn before_look(&self, hook: BeforeLook) {
+        *self.0.before_look.lock().unwrap() = Some(hook);
     }
 }
 
-impl Drop for FileWatch {
+impl Drop for Crew {
     /// Ждать потоки незачем: они могли зависнуть, а терять им нечего.
     fn drop(&mut self) {
         self.0.state().is_over = true;

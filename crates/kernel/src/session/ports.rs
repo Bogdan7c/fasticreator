@@ -3,7 +3,7 @@ use super::{files::AllowedFile, host::ProjectTurn, reads::Frozen};
 use crate::{
     jobs::{JobOrder, JobSeries},
     leases::Offer,
-    rights::{Files, Permit, RealPath},
+    rights::{Files, RealPath, Warrant},
     time::Clock,
 };
 use document::model::{identity::IdentitySource, project::Place};
@@ -50,8 +50,9 @@ pub struct Asked {
     pub files: Vec<AllowedFile>,
     /// Права, которые ядро выдало на это дело: на них держится и работа, если дело долгое.
     pub rights: Vec<Right>,
-    /// Разрешение, на котором идёт это действие. Его берёт тот, чьё дело переживёт ответ: [`Host::warrant_on`](super::Host::warrant_on). `None` — прав действие не требовало.
-    pub permit: Option<Permit>,
+    /// Разрешение, на котором идёт это действие, заведённое при приёме просьбы. Его берёт тот, чьё дело переживёт ответ, и
+    /// сверяет [`Host::lapse_of`](super::Host::lapse_of): отзыв гасит его насовсем. `None` — прав действие не требовало.
+    pub warrant: Option<Warrant>,
     /// Сколько работ ядро возьмёт из одной просьбы: [`Self::admits_jobs`].
     pub jobs_at_most: usize,
 }

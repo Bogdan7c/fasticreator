@@ -150,7 +150,6 @@ pub(super) struct Rewritten {
 
 /// Открытый проект целиком, взятый одним разом.
 pub(super) struct Everything {
-    pub turn: ProjectTurn,
     pub in_file: InFileNow,
     pub now: Whole,
 }
@@ -314,10 +313,13 @@ impl ProjectHome {
         })
     }
 
-    /// Проект, каким он лежит в файле и какой он сейчас.
-    pub(super) fn everything(&self, host: &Host) -> Everything {
+    /// Проект, каким он лежит в этом файле и какой он сейчас. `None` — живёт он уже не здесь.
+    pub(super) fn everything(&self, host: &Host, own: &OwnPlace) -> Option<Everything> {
         // Проект меняют под этим же замком.
         let place = whole(&self.0.place);
+        if !place.is(own) {
+            return None;
+        }
         let in_file = match &place.rewritten {
             Some(own) => InFileNow::Theirs(own.whole.clone()),
             None => place
@@ -325,11 +327,10 @@ impl ProjectHome {
                 .clone()
                 .map_or(InFileNow::Nothing, InFileNow::Ours),
         };
-        Everything {
-            turn: place.turn,
+        Some(Everything {
             in_file,
             now: host.work().0,
-        }
+        })
     }
 
     /// Прочли ли уже запись с этим отпечатком, которую на месте нашей оставил кто-то другой.

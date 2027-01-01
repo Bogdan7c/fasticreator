@@ -236,6 +236,20 @@ impl Progress {
         self.kept.as_ref().is_some_and(|kept| kept.is_rejected())
     }
 
+    /// По чему видно, что расчёт живёт: который он по счёту, собраны ли тела, сколько шагов и кусков ленты готово и кончился ли он.
+    #[cfg(test)]
+    pub(super) fn signs_of_life(&self) -> (u64, bool, usize, usize, bool) {
+        let ready = self.tape.reels.iter().flatten().count();
+        let has_bodies = self.layout.is_some();
+        (
+            self.round,
+            has_bodies,
+            self.steps.len(),
+            ready,
+            self.is_over,
+        )
+    }
+
     /// Который это расчёт того же мира.
     pub(super) const fn round(&self) -> u64 {
         self.round

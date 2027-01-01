@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used)]
 use super::{
     KeptShelf,
-    kept_tests::{Desk, Folder, answers, drawn, ended, letter},
+    kept_tests::{Desk, Folder, ended, letter, shown},
 };
 use crate::{
     model::{physics::PhysicsKnob as Knob, project::Project},
@@ -69,8 +69,7 @@ impl<'a> Life<'a> {
             let alone = Folder::new("life-alone");
             Desk::open(&film(self.bounce), &alone).frame(MOMENTS[at])
         });
-        let plan = self.plan.clone();
-        let shown = answers(move || drawn(&plan, MOMENTS[at]));
+        let shown = shown(self.plan.clone(), MOMENTS[at]);
         assert!(shown == *wanted, "кадр не тот: {:#?}", self.story);
     }
 

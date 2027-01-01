@@ -4174,7 +4174,7 @@
       },
       "kind": "action",
       "output": {"$schema":"https://json-schema.org/draft/2020-12/schema","title":"null","type":"null"},
-      "refusals": ["window.not_ready","window.busy","window.moved","voice.no_place"],
+      "refusals": ["window.not_ready","window.busy","window.moved","window.hidden","voice.no_place"],
       "rights": ["microphone","edit_directly"],
       "summary": "Начинает запись голоса с места, где стоит плейхед: включает микрофон, отсчитывает три секунды и пускает монтаж. Человек видит отсчёт и подпись, кто её начал, и обрывает её в любой миг. Дубль встаёт на монтаж одной правкой. Как идёт запись и чем кончилась, говорит voice.recording."
     },
@@ -6552,6 +6552,8 @@
       "output": {"properties":{"job":{"type":"integer"}},"required":["job"],"type":"object"},
       "refusals": [
         "project.not_named",
+        "physics.folder_busy",
+        "physics.changed",
         "file.open_elsewhere",
         "file.not_read",
         "physics.needed_elsewhere",
@@ -6620,6 +6622,7 @@
       "refusals": [
         "physics.nothing",
         "project.not_named",
+        "physics.folder_busy",
         "file.open_elsewhere",
         "file.not_read",
         "engine.failed",
@@ -6646,6 +6649,7 @@
         "works.not_stored",
         "physics.not_brought",
         "project.not_named",
+        "physics.folder_busy",
         "file.open_elsewhere",
         "file.not_read",
         "kernel.crashed",
@@ -7859,9 +7863,13 @@
           "file": {
             "description": "Полный путь незаконченной записи, как его назвал `voice.find_unfinished`.",
             "type": "string"
+          },
+          "sign": {
+            "description": "Её примета оттуда же: под тем же именем могла лечь уже другая запись.",
+            "type": "string"
           }
         },
-        "required": ["file"],
+        "required": ["file","sign"],
         "type": "object"
       },
       "kind": "job",
@@ -7869,6 +7877,7 @@
       "refusals": [
         "engine.failed",
         "media.file_missing",
+        "voice.another_recording",
         "media.in_use",
         "kernel.crashed",
         "project.replaced",
@@ -7877,7 +7886,7 @@
         "job.silent"
       ],
       "rights": ["microphone","write_files"],
-      "summary": "Убирает незаконченную запись голоса в корзину системы: оттуда её ещё можно вернуть. Чужого файла, идущей записи и той, что стоит в открытом проекте, не трогает."
+      "summary": "Убирает незаконченную запись голоса в корзину системы: оттуда её ещё можно вернуть. `sign` — примета, с которой её нашли: лежит под этим именем уже другая запись — отказ `voice.another_recording`, и спросить надо заново. Чужого файла, идущей записи и той, что стоит в открытом проекте, не трогает."
     },
     {
       "acts_on": "whole",
@@ -7900,7 +7909,7 @@
       "output": {"properties":{"job":{"type":"integer"}},"required":["job"],"type":"object"},
       "refusals": ["engine.failed","kernel.crashed","project.replaced","works.stuck","session.closing","job.silent"],
       "rights": ["microphone","read_files"],
-      "summary": "Ищет в этих папках записи голоса, которые никто не дописал: программа упала или погас свет. Идущую прямо сейчас и ту, что уже стоит в открытом проекте, не называет, папки нет — нет и записей. Итог — `found`, последние первыми: `file`, сколько в нём `seconds` звука и `written_at`. Файлов не меняет: обычной запись делает `voice.restore`, а убирает `voice.discard`."
+      "summary": "Ищет в этих папках записи голоса, которые никто не дописал: программа упала или погас свет. Идущую прямо сейчас и ту, что уже стоит в открытом проекте, не называет, папки нет — нет и записей. Итог — `found`, последние первыми: `file`, его примета `sign`, сколько в нём `seconds` звука и `written_at`. `look_again_in` — через сколько секунд спросить ещё раз: диск замков не умеет, а в какой-то файл писали недавно, и идёт эта запись или брошена, скажет только время. Файлов не меняет: обычной запись делает `voice.restore`, а убирает `voice.discard`."
     },
     {
       "acts_on": "whole",

@@ -268,11 +268,11 @@ fn a_mark_reaches_the_disk_without_waiting_for_a_chapter() {
     let stand = stand(small());
     pour(&stand, 0, 1);
     stand.flight.pin(AROUND).unwrap();
+    // Имя файла видно раньше, чем записанное переживёт пропажу питания, поэтому ждут обоих. Новых шагов нет, и следующая глава не придёт.
     wait_until("отметка на диске", || {
-        pins(&stand.storages) == 1
+        let marks = stand.storages.unsettled(FOLDER);
+        pins(&stand.storages) == 1 && marks.iter().all(|name| !name.ends_with(".fckept"))
     });
-    let marks = stand.storages.unsettled(FOLDER);
-    assert!(marks.iter().all(|name| !name.ends_with(".fckept")));
 }
 
 /// Файлы прошлого запуска на время перестали открываться. Чьи они и о чём, не узнать, и ничего из них не стирают: ни записей, ни

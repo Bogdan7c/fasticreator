@@ -107,7 +107,7 @@ fn a_big_order_is_kept_once() {
         remembered: None,
         files: Vec::new(),
         rights: Vec::new(),
-        permit: None,
+        warrant: None,
         jobs_at_most: 100,
     };
     let settings = fake::settings().now();

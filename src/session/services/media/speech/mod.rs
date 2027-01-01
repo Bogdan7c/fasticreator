@@ -52,8 +52,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Map;
 use std::{
     cell::OnceCell,
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 pub const TRANSCRIBE: &str = "speech.transcribe";
@@ -144,7 +145,7 @@ impl Transcribe {
             needs: Vec::new(),
             files: Vec::new(),
             material: SpeechMaterial::Absent,
-            lost: HashSet::new(),
+            lost: HashMap::new(),
         };
         for (at, frozen) in asked.view.documents.iter().enumerate() {
             let is_shown = at == 0;
@@ -168,10 +169,10 @@ impl Transcribe {
                 let own = spoken.needs(if is_read { near } else { Time::ZERO });
                 if is_read {
                     order.material = SpeechMaterial::of(&spoken, &own);
-                    order.lost.clone_from(&lost);
                 }
                 order.needs.extend(own);
             }
+            order.lost.insert(frozen.variant, Arc::new(lost));
         }
         let is_taken = speech.orders(own, asked, order);
         is_taken.then_some(()).ok_or(Unheard::CalledOff)

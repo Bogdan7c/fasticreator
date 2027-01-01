@@ -7,7 +7,7 @@ use crate::{
     session::services::media::fake::thrown,
 };
 use media_engine::recording::{LostSound, TakePart, leave_unfinished};
-use protocol::{MakeVariant, ObjectId, VariantId, window::VoiceRecordingEnd};
+use protocol::{JobState, MakeVariant, ObjectId, VariantId, window::VoiceRecordingEnd};
 
 fn countdown_of(booth: &mut Booth, seconds: u32) {
     let app = booth.window.app();
@@ -120,6 +120,44 @@ fn a_take_the_disk_holds_lands_later_where_it_was_said() {
     assert_eq!(booth.voices().len(), 1);
 }
 
+/// Первый дубль диск дописал последним, а на том же месте успели сказать второй. Звучит второй: сказан он позже, что бы ни делал диск.
+#[test]
+fn a_take_that_lands_late_does_not_silence_the_newer_one() {
+    let mut booth = Booth::new();
+    booth.window.seek(1.0);
+    let (opened, started) = booth.roll();
+    booth.speak(3.0, 0.5);
+    let late = booth.take(opened, started - opened + 3.0);
+    let app = booth.window.app();
+    let other = app.controller.make_variant("Other").unwrap();
+    app.show_variant(other);
+    booth.window.settle();
+    assert_eq!(booth.notice(), notices::RECORDING_STILL_SAVED);
+    booth.window.app().show_variant(VariantId::MAIN);
+    booth.window.settle();
+    booth.record(2.0, 1.0);
+    assert_eq!(booth.pieces(true), [part("Voice 2", 2.0, 3.0)]);
+    booth
+        .microphone
+        .state()
+        .former
+        .insert(1, RecordingPhase::Finished(late));
+    booth.window.wait_until("дубль встал", |window| {
+        window.app().leaving_voices.is_empty()
+    });
+    let mut heard = booth.pieces(true);
+    heard.sort_by_key(|(_, from, _)| *from);
+    let expected = [
+        part("Voice 1", 1.0, 2.0),
+        part("Voice 2", 2.0, 3.0),
+        part("Voice 1", 3.0, 4.0),
+    ];
+    assert_eq!(heard, expected);
+    assert_eq!(booth.pieces(false), [part("Voice 1", 2.0, 3.0)]);
+    let notice = booth.notice();
+    assert!(notice.contains("newer take"), "{notice}");
+}
+
 /// Отсчёт прервали, или микрофон ещё только включался, а устройство не отпускает. Слушать оно не перестало, и окно говорит об этом до конца: индикатор горит, вторую запись рядом не
 /// начать. Отпустило — всё как обычно.
 #[test]
@@ -213,6 +251,62 @@ fn an_unwanted_recording_goes_to_the_trash_after_a_second_question() {
         window.app().state.last_notice.as_deref() == Some(notices::VOICE_IN_TRASH)
     });
     assert!(!booth.window.app().unfinished_voices.is_asked());
+}
+
+/// Диск замков не умеет, и по свежему файлу не понять, пишут ли его: скажет только время. Окно ждёт его само и ищет ещё раз, а не откладывает до следующего запуска.
+#[test]
+fn a_recording_that_could_be_alive_is_looked_for_again() {
+    let mut booth = Booth::new();
+    let folder = booth._folder.path().join("Voice recordings");
+    booth.window.wait_until("первого поиска", |window| {
+        window.app().asked_works.is_empty()
+    });
+    leave_unfinished(&folder, 65);
+    for _ in 0..20 {
+        booth.window.settle();
+        assert!(!booth.window.app().unfinished_voices.is_asked());
+    }
+    let told = serde_json::json!({ "found": [], "look_again_in": 0.2 });
+    let state = JobState::Done { result: Some(told) };
+    booth
+        .window
+        .app()
+        .end_voice_search(crate::app::asked_works::Ending {
+            state,
+            is_same_project: true,
+        });
+    booth.window.wait_until("вопроса", |window| {
+        window.app().unfinished_voices.is_asked()
+    });
+}
+
+/// Пока человек отвечал, под тем же именем легла другая запись. Её он не видел, и в корзину она не уходит: о ней спрашивают заново.
+#[test]
+fn a_recording_that_was_never_shown_is_not_removed() {
+    let mut booth = Booth::new();
+    let home = TempDir::new("voice-another");
+    let folder = home.path().join("Voice recordings");
+    let path = leave_unfinished(&folder, 65);
+    booth.window.app().data_folder = Some(home.path().to_owned());
+    let is_asked = |window: &mut Window| window.app().unfinished_voices.is_asked();
+    booth.window.wait_until("вопроса", is_asked);
+    booth.window.settle();
+    booth.window.click(notices::DISCARD_VOICES);
+    booth.window.settle();
+    std::fs::remove_file(&path).unwrap();
+    leave_unfinished(&folder, 7);
+    booth.window.click("Move to trash");
+    booth.window.wait_until("нового вопроса", is_asked);
+    booth.window.settle();
+    assert!(path.exists() && !thrown(&path).exists());
+    booth.window.harness.get_by_label_contains("0:07");
+    // А эту он видел.
+    booth.window.click(notices::DISCARD_VOICES);
+    booth.window.settle();
+    booth.window.click("Move to trash");
+    booth
+        .window
+        .wait_until("корзины", |_| thrown(&path).exists());
 }
 
 /// Человек закрывает проект, а диск молчит. Окно ждёт не дольше, чем ему осталось, а дубль, который дописался уже при другом проекте, остаётся файлом.

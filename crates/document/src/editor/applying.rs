@@ -166,6 +166,10 @@ fn run_command(
             .renew_media_source(media, found)
             .map(|outcome| edited(outcome, DocumentChange::MediaSourceRenewed { media }))
             .map_err(CommandError::Media),
+        EditorCommand::RecognizeMediaSource { media, mark } => document
+            .recognize_media_source(media, mark)
+            .map(|outcome| edited(outcome, DocumentChange::MediaSourceRecognized { media }))
+            .map_err(CommandError::Media),
         EditorCommand::SetSourceColor { sources, color } => document
             .set_source_color(&sources, color)
             .map(|outcome| edited(outcome, DocumentChange::SourceColorSet { sources }))
@@ -688,12 +692,12 @@ fn run_command(
         EditorCommand::AddVoiceTake {
             source,
             place,
-            older,
+            takes,
         } => {
             let mut attempt = document.clone();
             let media = attempt.add_source(source).map_err(CommandError::Model)?;
             let inserted = attempt
-                .insert_voice_take(media, place, &older)
+                .insert_voice_take(media, place, &takes)
                 .map_err(CommandError::Clip)?;
             *document = attempt;
             let added = DocumentChange::MediaSourceAdded { media };

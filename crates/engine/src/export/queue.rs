@@ -43,6 +43,8 @@ pub trait ExportRun: Send {
     fn cancel(&mut self);
     /// Отменяет и ждёт не дольше `patience`: зависшего останавливают силой.
     fn cancel_within(&mut self, patience: Duration);
+    /// Отвечает на [`RunEvent::ReadyToPlace`]: ставь файл на место.
+    fn place(&mut self);
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -51,6 +53,8 @@ pub enum RunEvent {
     Progress(f32),
     /// Эти клипы пойдут в файл без улучшения, о котором просили.
     Unimproved(Vec<Unimproved>),
+    /// Ролик дописан и ждёт слова, чтобы встать на место.
+    ReadyToPlace,
     Finished,
     Cancelled,
     Failed(HelperFailure),
@@ -60,7 +64,7 @@ impl RunEvent {
     /// Кончилась ли на этом работа исполнителя.
     const fn is_last(&self) -> bool {
         match self {
-            Self::Progress(_) | Self::Unimproved(_) => false,
+            Self::Progress(_) | Self::Unimproved(_) | Self::ReadyToPlace => false,
             Self::Finished | Self::Cancelled | Self::Failed(_) => true,
         }
     }
@@ -273,6 +277,16 @@ pub struct ExportJob {
     given_up: Option<HelperFailure>,
     /// Видел ли человек, чем кончилось.
     is_seen: bool,
+    last_word: LastWord,
+}
+
+/// Кто говорит помощнику «ставь файл на место».
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LastWord {
+    /// Сама очередь, как только помощник спросит: сверять нечего.
+    Queue,
+    /// Тот, кто несёт работу ядра: прежде он сверит право. `is_asked` — помощник уже спросил.
+    Carrier { is_asked: bool },
 }
 
 /// Дошла ли до задачи очередь ядра.
@@ -424,6 +438,7 @@ impl ExportQueue {
                 turn: Turn::Awaited(None),
                 given_up: None,
                 is_seen: false,
+                last_word: LastWord::Queue,
             });
             (id, attempt)
         });
@@ -469,6 +484,7 @@ impl ExportQueue {
             attempt: std::mem::replace(&mut job.attempt, attempt.clone()),
         }));
         (job.given_up, job.is_seen) = (None, false);
+        job.last_word = LastWord::Queue;
         Ok(attempt)
     }
 
@@ -479,6 +495,32 @@ impl ExportQueue {
         };
         job.turn = Turn::Called;
         job.phase == ExportPhase::Queued
+    }
+
+    /// Слово о переезде файла этой попытки скажет тот, кто зовёт: перед этим он сверит право.
+    pub(crate) fn guard(&mut self, attempt: &Attempt) {
+        if let Some(job) = self.job_of(attempt) {
+            job.last_word = LastWord::Carrier { is_asked: false };
+        }
+    }
+
+    /// Ждёт ли помощник этой попытки слова от того, кто её [охраняет](Self::guard).
+    pub(crate) fn awaits_word(&mut self, attempt: &Attempt) -> bool {
+        let job = self.job_of(attempt);
+        job.is_some_and(|job| job.last_word == LastWord::Carrier { is_asked: true })
+    }
+
+    /// Право на месте: файл ставят. Отменённому за это время слова уже не говорят.
+    pub(crate) fn give_word(&mut self, attempt: &Attempt) {
+        let Some(job) = self.job_of(attempt) else {
+            return;
+        };
+        job.last_word = LastWord::Carrier { is_asked: false };
+        let (id, is_going) = (job.id, job.phase != ExportPhase::Cancelling);
+        let run = self.active.as_mut().filter(|(active, _)| *active == id);
+        if let Some((_, run)) = run.filter(|_| is_going) {
+            run.place();
+        }
     }
 
     /// Принятый заказ отменили раньше, чем до него дошла очередь. Начатого это не касается.
@@ -644,6 +686,15 @@ impl ExportQueue {
                 return;
             };
             let id = *id;
+            if event == RunEvent::ReadyToPlace {
+                self.heard += 1;
+                let job = self.jobs.iter_mut().find(|job| job.id == id);
+                match job.map(|job| &mut job.last_word) {
+                    Some(LastWord::Carrier { is_asked }) => *is_asked = true,
+                    _ => run.place(),
+                }
+                continue;
+            }
             if event.is_last() {
                 self.active = None;
             }
@@ -689,6 +740,8 @@ impl ExportQueue {
                 job.attempt.course().unimproved = clips;
                 return;
             }
+            // Отвечает на это [`Self::advance`]: строке тут меняться не в чем.
+            RunEvent::ReadyToPlace => return,
             RunEvent::Finished => {
                 let unimproved = job.unimproved();
                 let news = ExportNews::Finished { file, unimproved };
@@ -775,6 +828,8 @@ pub mod fake {
         pub started: Vec<ExportSnapshot>,
         pub(crate) events: VecDeque<RunEvent>,
         pub cancelled: usize,
+        /// Сколько раз исполнителю велели поставить файл.
+        pub placed: usize,
         pub(crate) refusal: Option<String>,
     }
 
@@ -816,6 +871,10 @@ pub mod fake {
         }
 
         fn cancel_within(&mut self, _: Duration) {}
+
+        fn place(&mut self) {
+            self.script().placed += 1;
+        }
     }
 }
 

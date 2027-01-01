@@ -113,7 +113,7 @@ pub(super) fn asked_to_write(bench: &Bench, program: &Program, path: &str) -> ke
         variant: VariantId::MAIN,
         files: vec![sent],
         rights: TO_EXPORT.to_vec(),
-        permit: None,
+        warrant: None,
         jobs_at_most: 1,
     }
 }
@@ -184,6 +184,39 @@ fn a_cancelled_export_stops_its_helper() {
     bench.runner.send(RunEvent::Cancelled);
     let stopped = program.wait_for_job(job, JobState::is_over);
     assert_eq!(stopped.state, JobState::Cancelled);
+}
+
+/// Помощник дописал ролик и ждёт слова. Пока право на месте, слово дают; отобранное раньше в файл ролик не пускает.
+#[test]
+fn the_video_is_put_in_place_only_while_the_right_stands() {
+    for is_revoked in [false, true] {
+        let bench = Bench::new(counting_film());
+        let program = bench.program("maker", &TO_EXPORT);
+        let input = json!({ "path": target(&bench, "film.mp4") });
+        program.act("one", "export.video", input).unwrap();
+        wait_for_start(&bench, 1);
+        if is_revoked {
+            let connector = ConnectorId::new("maker").unwrap();
+            let nothing = Rights::read(&DiskFiles, Vec::new());
+            bench.host.set_rights(&connector, nothing);
+        }
+        bench.runner.send(RunEvent::ReadyToPlace);
+        let deadline = Instant::now() + PATIENCE;
+        let answered = || {
+            let script = bench.runner.script();
+            (script.placed, script.cancelled)
+        };
+        while answered() == (0, 0) {
+            assert!(Instant::now() < deadline, "помощнику не ответили");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let (placed, cancelled) = answered();
+        assert_eq!(
+            (placed, cancelled > 0),
+            (usize::from(!is_revoked), is_revoked)
+        );
+        bench.runner.send(RunEvent::Cancelled);
+    }
 }
 
 /// Заказ считается начатым и пока ждёт в ядре, и пока пишется: служба по нему решает, можно ли уходить.

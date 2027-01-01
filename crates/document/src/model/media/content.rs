@@ -3,6 +3,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::file_stamp::ContentMark;
 use crate::model::ids::MediaId;
 use crate::model::source_color::SourceColor;
 
@@ -145,6 +146,59 @@ impl PartialEq for ContentRevision {
         // Ревизия — состояние кэша, а не содержимое файла проекта. Dirty определяется
         // путём и метаданными источника: возвращение к сохранённому пути снимает Dirty,
         // даже если промежуточная перепривязка выдала другой сессионный номер.
+        true
+    }
+}
+
+/// Какое содержимое у файла источника, насколько это известно.
+///
+/// Это факт о мире, а не выбор человека: в сохранённое содержимое проекта он не входит, и `Ctrl+Z` его не возвращает.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct KnownContent {
+    /// `None` — файл ещё не смотрели или прочесть его не вышло.
+    now: Option<ContentMark>,
+    /// Каким его увидели впервые. К этому содержимому относят посчитанное, которое своей приметы не помнит: так было в проектах, где её ещё не записывали.
+    first: Option<ContentMark>,
+}
+
+impl KnownContent {
+    pub(super) fn of(now: Option<ContentMark>, first: Option<ContentMark>) -> Self {
+        Self {
+            now,
+            first: first.or(now),
+        }
+    }
+
+    pub(super) const fn now(self) -> Option<ContentMark> {
+        self.now
+    }
+
+    pub(super) const fn first(self) -> Option<ContentMark> {
+        self.first
+    }
+
+    /// Файл посмотрели ещё раз.
+    pub(super) fn look(&mut self, now: Option<ContentMark>) {
+        *self = Self::of(now, self.first);
+    }
+
+    /// Знают ли оба одно и то же. Равенство о приметах молчит.
+    pub(super) fn is_same(self, other: Self) -> bool {
+        (self.now, self.first) == (other.now, other.first)
+    }
+
+    /// Один и тот же файл видели двое, и один из них знает больше.
+    pub(super) fn or(self, other: Self) -> Self {
+        Self {
+            now: self.now.or(other.now),
+            first: self.first.or(other.first),
+        }
+    }
+}
+
+impl PartialEq for KnownContent {
+    fn eq(&self, _other: &Self) -> bool {
+        // Старому проекту примету дописывают при первом взгляде на файл. «Несохранённым» он от этого не становится.
         true
     }
 }

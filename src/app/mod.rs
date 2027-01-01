@@ -301,6 +301,7 @@ pub struct EditorApp {
     voice: Option<voice_recording::VoiceRecording>,
     /// Законченные записи, чьи файлы ещё дописываются: диск не ответил вовремя, и окно их не ждёт.
     leaving_voices: Vec<voice_recording::VoiceRecording>,
+    take_turns: voice_takes::TakeTurns,
     /// Сколько пропало в последней.
     voice_lost: media_engine::recording::LostSound,
     /// Чем кончилась прошлая запись голоса в этом проекте: об этом спрашивает программа, которая её начала.
@@ -368,6 +369,7 @@ pub struct EditorApp {
     errands: Arc<Errands>,
     /// Что окно рассказывает о себе чужим программам.
     window_teller: window_desk::WindowTeller,
+    put_away: window_desk::PutAway,
     /// Что на экране и что слышно, для чужих программ.
     screen_teller: screen_desk::ScreenTeller,
     // Очередь импорта: выбранные файлы, которые ещё не стали источниками документа.
@@ -777,7 +779,9 @@ impl EditorApp {
             ),
             microphone: services.microphone,
             voice: None,
+            put_away: window_desk::PutAway::default(),
             leaving_voices: Vec::new(),
+            take_turns: voice_takes::TakeTurns::default(),
             voice_lost: Default::default(),
             voice_end: None,
             hand: record_desk::Hand::default(),
@@ -1174,7 +1178,7 @@ impl EditorApp {
         self.follow_surfaces(ui.ctx());
         self.follow_objects(ui.ctx());
         self.follow_transcript();
-        self.look_for_unfinished_voices();
+        self.look_for_unfinished_voices(ui.ctx());
         self.follow_voice_recording(ui.ctx());
         self.follow_cache(ui.ctx());
         self.follow_kept_physics();
@@ -1317,6 +1321,7 @@ impl EditorApp {
                 }
                 // Сворачивание окна.
                 top_bar::TopBarAction::Minimize => {
+                    self.window_is_put_away();
                     // Просим окно свернуться.
                     context.send_viewport_cmd(ViewportCommand::Minimized(true));
                 }

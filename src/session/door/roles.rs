@@ -6,6 +6,7 @@ use super::connectors::Connector;
 use kernel::Charter;
 use protocol::{Decision, Grant, Right, Scope};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 pub use kernel::names_a_place as needs_folders;
 
@@ -121,11 +122,15 @@ fn allowing(grants: &[Grant]) -> impl Iterator<Item = &Grant> {
 
 /// Меняет папки программы: добавленную получают все свои разрешения на файлы, убранную теряют все, а разные списки у чтения и
 /// записи так и остаются разными. Разрешения, которому больше негде действовать, не остаётся: пустой список открыл бы весь диск.
+///
+/// Сужение никогда не расширяет. У программы с ролью за исчезнувшим своим разрешением встало бы слово роли — в папках, где сама
+/// программа этого права не имела. Поэтому на его месте остаётся запрет: снимает его слово о том же праве.
 pub fn move_to(connector: &mut Connector, folders: Vec<String>) {
     let added: Vec<_> = folders
         .iter()
         .filter(|folder| !connector.folders.contains(folder))
         .collect();
+    let mut left_without_place = BTreeSet::new();
     connector.grants.retain_mut(|grant| {
         let is_placed = grant.decision != Decision::Deny
             && needs_folders(grant.right)
@@ -140,8 +145,23 @@ pub fn move_to(connector: &mut Connector, folders: Vec<String>) {
                 own.push((*folder).clone());
             }
         }
+        if own.is_empty() {
+            left_without_place.insert(grant.right);
+        }
         !own.is_empty()
     });
+    if connector.role.is_some() {
+        for right in left_without_place {
+            // Осталась другая своя строка об этом праве — слово роли и так не придёт.
+            if !connector.grants.iter().any(|own| own.right == right) {
+                connector.grants.push(Grant {
+                    right,
+                    decision: Decision::Deny,
+                    scope: Scope::default(),
+                });
+            }
+        }
+    }
     connector.folders = folders;
 }
 
