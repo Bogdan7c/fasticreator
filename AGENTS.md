@@ -57,6 +57,20 @@ These rules apply to every part of the project: player-core, render, decoder, wo
 
 9. Before implementing a feature, briefly describe the architecture: which modules own the state, which methods form the boundaries, which invariants must not be broken, and which tests will enforce them.
 
+## Five mistakes we do not repeat
+
+Owner's rule (01.01.2027). Independent reviews kept finding the same few mistakes in different modules. These rules hold for every change, by a person or an agent. Words alone did not stop them, so each rule has an automatic check, and new code falls under it by itself.
+
+1. **Check again right before the step that cannot be undone.** Replacing or deleting a file, writing into the project, granting a right, opening the microphone: everything the decision rests on is checked after the last wait, not before it. A late result never overwrites a newer decision of the person.
+2. **"Unknown" is never "yes".** No answer, a closed channel, a missing mark, a dropped frame, a half-made input are outcomes of their own, with a name. They are never read as success, as "nothing has changed" or as plain silence. Every wait ends: by an answer, by a named refusal or by a limit.
+3. **One fact has one owner.** Everyone else asks the owner. What the person reads on the screen and what the core allows or does come from the same place. Two ways to do one thing (remove a role, take a role off) run the same code.
+4. **A test proves the result, not the name.** It checks what changed, where, how many times and what the person is told, and that nothing else changed. For work that takes time it also changes the world in the middle: an edit by hand, undo, another variant or project, a replaced file, a revoked right, a cancel. A stand must not add frames, retries or waits that the real program does not have.
+5. **An accepted action reaches its end without the next frame.** The window may be minimized or closed right after the click. What was ordered, stopped or confirmed is handed over in the same frame.
+
+Before handing work over, the author answers these five points in writing: where each applies in the change and which test proves it. For work that replaces or deletes files, changes rights or opens the microphone, the independent review reads the design before the code is written.
+
+Where the checks live: `docs/core/checks.md`, section "Five mistakes".
+
 ## GPU-first, CPU-orchestrated
 
 Owner's rule (26.12.2026). Every design in Fasticreator starts from this principle. The processor decides what to do; the video card does the mass work.
