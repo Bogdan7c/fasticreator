@@ -320,7 +320,12 @@ fn a_microphone_cancelled_before_it_opened_stays_closed() {
         steady(1.0, Instant::now())(maker)
     };
     let disk = Arc::new(Mutex::new(Late(told)));
-    let recorder = Recorder::start_with((folders(&home), disk), RULES, silent_wake(), open);
+    let recorder = Recorder::start_with(
+        (folders(&home), disk),
+        RULES,
+        (Cutoff::never(), silent_wake()),
+        open,
+    );
     recorder.abandon();
     assert!(!recorder.is_microphone_open());
     drop(tell);
