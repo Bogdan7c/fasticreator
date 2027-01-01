@@ -169,6 +169,7 @@ pub fn acted(action: &str, shelf: Option<ShelfName>) -> Option<String> {
         "voice.clean" => "Cleaned a voice".to_owned(),
         "voice.find_unfinished" => "Looked for unfinished recordings".to_owned(),
         "voice.restore" => "Restored a voice recording".to_owned(),
+        "voice.discard" => "Moved a voice recording to the trash".to_owned(),
         "media.import" => "Added files".to_owned(),
         "drawing.import" => "Added a drawing".to_owned(),
         "drawing.refresh" => "Updated a graphic from its file".to_owned(),

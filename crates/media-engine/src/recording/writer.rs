@@ -25,6 +25,11 @@ impl Reel {
     fn saved_to(&self) -> u64 {
         self.from + self.draft.confirmed()
     }
+
+    /// Докуда в нём есть сказанное, даже если диск его не подтвердил.
+    fn said_to(&mut self) -> u64 {
+        self.from.saturating_add(self.draft.said())
+    }
 }
 
 pub(super) struct Writer<'a> {
@@ -289,29 +294,34 @@ impl Written {
 
     /// Файлы не нужны: их убирают, пока под их именами они сами.
     pub(super) fn remove(self) {
-        self.reels.into_iter().for_each(|own| own.draft.remove());
+        self.reels.iter().for_each(|own| own.draft.remove());
     }
 
     /// Ставит файлы на место. Чего ни в одном нет, то потеряно.
+    ///
+    /// Файл, весь звук которого лежит в соседних, уходит. Под рабочим именем остаётся только то, чего больше нет нигде: его предложит вернуть следующий запуск.
     pub(super) fn settle(self, shelf: &Shelf, sample_rate: u32) -> Saved {
         let time = |samples: u64| MediaTime::from_samples(samples as i64, sample_rate);
         let mut trouble = self.interrupted;
         let mut parts = Vec::new();
         let mut missing = self.holes;
         let mut saved_to = 0;
-        for Reel { mut draft, from } in self.reels {
-            if draft.written() == 0 {
-                draft.remove();
-                continue;
-            }
-            // Нового сверх прежних в нём нет. Звук всё равно не стирают: файл лежит под рабочим именем, и его найдёт следующий запуск.
+        let mut saved: Vec<(u64, u64)> = Vec::new();
+        let mut spare: Vec<Reel> = Vec::new();
+        for Reel { draft, from } in self.reels {
+            // Нового сверх прежних в нём нет. Нужен ли он, видно, когда улягутся все: неподтверждённого могло не оказаться больше нигде.
             if from + draft.confirmed() <= saved_to {
+                spare.push(Reel { draft, from });
                 continue;
             }
-            match shelf.settle(&mut draft) {
+            let settled = shelf.settle(draft);
+            let left = settled.spare.into_iter();
+            spare.extend(left.map(|draft| Reel { draft, from }));
+            match settled.placed {
                 Ok(placed) => {
                     missing.push((saved_to, from.max(saved_to)));
                     saved_to = saved_to.max(from + placed.samples);
+                    saved.push((from, from + placed.samples));
                     parts.push(TakePart {
                         path: placed.path,
                         start: time(from),
@@ -326,6 +336,11 @@ impl Written {
                 }
             }
         }
+        for own in &mut spare {
+            if is_within((own.from, own.said_to()), &saved) {
+                own.draft.retire();
+            }
+        }
         missing.push((saved_to, self.length));
         Saved {
             parts,
@@ -334,6 +349,19 @@ impl Written {
             interrupted: trouble,
         }
     }
+}
+
+/// Лежит ли отрезок целиком внутри этих, вместе взятых.
+fn is_within((from, to): (u64, u64), spans: &[(u64, u64)]) -> bool {
+    let mut spans = spans.to_vec();
+    spans.sort_unstable();
+    let mut reached = from;
+    for (from, to) in spans {
+        if from <= reached {
+            reached = reached.max(to);
+        }
+    }
+    reached >= to
 }
 
 /// Сколько отсчётов в этих отрезках. Общее у них считают один раз.
@@ -346,4 +374,114 @@ fn covered(mut spans: Vec<(u64, u64)>) -> u64 {
         counted_to = counted_to.max(to);
     }
     samples
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::recording::{
+        tests::{folders, losses::BadDisk, scratch, shelf, sound_in, spoken},
+        unfinished_in,
+    };
+    use std::{
+        fs,
+        os::unix::fs::PermissionsExt as _,
+        path::{Path, PathBuf},
+        sync::Arc,
+    };
+
+    /// Место ищут файлам одной записи. Все они начинаются с её начала.
+    fn settled(drafts: Vec<Draft>, shelf: &Shelf) -> Saved {
+        let length = drafts.iter().map(Draft::written).max().unwrap_or_default();
+        let reels = drafts.into_iter().map(|draft| Reel { draft, from: 0 });
+        let written = Written {
+            reels: reels.collect(),
+            length,
+            holes: Vec::new(),
+            interrupted: None,
+        };
+        written.settle(shelf, 1000)
+    }
+
+    /// Имя сменить не дали, и звук переписали в спасённое. Прежний файл второй раз не предлагают: всё, что в нём было, уже лежит под постоянным именем.
+    #[test]
+    fn what_was_copied_away_is_not_offered_again() {
+        type Harm = fn(&Path);
+        let harms: [(&str, Harm); 2] = [
+            ("папка закрыта для правок", |folder| {
+                fs::set_permissions(folder, fs::Permissions::from_mode(0o555)).unwrap();
+            }),
+            ("все имена заняты", |folder| {
+                for number in 1..=1000 {
+                    fs::write(folder.join(format!("Voice {number}.wav")), b"").unwrap();
+                }
+            }),
+        ];
+        for (what, harm) in harms {
+            let home = scratch("shelf-copied");
+            let shelf = shelf(&home);
+            let usual = shelf.folders().swap_remove(0);
+            let draft = spoken(&shelf, &[0.25; 9]);
+            harm(&usual);
+            let saved = settled(vec![draft], &shelf);
+            let [placed] = &saved.parts[..] else {
+                panic!("{what}: {:?}", saved.parts);
+            };
+            assert_eq!(
+                placed.path,
+                home.join("rescued").join("Voice 1.wav"),
+                "{what}"
+            );
+            assert_eq!(sound_in(&placed.path), [0.25f32.to_le_bytes(); 9].concat());
+            for folder in shelf.folders() {
+                assert_eq!(unfinished_in(&folder).unwrap(), [], "{what}");
+            }
+            assert_eq!(shelf.begun().left(), Vec::<PathBuf>::new(), "{what}");
+            fs::set_permissions(&usual, fs::Permissions::from_mode(0o755)).unwrap();
+            fs::remove_dir_all(home).unwrap();
+        }
+    }
+
+    /// Диск принял звук, но не подтвердил, и в копию он не вошёл. Такой файл остаётся, и о нём говорят. А тишина на месте пропавшего в самом конце возвращения не стоит.
+    #[test]
+    fn sound_that_is_nowhere_else_stays() {
+        for (tail, stays) in [(0.5, true), (0.0, false)] {
+            let home = scratch("shelf-tail");
+            let shelf = shelf(&home);
+            let usual = shelf.folders().swap_remove(0);
+            let mut draft = spoken(&shelf, &[0.25; 9]);
+            draft.append(&[tail; 3]).unwrap();
+            fs::set_permissions(&usual, fs::Permissions::from_mode(0o555)).unwrap();
+            let working = draft.path().to_owned();
+            let saved = settled(vec![draft], &shelf);
+            assert!(saved.parts[0].is_rescued);
+            assert_eq!(saved.length, MediaTime::from_samples(9, 1000));
+            let left = shelf.begun().left();
+            let expected = if stays { vec![working] } else { Vec::new() };
+            assert_eq!(left, expected, "в конце {tail}");
+            fs::set_permissions(&usual, fs::Permissions::from_mode(0o755)).unwrap();
+            fs::remove_dir_all(home).unwrap();
+        }
+    }
+
+    /// Файлы убрали из-под записи, а диск не подтвердил ни одной копии первого. Весь его звук сохранён во втором, и недописанные копии не остаются. Не сохранён нигде — копии лежат до
+    /// следующего запуска, и о них говорят.
+    #[test]
+    fn failed_copies_stay_only_while_their_sound_is_nowhere_else() {
+        for (refusals, parts, left) in [(2, 1, 0), (4, 0, 4)] {
+            let home = scratch("writer-copies");
+            let disk = BadDisk::default();
+            let shelf = Shelf::new(folders(&home), Arc::new(disk.clone()));
+            let drafts = vec![spoken(&shelf, &[0.25; 9]), spoken(&shelf, &[0.25; 12])];
+            for draft in &drafts {
+                fs::remove_file(draft.path()).unwrap();
+            }
+            disk.refuse_to_confirm(refusals);
+            let saved = settled(drafts, &shelf);
+            assert_eq!(saved.parts.len(), parts, "отказов {refusals}");
+            assert!(saved.interrupted.is_some(), "отказов {refusals}");
+            assert_eq!(shelf.begun().left().len(), left, "отказов {refusals}");
+            fs::remove_dir_all(home).unwrap();
+        }
+    }
 }

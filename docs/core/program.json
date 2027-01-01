@@ -6967,6 +6967,37 @@
       "acts_on": "whole",
       "can_cancel": true,
       "history": "none",
+      "id": "voice.discard",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "description": "Полный путь незаконченной записи, как его назвал `voice.find_unfinished`.",
+            "type": "string"
+          }
+        },
+        "required": ["file"],
+        "type": "object"
+      },
+      "kind": "job",
+      "output": {"properties":{"job":{"type":"integer"}},"required":["job"],"type":"object"},
+      "refusals": [
+        "engine.failed",
+        "media.file_missing",
+        "media.in_use",
+        "kernel.crashed",
+        "project.replaced",
+        "works.stuck",
+        "session.closing",
+        "job.silent"
+      ],
+      "rights": ["microphone","write_files"],
+      "summary": "Убирает незаконченную запись голоса в корзину системы: оттуда её ещё можно вернуть. Чужого файла, идущей записи и той, что стоит в открытом проекте, не трогает."
+    },
+    {
+      "acts_on": "whole",
+      "can_cancel": true,
+      "history": "none",
       "id": "voice.find_unfinished",
       "input": {
         "additionalProperties": false,
@@ -6984,7 +7015,7 @@
       "output": {"properties":{"job":{"type":"integer"}},"required":["job"],"type":"object"},
       "refusals": ["engine.failed","kernel.crashed","project.replaced","works.stuck","session.closing","job.silent"],
       "rights": ["microphone","read_files"],
-      "summary": "Ищет в этих папках записи голоса, которые никто не дописал: программа упала или погас свет. Идущую прямо сейчас не называет, папки нет — нет и записей. Итог — `found`, последние первыми: `file`, сколько в нём `seconds` звука и `written_at`. Файлов не меняет: обычной запись делает `voice.restore`."
+      "summary": "Ищет в этих папках записи голоса, которые никто не дописал: программа упала или погас свет. Идущую прямо сейчас и ту, что уже стоит в открытом проекте, не называет, папки нет — нет и записей. Итог — `found`, последние первыми: `file`, сколько в нём `seconds` звука и `written_at`. Файлов не меняет: обычной запись делает `voice.restore`, а убирает `voice.discard`."
     },
     {
       "acts_on": "whole",
@@ -7014,7 +7045,7 @@
         "job.silent"
       ],
       "rights": ["microphone","write_files"],
-      "summary": "Делает незаконченную запись голоса обычным файлом: чинит заголовок по тому звуку, который в ней есть, и даёт постоянное имя. Чужого файла не заменяет. Итог — `file`, новый путь; в проект его кладёт `media.import`."
+      "summary": "Делает незаконченную запись голоса обычным файлом: чинит заголовок по тому звуку, который в ней есть, и даёт постоянное имя. Чужого файла не заменяет, а записи, которая уже стоит в открытом проекте, имени не меняет. Итог — `file`, путь, по которому она теперь лежит; в проект его кладёт `media.import`."
     }
   ],
   "readings": [

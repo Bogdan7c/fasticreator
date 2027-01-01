@@ -27,6 +27,7 @@ pub(super) const ALL: &[&Intent] = &[
     &FOUND,
     &SUBTITLES,
     &CUT_OFF,
+    &UNWANTED,
 ];
 
 /// Папка, одна на все проверки: все исполнители читают одни и те же файлы.
@@ -303,6 +304,43 @@ const CUT_OFF: Intent = Intent {
     ends: DONE,
 };
 
+/// Она не нужна. Рука отвечает дважды, программа называет файл.
+const UNWANTED: Intent = Intent {
+    name: "убрать недописанную запись голоса",
+    covers: &["voice.find_unfinished", "voice.discard"],
+    start: Start::plain,
+    hand: |window, _| {
+        let home = cut_off_again();
+        window.app().data_folder = Some(home);
+        wait_until(window, "вопроса", |window| {
+            window.app().modal_blocks_editor_input()
+        });
+        for answer in ["Remove\u{2026}", "Move to trash"] {
+            window.settle();
+            window.click(answer);
+        }
+        window.wait_for_files();
+        take_thrown();
+    },
+    program: |speaker, _| {
+        let folder = cut_off_again().join(VOICES);
+        let found = speaker.work("voice.find_unfinished", json!({ "folders": [folder] }))?;
+        let cut_off = found[0]["found"][0]["file"].clone();
+        speaker.work("voice.discard", json!({ "file": cut_off }))?;
+        take_thrown();
+        Ok(())
+    },
+    ends: Ends::Outside,
+};
+
+/// Запись лежит в корзине проверок, а на прежнем месте её нет.
+fn take_thrown() {
+    let folder = file("cut off").join(VOICES);
+    let names = std::fs::read_dir(folder).unwrap();
+    let names: Vec<_> = names.map(|own| own.unwrap().file_name()).collect();
+    assert_eq!(names, ["Voice 1 (unfinished).wav.thrown"]);
+}
+
 const VOICES: &str = "Voice recordings";
 
 /// Кладёт запись заново: каждый исполнитель возвращает её сам, и ложится она под одним и тем же именем.
@@ -356,6 +394,11 @@ fn a_lost_file_is_found_alike() {
 #[test]
 fn a_recording_that_was_cut_off_is_restored_alike() {
     all_ways_agree(&CUT_OFF);
+}
+
+#[test]
+fn an_unwanted_voice_is_thrown_away_alike() {
+    all_ways_agree(&UNWANTED);
 }
 
 #[test]

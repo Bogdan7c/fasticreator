@@ -95,9 +95,8 @@ impl EditorApp {
 
     /// Отсчёт прервали: сказано ещё ничего не было, файл не нужен.
     fn cancel_voice_recording(&mut self) {
-        self.state.voice = None;
-        if let Some(voice) = self.voice.take() {
-            voice.abandon();
+        if let Some(voice) = self.end_voice_recording() {
+            self.let_voice_go(voice);
         }
         self.voice_end = Some(VoiceRecordingEnd::Cancelled);
         self.state.notify(notices::RECORDING_CANCELLED);

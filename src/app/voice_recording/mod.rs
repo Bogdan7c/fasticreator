@@ -22,7 +22,10 @@ use media_engine::{
     recording::{LostSound, RecordingPhase, Take, TakePart},
 };
 use protocol::ConnectorId;
-use std::time::{Duration, Instant};
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 /// Сколько монтаж должен проиграть, чтобы часы карты успокоились. Привязка дальше не меняется.
 const SETTLING: Duration = Duration::from_secs(1);
@@ -111,6 +114,7 @@ pub(super) struct VoiceRecording {
     has_stuttered: bool,
     /// Когда пришёл последний столбик волны, по времени окна.
     fresh_at: f64,
+    is_cancelled: bool,
 }
 
 impl VoiceRecording {
@@ -128,6 +132,7 @@ impl VoiceRecording {
             heard_since: None,
             has_stuttered: false,
             fresh_at: 0.0,
+            is_cancelled: false,
         }
     }
 
@@ -229,9 +234,19 @@ impl VoiceRecording {
         self.asked
     }
 
-    /// Человек отменил запись: она уходит вместе с файлом.
-    pub(super) fn abandon(self) {
+    /// Человек отменил запись: она уходит вместе с файлом. Держать её после этого надо, пока открыт микрофон.
+    pub(super) fn abandon(&mut self) {
+        self.is_cancelled = true;
         self.run.abandon();
+    }
+
+    pub(super) const fn is_cancelled(&self) -> bool {
+        self.is_cancelled
+    }
+
+    /// Файлы со сказанным, из которых дубля не вышло.
+    pub(super) fn left(&self) -> Vec<PathBuf> {
+        self.run.left()
     }
 
     /// Монтаж доиграл: дальше говорят в тишине, и остановка проигрывателя уже ничего не значит.

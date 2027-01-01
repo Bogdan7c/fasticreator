@@ -302,6 +302,7 @@ macOS отвечает «connection refused» и живому редактору
 | `voice.clean` | `clip`, `variant` | `read_content` |
 | `voice.find_unfinished` | `folders` | `microphone`, `read_files` |
 | `voice.restore` | `file` | `microphone`, `write_files` |
+| `voice.discard` | `file` | `microphone`, `write_files` |
 | `shelf.put` | `shelf`, `name`, `effect`, `content` или `from` с `at` и `variant`, `if_exists`, `expected` | `change_shelves`; с `from` — ещё `read_project` и `read_content`; присланному эффекту — `compile_shaders` |
 | `shelf.rename` | `shelf`, `name`, `effect`, `to`, `expected` | `change_shelves` |
 | `shelf.remove` | `shelf`, `name`, `effect`, `expected` | `change_shelves` |
@@ -582,8 +583,9 @@ macOS отвечает «connection refused» и живому редактору
 когда нужна.
 
 Программа упала посреди записи — файл остался недописанным. `voice.find_unfinished` (права `microphone` и `read_files`, вход `folders` — полные пути; записи проекта лежат в «Voice recordings» рядом
-с его файлом) называет такие в `found`: `file`, `seconds`, `written_at`. Ту, что идёт прямо сейчас, он не назовёт. `voice.restore` (права `microphone` и `write_files`, вход `file`) чинит заголовок,
-даёт постоянное имя и отвечает новым путём, а в проект его кладёт `media.import`.
+с его файлом) называет такие в `found`: `file`, `seconds`, `written_at`. Ту, что идёт прямо сейчас, и ту, что уже стоит в открытом проекте, он не назовёт. `voice.restore` (права `microphone` и
+`write_files`, вход `file`) чинит заголовок, даёт постоянное имя и отвечает путём, по которому запись теперь лежит, а в проект его кладёт `media.import`. Записи, которую держит открытый проект, имени
+он не меняет. `voice.discard` (те же права и вход) убирает ненужную в корзину системы; стоящую в открытом проекте не отдаст: `media.in_use`.
 
 ### Что на экране сейчас
 

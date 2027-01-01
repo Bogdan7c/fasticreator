@@ -7,6 +7,7 @@ use media_engine::{
     playback::Wake,
     recording::{LostSound, Recorder, RecordingPhase, RecordingRules, TakeFolders},
 };
+use std::path::PathBuf;
 
 /// Идущая запись. Отпустили её — микрофон закроется, а файл допишется и останется на диске.
 pub trait VoiceRun {
@@ -15,12 +16,14 @@ pub trait VoiceRun {
     fn is_microphone_open(&self) -> bool;
     /// Сколько сказанного уже пропало.
     fn lost(&self) -> LostSound;
+    /// Файлы со сказанным, из которых дубля не вышло: они целы и ждут под рабочими именами. Известно, когда запись кончилась.
+    fn left(&self) -> Vec<PathBuf>;
     /// Столбики волны, начиная с номера `known`.
     fn peaks_after(&self, known: usize) -> Vec<f32>;
     /// Просит закончить; готовый дубль появится в `phase`.
     fn finish(&self);
-    /// Человек отменил запись: она уходит вместе с файлом, и ждать этого никого не просят.
-    fn abandon(self: Box<Self>);
+    /// Человек отменил запись: она уходит вместе с файлом, и ждать этого никого не просят. Микрофон при этом ещё может быть открыт: пока он не закрылся, запись держат.
+    fn abandon(&self);
 }
 
 /// Куда и как писать.
@@ -64,6 +67,10 @@ impl VoiceRun for Recorder {
         Recorder::lost(self)
     }
 
+    fn left(&self) -> Vec<PathBuf> {
+        Recorder::left(self)
+    }
+
     fn peaks_after(&self, known: usize) -> Vec<f32> {
         Recorder::peaks_after(self, known)
     }
@@ -72,8 +79,8 @@ impl VoiceRun for Recorder {
         Recorder::finish(self);
     }
 
-    fn abandon(self: Box<Self>) {
-        Recorder::abandon(*self);
+    fn abandon(&self) {
+        Recorder::abandon(self);
     }
 }
 
@@ -83,10 +90,7 @@ pub mod fake {
     //! Микрофон, которым управляет тест.
     use super::*;
     use media_engine::error::EngineError;
-    use std::{
-        path::PathBuf,
-        sync::{Arc, Mutex, MutexGuard},
-    };
+    use std::sync::{Arc, Mutex, MutexGuard};
 
     pub struct FakeMicrophoneState {
         pub phase: RecordingPhase,
@@ -98,6 +102,8 @@ pub mod fake {
         /// Как просили писать последнюю.
         pub order: Option<VoiceOrder>,
         pub lost: LostSound,
+        /// Что осталось под рабочими именами.
+        pub left: Vec<PathBuf>,
         /// Устройство не отпускает: закрыть его велели, а оно ещё слушает.
         pub holds_on: bool,
         /// Закрыть микрофон велели.
@@ -117,6 +123,7 @@ pub mod fake {
                 started: Vec::new(),
                 order: None,
                 lost: LostSound::default(),
+                left: Vec::new(),
                 holds_on: false,
                 is_asked_to_close: false,
             })))
@@ -134,6 +141,7 @@ pub mod fake {
             let mut state = self.state();
             state.peaks.clear();
             state.lost = LostSound::default();
+            state.left.clear();
             state.is_asked_to_close = false;
             let folder = order.folders.usual.clone();
             let path = folder.join(format!("Voice {}.wav", state.started.len() + 1));
@@ -172,6 +180,10 @@ pub mod fake {
             self.state().lost
         }
 
+        fn left(&self) -> Vec<PathBuf> {
+            self.state().left.clone()
+        }
+
         fn peaks_after(&self, known: usize) -> Vec<f32> {
             let state = self.state();
             state.peaks.get(known..).unwrap_or_default().to_vec()
@@ -185,8 +197,9 @@ pub mod fake {
             }
         }
 
-        fn abandon(self: Box<Self>) {
-            let state = self.state();
+        fn abandon(&self) {
+            let mut state = self.state();
+            state.is_asked_to_close = true;
             std::fs::remove_file(state.started.last().unwrap()).unwrap();
         }
     }

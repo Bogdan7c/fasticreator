@@ -51,7 +51,7 @@ use std::{
 /// На чём проверять службу.
 pub enum Trial {
     On(Box<Stage>),
-    /// До проекта ей дела нет ([`About::Beside`]), и входов у неё не бывает.
+    /// До проекта ей дела нет ([`About::Beside`], [`About::BesideOpen`]), и входов у неё не бывает.
     Beside,
 }
 
@@ -110,7 +110,7 @@ pub fn prove<Own: Craft>(service: &Own) {
     let stage = match service.trial() {
         Trial::On(stage) => stage,
         Trial::Beside => {
-            assert_eq!(own.about, About::Beside, "{}: служба о проекте", own.id);
+            assert_ne!(own.about, About::Project, "{}: служба о проекте", own.id);
             return;
         }
     };

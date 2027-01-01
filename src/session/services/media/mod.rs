@@ -8,7 +8,7 @@
 //! | [`import`] | `media.import`: файлы человека становятся материалом проекта |
 //! | [`clean_voices`], [`voice`] | `voice.clean`: голоса клипов чистятся от шума |
 //! | [`speech`] | `speech.transcribe`, `speech.stop`: речь монтажа текстом |
-//! | [`unfinished`] | `voice.find_unfinished`, `voice.restore`: записи голоса, которые никто не дописал |
+//! | [`unfinished`] | `voice.find_unfinished`, `voice.restore`, `voice.discard`: записи голоса, которые никто не дописал |
 //! | [`pages`] | `drawing.*`, `table.*`: рисунки и таблицы из файлов и слежение за ними |
 pub mod cache;
 pub mod captions;
@@ -42,7 +42,7 @@ use pages::{
     tables::Tables,
 };
 use speech::Speech;
-use std::{sync::Arc, time::Duration};
+use std::{io, path::Path, sync::Arc, time::Duration};
 
 /// Чем работают эти службы. В наборе инструментов это одно поле: у каждой части служб своё, и друг о друге им знать незачем.
 #[derive(Clone)]
@@ -55,10 +55,15 @@ pub struct Media {
     pub cache: CacheCare,
     /// Кто чистит голоса.
     pub cleaner: Cleaner,
+    /// Корзина системы.
+    pub bin: Bin,
 }
 
 /// Кто слушает речь. Окно и служба без окна только передают его сюда, а распоряжается им служба.
 pub type Ear = Arc<dyn SpeechListening>;
+
+/// Убирает файл в корзину. Своё у проверок: настоящая корзина у человека одна.
+pub type Bin = Arc<dyn Fn(&Path) -> io::Result<()> + Send + Sync>;
 
 /// Из чего это собирают. Программа даёт настоящее, а проверка подставляет своё.
 pub struct Means {
@@ -66,6 +71,7 @@ pub struct Means {
     pub cache: CacheCare,
     pub cleaner: Cleaner,
     pub ear: Ear,
+    pub bin: Bin,
 }
 
 /// Что эти службы помнят. Диска и видеокарты здесь нет. Копия — та же самая память.
@@ -89,6 +95,7 @@ impl Media {
             cache,
             cleaner,
             ear,
+            bin,
         } = means;
         let texts = cache.folder(CacheKind::Transcripts);
         let shelf = CacheShelf::new(&cache, afresh.clone());
@@ -102,6 +109,7 @@ impl Media {
             fonts,
             cache,
             cleaner,
+            bin,
         }
     }
 }
@@ -147,6 +155,7 @@ pub(super) fn all() -> Vec<Served> {
         Served::by(voice::CleanVoice),
         Served::by(unfinished::FindUnfinished),
         Served::by(unfinished::Restore),
+        Served::by(unfinished::Discard),
         Served::by(speech::Transcribe),
         Served::by(speech::StopListening),
     ]

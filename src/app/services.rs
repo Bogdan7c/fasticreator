@@ -40,7 +40,7 @@ use crate::{
     session::{
         services::{
             ahead::Makers,
-            media::{Ear, clean_voices::Cleaner, voice::by_network},
+            media::{Bin, Ear, clean_voices::Cleaner, voice::by_network},
             objects::ObjectMeans,
         },
         works::{DraftBook, Examine, examine_files},
@@ -61,6 +61,8 @@ pub(super) struct EngineServices {
     pub(super) microphone: Box<dyn VoiceInput>,
     /// Кто чистит голоса клипов.
     pub(super) cleaner: Cleaner,
+    /// Корзина системы.
+    pub(super) bin: Bin,
     pub(super) objects: Box<dyn ObjectFinding>,
     pub(super) shelves: Shelves,
     /// Физика. `None` — считать не на чем.
@@ -189,6 +191,7 @@ impl EngineServices {
             card: Some(card),
             microphone: Box::new(microphone),
             cleaner: by_network(),
+            bin: Arc::new(crate::desktop::move_to_trash),
             objects: Box::new(objects),
             shelves: Shelves {
                 sounds,
@@ -294,6 +297,7 @@ impl EngineServices {
             card: None,
             microphone: Box::new(microphone.clone()),
             cleaner: voices.cleaner(),
+            bin: crate::session::services::media::fake::bin(),
             objects: Box::new(objects.clone()),
             shelves: Shelves::within("/nonexistent"),
             solids: None,

@@ -654,6 +654,7 @@ impl EditorApp {
                     cache: services.cache_care,
                     cleaner: services.cleaner,
                     ear: services.speech,
+                    bin: services.bin,
                 },
                 &afresh,
             ),

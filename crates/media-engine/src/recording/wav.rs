@@ -31,6 +31,26 @@ pub(super) fn header(sample_rate: u32, samples: u64) -> Vec<u8> {
     header
 }
 
+/// Начало каждого нашего файла, пока частота звука ещё неизвестна. По нему пустую запись отличают от чужого файла с похожим именем.
+pub(super) fn mark() -> Vec<u8> {
+    let mut mark = header(0, 0);
+    mark.truncate(RATE_AT);
+    mark
+}
+
+/// Остальной заголовок пустого файла: он идёт сразу за приметой.
+pub(super) fn after_mark(sample_rate: u32) -> Vec<u8> {
+    header(sample_rate, 0).split_off(RATE_AT)
+}
+
+/// Наш ли это файл, даже если дальше приметы в нём ничего нет.
+pub(super) fn is_marked(found: &[u8]) -> bool {
+    let mark = mark();
+    let is_size = |at: usize| (4..8).contains(&at);
+    let mut pairs = mark.iter().zip(found).enumerate();
+    found.len() >= mark.len() && pairs.all(|(at, (own, found))| is_size(at) || own == found)
+}
+
 /// Частота звука, если заголовок писали мы. Размерам в нём не верят: запись могла оборваться, пока их меняли.
 pub(super) fn rate_in(found: &[u8]) -> Option<u32> {
     let rate = found.get(RATE_AT..RATE_AT + 4)?;
@@ -50,6 +70,18 @@ pub(super) fn rate_in(found: &[u8]) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_is_ours_from_its_first_bytes() {
+        let whole = [mark(), after_mark(48_000)].concat();
+        assert_eq!(whole, header(48_000, 0));
+        assert!(is_marked(&whole) && is_marked(&mark()));
+        assert!(!is_marked(&whole[..RATE_AT - 1]) && !is_marked(&[]));
+        // Чужой WAV: звук целыми числами.
+        let mut other = mark();
+        other[20] = 1;
+        assert!(!is_marked(&other));
+    }
 
     #[test]
     fn a_header_is_recognised_whatever_sizes_it_promises() {

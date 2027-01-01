@@ -319,6 +319,14 @@ pub(crate) fn voice_kept_aside(names: &str, folder: &Path, why: &str) -> String 
     format!("{why} {names} is kept in {}.", folder.display())
 }
 
+/// Дубля не вышло, а сказанное на диске цело. Вопрос, вернуть ли его, задают следом.
+pub(crate) fn voice_cut_off(why: &str, folder: &Path) -> String {
+    format!(
+        "The recording was cut off: {why} What was said is kept in {}.",
+        folder.display()
+    )
+}
+
 /// Сколько сказанного пропало и почему. Пусто — не пропало ничего.
 pub(crate) fn voice_lost(lost: LostSound) -> String {
     let seconds = |time: MediaTime| {
