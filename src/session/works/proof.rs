@@ -12,7 +12,13 @@
 //! У той, что пишет файлы, сверяют и слова, по которым готовое узнают после падения ([`recipe`](super::recipe)): два разных файла под одними словами — и повтор заказа взял бы чужой.
 //! Документ для этого читают заново, как после перезапуска: версии файлов библиотеки в нём начинаются сначала.
 //!
+//! У той, что правит монтаж, сверяют, назвала ли она заменяемым всё, что переписывает её итог ([`Craft::replaces`]): повтор просьбы затёр бы решённое рукой. А что бывает, когда мир меняется
+//! посреди работы, проверяют на живом ряду: [`midst`] и `tests/meddling`.
+//!
 //! У той, что берётся за дело сама, сверяют и ключи: вход у дела прежний, а ключ стал другим — после каждой правки его заказывали бы заново, и неудачное тоже.
+pub mod halted;
+pub mod midst;
+
 use super::{
     craft::{About, Asking, Craft, End, Goods, Inputs, Made, RequestNumber, inputs_of},
     drafts::Ready,
@@ -39,6 +45,7 @@ use document::{
 use kernel::{
     Acted, Asked, Errand, Everywhere, Frozen, Host, JobOrder, NotMade, Opened, ProjectTurn,
 };
+use midst::Midst;
 use protocol::{InputVersions, OperationId, Refusal, Revision, Value, VariantId};
 use serde_json::Map;
 use std::{
@@ -51,8 +58,10 @@ use std::{
 /// На чём проверять службу.
 pub enum Trial {
     On(Box<Stage>),
-    /// До проекта ей дела нет ([`About::Beside`], [`About::BesideOpen`]), и входов у неё не бывает.
-    Beside,
+    /// До проекта ей дела нет ([`About::Beside`], [`About::BesideOpen`]), и входов у неё не бывает. Монтаж здесь — тот, что открыт рядом: его она трогать не вправе.
+    Beside(Box<Stage>),
+    /// Подстава из проверок самого образца. Настоящей службе так ответить нельзя: проверка упадёт.
+    StandIn,
 }
 
 /// Монтаж и просьба о нём. Чем богаче монтаж, тем больше полей сменят: дорожки, клипы, эффекты, маски, которые службе не безразличны, обязаны в нём быть.
@@ -66,6 +75,8 @@ pub struct Stage {
     pub answers: Vec<Knowledge>,
     /// Каких видов входа в монтаже нет.
     pub lacks: BTreeSet<String>,
+    /// Что служба говорит о себе для проверки, где мир меняется посреди работы.
+    pub midst: Midst,
 }
 
 impl Stage {
@@ -85,7 +96,17 @@ impl Stage {
             settings: fake::settings().now(),
             answers: Vec::new(),
             lacks: lacks.map(|kind| (*kind).to_owned()).collect(),
+            midst: Midst::default(),
         }))
+    }
+
+    /// То же для службы, которой до проекта дела нет: рядом открыт обычный монтаж с голосом.
+    pub fn beside(input: Value, change: impl FnOnce(&mut Self)) -> Trial {
+        let Trial::On(mut stage) = Self::of(fake::spoken_film().0, input, []) else {
+            unreachable!("монтаж только что назван");
+        };
+        change(&mut stage);
+        Trial::Beside(stage)
     }
 }
 
@@ -109,10 +130,11 @@ pub fn prove<Own: Craft>(service: &Own) {
     let own = service.described();
     let stage = match service.trial() {
         Trial::On(stage) => stage,
-        Trial::Beside => {
+        Trial::Beside(_) => {
             assert_ne!(own.about, About::Project, "{}: служба о проекте", own.id);
             return;
         }
+        Trial::StandIn => panic!("{}: настоящая служба назвалась подставой", own.id),
     };
     assert_eq!(own.about, About::Project, "{}", own.id);
     let lab = Lab::of(&stage);
@@ -323,6 +345,8 @@ struct Worked<Own: Craft> {
     inputs: InputVersions,
     /// Служба сказала вслух, что входов у этой работы нет.
     is_free: bool,
+    /// Открывала ли она файл, который назвал заказчик.
+    reads_files: bool,
     made: Result<Made, Refusal>,
 }
 
@@ -429,6 +453,7 @@ impl<'a> Lab<'a> {
             !underway.has_entered_late(),
             "{id}: файл открыли уже после первого черновика, и по словам о готовом его не узнать"
         );
+        let reads_files = underway.has_entered();
         drop(underway);
         let _ = self
             .host
@@ -436,6 +461,7 @@ impl<'a> Lab<'a> {
         Worked {
             inputs: inputs.versions(),
             is_free,
+            reads_files,
             parcel,
             made,
         }

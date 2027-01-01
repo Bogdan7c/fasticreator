@@ -54,6 +54,12 @@ pub(super) trait Service: Send + Sync {
     /// Называют ли входы всё, что служба прочитала: [`super::proof`].
     #[cfg(test)]
     fn prove_its_inputs(&self);
+    /// Что о ней выясняют на её монтаже: [`super::proof::midst`].
+    #[cfg(test)]
+    fn facts(&self) -> super::proof::midst::Facts;
+    /// На чём её проверяют.
+    #[cfg(test)]
+    fn trial(&self) -> super::proof::Trial;
 }
 
 /// То же, что [`Wanted`], но без типов службы.
@@ -153,11 +159,21 @@ fn capability_of(telling: Telling) -> Capability {
 pub(super) struct Of<Own>(pub Own);
 
 /// Служба, готовая встать в ряд. Что с ней делают дальше, знает только образец.
-pub struct Served(pub(super) Arc<dyn Service>);
+pub struct Served {
+    pub(super) own: Arc<dyn Service>,
+    /// Она же, но заказанную работу держат посередине.
+    #[cfg(test)]
+    pub(super) halted: super::proof::halted::Halting,
+}
 
 impl Served {
     pub fn by(own: impl Craft) -> Self {
-        Self(Arc::new(Of(own)))
+        let own = Arc::new(Of(own));
+        Self {
+            #[cfg(test)]
+            halted: super::proof::halted::halting(&own),
+            own,
+        }
     }
 }
 
@@ -333,6 +349,16 @@ impl<Own: Craft> Service for Of<Own> {
     #[cfg(test)]
     fn prove_its_inputs(&self) {
         super::proof::prove(&self.0);
+    }
+
+    #[cfg(test)]
+    fn facts(&self) -> super::proof::midst::Facts {
+        super::proof::midst::facts_of(&self.0)
+    }
+
+    #[cfg(test)]
+    fn trial(&self) -> super::proof::Trial {
+        self.0.trial()
     }
 
     fn variant_of(&self, input: &Value) -> Option<VariantId> {

@@ -390,7 +390,10 @@ impl Craft for Prepare {
 
     #[cfg(test)]
     fn trial(&self) -> crate::session::works::proof::Trial {
-        use crate::session::works::{proof, proof_kinds as kinds};
+        use crate::session::works::{
+            proof::{self, midst::Files},
+            proof_kinds as kinds,
+        };
         let film = crate::session::works::fake::spoken_film_with_music();
         let lacks = [
             kinds::PICTURE,
@@ -401,6 +404,6 @@ impl Craft for Prepare {
             kinds::SPEECH,
             &[kinds::ANSWERS],
         ];
-        proof::Stage::of(film, serde_json::json!({}), lacks)
+        proof::Stage::of(film, serde_json::json!({}), lacks).reading(Files::OfTheFilm)
     }
 }

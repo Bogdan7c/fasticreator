@@ -212,7 +212,7 @@ impl Craft for Measure {
 
     #[cfg(test)]
     fn trial(&self) -> crate::session::works::proof::Trial {
-        crate::session::works::proof::Trial::Beside
+        super::trials::measure()
     }
 }
 

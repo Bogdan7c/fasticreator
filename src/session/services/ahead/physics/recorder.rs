@@ -224,7 +224,11 @@ pub mod fake {
         },
         session::{
             services::ahead::physics::place::{Documents, Evidence, Hold, Homestead, NoDocuments},
-            works::{DraftBook, proof, proof_kinds as kinds},
+            works::{
+                DraftBook,
+                proof::{self, midst::Files},
+                proof_kinds as kinds,
+            },
         },
         test_support::{DirectEdits as _, TempDir},
     };
@@ -591,7 +595,8 @@ pub mod fake {
             folder: Some(folders.beside("film.fcreator")),
             film: dressed_fall(),
         });
-        stage.tools.drafts = DraftBook::at(folders.folder.path().join("drafts"));
+        let home = folders.folder.path().to_owned();
+        stage.tools.drafts = DraftBook::at(home.join("drafts"));
         stage.tools.workshop = Arc::new(folders);
         stage.tools.ahead.recorder = Paper(Arc::new(Page {
             taken: Some(Mutex::default()),
@@ -599,5 +604,7 @@ pub mod fake {
         }))
         .recorder();
         proof::Trial::On(stage)
+            .reading(Files::None("физику считают по самому монтажу"))
+            .watching(home)
     }
 }

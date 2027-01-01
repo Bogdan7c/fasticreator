@@ -156,7 +156,7 @@ impl craft::Craft for Cleaning {
 
     fn trial(&self) -> proof::Trial {
         // Подстава: её саму не проверяют.
-        proof::Trial::Beside
+        proof::Trial::StandIn
     }
 }
 
@@ -236,7 +236,7 @@ impl craft::Craft for Shooting {
 
     fn trial(&self) -> proof::Trial {
         // Подстава: её саму не проверяют.
-        proof::Trial::Beside
+        proof::Trial::StandIn
     }
 }
 

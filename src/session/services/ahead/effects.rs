@@ -185,7 +185,7 @@ impl Craft for Check {
 
     #[cfg(test)]
     fn trial(&self) -> crate::session::works::proof::Trial {
-        crate::session::works::proof::Trial::Beside
+        super::trials::effect_check()
     }
 }
 

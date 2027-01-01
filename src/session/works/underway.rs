@@ -236,6 +236,12 @@ impl<'a> Underway<'a> {
         lock(&self.entered).is_late
     }
 
+    /// Открывала ли служба хоть один файл заказчика.
+    #[cfg(test)]
+    pub(super) fn has_entered(&self) -> bool {
+        !lock(&self.entered).files.is_empty()
+    }
+
     /// Из чего и как делают файл для этого места. С этого мига список прочитанного закрыт.
     fn made_for(&self, place: &Place) -> String {
         let sources = self

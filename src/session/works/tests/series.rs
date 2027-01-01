@@ -62,7 +62,7 @@ impl craft::Craft for Spelling {
 
     fn trial(&self) -> proof::Trial {
         // Подстава: её саму не проверяют.
-        proof::Trial::Beside
+        proof::Trial::StandIn
     }
 }
 
@@ -305,7 +305,7 @@ impl craft::Craft for Printing {
 
     fn trial(&self) -> proof::Trial {
         // Подстава: её саму не проверяют.
-        proof::Trial::Beside
+        proof::Trial::StandIn
     }
 }
 

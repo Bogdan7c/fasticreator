@@ -23,6 +23,7 @@ mod importing;
 mod lasting;
 mod masks;
 mod matching;
+mod meddling;
 mod moved_footage;
 mod objects;
 mod orders;
@@ -100,7 +101,7 @@ const CALM: Duration = Duration::from_millis(1);
 
 fn all() -> Vec<Arc<dyn Service>> {
     let services = services::all().into_iter();
-    services.map(|own| own.0).collect()
+    services.map(|own| own.own).collect()
 }
 
 struct Bench {
@@ -136,6 +137,16 @@ struct Bench {
     /// Ворота для того, кто прочтёт настройки следующим: см. [`holds_next_settings_read`](Bench::holds_next_settings_read).
     settings_read: Arc<Mutex<Option<Gate>>>,
     asked: std::cell::Cell<u32>,
+}
+
+/// Из чего собирают ряд: обычно все службы над монтажом с голосом, а проверка одной службы приносит свой монтаж.
+struct Ground {
+    limits: ClientSettings,
+    /// Монтаж, а в нём файл голоса и его дорожка.
+    film: (Project, MediaId, TrackId),
+    /// Настоящие службы. Подставы встанут рядом сами.
+    served: Vec<Arc<dyn Service>>,
+    chosen: Chosen,
 }
 
 fn allowing(rights: &[Right]) -> Rights {
@@ -181,12 +192,30 @@ impl Bench {
         more: Option<Arc<dyn Service>>,
         change: impl FnOnce(&mut Tools),
     ) -> Self {
+        let mut served = all();
+        served.extend(more);
+        let ground = Ground {
+            limits,
+            film: spoken_film(),
+            served,
+            chosen: fake::settings().now(),
+        };
+        Self::on(ground, change)
+    }
+
+    fn on(ground: Ground, change: impl FnOnce(&mut Tools)) -> Self {
+        let Ground {
+            limits,
+            film: (project, media, track),
+            served: mut services,
+            chosen,
+        } = ground;
         let desk = ExportDesk::alone(Box::new(FakeRunner::default()), limits.exports_kept());
         let models = FakeModels::default();
         let mut tools = fake::tools(Arc::new(NoCard::default()), &desk);
         tools.models = ModelShelf::new(Arc::new(models.clone()));
         change(&mut tools);
-        let chosen = Arc::new(Mutex::new(fake::settings().now()));
+        let chosen = Arc::new(Mutex::new(chosen));
         let settings_read = Arc::<Mutex<Option<Gate>>>::default();
         let settings = {
             let (chosen, read) = (Arc::clone(&chosen), Arc::clone(&settings_read));
@@ -198,8 +227,6 @@ impl Bench {
             })
         };
         let mut engine = EnginePorts::new(tools.clone(), settings.clone(), desk, &limits);
-        let mut services = all();
-        services.extend(more);
         services.push(Arc::new(Of(Listening)));
         services.push(Arc::new(Of(Doubling)));
         services.push(Arc::new(Of(Stumbling::default())));
@@ -238,7 +265,6 @@ impl Bench {
             is_dead: Arc::clone(&is_dead),
         })));
         engine.works = Works::of(services, tools, settings, limits.staff());
-        let (project, media, track) = spoken_film();
         let actions = ProjectActions::new(Default::default(), Arc::<Errands>::default());
         let host = crate::session::start(
             Opened::new(project),

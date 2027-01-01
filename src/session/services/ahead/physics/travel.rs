@@ -118,7 +118,7 @@ impl Craft for Travel {
 
     #[cfg(test)]
     fn trial(&self) -> crate::session::works::proof::Trial {
-        crate::session::works::proof::Trial::Beside
+        super::super::trials::physics_move()
     }
 }
 

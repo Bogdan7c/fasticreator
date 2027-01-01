@@ -456,6 +456,12 @@ impl Inputs {
         self.are_none && self.versions.is_empty()
     }
 
+    /// Назван ли среди входов хоть один файл библиотеки.
+    #[cfg(test)]
+    pub(super) fn names_files(&self) -> bool {
+        !self.files.is_empty()
+    }
+
     pub(super) fn into_parts(self) -> (InputVersions, SourceFiles) {
         (self.versions, self.files)
     }

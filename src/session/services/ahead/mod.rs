@@ -37,6 +37,8 @@ pub mod range;
 pub mod shelf_news;
 pub mod stopwatch;
 pub mod told;
+#[cfg(test)]
+mod trials;
 pub mod tries;
 pub mod turns;
 

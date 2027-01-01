@@ -201,7 +201,11 @@ impl Craft for Relink {
             kinds::SPEECH,
             &[kinds::ANSWERS],
         ];
-        proof::Stage::of(film, json!(input), lacks)
+        let other = EditorCommand::RelinkMediaSource {
+            media,
+            path: "/found/by/hand.wav".to_owned(),
+        };
+        proof::Stage::of(film, json!(input), lacks).by_hand([(Place::MAIN, other)])
     }
 }
 

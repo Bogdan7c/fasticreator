@@ -53,7 +53,7 @@ pub struct FoundVoice {
 }
 
 impl FoundVoice {
-    fn of(own: &Unfinished) -> Self {
+    pub(super) fn of(own: &Unfinished) -> Self {
         let written_at = own.written_at.duration_since(UNIX_EPOCH);
         Self {
             file: own.path.to_string_lossy().into_owned(),
@@ -183,7 +183,7 @@ impl Craft for FindUnfinished {
 
     #[cfg(test)]
     fn trial(&self) -> crate::session::works::proof::Trial {
-        crate::session::works::proof::Trial::Beside
+        super::fake::trial_of_find()
     }
 }
 
@@ -259,7 +259,7 @@ impl Craft for Restore {
 
     #[cfg(test)]
     fn trial(&self) -> crate::session::works::proof::Trial {
-        crate::session::works::proof::Trial::Beside
+        super::fake::trial_of_restore()
     }
 }
 
@@ -352,7 +352,7 @@ impl Craft for Discard {
 
     #[cfg(test)]
     fn trial(&self) -> crate::session::works::proof::Trial {
-        crate::session::works::proof::Trial::Beside
+        super::fake::trial_of_discard()
     }
 }
 
