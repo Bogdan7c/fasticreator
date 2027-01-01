@@ -250,6 +250,7 @@ impl Lacking {
             Lack::SmoothFrame => "smooth_frame",
             Lack::ObjectMask => "object_mask",
             Lack::Cover => "cover",
+            Lack::SteadyPath => Self::STEADY_PATH,
             Lack::Physics => Self::PHYSICS,
         }));
     }

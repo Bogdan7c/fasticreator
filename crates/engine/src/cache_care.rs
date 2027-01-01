@@ -3,12 +3,12 @@
 //! Своего потока здесь нет: на диск ходят в потоке того, кто попросил, а сколько там лежало в последний раз, помнит для остальных [`CacheFill`].
 pub use crate::cache_kind::CacheKind;
 
-use crate::cache_gate::{CacheGates, Closed, KeptForExport, NotClosed, Writing};
+use crate::cache_gate::{CacheGates, KeptForExport, NotClosed, Writing};
 use media_engine::stacks::OUTDATED_MARK;
 use std::{
     fs, io,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, SystemTime},
 };
 
@@ -66,12 +66,27 @@ pub(crate) fn weigh_cache(home: &Path) -> CacheUsage {
 
 /// Сколько занято в кеше, по последнему взгляду. На диск за ответом не ходят. Копия — та же самая память.
 #[derive(Clone, Default)]
-pub struct CacheFill(Arc<Mutex<Option<CacheUsage>>>);
+pub struct CacheFill(Arc<Mutex<Filled>>);
+
+#[derive(Clone, Copy, Default)]
+struct Filled {
+    usage: Option<CacheUsage>,
+    looks: u64,
+}
 
 impl CacheFill {
+    fn filled(&self) -> MutexGuard<'_, Filled> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// `None` — ещё не смотрели.
     pub fn usage(&self) -> Option<CacheUsage> {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.filled().usage
+    }
+
+    /// Который это по счёту взгляд на диск.
+    pub fn looks(&self) -> u64 {
+        self.filled().looks
     }
 
     /// Не осталось ли в этом пределе места под новую работу. Пока не смотрели — осталось.
@@ -81,7 +96,9 @@ impl CacheFill {
     }
 
     fn learn(&self, usage: CacheUsage) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(usage);
+        let mut filled = self.filled();
+        filled.usage = Some(usage);
+        filled.looks += 1;
     }
 
     /// Проверке, которой важно не то, что на диске, а что о нём известно.
@@ -158,9 +175,7 @@ impl CacheCare {
     pub fn tidy(&self, allowance: &Allowance, should_stop: &dyn Fn() -> bool) -> Swept {
         let mut swept = Sweeping::default();
         let retired = sweep_retired(&self.home, should_stop, &mut swept.freed);
-        let done = tidy(&self.home, allowance, should_stop, &mut swept, &|kind| {
-            self.gates.close(kind, LET_GO_WITHIN, should_stop)
-        });
+        let done = self.sweep(allowance, should_stop, &mut swept);
         self.look_after(retired.and(done), swept, should_stop)
     }
 
@@ -397,63 +412,70 @@ fn measure_until(home: &Path, should_stop: &dyn Fn() -> bool) -> io::Result<Cach
     Ok(usage)
 }
 
-/// Убирает всё, чему вышел срок, а потом самое ненужное, пока остальное не уместится в предел. `close` закрывает полку, с которой собрались стирать.
-///
-/// Сперва решают, что уйдёт, и только потом закрывают полки: каждую один раз и на миг. Стёрлось не всё задуманное — решают заново, уже без того, чего не тронуть.
-fn tidy(
-    home: &Path,
-    allowance: &Allowance,
-    should_stop: &dyn Fn() -> bool,
-    swept: &mut Sweeping,
-    close: &dyn Fn(CacheKind) -> Result<Closed, NotClosed>,
-) -> io::Result<()> {
-    let mut done = Ok(());
-    let mut pieces = Vec::new();
-    for kind in CacheKind::ALL {
-        match pieces_of(home, kind, should_stop) {
-            Ok(own) => pieces.extend(own),
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => return Err(error),
-            // Одна папка не читается — остальные прибирают всё равно.
-            Err(error) => done = done.and(Err(error)),
-        }
-    }
-    // Сначала то, что уже не подходит монтажу, потом давно забытое.
-    pieces.sort_by_key(|piece| (piece.outdated.is_none(), piece.used));
-    let mut whole: u64 = pieces.iter().map(|piece| piece.bytes).sum();
-    loop {
-        let (spare, rest) = spare_of(pieces, whole, allowance);
-        if spare.is_empty() {
-            return done;
-        }
-        pieces = rest;
+impl CacheCare {
+    /// Убирает всё, чему вышел срок, а потом самое ненужное, пока остальное не уместится в предел.
+    ///
+    /// Сперва решают, что уйдёт, и только потом закрывают полки: каждую один раз и на миг. Стёрлось не всё задуманное — решают заново, уже без того, чего не тронуть.
+    fn sweep(
+        &self,
+        allowance: &Allowance,
+        should_stop: &dyn Fn() -> bool,
+        swept: &mut Sweeping,
+    ) -> io::Result<()> {
+        let mut done = Ok(());
+        let mut pieces = Vec::new();
         for kind in CacheKind::ALL {
-            let mut own = spare.iter().filter(|piece| piece.kind == kind).peekable();
-            if own.peek().is_none() {
-                continue;
+            match pieces_of(&self.home, kind, should_stop) {
+                Ok(own) => pieces.extend(own),
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => return Err(error),
+                // Одна папка не читается — остальные прибирают всё равно.
+                Err(error) => done = done.and(Err(error)),
             }
-            let _closed = match close(kind) {
-                Ok(closed) => closed,
-                Err(why) if swept.is_left_alone(kind, why) => {
-                    // Место она занимает по-прежнему, но взять с неё больше нечего.
-                    pieces.retain(|piece| piece.kind != kind);
+        }
+        // Сначала то, что уже не подходит монтажу, потом давно забытое.
+        pieces.sort_by_key(|piece| (piece.outdated.is_none(), piece.used));
+        let mut whole: u64 = pieces.iter().map(|piece| piece.bytes).sum();
+        loop {
+            let (spare, rest) = spare_of(pieces, whole, allowance);
+            if spare.is_empty() {
+                return done;
+            }
+            pieces = rest;
+            for kind in CacheKind::ALL {
+                let mut own = spare.iter().filter(|piece| piece.kind == kind).peekable();
+                if own.peek().is_none() {
                     continue;
                 }
-                Err(_) => return Err(stopped()),
-            };
-            for piece in own {
-                if should_stop() {
-                    return Err(stopped());
-                }
-                // Пока шли до него, он мог снова понадобиться: тогда и время у него уже другое.
-                if weigh(&piece.path)?.is_some_and(|(_, used)| used != piece.used) {
-                    continue;
-                }
-                match remove(&piece.path) {
-                    Ok(()) => {
-                        whole -= piece.bytes;
-                        swept.freed += piece.bytes;
+                let _closed = match self.gates.close(kind, LET_GO_WITHIN, should_stop) {
+                    Ok(closed) => closed,
+                    Err(why) if swept.is_left_alone(kind, why) => {
+                        // Место она занимает по-прежнему, но взять с неё больше нечего.
+                        pieces.retain(|piece| piece.kind != kind);
+                        continue;
                     }
-                    Err(error) => done = done.and(Err(error)),
+                    Err(_) => return Err(stopped()),
+                };
+                for piece in own {
+                    if should_stop() {
+                        return Err(stopped());
+                    }
+                    if self.gates.is_kept_for_export(kind) {
+                        // Видео попросили, пока мы стирали: остальное на этой полке уже его.
+                        swept.in_export.push(kind);
+                        pieces.retain(|piece| piece.kind != kind);
+                        break;
+                    }
+                    // Пока шли до него, он мог снова понадобиться: тогда и время у него уже другое.
+                    if weigh(&piece.path)?.is_some_and(|(_, used)| used != piece.used) {
+                        continue;
+                    }
+                    match remove(&piece.path) {
+                        Ok(()) => {
+                            whole -= piece.bytes;
+                            swept.freed += piece.bytes;
+                        }
+                        Err(error) => done = done.and(Err(error)),
+                    }
                 }
             }
         }

@@ -9,7 +9,11 @@ use super::{
 };
 use crate::{
     cache_making::CacheTask,
-    engine::format_trials::{FormatTrials, Verdict},
+    engine::{
+        format_trials::{Broken, FormatTrials, Verdict},
+        helper_channel::HelperFailure,
+        refusal::EngineRefusal,
+    },
     model::{knowledge::Knowledge, project::Project},
     session::works::{
         craft::{
@@ -46,9 +50,37 @@ pub struct MeasureInput {
 
 pub struct MeasureErrand {
     formats: Vec<FilmFormat>,
-    /// Пока её ждут, работа впрок уступает. `None` — за пробу взялись сами.
-    #[expect(dead_code, reason = "держит очередь, пока поручение живо")]
+    /// Пока её ждут, работа впрок уступает. `None` — за пробу взялись сами: этим форматом только что не вышла запись.
     waits: Option<Waits>,
+}
+
+impl MeasureErrand {
+    /// Что думать о формате, проба которого сорвалась.
+    const fn broken_by(&self, failure: &HelperFailure) -> Broken {
+        if self.waits.is_none() && may_be_the_format(failure) {
+            Broken::AfterLostFilm
+        } else {
+            Broken::SaysNothing
+        }
+    }
+}
+
+/// Помощник погиб, замолчал или остался без видеокарты: виноват мог быть и формат. Полный диск и другие названные беды его не касаются.
+const fn may_be_the_format(failure: &HelperFailure) -> bool {
+    matches!(
+        failure,
+        HelperFailure::Told(_)
+            | HelperFailure::Engine(EngineRefusal::GraphicsCard | EngineRefusal::HelperSilent)
+    )
+}
+
+/// Проба сорвалась: о самой записи это не говорит ничего.
+pub(super) fn trial_broke(failure: &HelperFailure) -> Refusal {
+    let refusal = Refusal::new(RefusalCode::Failed).because(reasons::TRIAL_BROKE);
+    match failure.name() {
+        Some(why) => refusal.with("why", why),
+        None => refusal,
+    }
 }
 
 pub(super) struct Measure {
@@ -63,7 +95,8 @@ impl Craft for Measure {
         Described {
             id: MEASURE,
             summary: "Пробует, какими форматами видеокарта пишет плёнки кеша, и мерит скорость. Пока проб не было, редактор верит каждому формату. Идёт \
-                      минуту и дольше; показ и экспорт её задерживают. Формат, который не дался, — это итог, а не провал работы.",
+                      минуту и дольше; показ и экспорт её задерживают. Формат, который не дался, — это итог, а не провал работы. Проба, которая сорвалась, о формате \
+                      не говорит ничего, и прежний ответ остаётся.",
             doing: "Measuring video formats",
             occupation: HAND,
             signs: SignsOfLife::Given,
@@ -77,6 +110,7 @@ impl Craft for Measure {
                 VALUE_UNKNOWN_NAME,
                 reasons::CARD_NOT_OPENED,
                 reasons::HELPER_NOT_STARTED,
+                reasons::TRIAL_BROKE,
             ],
         }
     }
@@ -133,25 +167,30 @@ impl Craft for Measure {
             formats: &errand.formats,
         };
         shown.says(None, all);
+        let mut answered = false;
+        let mut trouble = None;
         for (place, format) in errand.formats.iter().enumerate() {
             let task = CacheTask::Trial { format: *format };
             shown.says(Some(*format), all - place);
-            match helper::make(
-                underway,
-                &mut Helper::default(),
-                &task,
-                Pace::ASKED,
-                &(),
-                &mut |_| (),
-            )? {
-                // Числа записал помощник.
-                Ok(_) => trials.refresh(*format),
+            let mut say = |done| underway.report_in_loop((place as f32 + done) / all as f32);
+            // Один процесс — один кодер: у каждого формата помощник свой.
+            let mut helper = Helper::default();
+            match helper::make(underway, &mut helper, &task, Pace::ASKED, &(), &mut say)? {
+                // Приговор вынес и записал помощник: отказ кодера видел только он.
+                Ok(_) => {
+                    trials.refresh(*format);
+                    answered = true;
+                }
                 Err(failure) => {
-                    eprintln!("Формат {} не годится: {failure:?}", format.key());
-                    trials.remember(*format, Verdict::Fails);
+                    eprintln!("Проба формата {} сорвалась: {failure:?}", format.key());
+                    trials.broke(*format, errand.broken_by(&failure));
+                    trouble = Some(failure);
                 }
             }
             underway.report((place + 1) as f32 / all as f32);
+        }
+        if let Some(failure) = trouble.filter(|_| !answered) {
+            return Err(trial_broke(&failure));
         }
         let told = told_of(&trials, errand.formats.iter().copied());
         Ok(Made::told(Map::from_iter([("formats".to_owned(), told)])))
@@ -220,6 +259,9 @@ fn told_of(trials: &FormatTrials, formats: impl IntoIterator<Item = FilmFormat>)
                 Some(Verdict::Fails) => "fails",
             },
         });
+        if trials.broken(format).is_some() {
+            told["check_broke"] = json!(true);
+        }
         if let Some(Verdict::Works(trial)) = trials.of(format) {
             told["read_ms"] = json!(milliseconds(trial.read));
             told["write_ms"] = json!(milliseconds(trial.write));
@@ -245,6 +287,10 @@ fn listed() -> Telling {
                 "description": "fails выбрать нельзя: видеокарта с ним не справилась. untried ещё не пробовали, и ему верят.",
             },
             "is_best": { "type": "boolean", "description": "Его берёт редактор, пока формат выбирает он сам." },
+            "check_broke": {
+                "type": "boolean",
+                "description": "Последняя проба сорвалась и ничего не сказала: помощник погиб, замолчал или не записал ответ. Стоит попробовать ещё раз.",
+            },
             "read_ms": { "type": "number", "description": "Сколько читается кадр 1920×1080." },
             "write_ms": { "type": "number", "description": "Сколько он пишется." },
             "frame_bytes": { "type": "integer", "description": "Сколько он занимает." },

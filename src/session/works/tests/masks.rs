@@ -283,7 +283,8 @@ fn a_mask_is_cut_out_without_being_asked() {
 #[test]
 fn cutting_gives_way_to_a_show() {
     let studio = Studio::new();
-    studio.is("working");
+    // О деле говорят «идёт» чуть раньше, чем берутся за первую плёнку, а показ застаёт его уже посреди неё.
+    studio.until("вырезания", || studio.is_cutting());
     studio.makes(MakingProgress::Working(0.4));
     studio.plays(true, None);
     studio.is("paused");
@@ -498,6 +499,8 @@ fn a_failure_is_remembered_while_the_clip_is_off() {
     let studio = Studio::new();
     studio.makes(MakingProgress::Failed(EngineError::NothingToTrack));
     studio.is("failed");
+    // О неудаче говорят чуть раньше, чем кончается работа. Правка, вышедшая в этот миг, сделала бы её устаревшей, а за устаревшее берутся снова.
+    studio.bench.quiet(CUT_OUT);
     let begun = studio.begun();
     let turn = |enabled| {
         studio.bench.person(EditorCommand::SetClipsEnabled {
@@ -794,4 +797,116 @@ fn a_surface_is_studied_without_being_asked() {
     let input = json!({ "clip": named(studio.clip) });
     let refusal = studio.bench.acts(studio.bench.owner, COVER, input);
     assert_eq!(reason(&refusal.unwrap_err()), "tracking.nothing_to_cover");
+}
+
+/// Вырезать начали для ветки, которую потом убрали. Главной та же маска нужна по-прежнему.
+#[test]
+fn a_mask_outlives_the_branch_it_began_for() {
+    let studio = Studio::choosing(|chosen| chosen.objects.cutting.starts_at_once = false);
+    let aside = studio.bench.branch("Aside");
+    // Первой берутся за ветку, на которую смотрят.
+    studio.bench.goes_to(aside);
+    let starts = |chosen: &mut Chosen| chosen.objects.cutting.starts_at_once = true;
+    starts(&mut studio.bench.chosen.lock().unwrap());
+    studio.bench.engine.afresh().ask_again();
+    studio.until("вырезания", || studio.is_cutting());
+    studio.bench.goes_to(VariantId::MAIN);
+    studio.bench.removes(aside);
+    studio.until("вырезания для главной", || {
+        studio.begun() == 2 && studio.is_cutting()
+    });
+    studio.makes(MakingProgress::Ready);
+    studio.is("ready");
+}
+
+/// Карта появилась, пока службе в ней отказывали: отказ записан позже, чем о карте сказали. Второй раз не скажут, а маска и накидка всё равно начнутся.
+#[test]
+fn a_card_that_comes_in_the_middle_of_a_refusal_is_not_missed() {
+    for refused in [CUT_OUT, COVER] {
+        let making = FakeMaskMaking::default();
+        fake::make_at_once(&making);
+        let refusing = fake::Gate::default();
+        let bench = Bench::with(|tools| {
+            let (mut cutter, mut coverer) = (fake::cutter(&making), fake::coverer(&making));
+            if refused == CUT_OUT {
+                cutter = fake::refused_once(cutter, &refusing);
+            } else {
+                coverer = fake::refused_once(coverer, &refusing);
+            }
+            let masks = MaskTools::made_by(cutter, coverer);
+            let means = ObjectMeans::default().masked_by(masks);
+            tools.objects = Objects::new(means, &CacheGates::default());
+            tools.models = fake::models_for_masks();
+        });
+        let (scene, film, _) = cut_film();
+        bench.host.open(Opened::new(film)).unwrap();
+        refusing.wait_for_work();
+        bench.engine.objects().card_is_here();
+        bench.engine.afresh().all();
+        refusing.open();
+        let (query, clip) = if refused == CUT_OUT {
+            ("masks.progress", scene.clip)
+        } else {
+            ("tracking.surface.progress", scene.title)
+        };
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let input = json!({ "clip": named(clip) });
+            let told = bench.reads(bench.owner, query, input).unwrap();
+            if told[0]["state"] == "ready" {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{refused}: о карте забыли, {told}"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+}
+
+/// Ролик заменили, пока по нему считали. Это не неудача маски или накидки: ролик успокоится, и служба возьмётся за него сама.
+#[test]
+fn a_film_replaced_meanwhile_is_begun_anew_by_itself() {
+    let folder = TempDir::new("masks-replaced");
+    for service in [CUT_OUT, COVER] {
+        let film = folder.file(&format!("{service}.mp4"));
+        std::fs::write(&film, "video").unwrap();
+        let studio = Studio::choosing(|chosen| chosen.objects.cutting.starts_at_once = false);
+        let media = studio.bench.document().media_sources()[0].id();
+        studio.bench.person(EditorCommand::RelinkMediaSource {
+            media,
+            path: film.to_str().unwrap().to_owned(),
+        });
+        let answers = |progress: MakingProgress| {
+            let mut state = studio.making.state();
+            state.progress = Some(progress.clone());
+            state.veil_progress = Some(progress);
+        };
+        answers(MakingProgress::Working(0.5));
+        studio
+            .bench
+            .chosen
+            .lock()
+            .unwrap()
+            .objects
+            .cutting
+            .starts_at_once = true;
+        studio.bench.engine.afresh().all();
+        let (query, clip) = if service == CUT_OUT {
+            ("masks.progress", studio.clip)
+        } else {
+            ("tracking.surface.progress", studio.title)
+        };
+        let state = || studio.progress(query, clip)[0]["state"].clone();
+        studio.until("начала", || state() == "working");
+        answers(MakingProgress::Failed(EngineError::SourceChanged(
+            film.clone(),
+        )));
+        studio.until("замены", || state() != "working");
+        assert_ne!(state(), "failed", "замену приняли за неудачу");
+        answers(MakingProgress::Ready);
+        std::fs::write(&film, "another video").unwrap();
+        studio.until("готового", || state() == "ready");
+    }
 }

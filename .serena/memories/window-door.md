@@ -3,7 +3,7 @@
 What is open, chosen and playing in the editor window, and wishes about it. Contract: `docs/core/contracts.md`, section 12. For outsiders: `docs/core/clients.md`, "Окно и показ". The door itself: `mem:door`.
 
 ## The window is switched only by the person
-A program never changes the selection, the range, an open tool or the place (variant, montage, look, format, table), and never starts the trial without pauses: thirty keys of the person act on them. It points (`window.point_at`, also at a place): the window lights the thing up and writes who, at what and why; `Show` is a click of the person, and only then the window goes there, selects and opens. Directly it asks only `player.play/pause/seek`; the test `playing_changes_nothing_but_time` compares the whole `UiState` and `ClientView`. Do not bring back a wish that switches something.
+A program never changes the selection, the range, an open tool or the place (variant, montage, look, format, table), and never starts the trial without pauses: thirty keys of the person act on them. It points (`window.point_at`, also at a place): the window lights the thing up and writes who, at what and why; `Show` is a click of the person, and only then the window goes there, selects and opens. Directly it asks only `player.play/pause/seek` and `voice.record/stop` (see `mem:voice-recording`; `voice.stop` passes `busy` because the window knows whose recording it is); the test `playing_changes_nothing_but_time` compares the whole `UiState` and `ClientView`. Do not bring back a wish that switches something.
 
 ## Where
 - Words: `protocol::window` (`WindowState`, `PointAt`, `PointTarget`, `PlayerPlay`, `PlayerSeek`, `WindowBusy`), event `EventBody::WindowChanged`. SDK: `crates/client/src/window.rs`.

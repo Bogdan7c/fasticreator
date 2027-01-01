@@ -284,7 +284,9 @@ fn an_absent_font_does_not_hide_absent_files() {
     app.apply_save_events(&mut vec![SaveEvent::ProjectOpened {
         file: Box::new(ProjectFile {
             path: "film.fcreator".into(),
-            place: crate::project_file::OwnFile::at("film.fcreator".as_ref()).into(),
+            place: crate::project_file::OwnFile::at("film.fcreator".as_ref(), &Default::default())
+                .into(),
+            copy: None,
             document,
             identity: None,
             view: Default::default(),
@@ -295,7 +297,7 @@ fn an_absent_font_does_not_hide_absent_files() {
             }],
             physics_left_at: Vec::new(),
         }),
-        parting,
+        leaving: parting.into(),
     }]);
     let notice = app.state.last_notice.clone().unwrap();
     assert!(

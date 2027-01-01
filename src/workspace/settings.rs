@@ -22,6 +22,7 @@ use crate::{
     },
     preferences::{
         DetailSettings, DrawingSettings, FrameFormatSettings, FrameSnapSettings, RecordingSettings,
+        VoiceSettings,
         described::{Limits, described},
     },
     saving::Autosaving,
@@ -267,7 +268,7 @@ described! {
         /// Готовые форматы кадра и зоны площадок.
         #[setting(section::<FrameFormatSettings>())]
         pub frame_formats: FrameFormatSettings,
-        /// Как часто, в миллисекундах, смотреть, не сменились ли файлы рисунков и таблиц. Перемена видна через два взгляда.
+        /// Как часто, в миллисекундах, смотреть на диск: не сменились ли файлы рисунков и таблиц (перемена видна через два взгляда) и сколько занято, пока открыта страница «Storage».
         #[setting(choice().named("files.check_milliseconds").within(Self::FILES_CHECKED))]
         pub files_checked_milliseconds: u32,
         /// Ввоз рисунков SVG.
@@ -288,6 +289,9 @@ described! {
         /// Запись движения рукой.
         #[setting(section::<RecordingSettings>())]
         pub recording: RecordingSettings,
+        /// Запись голоса.
+        #[setting(section::<VoiceSettings>())]
+        pub voice: VoiceSettings,
         /// Какие паузы предлагать укоротить.
         #[setting(section::<GapSettings>())]
         pub gaps: GapSettings,
@@ -379,6 +383,7 @@ impl Default for WorkspaceSettings {
             templates: TemplateSettings::default(),
             pitch: PitchSettings::default(),
             recording: RecordingSettings::default(),
+            voice: VoiceSettings::default(),
             gaps: GapSettings::default(),
             tracking: TrackingSettings::default(),
             noise: NoiseSettings::default(),
@@ -446,6 +451,7 @@ impl WorkspaceSettings {
                 searching: self.tracking.searching(),
                 cutting: self.object_masks.cutting(self.tracking.model.as_deref()),
                 shelf_limit: self.storage.limit(),
+                files_checked_every: self.files_checked_every(),
             },
         }
     }

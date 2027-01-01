@@ -183,7 +183,8 @@ macOS отвечает «connection refused» и живому редактору
 
 Копия спасённой работы открывается как проект без файла: `project.save` ответит `project.not_named`, нужен `project.save_as`. Самую свежую из
 оставшихся с прошлого раза открывает `project.open` с `"copy": "newest"` вместо `path`; право `read_files` нужно и на её папку, а нет таких
-копий — ответ `project.no_kept_copy`.
+копий — ответ `project.no_kept_copy`. Открывается ровно та, что была выбрана: успел под её именем лечь другой проект — `file.changed_outside` с полем
+`copy`, и открыт остаётся прежний. Спасённая работа не сохранена, пока её не записали в файл, даже если вы её не меняли.
 
 Ждать отказа не нужно: о беде говорит событие `file_trouble` темы `document` и поле `file_trouble` в `situation`. Прошла беда — придёт то же событие
 без причины.
@@ -288,7 +289,7 @@ macOS отвечает «connection refused» и живому редактору
 | `proxy.try` | — | `engineering` |
 | `cache.prepare` | `variant`, `frames` | `engineering` |
 | `physics.keep` | `place`, `variant`, `sequence`, `look`, `format` | `save_project`, `write_files` |
-| `physics.forget` | `variant`, `sequence`, `look`, `format` | `save_project`, `write_files` |
+| `physics.forget` | `what`, `agreed`, `variant`, `sequence`, `look`, `format` | `save_project`, `write_files` |
 | `physics.move` | — | `save_project`, `write_files` |
 | `cache.forget` | `request` | `engineering` |
 | `cache.clear` | `kinds` | `engineering` |
@@ -303,6 +304,8 @@ macOS отвечает «connection refused» и живому редактору
 | `speech.transcribe` | — | `read_content` |
 | `speech.stop` | — | `read_content` |
 | `voice.clean` | `clip`, `variant` | `read_content` |
+| `voice.find_unfinished` | `folders` | `microphone`, `read_files` |
+| `voice.restore` | `file` | `microphone`, `write_files` |
 | `shelf.put` | `shelf`, `name`, `effect`, `content` или `from` с `at` и `variant`, `if_exists`, `expected` | `change_shelves`; с `from` — ещё `read_project` и `read_content`; присланному эффекту — `compile_shaders` |
 | `shelf.rename` | `shelf`, `name`, `effect`, `to`, `expected` | `change_shelves` |
 | `shelf.remove` | `shelf`, `name`, `effect`, `expected` | `change_shelves` |
@@ -312,6 +315,7 @@ macOS отвечает «connection refused» и живому редактору
 | `export.retry` | `export`, `agreed` | `export`, `write_files` |
 | `masks.cut_out` | `clip`, `mask`, `variant` | `edit_directly` |
 | `stabilize.study` | `clip`, `variant` | `read_project` |
+| `color.match` | `clip`, `at`, `sample`, `place` | `edit_directly`, `read_frames` |
 | `tracking.object.repair` | `object`, `at`, `pose`, `within`, `network`, `variant` | `edit_directly` |
 | `tracking.surface.cover` | `clip`, `variant` | `edit_directly` |
 | `tracking.object.search` | `source`, `drawn_at`, `outline`, `surface`, `span`, `subject`, `name`, `network`, `attach`, `place`, `repeats` | `edit_directly` |
@@ -333,7 +337,7 @@ macOS отвечает «connection refused» и живому редактору
 | --- | --- |
 | `refuse` (по умолчанию) | Ответ `project.unsaved`, проект прежний |
 | `save` | Сперва `project.save`. Не записалось — тот же отказ, что у него, и проект прежний |
-| `keep_copy` | Работа ложится копией, своего файла не трогают. Где копия, скажет `kept_copy` в ответе, а человеку о ней напомнят при следующем запуске |
+| `keep_copy` | Работа ложится копией, своего файла не трогают. Где копия, скажет `kept_copy` в ответе, а человеку о ней напомнят при следующем запуске. Проект так и не сменился — `kept_copy` будет в `details` отказа: работа открыта по-прежнему, а копия полежит, пока её не сохранят |
 | `discard` | Работа версии `work` пропадает |
 
 Просьба относится к проекту, который был открыт, когда она пришла. Успели открыть другой — ответ `project.replaced`: ни `project.save`, ни
@@ -487,6 +491,11 @@ macOS отвечает «connection refused» и живому редактору
   были бы видны края, `hold_zoom`, если штативу его не хватило, и `unseen` — доля кадров, где держаться было не за что. Стабилизация выключена — `clip.not_steadied`.
 - То же о клипе в любой миг говорит чтение **`stabilize.progress`** (`{"clip": …}`, право `read_project`): `state` — `queued`, `working` с `progress`, `ready` с теми же числами или `failed`
   с причиной. Правка, которой нужен путь камеры, дожидается его сама. Пока новый путь считают, на кадре стоит прежний.
+- **`color.match`** подгоняет цвет клипа под образец. Кадр клипа называет `at`, а образец бывает двух видов: другой план того же монтажа — `{"from": "shot", "clip": …, "at": …}` — или
+  цвет, измеренный раньше: `{"from": "measured", "bands": […]}`. Второй приходит в `sample` каждого итога, поэтому десять клипов подгоняют под один образец, даже когда самого плана уже нет.
+  Слои коррекции над планами в счёт не идут. Выходит обычная коррекция «Color match», одной правкой; повторная подгонка меняет её же, а переименованную не трогает. В итоге — `effect` и
+  `lacking`: чего не хватило кадрам, по которым мерили. План выключен, скрыт или стоит в другое время — `color.no_shot`, кадр чёрный — `color.nothing_to_match`. Поменяли картинку монтажа,
+  пока считали, — `outdated`: попросите снова.
 - Не путайте с командой `tracking.follow`: она привязывает клип к предмету, который уже есть.
 
 #### Работа впрок и видео
@@ -550,6 +559,8 @@ macOS отвечает «connection refused» и живому редактору
 | `player.play` | `from`, `until`, `rate`, `version` — всё по желанию | Пускает. Уже играет, а условий нет — ничего не меняет |
 | `player.pause` | — | Останавливает на месте |
 | `player.seek` | `at`; `version` — по желанию | Ставит плейхед и останавливает |
+| `voice.record` | `version` — по желанию | Включает микрофон, отсчитывает и пишет голос с места, где стоит плейхед |
+| `voice.stop` | — | Заканчивает запись, которую вы же и начали |
 
 ```json dialog with a window
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
@@ -586,7 +597,23 @@ macOS отвечает «connection refused» и живому редактору
   в `told` будет число выброшенных: перечитайте снимок целиком.
 - Пока показ идёт, `at` в снимке считают на миг чтения. Кадра окно ради этого не рисует, поэтому читать можно и часто.
 
-В библиотеке `client` это `window`, `point_at`, `point`, `play`, `pause`, `seek`.
+В библиотеке `client` это `window`, `point_at`, `point`, `play`, `pause`, `seek`, `record_voice`, `stop_voice`, `voice_recording`.
+
+**Запись голоса.** `voice.record` просит права `microphone` и `edit_directly`: дубль встаёт на монтаж сам, одним шагом отмены. За спиной у человека ничего не пишут: в окне идёт
+отсчёт и написано, какая программа включила микрофон, а оборвать запись он может в любой миг. Свёрнутое окно, открытый поверх него вопрос и любое занятие человека — `window.busy`.
+`voice.stop` во время отсчёта запись отменяет, а потом ставит сказанное на монтаж. Прав она не просит, но останавливает только своё: начатое человеком или другой программой —
+`window.busy`.
+
+Как идёт запись, говорит чтение `voice.recording` (право `read_project`): `stage` — `idle`, `preparing`, `counting`, `recording`, `saving`; `starts_in` — сколько секунд до начала;
+`length` — сколько записано; `level` — громкость от 0 до 1, видна уже на отсчёте; `is_silent` — давно полная тишина. Самого звука здесь нет. Чем кончилась прошлая запись, сказано в
+`last`: `placed` (номер клипа, а в `interrupted` — почему раньше времени), `nothing_said`, `cancelled`, `failed`, `still_saving` — диск не ответил вовремя, и дубль встанет, когда
+допишется. `is_microphone_open` говорит, открыт ли микрофон на самом деле: бывает и после записи, пока устройство не отпустило. `lost` — сколько сказанного пропало; на этих местах
+тишина той же длины, поэтому остальное не съехало. Записанное не пропадает: не встало на монтаж — файл лежит в папке записей рядом с проектом. Новостей о громкости нет, её читают,
+когда нужна.
+
+Программа упала посреди записи — файл остался недописанным. `voice.find_unfinished` (права `microphone` и `read_files`, вход `folders` — полные пути; записи проекта лежат в «Voice recordings» рядом
+с его файлом) называет такие в `found`: `file`, `seconds`, `written_at`. Ту, что идёт прямо сейчас, он не назовёт. `voice.restore` (права `microphone` и `write_files`, вход `file`) чинит заголовок,
+даёт постоянное имя и отвечает новым путём, а в проект его кладёт `media.import`.
 
 ### Что на экране сейчас
 
@@ -722,7 +749,8 @@ macOS отвечает «connection refused» и живому редактору
 который молчит дольше `silent_export_seconds`, закрывают, и видео кончается `export.failed` с `"why": "helper_silent"`, а следующее начинается.
 
 Вырезанные предметы в файле вырезаны всегда. Маски, которые в нём видны, перед записью читают и сверяют покадрово, а недостающее и испорченное досчитывают. Не вышло — файла не
-будет: `why` — `not_cut_out`, а `clip` — на каком клипе. Фон, который человек убрал, в готовое видео не вернётся. Так же и с тем, что проходит перед клипом: `not_covered`. Копии без
+будет: `why` — `not_cut_out`, а `clip` — на каком клипе. Фон, который человек убрал, в готовое видео не вернётся. Так же и с тем, что проходит перед клипом: `not_covered`, и с тряской, которую
+просили убрать, а путь камеры не посчитан: `not_steadied`. Копии без
 шума и плавные кадры — другое дело: без них файл всё равно выйдет, таким же, как в окне.
 
 ### Настройки редактора

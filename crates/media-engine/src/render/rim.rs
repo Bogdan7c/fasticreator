@@ -103,7 +103,7 @@ impl FrameRenderer {
         from: MediaTime,
         blended: bool,
     ) -> Option<SourcePicture> {
-        let frame = clip.steady.as_ref()?.frame_at(from)?;
+        let frame = clip.steady.ready()?.frame_at(from)?;
         let rim = frame.rim.as_ref()?;
         let mut path = assembly.path_to(clip.id);
         path.push(RIM_READERS[rim.part as usize % RIM_READERS.len()]);

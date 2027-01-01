@@ -66,13 +66,15 @@ const FRAME_HEIGHT: u32 = 180;
 pub(super) const SOUND_FRAMES: u32 = 5 * 48_000;
 
 /// Права сверх правки монтажа: часть намерений меняет настройки и полки, часть читает и пишет файлы, одно выводит видео, и одно пробует кодеры. Папка не названа: человеку в окне открыта любая.
-pub(super) const SETS_UP: [Right; 6] = [
+pub(super) const SETS_UP: [Right; 7] = [
     Right::ChangeSettings,
     Right::ChangeShelves,
     Right::Export,
     Right::ReadFiles,
     Right::WriteFiles,
     Right::Engineering,
+    // Недописанную запись голоса возвращает тот, кому доверили микрофон.
+    Right::Microphone,
 ];
 
 /// Как выглядит окно у исполнителя.
@@ -143,12 +145,13 @@ fn keep_settings(window: &mut Window) {
     window.app().keep_settings().unwrap();
 }
 
-/// Предметы у всех четверых ищут и вырезают, а камеру изучают одни и те же подставные, и отвечают они сразу. И помощник кеша тоже.
+/// Предметы у всех четверых ищут и вырезают, камеру изучают и цвет меряют одни и те же подставные, и отвечают они сразу. И помощник кеша тоже.
 fn answer_at_once(window: &mut Window) {
     window.app().fake_cache_maker.state().always = Some(Ok(()));
     fake::answer_at_once(&window.app().fake_tracker);
     fake::make_at_once(&window.app().fake_masks);
     fake::steady_at_once(&window.app().fake_steady);
+    fake::measure_at_once(&window.app().fake_shots);
 }
 
 /// Окну проверок дают видеокарту: чужим программам и наблюдателю оно считает на своей.

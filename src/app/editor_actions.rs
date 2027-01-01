@@ -30,6 +30,7 @@ impl EditorApp {
             || self.state.variants.is_asking()
             || self.homeless.is_some()
             || self.left_over.is_asked()
+            || self.unfinished_voices.is_asked()
     }
 
     fn keyboard_owner(&self, context: &Context) -> KeyboardOwner {

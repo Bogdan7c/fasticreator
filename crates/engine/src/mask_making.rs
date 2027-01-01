@@ -159,6 +159,10 @@ pub fn refusal_in(project: &Project, error: &EngineError) -> EngineRefusal {
             clip: named(*clip),
             number: Some(*clip),
         },
+        EngineError::NotSteadied { clip } => EngineRefusal::NotSteadied {
+            clip: named(*clip),
+            number: Some(*clip),
+        },
         other => other.into(),
     }
 }

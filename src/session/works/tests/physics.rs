@@ -137,13 +137,13 @@ impl Lab {
         self.folders.folder.path().join(format!("{name}.fcreator"))
     }
 
-    fn writes(&self, to: Destination<'_>) {
+    fn writes(&self, to: Destination) {
         let host = &self.bench.host;
         write(host, &self.home, to, host.project_turn(), Cause::kernel()).unwrap();
     }
 
     fn saves_as(&self, name: &str) {
-        self.writes(Destination::FreeFile(&self.file(name)));
+        self.writes(Destination::free(&self.file(name)));
         self.settles();
     }
 
@@ -527,7 +527,7 @@ fn a_recording_follows_the_project_that_moved() {
     let before = lab.beside_of("film");
     lab.bounces(0.9);
     let job = lab.begins();
-    lab.writes(Destination::FreeFile(&lab.file("second")));
+    lab.writes(Destination::free(&lab.file("second")));
     lab.paper.waits(false);
     assert_eq!(done(lab.bench.ended(job))["was_ready"], false);
     lab.settles();
@@ -633,13 +633,13 @@ fn the_files_follow_the_project() {
 
     // Класть некуда: помнят и беду, и сам переезд.
     fs::write(beside("third"), "здесь лежит файл, а не папка").unwrap();
-    lab.writes(Destination::FreeFile(&lab.file("third")));
+    lab.writes(Destination::free(&lab.file("third")));
     until("беды", &|| known.problem().is_some());
     lab.bench.quiet(KEEP);
     assert_eq!(known.trips().len(), 1);
     // Сохранили ещё раз: едут туда, где проект теперь, а не туда, где он был между делом.
     fs::write(beside("fourth"), "и здесь файл").unwrap();
-    lab.writes(Destination::FreeFile(&lab.file("fourth")));
+    lab.writes(Destination::free(&lab.file("fourth")));
     lab.bench.quiet(KEEP);
     let sources: Vec<_> = known.trips().into_iter().map(|trip| trip.from).collect();
     assert!(sources.contains(&beside("second")), "{sources:?}");
@@ -672,7 +672,7 @@ fn a_missing_disk_is_not_an_empty_folder() {
     let beside = |name: &str| lab.folders.beside(&format!("{name}.fcreator"));
     fs::write(beside("second"), "здесь лежит файл, а не папка").unwrap();
     let known = lab.bench.engine.ahead().physics.clone();
-    lab.writes(Destination::FreeFile(&lab.file("second")));
+    lab.writes(Destination::free(&lab.file("second")));
     until("беды", &|| known.problem().is_some());
     lab.bench.quiet(KEEP);
     fs::remove_file(beside("second")).unwrap();

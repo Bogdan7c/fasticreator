@@ -1,8 +1,14 @@
 //! Замер «до и после»: одни и те же числа одной сцены из любой сборки, строкой JSON.
 //!
 //! `FASTICREATOR_COST_PROJECT=<файл> cargo test --release -p engine scene_cost -- --ignored --nocapture`.
-//! Запускать по одному: видеокарта у замеров общая. Сводит их `tools/core_cost.py`.
+//! Запускать по одному: видеокарта у замеров общая. Чередует сборки, сводит числа и судит `tools/budgets`.
+//!
+//! Части называет `FASTICREATOR_COST_PARTS`: `start`, `edit`, `frame`, `play`. Прежняя сборка меряет их теми же [`clock`] и [`pictures`]. Чего
+//! она не знала, лежит в части `new` и идёт отдельным запуском: иначе весь прогон нынешней выходил бы дороже ни за что.
 #![allow(clippy::unwrap_used)]
+mod clock;
+mod pictures;
+
 use super::frames::timeline_of;
 use super::helper::Orders;
 use super::task::OpenMontage;
@@ -17,45 +23,14 @@ use crate::{
     plan::PlaybackPlan,
     shelves::{FootageLooks, Shelves},
 };
-use media_engine::render::{FrameRenderer, RenderPace};
+use clock::{Answer, Clock, is_asked, resident};
+use gpu::TransferDirection;
+use media_engine::Gpu;
+use pictures::Pictures;
 use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-
-/// Середина и хвосты в миллисекундах: средним заминка прячется.
-fn spread(mut times: Vec<Duration>) -> String {
-    times.sort_unstable();
-    let at = |share: f64| {
-        let place = ((times.len() - 1) as f64 * share).round() as usize;
-        times[place].as_secs_f64() * 1e3
-    };
-    format!(
-        "{{\"p50\":{:.4},\"p95\":{:.4},\"p99\":{:.4},\"max\":{:.4},\"count\":{}}}",
-        at(0.5),
-        at(0.95),
-        at(0.99),
-        at(1.0),
-        times.len()
-    )
-}
-
-fn timed(times: usize, mut work: impl FnMut(usize)) -> String {
-    let spent = (0..times).map(|number| {
-        let started = Instant::now();
-        work(number);
-        started.elapsed()
-    });
-    spread(spent.collect())
-}
-
-/// Сколько памяти занимает процесс, в мегабайтах.
-fn resident() -> f64 {
-    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
-    let line = status.lines().find(|line| line.starts_with("VmRSS"));
-    let kilobytes = line.and_then(|line| line.split_whitespace().nth(1)?.parse::<f64>().ok());
-    kilobytes.unwrap_or(f64::NAN) / 1024.0
-}
 
 /// Клиент, который правит документ и сразу читает его со своего места, как окно каждый кадр.
 struct Client {
@@ -92,9 +67,9 @@ impl Client {
     }
 
     /// Ползунок под мышью: правка видна, а запись в истории одна.
-    fn dragged(&mut self, clip: ClipId) -> String {
+    fn dragged(&mut self, clock: &Clock, clip: ClipId) -> Vec<Duration> {
         self.editor.begin_gesture(self.place).unwrap();
-        let spent = timed(300, |number| drop(self.turn(clip, number)));
+        let spent = clock.timed(300, |number| drop(self.turn(clip, number)));
         self.editor.commit_gesture();
         spent
     }
@@ -148,103 +123,96 @@ fn with_a_look(project: &Project) -> (Project, Place) {
     (editor.document().clone(), place)
 }
 
+fn first_clip(project: &Project) -> ClipId {
+    let mut tracks = project.tracks().iter();
+    let first = tracks.find_map(|track| track.clips().first());
+    first.unwrap().id()
+}
+
+/// Открыть, прочитать, поправить, отменить, потянуть.
+fn edits(clock: &Clock, bytes: &[u8], project: &Project, answer: &mut Answer) {
+    let clip = first_clip(project);
+    let decode = || crate::project_file::decode(bytes).unwrap();
+    answer.times("open", clock.timed(20, |_| drop(decode())));
+    let copy = |_| drop(std::hint::black_box(project.clone()));
+    answer.times("clone", clock.timed(200, copy));
+    let encode = |_| drop(crate::project_file::encode(project).unwrap());
+    answer.times("encode", clock.timed(20, encode));
+    let plan = |_| drop(PlaybackPlan::snapshot(project).unwrap());
+    answer.times("plan", clock.timed(20, plan));
+    let mut client = Client::new(project, Place::MAIN);
+    let command = |number| drop(client.turn(clip, number));
+    answer.times("command", clock.timed(200, command));
+    let undo = |_| {
+        client.editor.undo().unwrap();
+        client.read();
+    };
+    answer.times("undo", clock.timed(100, undo));
+    answer.times("drag", client.dragged(clock, clip));
+}
+
+/// То, чего прежняя сборка не знала: список изменённого, форматы и виды графики.
+fn new_edits(clock: &Clock, project: &Project, answer: &mut Answer) {
+    let clip = first_clip(project);
+    let mut client = Client::new(project, Place::MAIN);
+    let outcomes: Vec<_> = (0..200).map(|number| client.turn(clip, number)).collect();
+    // Список изменённого просят не при каждой правке, поэтому и цена у него своя.
+    let touched = |number: usize| assert_eq!(outcomes[number].touched().len(), 1);
+    answer.times("touched", clock.timed(outcomes.len(), touched));
+    let (formatted, vertical) = with_a_format(project);
+    let mut client = Client::new(&formatted, vertical);
+    answer.times("drag_format", client.dragged(clock, clip));
+    let (looked, light) = with_a_look(project);
+    let mut client = Client::new(&looked, light);
+    answer.times("drag_look", client.dragged(clock, clip));
+}
+
+fn pictures_of(gpu: &Gpu, project: &Project) -> Pictures {
+    let shelves = Shelves::of_system(FootageLooks::usual());
+    let montage = OpenMontage::of(project, &shelves).unwrap();
+    let Ok(timeline) = timeline_of(gpu, &montage, &Orders::default()) else {
+        panic!("монтаж не собрался");
+    };
+    Pictures::of(gpu.clone(), timeline)
+}
+
 #[test]
 #[ignore = "замер, а не проверка"]
 fn scene_cost() {
-    const FRAMES: usize = 240;
+    let clock = Clock::from_environment();
     let path = std::env::var("FASTICREATOR_COST_PROJECT").unwrap();
-    let bytes = std::fs::read(&path).unwrap();
-    let decode = || crate::project_file::decode(&bytes).unwrap();
-    let project: Project = decode();
-    let clip = project
-        .tracks()
-        .iter()
-        .find_map(|track| track.clips().first())
-        .unwrap()
-        .id();
-    let mut lines = vec![
-        ("open", timed(20, |_| drop(decode()))),
-        (
-            "clone",
-            timed(200, |_| drop(std::hint::black_box(project.clone()))),
-        ),
-        (
-            "encode",
-            timed(20, |_| drop(crate::project_file::encode(&project).unwrap())),
-        ),
-        (
-            "plan",
-            timed(20, |_| drop(PlaybackPlan::snapshot(&project).unwrap())),
-        ),
-    ];
-    let mut client = Client::new(&project, Place::MAIN);
-    let mut outcomes = Vec::new();
-    lines.push((
-        "command",
-        timed(200, |number| outcomes.push(client.turn(clip, number))),
-    ));
-    // Список изменённого просят не при каждой правке, поэтому и цена у него своя.
-    lines.push((
-        "touched",
-        timed(outcomes.len(), |number| {
-            assert_eq!(outcomes[number].touched().len(), 1);
-        }),
-    ));
-    drop(outcomes);
-    lines.push((
-        "undo",
-        timed(100, |_| {
-            client.editor.undo().unwrap();
-            client.read();
-        }),
-    ));
-    lines.push(("drag", client.dragged(clip)));
-    let (formatted, vertical) = with_a_format(&project);
-    let mut client = Client::new(&formatted, vertical);
-    lines.push(("drag_format", client.dragged(clip)));
-    let (looked, light) = with_a_look(&project);
-    let mut client = Client::new(&looked, light);
-    lines.push(("drag_look", client.dragged(clip)));
-
+    let mut answer = Answer::about(&path);
     let gpu = media_engine::test_support::gpu();
-    let montage = OpenMontage::of(&project, &Shelves::of_system(FootageLooks::usual())).unwrap();
-    let Ok(timeline) = timeline_of(&gpu, &montage, &Orders::default()) else {
-        panic!("монтаж не собрался");
-    };
-    let mut renderer = FrameRenderer::new(gpu.clone(), RenderPace::Offline);
-    let count = timeline.frame_rate.frame_index(timeline.duration).max(1) as usize;
-    let mut draw = |frame: usize| {
-        let at = timeline.frame_rate.frame_start((frame % count) as i64);
-        let started = Instant::now();
-        let drawn = renderer.render(&timeline, at, timeline.canvas).unwrap();
-        let prepared = started.elapsed();
-        if let Some(submission) = drawn.submission {
-            gpu.wait(submission, Duration::from_secs(20)).unwrap();
-        }
-        (prepared, started.elapsed())
-    };
-    let (_, first) = draw(0);
-    // Прогрев: конвейеры собраны, файлы открыты, физика посчитана.
-    for frame in 0..FRAMES.min(count) {
-        draw(frame);
+    // От файла на диске до первого кадра. Прогрева до этого места нет нарочно.
+    let opened = Instant::now();
+    let bytes = std::fs::read(&path).unwrap();
+    let project: Project = crate::project_file::decode(&bytes).unwrap();
+    let mut pictures = pictures_of(&gpu, &project);
+    let (_, first) = pictures.draw(&clock, 0);
+    answer.times("ready", vec![clock.since(opened)]);
+    answer.times("first", vec![first]);
+    if is_asked("edit") {
+        edits(&clock, &bytes, &project, &mut answer);
     }
-    let (prepared, whole): (Vec<_>, Vec<_>) = (0..FRAMES).map(&mut draw).unzip();
-    lines.push(("frame_cpu", spread(prepared)));
-    lines.push(("frame", spread(whole)));
-    // Прыжки: простое число обходит монтаж вразброс и всегда одинаково.
-    let jumps = (0..40).map(|number| draw(number * 7919 % count).1);
-    lines.push(("seek", spread(jumps.collect())));
-    let used: u64 = gpu.memory().total();
-    let lines: Vec<String> = lines
-        .iter()
-        .map(|(name, numbers)| format!("\"{name}\":{numbers}"))
-        .collect();
-    println!(
-        "COST {{\"scene\":\"{}\",\"first_ms\":{:.1},\"rss_mb\":{:.1},\"gpu_mb\":{:.1},{}}}",
-        std::path::Path::new(&path).file_stem().unwrap().display(),
-        first.as_secs_f64() * 1e3,
-        resident(),
-        used as f64 / 1e6,
-        lines.join(",")
-    );
+    if is_asked("new") {
+        new_edits(&clock, &project, &mut answer);
+    }
+    if is_asked("frame") {
+        pictures.warm_up(&clock);
+        let before = gpu.transfers();
+        pictures.one_by_one(&clock, &mut answer);
+        let moved = gpu.transfers().since(&before);
+        let moved = TransferDirection::ALL.map(|direction| moved.total(direction));
+        let count: u64 = moved.iter().map(|moved| moved.count).sum();
+        let bytes: u64 = moved.iter().map(|moved| moved.bytes).sum();
+        answer.number("copies", count as f64);
+        answer.number("copied_mb", bytes as f64 / 1e6);
+        pictures.jumps(&clock, &mut answer);
+    }
+    answer.number("gpu_mb", gpu.memory().total() as f64 / 1e6);
+    answer.number("rss_mb", resident());
+    if is_asked("play") {
+        pictures.play(&mut answer);
+    }
+    answer.print();
 }

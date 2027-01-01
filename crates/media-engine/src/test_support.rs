@@ -24,6 +24,16 @@ pub const CANVAS: PixelSize = PixelSize {
     height: 360,
 };
 
+/// Проверке было нечем проверить (нет шрифта, устройства): строка идёт прямо в поток ошибок, мимо захвата libtest, и
+/// прогон `cargo xtask check` собирает такие в список «НЕ ПРОВЕРЕНО», а не считает пройденными.
+pub fn not_checked(why: &str) {
+    std::io::Write::write_fmt(
+        &mut std::io::stderr(),
+        format_args!("НЕ ПРОВЕРЕНО: {why}\n"),
+    )
+    .expect("поток ошибок открыт");
+}
+
 /// Видеокарта проверок. Нарушения правил Vulkan ищет строгая проверка; для замеров скорости
 /// её выключает `FASTICREATOR_GPU_CHECK=0`.
 pub fn gpu() -> gpu::Gpu {
@@ -157,6 +167,13 @@ pub fn media(name: &str, arguments: &str) -> PathBuf {
     path
 }
 
+/// Кладёт на место файла другой, как это делает сохранение: имя прежнее, содержимое новое.
+pub fn replace_file(target: &Path, with: &Path) {
+    let draft = target.with_extension("draft");
+    std::fs::copy(with, &draft).unwrap();
+    std::fs::rename(draft, target).unwrap();
+}
+
 /// Одноцветная картинка размером с кадр теста.
 pub fn solid(color: &str) -> PathBuf {
     let name = format!("solid-{color}.png");
@@ -240,7 +257,7 @@ pub fn clip(id: u64, content: VisualContent, style: VisualStyle) -> VisualClip {
         pins: None,
         fall: None,
         copies: None,
-        steady: None,
+        steady: Default::default(),
         blend: BlendMode::Normal,
         shutter: None,
         reckoning: None,

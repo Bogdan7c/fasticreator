@@ -181,19 +181,26 @@ pub struct SteadyPictures(Arc<[(SteadyQuestion, Told<SteadyPicture>)]>);
 impl SteadyPictures {
     /// Ответа ещё нет — отдаёт прежний о том же материале, самый свежий: он стоит на экране, пока считается новый. Такой помечен, и подтвердить по нему правку нельзя.
     pub fn told(&self, question: &SteadyQuestion) -> Told<SteadyPicture> {
-        let told = self.settled(question);
-        told.cloned()
-            .or_else(|| {
+        match self.answer(question) {
+            None | Some(Told::NotReady) => {
                 let known = self.0.iter().rev();
                 let mut same = known.filter(|(known, _)| known.is_about_same(question));
                 let earlier = same.find_map(|(_, told)| told.peek().cloned());
-                earlier.map(Told::Rough)
-            })
-            .unwrap_or(Told::NotReady)
+                earlier.map_or(Told::NotReady, Told::Rough)
+            }
+            Some(told) => told.clone(),
+        }
     }
 
-    /// Что ответили именно на этот вопрос.
-    pub fn settled(&self, question: &SteadyQuestion) -> Option<&Told<SteadyPicture>> {
+    /// Последнее слово именно об этом вопросе. Внешнее `None` — его ещё не сказали: ответ не посчитан или ему больше не верят. Внутреннее — убрать тряску не вышло.
+    pub fn settled(&self, question: &SteadyQuestion) -> Option<Option<&SteadyPicture>> {
+        match self.answer(question)? {
+            Told::Exact(picture) => Some(picture.as_ref()),
+            Told::Rough(_) | Told::NotReady => None,
+        }
+    }
+
+    fn answer(&self, question: &SteadyQuestion) -> Option<&Told<SteadyPicture>> {
         let mut known = self.0.iter();
         let (_, told) = known.find(|(known, _)| known == question)?;
         Some(told)

@@ -200,6 +200,12 @@ impl KnownFrames {
         self.planned.tell(News::Closed);
     }
 
+    /// Пока проверка держит этот замок, план не досчитывается: «пересчитывают прямо сейчас» длится, сколько ей нужно.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn planning_gate(&self) -> Arc<Mutex<()>> {
+        self.planned.gate()
+    }
+
     /// Дальше кадры лежат здесь, а цены берут отсюда: у проверки папка своя.
     #[cfg(any(test, feature = "test-support"))]
     pub fn moves_to(&self, shelves: FrameShelves, costs: CostsOfCard) {

@@ -153,6 +153,22 @@ fn neighbouring_minutes_are_joined_smoothly() {
     assert!(roughest(&heard) < 0.001);
 }
 
+/// Минута готова, а следующей ещё нет. Чистый звук уходит в исходный плавно, а не обрывается на границе; там, где с этой минуты начинают слушать, звучит сразу исходный.
+#[test]
+fn a_ready_minute_gives_way_to_a_missing_one_without_a_click() {
+    let shelf = shelf("cleaning-last");
+    let clip = cleaned(level(), &shelf, 1.0);
+    put(&clip, 0, 0.1);
+    let timeline = montage(clip);
+    let mut mixer = AudioMixer::new();
+    let heard = hear(&mut mixer, &timeline, PIECE - 1000, 3000);
+    assert_level(&heard[..1000], 0.1);
+    assert!(roughest(&heard) < 0.001, "щелчок {}", roughest(&heard));
+    assert_level(&heard[1000 + SEAM as usize..], 0.4);
+    let mut mixer = AudioMixer::new();
+    assert_level(&hear(&mut mixer, &timeline, PIECE + 100, 1000), 0.4);
+}
+
 /// Скорость и обратный ход берут уже очищенный звук.
 #[test]
 fn speed_and_reverse_play_the_clean_sound() {
@@ -272,4 +288,32 @@ fn cancelled_cleaning_leaves_nothing_behind() {
     let outcome = clean_now(&neural(), &needs, &cancel, &mut |_| {});
     assert_eq!(outcome, Err(EngineError::Cancelled));
     assert!(!folder.has(Piece(0)));
+}
+
+/// Запись заменили, пока сеть чистила прежнюю. Чужого голоса у новой нет: ни для окна, ни в готовом файле.
+#[test]
+fn a_file_replaced_while_it_is_cleaned_gets_no_strange_voice() {
+    let shelf = shelf("cleaning-replaced");
+    let source = shelf.folder().with_extension("wav");
+    std::fs::copy(hiss(), &source).unwrap();
+    let mut clip = cleaned(source.clone(), &shelf, 1.0);
+    clip.range = range(0.0, 5.0);
+    let needs = montage(clip).voices_to_clean(crate::time::MediaTime::ZERO);
+    let voice = &needs[0].voice;
+    let changed = || Err(EngineError::SourceChanged(source.clone()));
+
+    let minute = clean_minute(&neural(), voice, 0, &mut |_| {
+        replace_file(&source, &level());
+        true
+    });
+    assert_eq!(minute.and_then(|minute| minute.keep(u64::MAX)), changed());
+    assert!(!is_clean(voice, 0));
+
+    let never = AtomicBool::new(false);
+    let now = clean_now(&neural(), &needs, &never, &mut |_| {
+        replace_file(&source, &hiss());
+    });
+    assert_eq!(now, changed());
+    assert!(!is_clean(voice, 0));
+    std::fs::remove_file(source).unwrap();
 }

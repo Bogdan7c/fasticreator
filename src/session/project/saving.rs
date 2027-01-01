@@ -1,11 +1,13 @@
 //! Начатая запись проекта: снимок и место, взятые вместе. Файл пишет тот поток, которому её отдали: у окна свой, чтобы оно не
 //! замирало, у чужой просьбы — тот, что её принёс.
 use super::{
-    home::{Destination, NotBegun, ProjectHome},
+    home::{NotBegun, ProjectHome},
+    names::{Destination, Spot},
     queue::SnapshotNumber,
 };
 use crate::{
     editor::{CountBegin, SaveTicket},
+    engine::solids::folder_beside,
     model::window_view::WindowView,
     project_file::{
         Consent, CounterError, FileTrouble, NotStored, OwnFile, PreparedFile, ProjectRecord,
@@ -24,6 +26,8 @@ pub struct Saving {
     pub(super) home: ProjectHome,
     /// Которому проекту принадлежит снимок.
     pub(super) turn: ProjectTurn,
+    /// Пишут туда, где проект жил, когда запись начиналась, а не в новое место.
+    pub(super) is_at_home: bool,
     pub(super) number: SnapshotNumber,
     /// Имя, под которым файл знает человек.
     pub(super) path: PathBuf,
@@ -33,7 +37,7 @@ pub struct Saving {
 }
 
 pub(super) enum What {
-    Project(WholeSave),
+    Project(Box<WholeSave>),
     /// Один счёт номеров: человек об этой записи не просил.
     Counter(CountBegin),
 }
@@ -43,10 +47,24 @@ pub(super) struct WholeSave {
     /// Все ветки, снятые разом.
     pub(super) begin: ProjectSave,
     pub(super) view: WindowView,
-    /// Прежние файлы проекта, рядом с которыми ещё лежит его физика.
-    pub(super) physics_left_at: Vec<PathBuf>,
-    /// Текст файла: собирают его один раз.
-    text: OnceLock<Result<PreparedFile, WriteError>>,
+    physics: PhysicsLeft,
+    /// Собирают его один раз.
+    ready: OnceLock<Ready>,
+}
+
+/// Где осталась физика проекта, когда он переезжал.
+#[derive(Clone)]
+pub(super) struct PhysicsLeft {
+    /// Прежние файлы проекта, рядом с которыми она ещё лежит.
+    at: Vec<PathBuf>,
+    /// Файл, из которого проект этой записью уходит. Есть ли рядом с ним физика, знает только диск.
+    leaves: Option<PathBuf>,
+}
+
+/// Готовый файл и то, что в нём сказано о прежних местах.
+struct Ready {
+    text: Result<PreparedFile, WriteError>,
+    physics_left_at: Vec<PathBuf>,
 }
 
 /// Почему файл не записан. Прежний при этом цел.
@@ -69,15 +87,22 @@ impl Saving {
         matches!(self.what, What::Counter(_))
     }
 
-    pub fn path(&self) -> &std::path::Path {
-        &self.path
+    /// Куда пишут.
+    pub fn spot(&self) -> Spot {
+        Spot::known(self.path.clone(), self.file.real().to_owned())
     }
 
-    /// Собирает файл в памяти. Диска не касается: кто ждёт его не дольше срока, зовёт это раньше, чем начинает ждать.
+    pub const fn is_at_home(&self) -> bool {
+        self.is_at_home
+    }
+
+    /// Собирает файл в памяти. Диска не касается: кто ждёт его не дольше срока, зовёт это раньше, чем начинает ждать. Без диска не собрать — соберёт сама запись.
     pub fn prepare(&self) {
-        if let What::Project(own) = &self.what {
+        if let What::Project(own) = &self.what
+            && own.physics.is_known()
+        {
             // Не собрался — об этом скажет сама запись.
-            let _ = own.prepared();
+            own.ready();
         }
     }
 
@@ -97,7 +122,7 @@ impl Saving {
             return Err(StoreError::Superseded);
         }
         let stored = match &self.what {
-            What::Project(own) => match own.prepared() {
+            What::Project(own) => match &own.ready().text {
                 Ok(ready) => self.file.save(ready, self.consent, writer),
                 Err(why) => Err(NotStored::File(why.clone())),
             },
@@ -111,26 +136,52 @@ impl Saving {
 }
 
 impl WholeSave {
-    pub(super) const fn new(
-        begin: ProjectSave,
-        view: WindowView,
-        physics_left_at: Vec<PathBuf>,
-    ) -> Self {
+    pub(super) const fn new(begin: ProjectSave, view: WindowView, physics: PhysicsLeft) -> Self {
         Self {
             begin,
             view,
-            physics_left_at,
-            text: OnceLock::new(),
+            physics,
+            ready: OnceLock::new(),
         }
     }
 
-    fn prepared(&self) -> &Result<PreparedFile, WriteError> {
-        self.text.get_or_init(|| {
+    /// Прежние места, о которых сказано в записанном файле.
+    pub(super) fn physics_left_at(&self) -> Vec<PathBuf> {
+        let ready = self.ready.get();
+        ready.map_or_else(
+            || self.physics.at.clone(),
+            |ready| ready.physics_left_at.clone(),
+        )
+    }
+
+    fn ready(&self) -> &Ready {
+        self.ready.get_or_init(|| {
+            let physics_left_at = self.physics.ask_the_disk();
             let record = ProjectRecord::of_project(&self.begin.snapshot, self.begin.identity);
             let record = record.seen_as(self.view);
             let record = record.with_variants(&self.begin.variants);
-            PreparedFile::of(record.with_physics_left_at(&self.physics_left_at))
+            Ready {
+                text: PreparedFile::of(record.with_physics_left_at(&physics_left_at)),
+                physics_left_at,
+            }
         })
+    }
+}
+
+impl PhysicsLeft {
+    pub(super) const fn behind(at: Vec<PathBuf>, leaves: Option<PathBuf>) -> Self {
+        Self { at, leaves }
+    }
+
+    /// Всё ли известно и без диска.
+    const fn is_known(&self) -> bool {
+        self.leaves.is_none()
+    }
+
+    fn ask_the_disk(&self) -> Vec<PathBuf> {
+        let left = self.leaves.iter();
+        let left = left.filter(|file| folder_beside(file).is_dir());
+        self.at.iter().chain(left).cloned().collect()
     }
 }
 
@@ -193,7 +244,7 @@ impl From<StoreError> for NotWritten {
 pub fn write(
     host: &Host,
     home: &ProjectHome,
-    to: Destination<'_>,
+    to: Destination,
     about: ProjectTurn,
     cause: Cause,
 ) -> Result<(), NotWritten> {

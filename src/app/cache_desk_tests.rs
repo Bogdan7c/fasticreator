@@ -7,6 +7,7 @@ use super::super::{
 };
 use crate::{
     cache_making::{CacheEvent, CacheTask, Stop, fake::FakeState},
+    engine::format_trials::{Broken, Verdict},
     engine::steady_making::fake::SteadyProgress,
     model::steadiness::EdgeCover,
     state::{player::TransportAction, settings_window::SettingsPage},
@@ -198,6 +199,16 @@ fn the_page_measures_formats_once_and_a_broken_one_cannot_be_chosen() {
         window.app().measuring().is_none()
     });
     assert_eq!(maker(&mut window).started.len(), 8, "по одному разу");
+    // Помощник каждый раз погибал. О форматах это не говорит ничего, и негодными они не названы.
+    let trials = window.app().format_trials.clone();
+    for format in FilmFormat::ALL {
+        assert_eq!(trials.of(format), None);
+        assert_eq!(trials.broken(format), Some(Broken::SaysNothing));
+    }
+    window.harness.get_by_label("not measured yet");
+    // А этот формат видеокарте не дался.
+    trials.remember(FilmFormat::Av1, Verdict::Fails);
+    window.settle();
     window.harness.get_by_label("measured on this computer");
     let row = Role::RadioButton;
     window.harness.get_by_role_and_label(row, "AV1").click();

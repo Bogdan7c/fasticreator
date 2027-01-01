@@ -8,7 +8,8 @@ use super::shown_trail::ShownTrail;
 use super::window_controller::SeenVersion;
 use super::{
     EditorApp, frame_looks::WantedLook, presentation::FramePresentation,
-    shortened::ShortenedMontage, sound_keeper::SoundKeeper, voice_recording::Heard,
+    shortened::ShortenedMontage, sound_keeper::SoundKeeper, steadiness::SelectedSteady,
+    voice_recording::Heard,
 };
 use crate::engine::journal::{self as engine_journal, WhyRebuilt};
 use crate::session::{
@@ -209,6 +210,8 @@ pub(super) struct PlaybackBridge {
     masks: ReadyMasks,
     /// Для какой версии документа и каких ответов собраны пути камеры без тряски.
     steady_seen: Option<(SeenVersion, SteadyPictures)>,
+    /// О чём просит выделенный клип.
+    pub(super) selected_steady: SelectedSteady,
     shelves: Shelves,
     /// Физика. `None` — считать не на чем: так бывает в проверках без видеокарты.
     solids: Option<SolidsWorks>,
@@ -281,6 +284,7 @@ impl PlaybackBridge {
             builder: TimelineBuilder::default(),
             masks,
             steady_seen: None,
+            selected_steady: SelectedSteady::default(),
             shelves,
             solids: None,
             kept_physics: KeptSeen::default(),
@@ -319,6 +323,7 @@ impl PlaybackBridge {
         self.loaded = None;
         self.trial = None;
         self.steady_seen = None;
+        self.selected_steady = SelectedSteady::default();
         self.reported.clear();
         self.unreported.clear();
         // Показ прежнего проекта кончился вместе с ним: новый стоит в начале, с обычной скоростью и без чужой границы.
@@ -799,15 +804,9 @@ impl PlaybackBridge {
         self.physics().is_none_or(PhysicsWatch::is_counted)
     }
 
-    /// Клипы, чьи голоса велено чистить и которые звучат под плейхедом, вместе с теми, что внутри составных.
-    pub(super) fn voices_heard(&self) -> Vec<ClipId> {
-        let montage = self.built.as_ref().map(|(montage, _)| montage);
-        let clips = montage.map(|own| own.voices_at(self.position));
-        clips
-            .into_iter()
-            .flatten()
-            .map(ClipId::from_value)
-            .collect()
+    /// Монтаж, который сейчас показывают и играют.
+    pub(super) fn built_montage(&self) -> Option<&Arc<Timeline>> {
+        self.built.as_ref().map(|(montage, _)| montage)
     }
 
     /// Размер кадра монтажа, по которому рисуют.
@@ -819,7 +818,7 @@ impl PlaybackBridge {
         self.is_rough
     }
 
-    #[cfg(test)]
+    /// Где сейчас играют.
     pub(super) const fn position(&self) -> MediaTime {
         self.position
     }

@@ -198,7 +198,7 @@ mod tests {
     // Импортируем всё из родительского модуля состояния.
     use super::*;
     // Импортируем очередь импорта: идентификатор строки берётся у неё.
-    use crate::library::ImportQueue;
+    use crate::library::{ImportPurpose, ImportQueue};
     // Импортируем путь материала: очередь принимает файлы.
     use crate::media::MediaPath;
     // Импортируем идентификатор источника: адрес карточки задаётся им.
@@ -248,6 +248,10 @@ mod tests {
         let mut ids = Vec::new();
         queue.enqueue(
             [MediaPath::new("/media/clip.mp4").expect("путь теста не пустой")].iter(),
+            ImportPurpose {
+                variant: protocol::VariantId::MAIN,
+                particles: None,
+            },
             |_| false,
             &mut ids,
         );

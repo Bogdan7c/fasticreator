@@ -27,6 +27,10 @@ pub(super) enum AskedFor {
     Room,
     Files(AskedFiles),
     OtherFile(OtherFile),
+    /// Незаконченных записей голоса.
+    UnfinishedVoices,
+    /// Вернуть одну из них.
+    RestoredVoice,
 }
 
 /// Чем кончилась просьба.
@@ -83,6 +87,8 @@ impl EditorApp {
                 // О каждом уже сказано.
                 AskedFor::Files(_) => {}
                 AskedFor::Room => self.end_clearing(ending.state),
+                AskedFor::UnfinishedVoices => self.end_voice_search(ending),
+                AskedFor::RestoredVoice => self.end_voice_restoring(ending),
             }
         }
     }

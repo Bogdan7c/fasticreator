@@ -347,9 +347,9 @@ fn a_fast_clip_is_smeared_along_its_way() {
 
     let mut steadied = timeline.clone();
     let clip = &mut steadied.visual_tracks[0].clips[0];
-    clip.steady = Some(std::sync::Arc::new(crate::steady::Steadied::shifted(
-        [0.0; 2], 1.0, None,
-    )));
+    clip.steady = crate::steady::CameraPath::Ready(std::sync::Arc::new(
+        crate::steady::Steadied::shifted([0.0; 2], 1.0, None),
+    ));
     assert!(steadied.frames_to_smooth(range(0.0, 1.0)).is_empty());
 }
 

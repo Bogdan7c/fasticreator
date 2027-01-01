@@ -6,8 +6,13 @@
 use super::{
     copies::{BESIDE_ROOM, KeptCopy, NOTE, NotKept, Work},
     in_time::within,
+    names::Wanted,
 };
-use crate::{personal_home::Home, project_file::FILE_EXTENSION};
+use crate::{
+    personal_home::Home,
+    project_file::{FILE_EXTENSION, FilePrint},
+    terminal::say,
+};
 use document::{
     atomic_file::{LONGEST_NAME, fit_name, sibling_name},
     file_lock::{FileLock, NoLock},
@@ -162,15 +167,32 @@ impl Place {
         notes.collect()
     }
 
-    fn untold(&self) -> impl Iterator<Item = (SystemTime, PathBuf)> {
+    fn untold(&self) -> impl Iterator<Item = (SystemTime, LeftCopy)> {
         let copies = self.notes(NOTE).into_iter();
         copies.filter_map(|(name, _)| {
             let copy = self.folder.join(name);
             // Копию могли и убрать. А та, что открыта в соседнем окне, уже нашла человека.
             let written_at = fs::metadata(&copy).ok()?.modified().ok()?;
-            let is_news = !is_open(&copy) && KeptCopy::is_untold(&copy);
-            is_news.then_some((written_at, copy))
+            let print = KeptCopy::untold(&copy).filter(|_| !is_open(&copy))?;
+            Some((written_at, LeftCopy { path: copy, print }))
         })
+    }
+}
+
+/// Копия, которую нашли или запомнили.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeftCopy {
+    pub path: PathBuf,
+    /// Что в ней лежало тогда. Открывают именно это: пока человек думал, под её именем мог оказаться и другой проект.
+    pub print: FilePrint,
+}
+
+impl From<LeftCopy> for Wanted {
+    fn from(copy: LeftCopy) -> Self {
+        Self {
+            path: copy.path,
+            seen: Some(copy.print),
+        }
     }
 }
 
@@ -392,17 +414,28 @@ impl SafePlaces {
         })
     }
 
-    /// Копии, о которых человеку ещё не говорили, самая свежая первая. `projects` — проекты, рядом с которыми стоит посмотреть, кроме
-    /// недавних.
+    /// То же, что [`Self::left_copies`], одними именами.
+    #[cfg(test)]
     pub fn untold(&self, projects: &[PathBuf]) -> Vec<PathBuf> {
+        let copies = self.left_copies(projects).into_iter();
+        copies.map(|copy| copy.path).collect()
+    }
+
+    /// Копии, о которых человеку ещё не говорили, самая свежая первая. `projects` — файлы, рядом с которыми стоит посмотреть, кроме
+    /// недавних проектов.
+    pub fn left_copies(&self, projects: &[PathBuf]) -> Vec<LeftCopy> {
         let projects = projects.iter().chain(&self.recent);
         let mut folders: Vec<_> = projects.filter_map(|path| path.parent()).collect();
         folders.sort_unstable();
         folders.dedup();
+        let known: Vec<_> = self.known().collect();
+        // Копия могла лечь и в одно из своих мест, а доверяют им по-своему.
+        folders.retain(|folder| !known.iter().any(|place| place.folder == *folder));
         let beside = folders.into_iter().map(|folder| self.beside(folder));
-        let places: Vec<_> = self.known().chain(beside).collect();
+        let places: Vec<_> = known.into_iter().chain(beside).collect();
         let mut copies: Vec<_> = places.iter().flat_map(Place::untold).collect();
-        copies.sort_unstable_by(|one, other| other.cmp(one));
+        let when = |(written_at, copy): &(SystemTime, LeftCopy)| (*written_at, copy.path.clone());
+        copies.sort_unstable_by_key(|copy| std::cmp::Reverse(when(copy)));
         copies.dedup();
         copies.into_iter().map(|(_, copy)| copy).collect()
     }
@@ -434,6 +467,13 @@ impl SafePlaces {
             Some((note, lost))
         });
         read.collect()
+    }
+
+    /// То же, а не вышло — остаётся сказать об этом тому, кто читает терминал: при следующем запуске о пропаже расскажут ещё раз.
+    pub fn forget_or_tell(note: &Path, lost: &Lost) {
+        if let Err(error) = Self::forget_lost(note, lost) {
+            say(format_args!("{} stays: {error}", note.display()));
+        }
     }
 
     /// Убирает записку о пропаже, если в ней сказано именно это.

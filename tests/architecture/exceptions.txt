@@ -15,7 +15,4 @@ service | src/app/services.rs | dyn CacheMaker | 1 | CORE-05 | исполнит�
 service | src/app/services.rs | dyn MediaProvider | 1 | CORE-05 | исполнителем распоряжается окно: служба должна стать работой ядра
 service | src/app/template_desk.rs | fs | 1 | CORE-05 | диск под кадром окна: уйдёт вместе со своей службой
 service | src/app/variant_comparer.rs | thread | 1 | CORE-05 | свой поток в окне: служба должна стать работой ядра
-service | src/app/voice_actions.rs | fs | 1 | CORE-05 | диск под кадром окна: уйдёт вместе со своей службой
-service | src/app/voice_recording/folder.rs | fs | 2 | CORE-05 | диск под кадром окна: уйдёт вместе со своей службой
-service | src/app/voice_recording/folder.rs | read_dir | 1 | CORE-05 | диск под кадром окна: уйдёт вместе со своей службой
 service | src/ui/file_menu.rs | is_file | 1 | CORE-05 | диск под кадром окна: уйдёт вместе со своей службой

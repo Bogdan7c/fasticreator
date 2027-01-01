@@ -7,6 +7,7 @@ mod completing;
 mod copies;
 mod downloads;
 mod drafts_kept;
+mod early;
 mod effect_checks;
 mod endings;
 mod falls;
@@ -18,6 +19,7 @@ mod hands;
 mod hearing;
 mod importing;
 mod masks;
+mod matching;
 mod moved_footage;
 mod objects;
 mod orders;
@@ -35,6 +37,7 @@ mod sound;
 mod speech;
 mod stands;
 mod steady;
+mod unfinished;
 mod voices;
 
 use super::{
@@ -305,6 +308,17 @@ impl Bench {
         }
     }
 
+    /// Ждёт, пока тот, кто несёт отложенное, кончит свой заход. Заход, начатый раньше перемены на диске, мог посмотреть на файл ещё
+    /// до неё, а лечь уже после.
+    fn nothing_is_being_handed_in(&self) {
+        let deadline = Instant::now() + PATIENCE;
+        let row = self.engine.works.row.as_ref().unwrap();
+        while row.crew().handed_in().is_some() {
+            assert!(Instant::now() < deadline, "отложенное всё несут");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
     fn guest(&self, name: &str, rights: &[Right]) -> Link {
         let connector = ConnectorId::new(name).unwrap();
         let grants = rights.iter().map(|right| Grant {
@@ -342,6 +356,20 @@ impl Bench {
             ServerMessage::Refused { refusal, .. } => Err(refusal),
             other => panic!("ждали ответа: {other:?}"),
         }
+    }
+
+    /// Просьба, которую приняли, а составить ещё не успели: окно просит именно так, и составляют их в своих потоках.
+    fn accepts(&self, action: &str, input: Value) -> kernel::Placing {
+        self.asked.set(self.asked.get() + 1);
+        let session = self.host.session();
+        let action = Action {
+            operation: OperationId::new(format!("ask-{}", self.asked.get())).unwrap(),
+            seen: Some(session.view(self.owner).unwrap().event),
+            action: action.to_owned(),
+            input,
+        };
+        let accepted = session.begin_order(self.owner, action, Default::default());
+        accepted.unwrap()
     }
 
     fn orders(&self, link: Link, action: &str, input: Value) -> JobId {

@@ -14,7 +14,7 @@ use crate::{
     model::time::Time,
     project_file::AtomicProjectWriter,
     session::door::{Access, DoorAction, DoorAnswer, DoorSettings, GateView, Level, Profile, What},
-    session::project::{PendingIntent, UnsavedChoice},
+    session::project::{PendingIntent, SaveEvent, UnsavedChoice},
     state::settings_window::SettingsPage,
     test_support::TempDir,
     ui::{
@@ -592,9 +592,16 @@ fn an_edit_confirmed_just_before_the_replacement_is_not_lost() {
             PendingIntent::OpenProject => app.save.request_open(controller, events),
             _ => app.save.request_new(controller, events),
         }
-        // Файл уже прочитан, и замена решена, но окно её ещё не исполнило.
-        while app.save_events.is_empty() {
+        // Файл уже прочитан, и замена решена, но окно её ещё не исполнило. Первое же событие — не она: новый стол сперва говорит, где проект лежит.
+        let is_decided = |event: &SaveEvent| {
+            matches!(
+                event,
+                SaveEvent::ProjectOpened { .. } | SaveEvent::ProjectCreated { .. }
+            )
+        };
+        while !app.save_events.iter().any(is_decided) {
             app.save.pump(&mut app.controller, &mut app.save_events);
+            std::thread::yield_now();
         }
         let before = app.document().markers().len();
         let refused = mark(&helper, "4s").unwrap_err();

@@ -7,6 +7,7 @@
 //! - [`task`] — что сделать; одна строка JSON в stdin помощника.
 //! - [`helper`] — сторона помощника.
 //! - [`frames`] — готовые кадры монтажа и их цена.
+//! - [`trials`] — пробы записи и чтения.
 //! - [`needs`] — чего монтажу не хватает.
 //! - [`process`] — сторона того, кто просит: ведёт помощника, просит подождать, останавливает.
 //! - [`background`] — те же задания без ожидания: их просит окно.
@@ -22,6 +23,7 @@ mod process;
 #[cfg(test)]
 pub(crate) mod same_as_window_tests;
 mod task;
+mod trials;
 
 #[cfg(any(test, feature = "test-support"))]
 pub use background::fake;

@@ -10,13 +10,14 @@ use crate::{
         time::{Time, TimeRange},
     },
     shelves::{FootageLooks, Shelves},
-    test_support::DirectEdits as _,
+    test_support::{DirectEdits as _, TempDir},
 };
 use media_engine::{
     films::FilmStyle,
     render::{FrameRenderer, RenderPace},
     test_support::{assert_color, gpu, media, read_pixels},
 };
+use std::path::Path;
 
 fn seconds(value: f64) -> Time {
     Time::try_from_secs_f64(value).unwrap()
@@ -24,12 +25,16 @@ fn seconds(value: f64) -> Time {
 
 /// Девять секунд: видео, которое меняет цвет, и буква, которая над ним падает. В имени — номер процесса: готовые куски прошлого запуска к этому монтажу не подходят.
 fn fall_over_a_video() -> Project {
-    let mut film = Project::new(Default::default());
     // Полный цвет видеоблоку не по силам, и такой файл читает процессор: проверке хватит и программной видеокарты.
     let file = media(
         "fall-over-video.mp4",
         "-f lavfi -i color=red:s=640x360:r=30:d=9,hue=h=40*t -c:v libx264 -pix_fmt yuv444p -g 30",
     );
+    fall_over(&file)
+}
+
+fn fall_over(file: &Path) -> Project {
+    let mut film = Project::new(Default::default());
     let streams = MediaStreams::only(MediaKind::Video);
     let source = MediaSourceSpec::new("under", streams, seconds(9.0));
     let source = source.with_path(file.to_str().unwrap());
@@ -102,4 +107,48 @@ fn a_fall_over_a_video_is_drawn_by_one_coder() {
         let own = FramesShelf::Playback.folder();
         std::fs::remove_dir_all(own.join(format!("{:016x}", print.number()))).unwrap();
     }
+}
+
+/// Читатели файлов у кусков общие и держат открытым тот файл, который застали. Заменили его посреди отрезка — дальше рисовать нельзя: кусок лёг бы под именем нового файла с картинкой прежнего.
+#[test]
+fn a_file_replaced_between_parts_needs_another_helper() {
+    let (gpu, folder) = (gpu(), TempDir::new("studio-replaced"));
+    let film = folder.file("film.mp4");
+    let coloured = |name: &str, color: &str| {
+        let recipe = format!(
+            "-f lavfi -i color={color}:s=640x360:r=30:d=9 -c:v libx264 -pix_fmt yuv444p -g 30"
+        );
+        std::fs::copy(media(name, &recipe), &film).unwrap();
+    };
+    coloured("studio-red.mp4", "red");
+    let montage = OpenMontage::of(
+        &fall_over(&film),
+        &Shelves::of_system(FootageLooks::usual()),
+    );
+    let montage = montage.unwrap();
+    let size = PixelSize {
+        width: 320,
+        height: 180,
+    };
+    let task = |part| {
+        let look = (size, FilmStyle::default());
+        FramesTask::of_part(montage.clone(), FramesShelf::Playback, part, look)
+    };
+    let orders = Orders::default();
+    let mut studio = Some(Studio::plain(&gpu, &task(0), &orders).unwrap());
+    make(&gpu, &task(0), &mut studio, &orders, &mut |_| ()).unwrap();
+    let first = studio.as_ref().unwrap();
+    let print = SurveyedPart::alone(&first.montage.timeline, 0)
+        .whole()
+        .unwrap();
+
+    coloured("studio-blue.mp4", "blue");
+    let refused = make(&gpu, &task(1), &mut studio, &orders, &mut |_| ());
+    let Err(Failure::Broken(why)) = refused else {
+        panic!("{refused:?}");
+    };
+    assert_eq!(why.name(), Some("file_changed"), "{why:?}");
+    // Полка у проверок общая, и своё за собой убирают.
+    let own = FramesShelf::Playback.folder();
+    std::fs::remove_dir_all(own.join(format!("{:016x}", print.number()))).unwrap();
 }

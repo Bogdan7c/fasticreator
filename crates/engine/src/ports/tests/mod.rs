@@ -10,6 +10,8 @@ mod measures;
 mod orders;
 mod prices;
 mod reports;
+mod shapes;
+mod shots;
 mod sounds;
 mod waiting;
 
@@ -442,10 +444,21 @@ impl Program {
             page,
         });
         match self.ask(request) {
-            ServerMessage::Page { page, .. } => Ok(page),
+            ServerMessage::Page { page, .. } => {
+                self.check_shape(query, &page.items);
+                Ok(page)
+            }
             ServerMessage::Refused { refusal, .. } => Err(refusal),
             other => panic!("ждали страницы: {other:?}"),
         }
+    }
+
+    /// Ответ обязан быть таким, каким его обещает описание возможности.
+    fn check_shape(&self, name: &str, told: &Value) {
+        let (all, _) = self.session.capabilities();
+        let known = all.iter().find(|one| one.id == name);
+        let known = known.unwrap_or_else(|| panic!("ответили на неописанное: {name}"));
+        shapes::assert_told_as_described(&known.output, told, name);
     }
 
     fn act(&self, key: &str, action: &str, input: Value) -> Result<Value, Refusal> {
@@ -471,7 +484,10 @@ impl Program {
             input,
         });
         match self.ask(request) {
-            ServerMessage::Done { output, .. } => Ok(output),
+            ServerMessage::Done { output, .. } => {
+                self.check_shape(action, &output);
+                Ok(output)
+            }
             ServerMessage::Refused { refusal, .. } => Err(refusal),
             other => panic!("ждали ответа: {other:?}"),
         }

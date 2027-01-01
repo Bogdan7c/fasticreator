@@ -142,7 +142,11 @@ fn trial_of_a_format() {
         format: FilmFormat::from_key(&key).unwrap(),
         quality: FilmQuality::Balanced,
     };
-    let trial = try_format(&gpu(), &folder, style).unwrap();
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let judged = try_format(&gpu(), &folder, style, &stop, &mut |_| ()).unwrap();
+    let Judged::Works(trial) = judged else {
+        panic!("{judged:?}");
+    };
     println!(
         "{key:12} {:.3} МБ | запись {:.2} мс | чтение {:.2} мс",
         trial.frame_bytes as f64 / 1e6,
@@ -172,7 +176,7 @@ impl Film for PlainFilm {
         Ok(())
     }
 
-    fn finish(self: Box<Self>) -> crate::error::Result<()> {
+    fn finish_in_steps(self: Box<Self>, step: Step<'_>) -> crate::error::Result<()> {
         let size = format!("{}x{}", self.size.width, self.size.height);
         let mut program = std::process::Command::new("ffmpeg")
             .args([
@@ -210,7 +214,7 @@ impl Film for PlainFilm {
             .write_all(&self.points)
             .unwrap();
         assert!(program.wait().unwrap().success());
-        Ok(())
+        step()
     }
 }
 

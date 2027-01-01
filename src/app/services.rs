@@ -114,6 +114,8 @@ pub(super) struct EngineServices {
     #[cfg(test)]
     pub(super) fake_steady: crate::engine::steady_making::fake::FakeSteadyMaking,
     #[cfg(test)]
+    pub(super) fake_shots: crate::session::works::fake::FakeShots,
+    #[cfg(test)]
     pub(super) fake_judge: crate::effect_trial::fake::FakeJudge,
     #[cfg(test)]
     pub(super) fake_speech: crate::engine::speech::fake::FakeSpeech,
@@ -236,6 +238,8 @@ impl EngineServices {
             #[cfg(test)]
             fake_steady: Default::default(),
             #[cfg(test)]
+            fake_shots: Default::default(),
+            #[cfg(test)]
             fake_judge: Default::default(),
             #[cfg(test)]
             fake_speech: Default::default(),
@@ -260,6 +264,7 @@ impl EngineServices {
         let masks = crate::engine::mask_making::fake::FakeMaskMaking::default();
         let objects = crate::engine::object_finding::fake::FakeObjectFinding::default();
         let steady = crate::engine::steady_making::fake::FakeSteadyMaking::default();
+        let shots = crate::session::works::fake::FakeShots::default();
         let speech = crate::engine::speech::fake::FakeSpeech::default();
         // Пока тест не решил иначе, любой эффект исправен.
         let judge = crate::effect_trial::fake::FakeJudge::passing();
@@ -305,7 +310,8 @@ impl EngineServices {
             proxies,
             object_means: crate::session::works::fake::object_means(&tracker)
                 .masked_by(crate::session::works::fake::masks(&masks))
-                .steadied_by(crate::session::works::fake::steady(&steady)),
+                .steadied_by(crate::session::works::fake::steady(&steady))
+                .measured_by(crate::session::works::fake::shots(&shots)),
             mask_frames: masks.frames(),
             cache_care,
             surfaces: Box::new(surfaces.clone()),
@@ -335,6 +341,7 @@ impl EngineServices {
             fake_masks: masks,
             fake_objects: objects,
             fake_steady: steady,
+            fake_shots: shots,
             fake_judge: judge,
             fake_speech: speech,
             fake_models: models,

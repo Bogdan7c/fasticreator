@@ -74,6 +74,9 @@ pub(crate) fn work_refusal_text(refusal: &Refusal, subject: Option<&str>) -> Str
             );
         }
         Some(reasons::PROXY_NOT_WRITTEN) => "Proxies cannot be written this way.",
+        Some(reasons::TRIAL_BROKE) => {
+            return format!("The check did not finish{why}. Nothing is known yet: try again.");
+        }
         Some(reasons::PIECE_NOT_WRITTEN) => "These frames could not be prepared ahead.",
         Some(reasons::NOTHING_WAITS) => {
             "This request is no longer waiting: it is done or was taken back."
@@ -185,6 +188,7 @@ mod tests {
             reasons::PHYSICS_NOT_REMOVED,
             reasons::PHYSICS_NEEDED_ELSEWHERE,
             reasons::PHYSICS_NOT_BROUGHT,
+            reasons::TRIAL_BROKE,
         ] {
             texts.push(work_refusal_text(&told(reason), None));
         }

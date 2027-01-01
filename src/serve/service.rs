@@ -475,7 +475,7 @@ fn tell(told: Told) {
             is_counter: false,
             ..
         }) => StoreError::NotStored(why).into(),
-        Told::Stuck(trouble, _) => NotWritten::NotOurs(trouble),
+        Told::Stuck(_, trouble, _) => NotWritten::NotOurs(trouble),
         Told::Ended(_) | Told::PutAside { .. } => return,
     };
     say(format_args!("The project was not saved: {}", words(&why)));

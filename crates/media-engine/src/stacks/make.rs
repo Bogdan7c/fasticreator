@@ -5,6 +5,7 @@ use super::{Printer, StackGrid, StackPrint, StackShelf, shelf::About, shelf::FIL
 use crate::{
     error::{EngineError, Result},
     films::{FilmRoll, FilmStyle},
+    fingerprint::SeenFile,
     proxies::ProxyShelf,
     render::{Detail, FrameRenderer, RenderPace},
     time::MediaTime,
@@ -12,6 +13,7 @@ use crate::{
 };
 use gpu::{Buffer, ComputePipeline, ComputeSpec, Dispatch, Gpu, Purpose, Slice, Texture};
 use std::{
+    collections::HashMap,
     path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
@@ -63,6 +65,8 @@ pub struct StackMaker {
     gpu: Gpu,
     size: PixelSize,
     style: FilmStyle,
+    /// Файлы монтажа, какими их увидели впервые. Читатели у кусков общие и держат открытым тот файл, который застали.
+    seen: HashMap<PathBuf, SeenFile>,
 }
 
 impl StackMaker {
@@ -81,7 +85,7 @@ impl StackMaker {
 
     fn with(roll: FilmRoll, gpu: &Gpu, size: PixelSize, style: FilmStyle) -> Self {
         let mut renderer = FrameRenderer::new(gpu.clone(), RenderPace::Offline);
-        renderer.demand_ready_masks();
+        renderer.demand_everything_ready();
         renderer.demand_counted_physics();
         Self {
             roll,
@@ -89,6 +93,7 @@ impl StackMaker {
             gpu: gpu.clone(),
             size,
             style,
+            seen: HashMap::new(),
         }
     }
 
@@ -124,6 +129,18 @@ impl StackMaker {
         finished
     }
 
+    /// Файл заменили между кусками — этот нарисовали бы по прежнему, а назвали по новому. Такому куску нужен свежий процесс.
+    fn reads_the_same(&mut self, printer: &Printer) -> Result<()> {
+        for file in printer.seen_files() {
+            let path = file.path();
+            let known = self.seen.entry(path.to_owned());
+            if known.or_insert_with(|| file.clone()) != file {
+                return Err(EngineError::SourceChanged(path.to_owned()));
+            }
+        }
+        Ok(())
+    }
+
     fn write(
         &mut self,
         shelf: &StackShelf,
@@ -132,13 +149,15 @@ impl StackMaker {
         cancel: &AtomicBool,
         progress: &mut dyn FnMut(f32),
     ) -> Result<()> {
-        let prints = Printer::default().part(timeline, order.part);
+        let mut printer = Printer::default();
+        let prints = printer.part(timeline, order.part);
         let height = prints.iter().position(|print| *print == order.print);
         let Some(height) = height else {
             return Err(EngineError::InvalidRequest(
                 "монтаж уже не тот, для которого просили кадры".into(),
             ));
         };
+        self.reads_the_same(&printer)?;
         let lower = Timeline {
             visual_tracks: timeline.visual_tracks[..height].to_vec(),
             ..timeline.clone()
@@ -183,6 +202,7 @@ impl StackMaker {
             frames: moments.len(),
             is_solid,
         };
+        printer.check_files()?;
         shelf.put(order.print, about, &unfinished.0)
     }
 }

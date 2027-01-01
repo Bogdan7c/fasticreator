@@ -20,16 +20,45 @@ use std::{
     any::Any,
     collections::{BTreeMap, HashMap},
     sync::{Arc, Mutex},
+    thread,
     time::{Duration, Instant},
 };
-use trace::{ClockId, Level, Moment, Reader, Recorder, Start, Subsystem, ThreadNumber, Window};
+use trace::{
+    ClockId, Level, Moment, Nap, Reader, Recorder, Start, Subsystem, ThreadNumber, Window,
+};
 
 /// Сколько потоку спать до следующего прохода.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Rest {
     For(Duration),
-    /// Делать нечего, пока не позовут.
-    UntilWoken,
+    /// Забирать нечего, пока не позовут или в журнал не напишут. Внутри — через сколько найдётся дело и без того: `None` — ни через сколько.
+    UntilNews(Option<Duration>),
+}
+
+/// Сон рекордера между проходами. Право на него берут под замком, а спят уже без него.
+#[derive(Debug)]
+pub(crate) struct Sleep {
+    /// `None` — пока не позовут.
+    at_most: Option<Duration>,
+    /// Есть — разбудит и первая же запись в журнал.
+    nap: Option<Nap>,
+}
+
+impl Sleep {
+    pub fn sleep(self) {
+        match (self.nap, self.at_most) {
+            (Some(nap), at_most) => nap.sleep(at_most),
+            (None, Some(length)) => thread::park_timeout(length),
+            (None, None) => thread::park(),
+        }
+    }
+}
+
+/// Нашлось ли что-нибудь в кольцах.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Harvest {
+    Something,
+    Nothing,
 }
 
 pub(crate) struct Collector {
@@ -214,19 +243,35 @@ impl Collector {
         }
         let patience = self.settings.pace.wait_for_writers;
         self.shelf.collect(self.recorder.now(), patience);
-        self.read();
+        let harvest = self.read();
         self.flush_if_due();
         self.stop_disk_if_due();
         self.retry_marks_if_due();
         self.meter.add(began.elapsed(), &self.recorder);
-        if self.reader.is_some() || self.shelf.is_collecting() || self.awaits_former_marks() {
-            Rest::For(self.rest)
-        } else {
-            Rest::UntilWoken
+        if harvest == Harvest::Something || self.shelf.is_collecting() {
+            return Rest::For(self.rest);
         }
+        let duties = [self.next_disk_duty(), self.next_look_at_former()];
+        Rest::UntilNews(duties.into_iter().flatten().min())
     }
 
-    fn read(&mut self) {
+    /// Готовит сон после прохода. Зовёт поток рекордера под тем же замком, что и проход: чужой проход между ними забрал бы новое молча, и этот
+    /// поток проспал бы срок, который из-за него появился.
+    pub fn sleep_after(&self, rest: Rest) -> Sleep {
+        let (at_most, reader) = match rest {
+            Rest::For(length) => (Some(length), None),
+            Rest::UntilNews(at_most) => (at_most, self.reader.as_ref()),
+        };
+        let Some(reader) = reader else {
+            return Sleep { at_most, nap: None };
+        };
+        let nap = reader.nap();
+        // Пока собирались спать, в журнал уже написали: сон обычный, до следующего прохода.
+        let at_most = nap.as_ref().map_or(Some(self.rest), |_| at_most);
+        Sleep { at_most, nap }
+    }
+
+    fn read(&mut self) -> Harvest {
         let is_watching = self.place_reader();
         let Self {
             settings,
@@ -239,7 +284,7 @@ impl Collector {
             ..
         } = self
         else {
-            return;
+            return Harvest::Nothing;
         };
         let mut fired = BTreeMap::<TriggerKind, (Fired, u64)>::new();
         let mut fullest = Fullest::default();
@@ -299,8 +344,14 @@ impl Collector {
             .any(|loss| loss.reason == trace::LossReason::Displaced);
         let ring = settings.memory.records_per_thread.into();
         self.rest = fullest.next_rest(self.rest, is_late, ring, settings.pace.collect_every);
+        let is_silent = fullest.most == 0 && losses.is_empty();
         for (fired, repeats) in fired.into_values() {
             self.fire(fired, repeats);
+        }
+        if is_silent {
+            Harvest::Nothing
+        } else {
+            Harvest::Something
         }
     }
 
@@ -400,6 +451,7 @@ impl Collector {
             ..disk
         };
         let remembers = self.recorder.whole_since();
+        let rates = self.meter.now(rings.written);
         let mut unavailable = vec![Unavailable {
             metric: Metric::CostOnWriters,
             why: WhyUnavailable::MeasuringCostsMore,
@@ -435,7 +487,7 @@ impl Collector {
             WhyUnavailable::ClocksNotCompared,
         );
         lack(
-            self.meter.last.is_none(),
+            rates.is_none(),
             Metric::Rates,
             WhyUnavailable::NotMeasuredYet,
         );
@@ -463,7 +515,7 @@ impl Collector {
             merged_requests: requests.merged(),
             cost: Cost {
                 disk_permille: disk.busy_permille,
-                ..self.meter.last.unwrap_or_default()
+                ..rates.unwrap_or_default()
             },
             is_deep: settings.is_deep(),
             unavailable,
@@ -592,25 +644,33 @@ impl Meter {
 
     fn add(&mut self, busy: Duration, recorder: &Recorder) {
         self.busy += busy;
-        let passed = self.window.elapsed();
-        if passed < METER_WINDOW {
+        if self.window.elapsed() < METER_WINDOW {
             return;
         }
         let written = recorder.status().written;
-        let per_second = |count: u128| count * 1_000_000 / passed.as_micros().max(1);
-        let records = per_second(u128::from(written.saturating_sub(self.written)));
-        let permille = self.busy.as_micros() * 1000 / passed.as_micros().max(1);
-        self.last = Some(Cost {
-            records_per_second: u64::try_from(records).unwrap_or(u64::MAX),
-            collector_permille: u32::try_from(permille).unwrap_or(u32::MAX),
-            disk_permille: 0,
-        });
         *self = Self {
             window: Instant::now(),
             busy: Duration::ZERO,
             written,
-            last: self.last,
+            last: self.now(written),
         };
+    }
+
+    /// Скорость и загрузка к этому мигу; `written` — сколько всего записано. Пока рекордер спит, окна никто не закрывает, и тишину видно по тому, которое
+    /// ещё открыто. `None` — не прошло и первого.
+    fn now(&self, written: u64) -> Option<Cost> {
+        let passed = self.window.elapsed();
+        if passed < METER_WINDOW {
+            return self.last;
+        }
+        let per_second = |count: u128| count * 1_000_000 / passed.as_micros().max(1);
+        let records = per_second(u128::from(written.saturating_sub(self.written)));
+        let permille = self.busy.as_micros() * 1000 / passed.as_micros().max(1);
+        Some(Cost {
+            records_per_second: u64::try_from(records).unwrap_or(u64::MAX),
+            collector_permille: u32::try_from(permille).unwrap_or(u32::MAX),
+            disk_permille: 0,
+        })
     }
 }
 

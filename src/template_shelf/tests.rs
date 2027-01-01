@@ -381,3 +381,23 @@ fn awkward_names_become_ordinary_file_names() {
     }
     assert!(file_name(&"я".repeat(500)).len() <= 180);
 }
+
+/// Шаблон копируют на полку. Пока он меняется, его не читают, и тот, кто за полкой смотрит, обязан скоро вернуться.
+#[test]
+fn a_template_met_half_copied_asks_for_another_look() {
+    let mut studio = Studio::new("template-half");
+    let file = studio
+        .folder
+        .file("templates")
+        .join("Plate.fcreatortemplate");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    studio.shelf();
+    assert!(!studio.shelf.is_restless());
+    for part in ["PK", "PK, and more"] {
+        std::fs::write(&file, part).unwrap();
+        assert!(studio.shelf.look().is_none(), "ещё копируют");
+        assert!(studio.shelf.is_restless());
+    }
+    assert!(studio.shelf.look().is_some(), "улёгся и прочитан");
+    assert!(!studio.shelf.is_restless());
+}

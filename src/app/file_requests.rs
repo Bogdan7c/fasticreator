@@ -1,5 +1,6 @@
 //! Файлы, которые выбирает человек: материал, замена потерянного источника, таблица цвета
 //! и место для готового видео. Диалог отвечает не сразу, поэтому просьба и ответ разделены.
+use super::asked_files::AskedFile;
 use super::file_dialogs::FilePurpose;
 use super::{EditorApp, split_media_paths};
 use crate::drawings::is_drawing;
@@ -136,6 +137,7 @@ impl EditorApp {
         let (pages, files): (Vec<_>, Vec<_>) = files
             .into_iter()
             .partition(|file| is_drawing(file) || is_table(file));
+        let pages = pages.into_iter().map(AskedFile::without_card).collect();
         self.ask_to_import(pages, None, self.asked_here(use_of));
         let paths = files
             .iter()
@@ -206,7 +208,7 @@ impl EditorApp {
         let name = opening.path.file_name().unwrap_or(opening.path.as_os_str());
         let name = name.to_string_lossy().into_owned();
         if confirm::show_opening(ui, &self.config, &name) {
-            self.save.stop_opening();
+            self.save.stop_opening(&mut self.save_events);
         }
     }
 }

@@ -5,7 +5,7 @@
 use super::EditorApp;
 use crate::{
     cache_making::{CacheEvent, CacheMaker, CacheRun, CacheTask, Stop},
-    engine::{coder::Coder, steady_making::need_of},
+    engine::{coder::Coder, steady_making::PrintedAsk},
     session::{services::ahead::films::KnownFilms, works::attention::Heavy},
     state::prepared::PreparedView,
     ui::notices,
@@ -22,8 +22,8 @@ pub(super) struct CacheDesk {
     failed: Vec<(EdgePart, FilmFormat)>,
     /// Что известно о форматах видеокарты.
     films: KnownFilms,
-    /// Номер полок кеша, с которым стол помнит готовое.
-    eras: u64,
+    /// Сколько раз кеш очищали, когда стол вспоминал готовое.
+    clearings: u64,
 }
 
 struct Running {
@@ -40,7 +40,7 @@ impl CacheDesk {
             running: None,
             failed: Vec::new(),
             films,
-            eras: 0,
+            clearings: 0,
         }
     }
 
@@ -49,9 +49,9 @@ impl CacheDesk {
         self.running = None;
     }
 
-    /// Стирали ли готовое с прошлого раза. `eras` — нынешний номер полок.
-    pub(super) fn notices_clearing(&mut self, eras: u64) -> bool {
-        std::mem::replace(&mut self.eras, eras) != eras
+    /// Очищали ли кеш с прошлого раза. `clearings` — сколько раз это делали всего.
+    pub(super) fn notices_clearing(&mut self, clearings: u64) -> bool {
+        std::mem::replace(&mut self.clearings, clearings) != clearings
     }
 
     /// Кеш очистили или сменился проект: неудачи тоже забываются.
@@ -173,7 +173,8 @@ impl EditorApp {
             format: style.format,
             in_background: settings.in_background,
         };
-        self.state.steady_edges = self.selected_edges(&lacking, outlook);
+        let asked = self.selected_steady();
+        self.state.steady_edges = self.selected_edges(asked.as_ref(), &lacking, outlook);
         self.show_footage();
         self.show_readiness();
     }
@@ -229,18 +230,20 @@ impl EditorApp {
         !self.cache_desk.is_free() || is_first && self.cache_desk.next(lacking, style).is_some()
     }
 
-    fn selected_edges(&self, lacking: &[EdgePart], outlook: Outlook) -> PreparedView {
-        let document = self.controller.document();
-        let selected = document.sole_subject(self.state.selection().clips());
-        let order = selected.and_then(|clip| document.steady_order_of(clip.id()));
-        // Все куски краёв, которые нужны клипу с такой просьбой, а не только недостающие.
-        let wanted = order.map(|order| {
-            let fill = need_of(document, &order).and_then(|need| need.fill);
-            fill.map_or_else(Vec::new, |filmed| EdgePart::covering(&filmed))
-        });
-        wanted.map_or(PreparedView::Settled, |wanted| {
-            self.cache_desk.view(lacking, &wanted, outlook)
-        })
+    /// Как идут края у выделенного клипа с такой просьбой.
+    fn selected_edges(
+        &self,
+        asked: Option<&PrintedAsk>,
+        lacking: &[EdgePart],
+        outlook: Outlook,
+    ) -> PreparedView {
+        // Все куски краёв, которые ему нужны, а не только недостающие.
+        let filled = asked.and_then(|ask| ask.need().fill.as_ref());
+        filled
+            .map(EdgePart::covering)
+            .map_or(PreparedView::Settled, |wanted| {
+                self.cache_desk.view(lacking, &wanted, outlook)
+            })
     }
 }
 

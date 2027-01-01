@@ -17,7 +17,7 @@ use protocol::{
 use serde_json::{Value, json};
 
 /// Всё, что меняет или показывает больше одной ветки.
-const WHOLE: [&str; 49] = [
+const WHOLE: [&str; 51] = [
     "cache.clear",
     "cache.clips",
     "cache.forget",
@@ -67,12 +67,15 @@ const WHOLE: [&str; 49] = [
     "speech.status",
     "speech.stop",
     "speech.transcribe",
+    "voice.find_unfinished",
+    "voice.restore",
 ];
 /// Дела одной ветки или тех веток, которые клиенту и так видно. Чтения и правки документа сюда не входят: место у них названо
 /// всегда.
-const ONE_VARIANT: [&str; 51] = [
+const ONE_VARIANT: [&str; 52] = [
     "cache.prepare",
     "captions.export",
+    "color.match",
     "color.path",
     "color.scopes",
     "drawing.import",

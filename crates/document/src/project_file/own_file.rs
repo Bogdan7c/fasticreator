@@ -10,6 +10,7 @@ use super::{
     WriteError,
     atomic::{Over, put},
     load_document,
+    locks::Locks,
     print::{FilePrint, Found},
     raise_counter,
 };
@@ -96,6 +97,8 @@ pub enum Removal {
 pub struct OwnFile {
     /// Ссылки раскрыты. Пишут сюда: замена по имени ссылки оставила бы сам файл прежним.
     real: PathBuf,
+    /// Файлы, которые держит эта программа. Замок на своём она делит сама с собой, сколько бы раз его ни открыла.
+    locks: Locks,
     state: Mutex<State>,
 }
 
@@ -139,16 +142,15 @@ impl OwnFile {
 
     /// Открывает проект. Занятый файл тоже открывается: смотреть и править можно, а писать будет тот, кто занял его раньше.
     ///
-    /// Запирают раньше, чем читают: прочитанное уже никто из своих не заменит. `now_open` — файл, который эта программа держит
-    /// сейчас: открыть его же заново ей ничто не мешает.
-    pub fn read(path: &Path, now_open: Option<&Self>) -> Result<(LoadedProject, Self), LoadError> {
+    /// Запирают раньше, чем читают: прочитанное уже никто из своих не заменит. `locks` — файлы, которые эта программа держит сейчас: открыть
+    /// такой же заново ей ничто не мешает.
+    pub fn read(path: &Path, locks: &Locks) -> Result<(LoadedProject, Self), LoadError> {
         // Файла нет — запирать нечего. Почему, скажет само чтение.
-        let guard = path
-            .is_file()
-            .then(|| Guard::of(&real_place(path), now_open));
+        let guard = path.is_file().then(|| Guard::of(&real_place(path), locks));
         let loaded = load_document(path)?;
         let own = Self {
             real: real_place(path),
+            locks: locks.clone(),
             state: Mutex::new(State {
                 guard: guard.unwrap_or(Guard::None),
                 left: Some(loaded.print),
@@ -159,9 +161,15 @@ impl OwnFile {
     }
 
     /// Место, куда проект ещё только запишут.
-    pub fn at(path: &Path) -> Self {
+    pub fn at(path: &Path, locks: &Locks) -> Self {
+        Self::at_real(real_place(path), locks)
+    }
+
+    /// То же, а куда ведёт имя, уже узнали. Диска не касается.
+    pub fn at_real(real: PathBuf, locks: &Locks) -> Self {
         Self {
-            real: real_place(path),
+            real,
+            locks: locks.clone(),
             state: Mutex::new(State {
                 guard: Guard::None,
                 left: None,
@@ -243,6 +251,18 @@ impl OwnFile {
             Ok(found) => found,
             Err(why) => return Removal::Refused(why.kind()),
         };
+        // С этого мига и до конца уборки файл не займёт и никто из своих. Кто успел раньше — тому он и нужен.
+        let _leaving = {
+            let state = self.state();
+            match &state.guard {
+                Guard::Held(lock) => match self.locks.begin_leaving(&self.real, lock) {
+                    Some(leaving) => Some(leaving),
+                    None => return Removal::NotOurs,
+                },
+                // Пустой файл убирают и там, где замков не бывает.
+                Guard::Impossible(_) | Guard::Elsewhere | Guard::Unreadable | Guard::None => None,
+            }
+        };
         if !found.is_some_and(|found| found.print == expected && found.is_still_at(&self.real)) {
             return Removal::NotOurs;
         }
@@ -312,7 +332,7 @@ impl OwnFile {
         if matches!(&guard, Guard::Held(lock) if lock.is_held()) {
             return Ok(());
         }
-        let guard = Guard::of(&self.real, None);
+        let guard = Guard::of(&self.real, &self.locks);
         let held = match guard {
             Guard::Elsewhere => Err(NotStored::OpenElsewhere),
             Guard::Unreadable => Err(NotStored::LockUnreadable),
@@ -349,15 +369,9 @@ impl Guard {
         matches!(self, Self::Held(lock) if Arc::strong_count(lock) > 1)
     }
 
-    fn of(real: &Path, now_open: Option<&OwnFile>) -> Self {
-        // Свой же замок второй раз не взять: система не знает, что просит тот же самый.
-        if let Some(own) = now_open.filter(|own| own.real == real)
-            && let guard @ Self::Held(_) = own.state().guard.clone()
-        {
-            return guard;
-        }
-        match FileLock::take(real) {
-            Ok(lock) => Self::Held(Arc::new(lock)),
+    fn of(real: &Path, locks: &Locks) -> Self {
+        match locks.take(real) {
+            Ok(lock) => Self::Held(lock),
             Err(NoLock::Taken) => Self::Elsewhere,
             Err(NoLock::Unreadable) => Self::Unreadable,
             Err(NoLock::Unavailable(why)) => Self::Impossible(why.kind()),

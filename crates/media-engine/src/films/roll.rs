@@ -7,7 +7,7 @@ use super::{FRAME_RATE, FilmCoder, FilmRecipe, FilmStyle, processor::ProcessorTr
 use crate::{
     error::{EngineError, Result},
     export::{
-        Container, UnfinishedFile,
+        Container, Step, UnfinishedFile,
         coder::{FrameKind, PictureCoder},
         muxer::Muxer,
         video::VideoTrack,
@@ -148,21 +148,34 @@ impl FilmRoll {
     /// Бросает начатый файл: на диске его не остаётся, а его запоздавшие кадры никуда не лягут.
     pub(crate) fn abandon(&mut self) {
         self.film = None;
+        // Если сорвалась запись пакета, готовое ещё ждёт внутри, и нового кадра кодер не принял бы. О своей беде он скажет следующему кадру.
+        let _ = self.take();
     }
 
     /// Закрывает кодер. Начатый файл при этом дописан и стоит на месте.
-    pub(crate) fn finish(mut self) -> Result<()> {
+    pub(crate) fn finish(self) -> Result<()> {
+        self.finish_in_steps(&mut || Ok(()))
+    }
+
+    /// То же, а после каждого кадра, который отдал кодер, зовёт `step`. Ошибка в ответ обрывает запись, но начатых кадров кодер всё равно дождётся.
+    pub(crate) fn finish_in_steps(mut self, step: Step<'_>) -> Result<()> {
         self.coder.end()?;
-        self.take()?;
+        self.take_in_steps(step)?;
         self.film.take().map_or(Ok(()), Film::publish)
     }
 
     fn take(&mut self) -> Result<()> {
+        self.take_in_steps(&mut || Ok(()))
+    }
+
+    fn take_in_steps(&mut self, step: Step<'_>) -> Result<()> {
         let Self { coder, film, .. } = self;
         let (stream, time_base) = coder.track();
-        coder.take(&mut |packet| match film {
-            Some(film) => film.write(packet, stream, time_base),
-            None => Ok(()),
+        coder.take(&mut |packet| {
+            if let Some(film) = film {
+                film.write(packet, stream, time_base)?;
+            }
+            step()
         })
     }
 }

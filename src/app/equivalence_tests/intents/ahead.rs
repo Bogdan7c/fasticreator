@@ -1,6 +1,7 @@
 //! Приготовленное впрок: пробы записи и физика файлом. Документа это не касается, поэтому след каждое намерение сверяет само.
 use super::*;
 use crate::{cache_making::CacheTask, state::settings_window::RecipeCheck};
+use kernel::reasons;
 use media_engine::films::FilmFormat;
 use serde_json::json;
 
@@ -35,7 +36,7 @@ const MEASURED: Intent = Intent {
     ends: Ends::Outside,
 };
 
-/// Пробуют запись, выбранную для лёгких копий. Подставной помощник говорит «готово», а на диск ничего не кладёт: такой пробе не верит никто.
+/// Пробуют запись, выбранную для лёгких копий. Подставной помощник говорит «готово», а ответа на диске не оставляет: такая проба сорвалась, и о самой записи она не говорит ничего.
 const TRIED: Intent = Intent {
     name: "проба записи копий",
     covers: &["proxy.try"],
@@ -46,10 +47,11 @@ const TRIED: Intent = Intent {
         window.click("Proxies");
         click_shown(window, "Check on this computer");
         wait_until(window, "ответа пробы", |window| {
-            matches!(window.app().recipe_check(), Some(RecipeCheck::Fails(_)))
+            let check = window.app().recipe_check();
+            matches!(check, Some(RecipeCheck::Unfinished(_)))
         });
     },
-    program: |speaker, _| refused(speaker, "proxy.try", json!({}), "proxy.not_written"),
+    program: |speaker, _| refused(speaker, "proxy.try", json!({}), reasons::TRIAL_BROKE),
     ends: Ends::Outside,
 };
 

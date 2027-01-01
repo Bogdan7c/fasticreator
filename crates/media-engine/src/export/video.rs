@@ -101,7 +101,9 @@ pub(crate) struct VideoTrack {
     time_base: Rational,
     /// Последний кадр: его могут повторить. Держат его только ради катушки и не дольше, чем до следующего.
     last: Option<frame::Video>,
-    /// Кодер получил признак конца и отдал всё, что начал.
+    /// Кодеру сказали, что кадров больше не будет.
+    is_ending: bool,
+    /// После этого он отдал всё, что начал.
     drained: bool,
 }
 
@@ -212,6 +214,7 @@ impl VideoTrack {
             stream: 0,
             time_base,
             last: None,
+            is_ending: false,
             drained: false,
         })
     }
@@ -252,17 +255,10 @@ impl VideoTrack {
         self.encoder.send_frame(surface).map_err(encode_error)
     }
 
-    pub(crate) fn finish(&mut self, muxer: &mut Muxer) -> Result<()> {
-        self.encoder.send_eof().map_err(encode_error)?;
-        self.drain(muxer)?;
-        self.drained = true;
-        Ok(())
-    }
-
+    /// Отдаёт готовое файлу.
     fn drain(&mut self, muxer: &mut Muxer) -> Result<()> {
-        drain(&mut self.encoder, |packet| {
-            muxer.write_picture(packet, self.stream, self.time_base)
-        })
+        let (stream, time_base) = self.track();
+        self.take(&mut |packet| muxer.write_picture(packet, stream, time_base))
     }
 }
 
@@ -309,13 +305,15 @@ impl PictureCoder for VideoTrack {
     fn end(&mut self) -> Result<()> {
         self.last = None;
         self.encoder.send_eof().map_err(encode_error)?;
-        // Дальше пакеты только забирают: ждать кодер при закрытии уже не нужно.
-        self.drained = true;
+        self.is_ending = true;
         Ok(())
     }
 
     fn take(&mut self, write: &mut dyn FnMut(Packet) -> Result<()>) -> Result<()> {
-        drain(&mut self.encoder, write)
+        drain(&mut self.encoder, write)?;
+        // О конце сказали раньше, и забрали всё до последнего пакета. Сорвалось посередине — кодер ещё пишет, и дождаться его придётся при закрытии.
+        self.drained = self.is_ending;
+        Ok(())
     }
 
     fn track(&self) -> (usize, Rational) {
@@ -349,7 +347,8 @@ impl PictureTrack for VideoTrack {
     }
 
     fn finish(&mut self, muxer: &mut Muxer) -> Result<()> {
-        Self::finish(self, muxer)
+        self.end()?;
+        self.drain(muxer)
     }
 }
 
@@ -357,10 +356,15 @@ impl Drop for VideoTrack {
     /// После отмены или ошибки видеокарта ещё дописывает начатые кадры. Освободить их память
     /// раньше нельзя: видеоблок AMD зависает и сбрасывается. Поэтому дожидаемся всех.
     fn drop(&mut self) {
-        if self.drained || self.encoder.send_eof().is_err() {
+        if self.drained {
             return;
         }
-        // Готовые пакеты уже никому не нужны; цикл кончается на Eof или первой ошибке.
-        while self.encoder.receive_packet(&mut Packet::empty()).is_ok() {}
+        // Дважды, потому что с первого раза кодер может конца не принять: сорвалась запись пакета, и последний кадр ещё ждёт внутри. Заберут готовое — примет.
+        // А если о конце уже сказали, но дописать не дали, он откажет, и начатое всё равно допишет.
+        for _ in 0..2 {
+            let _ = self.encoder.send_eof();
+            // Готовые пакеты уже никому не нужны; цикл кончается на Eof или первой ошибке.
+            while self.encoder.receive_packet(&mut Packet::empty()).is_ok() {}
+        }
     }
 }

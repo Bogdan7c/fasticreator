@@ -5,13 +5,14 @@ use crate::{
         self, Lockfile,
         crates::{Graph, Reach},
     },
+    card,
     language::{self, Purpose},
     selftest,
     suites::{self, Parallel, VideoBlock},
     tree::Snapshot,
 };
 use anyhow::{Context, Result, bail};
-use std::{ffi::OsStr, num::NonZeroUsize, path::Path, process::Command};
+use std::{ffi::OsStr, num::NonZeroUsize, path::Path, process::Command, time::Duration};
 
 pub enum Profile {
     /// Локально, с настоящей видеокартой: ни одной поблажки.
@@ -24,6 +25,11 @@ pub enum Profile {
     Portable,
     /// Переносимые крейты под мобильную цель, только проверка типов.
     Mobile { target: String },
+    /// Только проверки, которым нужны настоящая карта и её кодер, по одной.
+    Card {
+        purpose: card::Purpose,
+        limit: Duration,
+    },
 }
 
 pub struct Request {
@@ -39,8 +45,17 @@ pub fn run(root: &Path, request: &Request) -> Result<()> {
         Profile::Fast => static_checks(root),
         Profile::Portable => portable(root),
         Profile::Mobile { target } => mobile(root, target),
+        Profile::Card { purpose, limit } => card::run(root, *purpose, *limit),
     }?;
-    println!("\nвсё зелёное");
+    if !matches!(
+        request.profile,
+        Profile::Card {
+            purpose: card::Purpose::Show,
+            ..
+        }
+    ) {
+        println!("\nвсё зелёное");
+    }
     Ok(())
 }
 
@@ -48,6 +63,10 @@ fn whole(root: &Path, request: &Request, video_block: VideoBlock) -> Result<()> 
     static_checks(root)?;
     // Правила стерегут код, пока узнают его: переехал владелец, и правило молчит, хотя выглядит зелёным.
     selftest::run(root)?;
+    // Он зовёт систему, которая бывает только в Linux.
+    if cfg!(target_os = "linux") {
+        budgets_tool(root)?;
+    }
     language::run(root, Purpose::Compare)?;
     let lint = ["clippy", "--workspace", "--locked"];
     cargo(root, lint, &["--all-targets", "--", "-D", "warnings"])?;
@@ -85,6 +104,24 @@ fn inventory(root: &Path) -> Result<()> {
         .with_context(|| format!("не запустился python3 {SCRIPT}"))?;
     if !status.success() {
         bail!("инвентарь возможностей: {status}");
+    }
+    Ok(())
+}
+
+/// Инструмент, который доказывает бюджеты, сам обязан видеть замедление и не выдумывать его.
+fn budgets_tool(root: &Path) -> Result<()> {
+    const TOOL: &str = "tools/budgets";
+    println!("\n==> проверки {TOOL}");
+    let folder = format!("{TOOL}/tests");
+    let status = Command::new("python3")
+        .current_dir(root)
+        .args([
+            "-B", "-m", "unittest", "discover", "-s", &folder, "-t", TOOL,
+        ])
+        .status()
+        .with_context(|| format!("не запустились проверки {TOOL}"))?;
+    if !status.success() {
+        bail!("инструмент бюджетов: {status}");
     }
     Ok(())
 }

@@ -1,7 +1,7 @@
 //! Подставные исполнители служб: окно и служба без окна проверяются с ними без сети, без ожиданий и без настоящих моделей.
 use super::{
     Afresh, Choices, Chosen, DraftBook, Examine, Examined, KnownModels, ModelShelf, Tools,
-    attention::Attention, tools::Memory,
+    attention::Attention, tools::Memory, underway::Steps,
 };
 use crate::{
     cache_making::fake::FakeMaker,
@@ -13,7 +13,7 @@ use crate::{
         mask_making::fake::{FakeMaskMaking, MakingProgress},
         models::{ModelLibrary as _, fake::FakeModels},
         object_tracking::fake::FakeObjectTracking,
-        ports::{Kit, Workshop},
+        ports::{Kit, ShotAsk, ShotTones, Workshop},
         provider::examine_until,
         shelves::{FootageLooks, Shelves},
         speech::fake::FakeSpeech,
@@ -22,7 +22,7 @@ use crate::{
     export::ExportDesk,
     media::simulated_report,
     model::{
-        ids::{ClipId, MediaId, TrackId},
+        ids::{ClipId, EffectId, MediaId, TrackId},
         media::{MediaKind, MediaSourceSpec, MediaStreams},
         project::{ClipSpec, Project, Speed, TrackKind},
         time::{TICKS_PER_SECOND, Time, TimeRange},
@@ -38,7 +38,8 @@ use crate::{
         media::{ChosenForMedia, Means, Media, NewDrawing, cache::CacheRules, fake::FakeVoices},
         objects::{
             ObjectChoices, ObjectMeans, Objects, Seeking,
-            masks::{MaskTools, cutting::Cutting},
+            masks::{Coverer, Cutter, Hire, MaskTools, cutting::Cutting},
+            matching::{ShotEye, ShotMeans},
             networks::Searching,
             steady::{SteadyMeans, Student},
         },
@@ -47,6 +48,7 @@ use crate::{
     test_support::DirectEdits as _,
     workspace::{ProxySettings, RenderCacheSettings},
 };
+use color::signal::{ToneStep, Tones, chroma, luma};
 use kernel::reasons;
 use media_engine::{
     Gpu, Neural,
@@ -62,7 +64,10 @@ use projection::Quad;
 use protocol::{Refusal, RefusalCode};
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, Condvar, Mutex, PoisonError},
+    sync::{
+        Arc, Condvar, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -104,21 +109,44 @@ pub enum FileAnswer {
 
 /// Чтение файлов, которым распоряжается проверка. Копия — то же самое чтение.
 #[derive(Clone, Default)]
-pub struct FakeFiles(Arc<Mutex<FileAnswer>>);
+pub struct FakeFiles(Arc<Mutex<Reading>>);
+
+#[derive(Default)]
+struct Reading {
+    answer: FileAnswer,
+    /// Файл с таким словом в имени ждёт, что бы ни отвечали об остальных.
+    held: Option<String>,
+}
 
 impl FakeFiles {
+    fn reading(&self) -> std::sync::MutexGuard<'_, Reading> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn now(&self) -> FileAnswer {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.reading().answer
     }
 
     pub fn answer(&self, answer: FileAnswer) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = answer;
+        self.reading().answer = answer;
+    }
+
+    /// Задерживает файлы с таким словом в имени. `None` — больше никого.
+    pub fn hold(&self, name: Option<&str>) {
+        self.reading().held = name.map(str::to_owned);
+    }
+
+    fn holds(&self, path: &crate::media::MediaPath) -> bool {
+        let reading = self.reading();
+        let held = reading.held.as_deref();
+        reading.answer == FileAnswer::Silent
+            || held.is_some_and(|held| path.as_str().contains(held))
     }
 
     pub fn examine(&self) -> Examine {
         let (own, usual) = (self.clone(), examine_by_name());
         Arc::new(move |path, steps| {
-            while own.now() == FileAnswer::Silent {
+            while own.holds(path) {
                 if steps.should_stop() {
                     return Err(EngineError::Cancelled);
                 }
@@ -143,6 +171,8 @@ impl FakeFiles {
 pub struct NoCard {
     /// Стоит на пороге: так проверка ловит звуковую работу посередине.
     pub gate: Option<Gate>,
+    /// Полок тоже не дают.
+    pub has_no_shelves: bool,
 }
 
 impl Workshop for NoCard {
@@ -153,6 +183,9 @@ impl Workshop for NoCard {
     fn shelves(&self) -> Result<Shelves, Refusal> {
         if let Some(gate) = &self.gate {
             gate.pass();
+        }
+        if self.has_no_shelves {
+            return Err(Refusal::new(RefusalCode::Unavailable).because(reasons::ENGINE_NOT_HERE));
         }
         Ok(Shelves::within("/nonexistent"))
     }
@@ -316,38 +349,56 @@ fn follow_fake(
 
 /// Маски и накидки, которые делает вот этот. Ход задаёт проверка, а служба ведёт себя с ним как с настоящим: слышит долю и спрашивает, нужно ли ещё.
 pub fn masks(making: &FakeMaskMaking) -> MaskTools {
-    let (cutting, covering) = (making.clone(), making.clone());
-    MaskTools::made_by(
-        Arc::new(move |_| {
-            let making = cutting.clone();
-            Ok(Box::new(move |need, manner, is_wanted, report| {
-                {
-                    let mut state = making.state();
-                    state.begun.push(need.clone());
-                    state.cutting.push((need.clone(), manner));
-                }
-                let ended = make_fake(|| making.state().progress.clone(), &mut |share| {
-                    share.into_iter().for_each(report);
-                    making.state().steps += 1;
-                    is_wanted()
-                });
-                making.state().cutting.retain(|(own, _)| own != need);
-                ended
-            }))
-        }),
-        Arc::new(move |_| {
-            let making = covering.clone();
-            Ok(Box::new(move |veil, watch| {
-                let own = Arc::new(veil.clone());
-                making.state().veiling.push(own.clone());
-                let ended = make_fake(|| making.state().veil_progress.clone(), &mut |share| {
-                    watch(share.unwrap_or(0.0))
-                });
-                making.state().veiling.retain(|veil| *veil != own);
-                ended
-            }))
-        }),
-    )
+    MaskTools::made_by(cutter(making), coverer(making))
+}
+
+pub fn cutter(making: &FakeMaskMaking) -> Hire<Cutter> {
+    let making = making.clone();
+    Arc::new(move |_| {
+        let making = making.clone();
+        Ok(Box::new(move |need, manner, is_wanted, report| {
+            {
+                let mut state = making.state();
+                state.begun.push(need.clone());
+                state.cutting.push((need.clone(), manner));
+            }
+            let ended = make_fake(|| making.state().progress.clone(), &mut |share| {
+                share.into_iter().for_each(report);
+                making.state().steps += 1;
+                is_wanted()
+            });
+            making.state().cutting.retain(|(own, _)| own != need);
+            ended
+        }))
+    })
+}
+
+pub fn coverer(making: &FakeMaskMaking) -> Hire<Coverer> {
+    let making = making.clone();
+    Arc::new(move |_| {
+        let making = making.clone();
+        Ok(Box::new(move |veil, watch| {
+            let own = Arc::new(veil.clone());
+            making.state().veiling.push(own.clone());
+            let ended = make_fake(|| making.state().veil_progress.clone(), &mut |share| {
+                watch(share.unwrap_or(0.0))
+            });
+            making.state().veiling.retain(|veil| *veil != own);
+            ended
+        }))
+    })
+}
+
+/// Тот же исполнитель, но первому, кто за ним пришёл, отказывают: видеокарты нет. С отказом тот стоит у ворот, пока проверка их не откроет.
+pub fn refused_once<Worker: 'static>(hire: Hire<Worker>, refusing: &Gate) -> Hire<Worker> {
+    let (refusing, is_refused) = (refusing.clone(), AtomicBool::default());
+    Arc::new(move |underway| {
+        if is_refused.swap(true, Ordering::SeqCst) {
+            return hire(underway);
+        }
+        refusing.pass();
+        Err(Refusal::new(RefusalCode::Failed).because(reasons::ENGINE_NOT_HERE))
+    })
 }
 
 /// Предметы, маски и накидки, за которыми дело не стоит: всё готово сразу.
@@ -357,6 +408,7 @@ pub fn prompt_objects() -> ObjectMeans {
     object_means(&prompt_tracker())
         .masked_by(masks(&making))
         .steadied_by(prompt_steady())
+        .measured_by(shots(&prompt_shots()))
 }
 
 /// То же от исполнителя, который уже есть у окна.
@@ -390,6 +442,9 @@ struct FakeStudent(FakeSteadyMaking);
 impl Student for FakeStudent {
     fn measure(&mut self, filmed: &Filmed, watch: &mut SteadyWatch<'_>) -> Result<(), EngineError> {
         self.0.state().measured.push(filmed.clone());
+        if let Some(why) = self.0.state().unmeasurable.clone() {
+            return Err(why);
+        }
         loop {
             // Спрашивают без замка: проверка в это время меняет ответ.
             let measuring = self.0.state().measuring;
@@ -399,6 +454,7 @@ impl Student for FakeStudent {
             if !watch(share) {
                 return Err(EngineError::Cancelled);
             }
+            self.0.state().steps += 1;
             std::thread::sleep(Duration::from_millis(1));
         }
     }
@@ -430,6 +486,85 @@ impl Student for FakeStudent {
             std::thread::sleep(Duration::from_millis(1));
         }
     }
+}
+
+/// Планы, цвет которых задаёт проверка. Копия — о тех же самых.
+#[derive(Clone, Default)]
+pub struct FakeShots(Arc<Mutex<ShotsState>>);
+
+#[derive(Default)]
+pub struct ShotsState {
+    /// О чём спрашивали, по порядку: клип, миг и правка, до которой на него смотрят.
+    pub asked: Vec<(ClipId, Time, Option<EffectId>)>,
+    /// Левая и правая половина каждого плана. `None` — видеокарта ещё не ответила.
+    pub painted: Option<[[u8; 3]; 2]>,
+}
+
+impl FakeShots {
+    pub fn state(&self) -> MutexGuard<'_, ShotsState> {
+        self.0.lock().unwrap()
+    }
+}
+
+/// Планы, которые меряются сразу.
+pub fn prompt_shots() -> FakeShots {
+    let shots = FakeShots::default();
+    measure_at_once(&shots);
+    shots
+}
+
+/// То же от того, кто уже есть у окна: план холодный.
+pub fn measure_at_once(shots: &FakeShots) {
+    shots.state().painted = Some([[30, 40, 60], [150, 170, 200]]);
+}
+
+/// Цвет планов говорит этот.
+pub fn shots(shots: &FakeShots) -> ShotMeans {
+    let shots = shots.clone();
+    Arc::new(move |underway| {
+        let (shots, steps) = (shots.clone(), underway.steps());
+        Ok(Box::new(FakeEye { shots, steps }))
+    })
+}
+
+struct FakeEye {
+    shots: FakeShots,
+    steps: Steps,
+}
+
+impl ShotEye for FakeEye {
+    fn measure(&mut self, ask: &ShotAsk<'_>) -> Result<ShotTones, Refusal> {
+        let asked = (ask.clip, ask.at, ask.before);
+        self.shots.state().asked.push(asked);
+        while !self.steps.should_stop() {
+            // Спрашивают без замка: проверка в это время меняет ответ.
+            let painted = self.shots.state().painted;
+            if let Some(halves) = painted {
+                return Ok(ShotTones {
+                    tones: tones_of(halves),
+                    lacking: Vec::new(),
+                });
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Err(Refusal::new(RefusalCode::Cancelled))
+    }
+}
+
+/// То, что насчитала бы видеокарта на картинке из двух таких половин. Чёрных точек она не считает.
+pub fn tones_of(halves: [[u8; 3]; 2]) -> Tones {
+    let mut steps = vec![ToneStep::default(); 256];
+    for half in halves.into_iter().filter(|half| *half != [0; 3]) {
+        let color = half.map(|part| f32::from(part) / 255.0);
+        let step = &mut steps[(luma(color) * 255.0) as usize];
+        step.points += 1.0;
+        for (sum, part) in step.color.iter_mut().zip(color) {
+            *sum += f64::from(part);
+        }
+        let tint = chroma(color).map(|part| f64::from(part * part));
+        step.tint += tint[0] + tint[1];
+    }
+    Tones::of_steps(steps)
 }
 
 /// `step` слышит долю, если она есть, и отвечает, нужно ли ещё.
@@ -594,6 +729,7 @@ pub fn settings() -> Choices {
                 fix_blend: 0.3,
             },
             shelf_limit: u64::MAX,
+            files_checked_every: Duration::from_millis(5),
         },
     })
 }

@@ -17,6 +17,10 @@ use crate::model::project::restore::RestoreError;
 // Причины отказа при чтении файла проекта.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoadError {
+    /// Под этим именем лежал один проект, а теперь другой. Выбирали прежний, и вместо него новый не открывают.
+    NotTheChosen {
+        path: PathBuf,
+    },
     /// Форма маски не складывается: точек мало или позы не подходят друг к другу.
     BrokenMask {
         mask: u64,

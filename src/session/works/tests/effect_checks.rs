@@ -277,7 +277,7 @@ fn closing_the_program_leaves_neither_the_helper_nor_the_mark() {
 
 /// Ставит метку, называет свой номер и дальше не слышит ничего.
 #[cfg(unix)]
-const STUCK: &str = r#"echo '"started"' > "$record"; echo $$ > "$record.pid"; trap '' TERM; while :; do sleep 1; done"#;
+const STUCK: &str = r#"mark; echo $$ > "$record.pid"; trap '' TERM; while :; do sleep 1; done"#;
 
 /// Номер помощника, который дошёл до пробы.
 #[cfg(unix)]

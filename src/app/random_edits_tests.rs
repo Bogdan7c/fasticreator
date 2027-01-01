@@ -87,10 +87,14 @@ const DEFAULT_RUNS: u64 = 6;
 const STEPS: usize = 45;
 
 /// Простой повторяемый генератор: качества случайности тесту хватает, а зависимости нет.
-struct Dice(u64);
+pub(super) struct Dice(u64);
 
 impl Dice {
-    fn roll(&mut self, sides: usize) -> usize {
+    pub(super) fn of(number: u64) -> Self {
+        Self(number)
+    }
+
+    pub(super) fn roll(&mut self, sides: usize) -> usize {
         self.0 = self
             .0
             .wrapping_mul(6_364_136_223_846_793_005)
@@ -102,7 +106,7 @@ impl Dice {
         low + (high - low) * self.roll(1000) as f32 / 999.0
     }
 
-    fn pick<T: Copy>(&mut self, items: &[T]) -> T {
+    pub(super) fn pick<T: Copy>(&mut self, items: &[T]) -> T {
         items[self.roll(items.len())]
     }
 }
@@ -1105,6 +1109,15 @@ fn play_run(seed: u64, montage: Montage) {
         if let Some(problem) = documents.iter().find_map(|it| damage(it, montage)) {
             panic!("прогон {seed}: {problem}\n{}", story.join("\n"));
         }
+        // Клипы, которых правка не касалась, в другом формате стоят по памяти. Разложенное заново обязано быть тем же.
+        let knowledge = app.controller.knowledge().forgetting_layouts();
+        let stored = app.controller.stored_document();
+        let afresh = stored.seen_from(app.document().place(), &knowledge);
+        assert!(
+            afresh.is_ok_and(|afresh| afresh == *app.document()),
+            "прогон {seed}: память раскладки разошлась с документом\n{}",
+            story.join("\n")
+        );
         // Список изменений называет ровно то, что изменилось, сколько бы правок ни было в шаге.
         if let Some(problem) = misnamed(&before, documents[1]) {
             panic!("прогон {seed}: {problem}\n{}", story.join("\n"));

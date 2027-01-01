@@ -19,13 +19,21 @@ fn path(name: &str) -> MediaPath {
     MediaPath::new(&format!("/media/{name}")).expect("путь теста не пустой")
 }
 
+// Файл нужен библиотеке главной ветки.
+fn for_library() -> ImportPurpose {
+    ImportPurpose {
+        variant: protocol::VariantId::MAIN,
+        particles: None,
+    }
+}
+
 // Ставим файлы в очередь и возвращаем их идентификаторы.
 fn enqueue(imports: &mut ImportQueue, names: &[&str]) -> Vec<ImportId> {
     // Пути собираются из имён файлов.
     let paths: Vec<MediaPath> = names.iter().map(|name| path(name)).collect();
     // Буфер идентификаторов заполняется очередью.
     let mut ids = Vec::new();
-    imports.enqueue(paths.iter(), |_| false, &mut ids);
+    imports.enqueue(paths.iter(), for_library(), |_| false, &mut ids);
     // Отдаём выданные идентификаторы.
     ids
 }
@@ -80,7 +88,8 @@ fn queue_states_follow_the_work() {
     // Отказавшая строка работой не считается: она ждёт решения пользователя.
     assert!(!imports.has_work());
     // Повтор возвращает её в очередь.
-    assert_eq!(imports.retry(id), Some(path("clip.mp4")));
+    let again = Some((path("clip.mp4"), for_library()));
+    assert_eq!(imports.retry(id), again);
     assert!(imports.has_work());
 }
 
@@ -96,19 +105,34 @@ fn retry_takes_only_failed_rows() {
     assert_eq!(imports.retry(ImportId::from_value(999)), None);
 }
 
-// Проверяем, что рассказ о файле находит его строку, а второй раз тот же файл в очередь не встаёт.
+/// Библиотеке один и тот же файл дважды не нужен, а частицам — каждым свой: карточки у таких просьб разные, даже если файл один.
 #[test]
-fn a_file_finds_its_import_row() {
-    // Очередь с двумя файлами.
+fn a_card_belongs_to_a_request_and_not_to_a_file() {
     let mut imports = ImportQueue::default();
-    let ids = enqueue(&mut imports, &["first.mp4", "second.mp4"]);
-    let row_of = |imports: &ImportQueue, name: &str| {
-        let row = imports.of_file(path(name).as_str());
-        row.map(ImportJob::id)
+    assert_eq!(enqueue(&mut imports, &["leaf.mp4"]).len(), 1);
+    assert!(enqueue(&mut imports, &["leaf.mp4"]).is_empty());
+    let leaf = path("leaf.mp4");
+    let mut ask = |clip| {
+        let purpose = ImportPurpose {
+            particles: Some(crate::model::ids::ClipId::from_value(clip)),
+            ..for_library()
+        };
+        let mut ids = Vec::new();
+        imports.enqueue([&leaf], purpose, |_| false, &mut ids);
+        (ids[0], imports.jobs().len())
     };
-    assert_eq!(row_of(&imports, "second.mp4"), Some(ids[1]));
-    assert_eq!(row_of(&imports, "third.mp4"), None);
-    assert!(enqueue(&mut imports, &["second.mp4"]).is_empty());
+    let (first, _) = ask(1);
+    let (second, count) = ask(2);
+    assert!(first != second && count == 3);
+    imports.mark_failed(first, crate::media::MediaFailure::DecodeFailed);
+    let purpose = imports.get(first).expect("строка есть").purpose();
+    let mut ids = Vec::new();
+    imports.enqueue([&leaf], purpose, |_| false, &mut ids);
+    assert!(
+        imports.get(first).is_none(),
+        "прежняя неудача уступила место"
+    );
+    assert_eq!(imports.jobs().len(), 3);
 }
 
 // Проверяем, что библиотека показывает источники документа, а не выдуманный каталог.

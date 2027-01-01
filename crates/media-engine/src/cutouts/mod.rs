@@ -51,7 +51,7 @@ pub use scout::{Answer, Candidate, ObjectScout, ObjectView, SceneOrder};
 pub use seen::{SeenShape, edge_at, is_cut_out, pack_shape, shape_at, unpack_shape};
 pub use tidy::tidied;
 
-use crate::{error::Result, fingerprint::Fingerprint, timeline::Cutout};
+use crate::{error::Result, fingerprint::SeenFile, timeline::Cutout};
 use std::path::PathBuf;
 
 /// Растёт, когда та же подсказка должна дать другую форму или плёнка пишется иначе. Прежние плёнки тогда просто не находятся: их считают заново, а место они со временем
@@ -76,8 +76,15 @@ const MOVES_VERSION: u32 = 1;
 impl Films {
     /// Имена зависят от исходника, подсказки и сетей: после любой перемены прежняя плёнка перестаёт находиться
     /// и со временем удаляется.
+    ///
+    /// Здесь — плёнки того файла, что лежит на месте сейчас. Ходит на диск.
     pub(crate) fn of(cutout: &Cutout) -> Result<Self> {
-        let mut mark = Fingerprint::of_file(&cutout.source)?;
+        Ok(Self::seen(&SeenFile::of(&cutout.source)?, cutout))
+    }
+
+    /// Плёнки файла, каким его видели раньше.
+    fn seen(file: &SeenFile, cutout: &Cutout) -> Self {
+        let mut mark = file.print();
         mark.add(&SHAPE_VERSION.to_le_bytes());
         cutout.add_shape(&mut mark);
         let folder = cutout.shelf.folder();
@@ -90,6 +97,6 @@ impl Films {
         mark.add(b"moves");
         mark.add(&MOVES_VERSION.to_le_bytes());
         let moves = folder.join(mark.name());
-        Ok(Self { rough, fine, moves })
+        Self { rough, fine, moves }
     }
 }

@@ -12,9 +12,10 @@
 //! | `desk` | Стол, за которым дело с файлом ведут от просьбы до конца: человека о нужном спрашивает окно, а решают здесь |
 //! | `desk::judge` | Что делать с работой, которой нет в файле: один ответ человеку и чужой программе |
 //! | `aside` | Работа, которой не место в своём файле: куда её откладывают и что осталось от прошлых запусков |
+//! | `tidying` | Уборка лишних копий и файлов, из которых проект ушёл: только после подтверждения и не в потоке окна |
 //! | `scribe` | Поток, который пишет по просьбе и по сроку: у окна и у службы один и тот же |
-//! | `names` | Как называется файл проекта |
-//! | `copies` | Копия работы, которой нет места в своём файле: как её узнают, переписывают и убирают |
+//! | `names` | Как называется файл проекта, куда ведёт его имя и что с ним разрешили сделать |
+//! | `copies` | Копия работы, которой нет места в своём файле: как её кладут и узнают |
 //! | `places` | Куда кладут копии и как их находит следующий запуск |
 //! | `in_time` | Дело с диском, которого ждут не дольше срока |
 //! | `queue` | По одному файлу работают по очереди, и опоздавший снимок не ложится поверх нового |
@@ -39,8 +40,9 @@ mod scribe;
 pub mod slow_file;
 #[cfg(test)]
 mod tests;
+mod tidying;
 
-pub use aside::{LeftOver, PutIn};
+pub use aside::{Leaving, LeftOver, PutAside};
 pub use beside::Beside;
 pub use copies::{KeptCopy, NotKept, Work};
 pub use desk::{
@@ -49,10 +51,10 @@ pub use desk::{
 };
 pub use errands::{Asker, Errand, Errands, Wish};
 pub use file::ProjectFile;
-pub use home::{Destination, Look, Next, NotBegun, ProjectHome};
+pub use home::{Look, Next, NotBegun, ProjectHome, Reached};
 pub use in_time::{LOOKS_EVERY, in_time, within};
-pub use names::ChosenFile;
-pub use places::{Lifetime, Lost, PLACE_ANSWERS_WITHIN, SafePlaces};
+pub use names::{ChosenFile, Destination, Spot, Wanted};
+pub use places::{LeftCopy, Lifetime, Lost, PLACE_ANSWERS_WITHIN, SafePlaces};
 pub use saving::{NotWritten, Saving, StoreError, write};
 pub use scribe::{Ended, Scribe, Told};
 
@@ -61,7 +63,7 @@ use described::{
     IfExists, NEW, NewInput, OPEN, OpenInput, SAVE, SAVE_AS, SaveAsInput, Source, read,
     why_not_written,
 };
-use kernel::{Acted, Actions, Asked, Cause, Host, Parting, WeakHost, reasons};
+use kernel::{Acted, Actions, Asked, Cause, Host, WeakHost, reasons};
 use operations::Access;
 use protocol::{Capability, FileState, Refusal, RefusalCode, Right, Value};
 use std::{
@@ -71,11 +73,9 @@ use std::{
 
 /// Меняет открытый проект на другой.
 pub trait ReplacesProject: Send + Sync {
-    /// `parting` — с каким проектом и с какой его работой согласились расстаться. Сверяют это в самый миг замены.
-    fn replace(&self, next: Next, parting: Parting) -> Result<(), Refusal>;
-
-    /// Прежняя работа лежит здесь копией. Говорят об этом человеку, если он есть: проект сменили не по его просьбе.
-    fn tell_kept(&self, _copy: &Path) {}
+    /// `leaving` — с каким проектом и с какой его работой согласились расстаться и где она отложена, если отложена. Сверяют это в самый миг
+    /// замены.
+    fn replace(&self, next: Next, leaving: Leaving) -> Result<(), Refusal>;
 }
 
 /// Действия с файлом проекта: порт, которого ядро просит о них.
@@ -119,11 +119,11 @@ impl ProjectActions {
         let to = match input.if_exists {
             // Последнее слово — в миг самой замены: файл мог появиться и после этого взгляда.
             IfExists::Refuse if !self.home.is_at(path) && path.exists() => return Err(exists()),
-            IfExists::Refuse => Destination::FreeFile(path),
+            IfExists::Refuse => Destination::free(path),
             // Согласие — на то, что лежит там в миг просьбы.
             IfExists::Replace => match FilePrint::on_disk(path) {
-                Ok(Some(seen)) => Destination::Replacing { path, seen },
-                Ok(None) => Destination::FreeFile(path),
+                Ok(Some(seen)) => Destination::replacing(path, seen),
+                Ok(None) => Destination::free(path),
                 // Не прочесть — не сверить: такое не заменяют.
                 Err(error) => {
                     let (path, kind) = (path.to_owned(), error.kind());
@@ -149,7 +149,7 @@ impl ProjectActions {
         })
     }
 
-    fn write(&self, to: Destination<'_>, asked: &Asked) -> Result<Acted, Refusal> {
+    fn write(&self, to: Destination, asked: &Asked) -> Result<Acted, Refusal> {
         let host = self.host()?;
         let cause = Cause {
             client: Some(asked.client),
@@ -249,10 +249,10 @@ impl ReplacesItself {
 }
 
 impl ReplacesProject for ReplacesItself {
-    fn replace(&self, next: Next, parting: Parting) -> Result<(), Refusal> {
+    fn replace(&self, next: Next, leaving: Leaving) -> Result<(), Refusal> {
         let host = self.host.get().and_then(WeakHost::upgrade);
         let host = host.ok_or_else(|| Refusal::new(RefusalCode::Unavailable))?;
-        self.home.replace(&host, next, parting)
+        self.home.replace(&host, next, leaving)
     }
 }
 

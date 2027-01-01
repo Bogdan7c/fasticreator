@@ -4,7 +4,7 @@
 //! не о кнопках и панелях: новая раскладка их не меняет.
 //!
 //! Время пишут как везде: «1.5s» или точной дробью секунды «1001/30000s», считая от начала открытого монтажа.
-use crate::{ObjectId, Place};
+use crate::{ObjectId, Place, Refusal};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -305,4 +305,75 @@ pub struct PlayerSeek {
     /// Номер снимка окна, на который вы смотрели: время отсчитывают от начала открытого монтажа.
     #[serde(default)]
     pub version: Option<u64>,
+}
+
+/// Начать запись голоса с места, где стоит плейхед.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct RecordVoice {
+    /// Номер снимка окна, на который вы смотрели: дубль встанет на открытый монтаж.
+    pub version: Option<u64>,
+}
+
+/// Запись голоса: идёт ли она, слышно ли микрофон и чем кончилась прошлая.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct VoiceRecordingState {
+    pub stage: VoiceRecordingStage,
+    /// Сколько секунд осталось до начала.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starts_in: Option<u32>,
+    /// Место монтажа, с которого пойдёт дубль.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    /// Сколько уже записано после отсчёта.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub length: Option<String>,
+    /// Самое громкое за последнюю десятую долю секунды: 0 — тишина, 1 — предел. Слышно микрофон и во время отсчёта.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<f32>,
+    /// Давно полная тишина: микрофон выключен или выбран не тот.
+    pub is_silent: bool,
+    /// Чем кончилась прошлая запись в этом проекте. Новая это стирает.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last: Option<VoiceRecordingEnd>,
+    /// Открыт ли микрофон на самом деле. Бывает и после записи: устройство закрывается, когда может.
+    #[serde(default)]
+    pub is_microphone_open: bool,
+    /// Сколько сказанного пропало: диск не поспевал или звуковая карта пропустила. На этих местах тишина той же длины. Нет записи — о последней.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lost: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum VoiceRecordingStage {
+    /// Записи нет.
+    #[default]
+    Idle,
+    /// Микрофон включается.
+    Preparing,
+    Counting,
+    Recording,
+    /// Файл дописывается, дубль сейчас встанет на монтаж.
+    Saving,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "end", rename_all = "snake_case")]
+pub enum VoiceRecordingEnd {
+    /// Дубль на монтаже.
+    Placed {
+        clip: ObjectId,
+        /// Почему запись кончилась раньше, чем просили: микрофон отключили или кончилось место.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        interrupted: Option<Refusal>,
+    },
+    /// Остановили раньше, чем что-нибудь сказали. Файла нет.
+    NothingSaid,
+    /// Отменили во время отсчёта.
+    Cancelled,
+    /// Дубля нет. Успели что-нибудь записать — файл остался в папке записей.
+    Failed { refusal: Refusal },
+    /// Диск не ответил вовремя: файл допишется в папку записей, а на монтаж не встанет.
+    StillSaving,
 }

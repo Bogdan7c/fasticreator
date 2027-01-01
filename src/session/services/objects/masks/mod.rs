@@ -26,6 +26,7 @@ pub use known_films::{FilmOf, FilmState, KnownFilms};
 use super::Served;
 use crate::{
     engine::{cache_gate::CacheGates, cache_kind::CacheKind},
+    model::{ids::MediaId, project::Project},
     session::works::underway::Underway,
 };
 use giving_way::Shelf;
@@ -37,7 +38,7 @@ use media_engine::{
     veils::cover_up as cover_up_film,
 };
 use protocol::{Refusal, VariantId};
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 use survey::Surveys;
 
 pub(super) fn all() -> Vec<Served> {
@@ -159,4 +160,22 @@ fn coverer_on_card(underway: &Underway<'_>) -> Result<Coverer, Refusal> {
         };
         cover_up_film(&kit.gpu, &veil, limit, watch)
     }))
+}
+
+/// Файл, по которому делают плёнку. `None` — его нет на месте.
+fn film_of(document: &Project, source: MediaId) -> Option<&Path> {
+    document.media_source(source)?.asset_path().map(Path::new)
+}
+
+/// Заменили ли ролик посреди дела. За ним уже смотрят, и служба возьмётся снова сама, как только его перестанут менять. Смотреть некому — это обычная неудача.
+fn is_replaced<T>(
+    films: &KnownFilms,
+    outcome: &Result<T, EngineError>,
+    underway: &Underway<'_>,
+) -> bool {
+    let Err(EngineError::SourceChanged(film)) = outcome else {
+        return false;
+    };
+    let every = underway.settings().objects.files_checked_every;
+    films.replaced().note(film, every)
 }

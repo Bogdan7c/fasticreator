@@ -18,7 +18,7 @@ use crate::{
     saving::Autosaving,
     session::project::{
         Choice, Destination, FileChoice, NotBegun, Opening, PendingIntent, Person, ProjectDesk,
-        ProjectHome, Replacement, SaveEvent, Saving, UnsavedChoice, Urgency,
+        ProjectHome, Replacement, SaveEvent, Saving, UnsavedChoice, Urgency, Wanted,
     },
 };
 use kernel::{Host, View};
@@ -58,7 +58,7 @@ impl Person for AtWindow<'_> {
         self.controller.save_state()
     }
 
-    fn begin_save(&mut self, to: Destination<'_>) -> Result<Saving, NotBegun> {
+    fn begin_save(&mut self, to: Destination) -> Result<Saving, NotBegun> {
         self.controller.begin_save(to)
     }
 
@@ -259,12 +259,12 @@ impl SaveFlow {
     /// Открывает уже выбранный проект.
     pub fn request_open_file(
         &mut self,
-        path: PathBuf,
+        wanted: impl Into<Wanted>,
         controller: &mut WindowController,
         events: &mut Vec<SaveEvent>,
     ) {
         let (desk, mut person) = self.at_desk(NAMELESS, controller);
-        desk.open_file(path, &mut person, events);
+        desk.open_file(wanted.into(), &mut person, events);
     }
 
     pub fn request_new(&mut self, controller: &mut WindowController, events: &mut Vec<SaveEvent>) {
@@ -306,7 +306,7 @@ impl SaveFlow {
         events: &mut Vec<SaveEvent>,
     ) {
         let (desk, person) = self.at_desk(NAMELESS, controller);
-        desk.read(path, &person, events);
+        desk.read(path.into(), &person, events);
     }
 
     /// Какой проект сейчас открывают. `None` — никакой.
@@ -315,8 +315,8 @@ impl SaveFlow {
     }
 
     /// Человек передумал открывать.
-    pub fn stop_opening(&mut self) {
-        self.desk.stop_opening();
+    pub fn stop_opening(&mut self, events: &mut Vec<SaveEvent>) {
+        self.desk.stop_opening(events);
     }
 
     /// Занято ли окно файлом: вопросом о нём, диалогом или открываемым проектом. Править в это время нечего.

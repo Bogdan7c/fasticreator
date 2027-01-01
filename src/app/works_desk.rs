@@ -9,6 +9,7 @@ use crate::{
             },
             media::{
                 hear::HEAR,
+                import::IMPORT,
                 pages::{drawings, tables},
             },
             relink::RELINK,
@@ -36,7 +37,8 @@ impl EditorApp {
                 RELINK => self.follow_done_relink(&done),
                 HEAR => self.follow_heard(&done),
                 drawings::REFRESH => self.follow_refreshed_drawing(&done),
-                tables::IMPORT | tables::REFRESH => self.follow_read_table(&done),
+                // Таблицей файл становится и при обычном ввозе, в том числе в ветку, которой на экране нет.
+                IMPORT | tables::IMPORT | tables::REFRESH => self.follow_read_table(&done),
                 _ => {}
             }
         }

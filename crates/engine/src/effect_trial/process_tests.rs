@@ -1,5 +1,5 @@
 //! Связь с помощником. Там, где видеокарта не нужна, вместо него сценарии оболочки.
-use super::super::helper;
+use super::super::{helper, records::Attempt};
 use super::*;
 use crate::{
     effect_trial::fake::FakeJudge,
@@ -50,6 +50,26 @@ impl Desk {
         HelperJudge::by_script(&self.folder, &flare(), script)
     }
 
+    /// Ждёт, пока помощник возьмётся за пробу.
+    fn until_marked(&self, effect: &Effect) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let is_marked = || {
+            let record = self.records.read(effect.fingerprint());
+            matches!(record, Ok(Some(Record::Started(_))))
+        };
+        while !is_marked() {
+            assert!(Instant::now() < deadline, "помощник так и не начал");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// Метка попытки, о которой здесь никто не знает.
+    fn mark_of_another(&self, effect: &Effect) -> Record {
+        let mark = Record::Started(Attempt::new());
+        self.records.write(effect.fingerprint(), &mark).unwrap();
+        mark
+    }
+
     fn runs(&self) -> usize {
         let runs = std::fs::read_to_string(self.folder.join("runs"));
         runs.map_or(0, |runs| runs.lines().count())
@@ -63,6 +83,8 @@ impl Drop for Desk {
 }
 
 const PASS: &str = r#"echo '{"finished":{"passed":{"usual":2.0,"worst":3.0}}}' > "$record""#;
+/// Начал и дальше ничего не слышит.
+const STUCK: &str = "mark; exec sleep 60";
 
 #[test]
 fn a_verdict_is_remembered_and_the_trial_is_not_repeated() {
@@ -81,7 +103,7 @@ fn a_verdict_is_remembered_and_the_trial_is_not_repeated() {
 fn an_effect_that_kills_the_helper_stays_off_until_asked() {
     let desk = Desk::new("crash");
     let refused = Outcome::Refused(Refusal::Interrupted);
-    let judge = desk.judge(r#"echo '"started"' > "$record"; kill -9 $$"#);
+    let judge = desk.judge("mark; kill -9 $$");
     assert_eq!(judged(&judge, &flare()), refused);
     assert_eq!(judged(&judge, &flare()), refused);
     assert_eq!(desk.runs(), 1);
@@ -109,8 +131,9 @@ fn a_helper_that_did_not_start_is_told_as_a_failure() {
 #[test]
 fn a_hanging_helper_is_stopped() {
     let desk = Desk::new("hang");
-    let mut judge = desk.judge(r#"echo '"started"' > "$record"; exec sleep 60"#);
-    judge.patience = Duration::from_millis(300);
+    let mut judge = desk.judge(STUCK);
+    // Успеть начать должен и на занятой машине: не начавший — это другой ответ.
+    judge.patience = Duration::from_secs(3);
     let started = Instant::now();
     assert_eq!(
         judged(&judge, &flare()),
@@ -123,16 +146,12 @@ fn a_hanging_helper_is_stopped() {
 #[test]
 fn a_stopped_trial_leaves_no_mark() {
     let desk = Desk::new("stopped");
-    let judge = desk.judge(r#"echo '"started"' > "$record"; exec sleep 60"#);
+    let judge = desk.judge(STUCK);
     let effect = flare();
     let cancel = AtomicBool::new(false);
     std::thread::scope(|scope| {
         scope.spawn(|| {
-            let deadline = Instant::now() + Duration::from_secs(10);
-            while desk.records.read(effect.fingerprint()).unwrap_or(None) != Some(Record::Started) {
-                assert!(Instant::now() < deadline, "помощник так и не начал");
-                std::thread::sleep(Duration::from_millis(1));
-            }
+            desk.until_marked(&effect);
             cancel.store(true, Ordering::Relaxed);
         });
         let started = Instant::now();
@@ -173,15 +192,111 @@ fn a_verdict_written_before_the_stop_is_kept() {
     assert!(matches!(judged, Ok(Outcome::Passed(_))), "{judged:?}");
 }
 
+/// Пробу остановили, а видеокарту тут же занял помощник с другим эффектом, и надолго. Свою метку убирают, не дожидаясь его: иначе исправный эффект остался бы под
+/// запретом.
+#[test]
+fn a_stopped_trial_leaves_no_mark_even_when_the_card_is_busy() {
+    let desk = Desk::new("busy-stop");
+    let effect = flare();
+    let cancel = AtomicBool::new(false);
+    let _others = std::thread::scope(|scope| {
+        let others = scope.spawn(|| {
+            desk.until_marked(&effect);
+            let others = desk.records.lock().unwrap();
+            cancel.store(true, Ordering::Relaxed);
+            others
+        });
+        let started = Instant::now();
+        let judged = desk.judge(STUCK).judge(&effect, &Alone::until(&cancel));
+        assert_eq!(judged, Err(Stopped));
+        assert!(started.elapsed() < Duration::from_secs(10));
+        others.join().unwrap()
+    });
+    assert_eq!(desk.records.read(effect.fingerprint()).unwrap(), None);
+    assert!(matches!(
+        judged(&desk.judge(PASS), &effect),
+        Outcome::Passed(_)
+    ));
+}
+
+/// Помощника остановленной пробы уже нет, а метка ещё лежит, и ровно в этот миг тот же эффект понадобился другому окну. Оно ждёт, пока первое приберёт за собой, а не
+/// называет эффект сорвавшим работу.
+#[test]
+fn another_window_does_not_blame_the_effect_for_a_trial_that_is_being_stopped() {
+    /// Останавливает пробу, как только помощник начал, и мешкает между его смертью и уборкой.
+    struct Slow<'a>(&'a Desk, Arc<Effect>);
+    struct Dying(Box<dyn Running>);
+
+    impl Nurse for Slow<'_> {
+        fn start(&self, command: &mut Command) -> io::Result<Box<dyn Running>> {
+            Ok(Box::new(Dying(Alone::default().start(command)?)))
+        }
+
+        fn keeps_waiting(&self) -> bool {
+            let record = self.0.records.read(self.1.fingerprint());
+            !matches!(record, Ok(Some(Record::Started(_))))
+        }
+    }
+
+    impl Running for Dying {
+        fn take_input(&mut self) -> Option<std::process::ChildStdin> {
+            self.0.take_input()
+        }
+
+        fn take_output(&mut self) -> Option<std::process::ChildStdout> {
+            self.0.take_output()
+        }
+
+        fn is_over(&mut self) -> io::Result<bool> {
+            self.0.is_over()
+        }
+    }
+
+    impl Drop for Dying {
+        fn drop(&mut self) {
+            self.0 = Box::new(Gone);
+            std::thread::sleep(Duration::from_millis(300));
+        }
+    }
+
+    /// Процесса уже нет.
+    struct Gone;
+
+    impl Running for Gone {
+        fn take_input(&mut self) -> Option<std::process::ChildStdin> {
+            None
+        }
+
+        fn take_output(&mut self) -> Option<std::process::ChildStdout> {
+            None
+        }
+
+        fn is_over(&mut self) -> io::Result<bool> {
+            Ok(true)
+        }
+    }
+
+    let desk = Desk::new("two-stops");
+    let effect = flare();
+    std::thread::scope(|scope| {
+        let another = scope.spawn(|| {
+            desk.until_marked(&effect);
+            judged(&desk.judge(PASS), &effect)
+        });
+        let nurse = Slow(&desk, Arc::clone(&effect));
+        assert_eq!(desk.judge(STUCK).judge(&effect, &nurse), Err(Stopped));
+        let another = another.join().unwrap();
+        assert!(matches!(another, Outcome::Passed(_)), "{another:?}");
+    });
+}
+
 /// Компьютер выключился посреди пробы: метка осталась, и эффект не запускается вовсе.
 #[test]
 fn a_mark_left_from_the_last_time_is_enough() {
     let desk = Desk::new("mark");
     let judge = desk.judge(PASS);
     let effect = flare();
-    desk.records
-        .write(effect.fingerprint(), &Record::Started)
-        .unwrap();
+    desk.mark_of_another(&effect);
     assert_eq!(
         judged(&judge, &effect),
         Outcome::Refused(Refusal::Interrupted)
@@ -189,24 +304,118 @@ fn a_mark_left_from_the_last_time_is_enough() {
     assert_eq!(desk.runs(), 0);
 }
 
-/// Метку поставил живой помощник второго окна: это не срыв, его итога надо дождаться.
+/// Окно убили, а его помощник доводит пробу до конца. Это не срыв: его итога ждут и второй раз не пробуют.
 #[test]
-fn a_trial_in_another_window_is_not_a_failure() {
-    let desk = Desk::new("busy");
-    let judge = desk.judge(PASS);
+fn a_helper_that_outlived_its_window_is_waited_for() {
+    let desk = Desk::new("orphan");
     let effect = flare();
-    desk.records
-        .write(effect.fingerprint(), &Record::Started)
-        .unwrap();
-    let lock = desk.records.lock().unwrap();
-    assert!(matches!(judged(&judge, &effect), Outcome::Passed(_)));
-    drop(lock);
-    // Соседний тест мог как раз запускать программу: до её старта система держит копию замка.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while desk.records.is_busy().unwrap() {
-        assert!(std::time::Instant::now() < deadline, "замок не отпущен");
-        std::thread::sleep(std::time::Duration::from_millis(2));
+    desk.mark_of_another(&effect);
+    let card = desk.records.lock().unwrap();
+    std::thread::scope(|scope| {
+        let judging = scope.spawn(|| judged(&desk.judge("exit 1"), &effect));
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!judging.is_finished(), "ждать не стали");
+        let passed = Outcome::Passed(EffectCost::BUILT_IN);
+        let record = Record::Finished(passed.clone());
+        desk.records.write(effect.fingerprint(), &record).unwrap();
+        drop(card);
+        assert_eq!(judging.join().unwrap(), passed);
+    });
+    assert_eq!(desk.runs(), 0);
+}
+
+/// Терпение вышло, а чужой помощник ещё рисует. Об эффекте это не говорит ничего, и чужую метку не трогают: её хозяин ещё ответит.
+#[test]
+fn running_out_of_patience_does_not_judge_another_trial() {
+    let desk = Desk::new("impatient");
+    let effect = flare();
+    let mark = desk.mark_of_another(&effect);
+    let _card = desk.records.lock().unwrap();
+    let mut judge = desk.judge(PASS);
+    judge.patience = Duration::from_millis(100);
+    let outcome = judged(&judge, &effect);
+    assert!(matches!(outcome, Outcome::Refused(Refusal::NotStarted(_))));
+    let kept = desk.records.read(effect.fingerprint()).unwrap();
+    assert_eq!(kept, Some(mark));
+}
+
+/// Право решать об эффекте у одного окна. Просьба забыть итог, пока решает другое, ничего не портит.
+#[test]
+fn forgetting_leaves_alone_what_another_window_is_deciding() {
+    let desk = Desk::new("forget");
+    let (judge, effect) = (desk.judge(PASS), flare());
+    let mark = desk.mark_of_another(&effect);
+    let claim = desk.records.claim(effect.fingerprint()).unwrap().unwrap();
+    judge.forget(&effect);
+    assert_eq!(claim.read().unwrap(), Some(mark));
+    drop(claim);
+    judge.forget(&effect);
+    assert_eq!(desk.records.read(effect.fingerprint()).unwrap(), None);
+}
+
+/// Наш помощник ушёл, не начав: эффект уже пробовал другой, и метка его. Что с той попыткой, наше окно не знает и запрета не пишет.
+#[test]
+fn a_mark_of_another_attempt_is_not_our_failure() {
+    let desk = Desk::new("foreign");
+    let (judge, effect) = (
+        desk.judge(r#"echo '{"started":7}' > "$record"; exit 1"#),
+        flare(),
+    );
+    let outcome = judged(&judge, &effect);
+    assert!(matches!(outcome, Outcome::Refused(Refusal::NotStarted(_))));
+    let kept = desk.records.read(effect.fingerprint()).unwrap();
+    assert!(matches!(kept, Some(Record::Started(_))), "{kept:?}");
+}
+
+/// Снимают только свою метку: чужая говорит о чужой пробе, а готовый итог и вовсе не метка.
+#[test]
+fn only_the_own_mark_is_withdrawn() {
+    let desk = Desk::new("withdraw");
+    let effect = flare();
+    let own = Attempt::new();
+    let claim = desk.records.claim(effect.fingerprint()).unwrap().unwrap();
+    let after = |record: &Record| {
+        desk.records.write(effect.fingerprint(), record).unwrap();
+        claim.withdraw(own).unwrap();
+        claim.read().unwrap()
+    };
+    for others in [
+        Record::Started(Attempt::new()),
+        Record::Finished(Outcome::Passed(EffectCost::BUILT_IN)),
+    ] {
+        assert_eq!(after(&others), Some(others));
     }
+    assert_eq!(after(&Record::Started(own)), None);
+}
+
+/// Итог на диске испорчен: пробуют заново, и новый ложится поверх.
+#[test]
+fn a_damaged_verdict_is_replaced() {
+    let desk = Desk::new("damaged");
+    let (judge, effect) = (desk.judge(PASS), flare());
+    std::fs::write(desk.records.path(effect.fingerprint()), "{").unwrap();
+    assert!(matches!(judged(&judge, &effect), Outcome::Passed(_)));
+    assert!(matches!(judged(&judge, &effect), Outcome::Passed(_)));
+    assert_eq!(desk.runs(), 1);
+}
+
+/// Пока помощник ждал видеокарту, эффект уже пробовали. Готовый итог он не трогает, а от сорванной пробы эффект второй раз не запускает.
+#[test]
+fn a_helper_that_waited_does_not_repeat_what_was_done() {
+    let desk = Desk::new("waited");
+    let effect = flare();
+    let perform = || {
+        let task = TrialTask::new(&effect, Attempt::new(), desk.records.clone());
+        helper::perform(&task)
+    };
+    let mark = desk.mark_of_another(&effect);
+    assert!(perform().is_err());
+    let read = || desk.records.read(effect.fingerprint()).unwrap();
+    assert_eq!(read(), Some(mark));
+    let passed = Record::Finished(Outcome::Passed(EffectCost::BUILT_IN));
+    desk.records.write(effect.fingerprint(), &passed).unwrap();
+    assert_eq!(perform(), Ok(()));
+    assert_eq!(read(), Some(passed));
 }
 
 /// Помощник не запустился: эффект не виноват, и на диске о нём ничего плохого нет.
@@ -234,7 +443,8 @@ fn the_helper_draws_the_effect_and_writes_the_verdict() {
     let read = |effect: &Effect| desk.records.read(effect.fingerprint()).unwrap();
     // Задание проходит тот же путь, что и между процессами.
     let perform = |effect: &Effect| {
-        let task = serde_json::to_vec(&TrialTask::new(effect, desk.records.clone())).unwrap();
+        let task = TrialTask::new(effect, Attempt::new(), desk.records.clone());
+        let task = serde_json::to_vec(&task).unwrap();
         helper::perform(&serde_json::from_slice(&task).unwrap()).unwrap();
     };
     perform(&flare);

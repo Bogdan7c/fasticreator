@@ -122,6 +122,35 @@ fn an_abandoned_film_leaves_nothing_and_harms_nobody() {
     assert_eq!(folder.files(), 1);
 }
 
+/// Дописывая, кодер говорит о каждом отданном кадре: у медленного впереди почти вся работа. Велели бросить — файла под своим именем нет.
+#[test]
+fn the_end_of_a_film_is_told_frame_by_frame() {
+    let folder = Folder::new("ending");
+    let begun = |name: &str| {
+        let (mut roll, path) = (roll(("libx264", RARELY)), folder.0.join(name));
+        roll.begin(&path).unwrap();
+        for frame in 0..5 {
+            roll.add(&picture(frame)).unwrap();
+        }
+        (roll, path)
+    };
+    let (whole, path) = begun("whole");
+    let mut told = 0;
+    let finished = whole.finish_in_steps(&mut || {
+        told += 1;
+        Ok(())
+    });
+    finished.unwrap();
+    assert!((1..=5).contains(&told), "{told}");
+    shows(&path, &[0, 1, 2, 3, 4]);
+
+    let (dropped, path) = begun("dropped");
+    let refused = dropped.finish_in_steps(&mut || Err(EngineError::Cancelled));
+    assert_eq!(refused, Err(EngineError::Cancelled));
+    assert!(!path.exists());
+    assert_eq!(folder.files(), 1);
+}
+
 /// Просьбы об опорном кадре слышит не всякий кодер: этот ставит их только по своему счёту. Кусок, который начался не с опорного, показал бы чужое, и его не кладут.
 #[test]
 fn a_film_that_leans_on_another_is_never_put_in_place() {

@@ -6,6 +6,7 @@ use super::{
     files_input::NamedFile,
     pages::{CHANGED, drawings::Drawings, importing::page_from, tables::Tables},
     under_import::{Track, UnderImport},
+    wishes::{Wish, Wishes},
 };
 use crate::{
     drawings::is_drawing,
@@ -15,6 +16,7 @@ use crate::{
         ids::{ClipId, MediaId},
         knowledge::Knowledge,
         project::{Place, Project, SequenceId},
+        simulation::ParticlePicture,
     },
     session::{
         services::relink::examined,
@@ -51,6 +53,8 @@ pub const IMPORT: &str = "media.import";
 const UNDERWAY: &str = "media.imports";
 /// Под каким именем в ответе лежит источник.
 const MEDIA: &str = "media";
+/// Под каким именем лежит клип, которому нужна картинка.
+const FOR: &str = "for";
 
 #[derive(Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -105,14 +109,15 @@ pub fn media_in(told: &Value) -> Option<MediaId> {
 
 pub struct ImportErrand {
     file: NamedFile,
-    /// Кому картинка нужна сразу и в каком монтаже он стоит.
-    particles: Option<(ClipId, SequenceId)>,
+    /// Кому картинка нужна сразу.
+    particles: Option<Wish>,
     track: Track,
 }
 
 #[derive(Default)]
 pub(super) struct Import {
     under_import: UnderImport,
+    wishes: Wishes,
 }
 
 /// Монтаж, в котором стоит этот клип.
@@ -139,7 +144,8 @@ impl Craft for Import {
             id: IMPORT,
             summary: "Ввозит файлы в проект. На файл — своя работа и свой шаг отмены. Видео, звук и картинки становятся источниками (`media`), рисунки SVG — \
                       графикой (`graphic`), таблицы — таблицами (`table`): чем стал файл, видно по имени в итоге. Файл, который уже в проекте, второй раз не \
-                      ложится: `changed` тогда `false`, а номер назван. Шаблоны графики кладут на полку: `shelf.import`.",
+                      ложится: `changed` тогда `false`, а номер назван. Картинка для частиц названа вместе с ними: `for`; нет его — за это время для них выбрали другую, и файл остался \
+                      просто источником. Шаблоны графики кладут на полку: `shelf.import`.",
             doing: "Adding files",
             occupation: Occupation::Files,
             signs: SignsOfLife::Given,
@@ -184,14 +190,14 @@ impl Craft for Import {
         let names = input::no_names();
         let around = Around::new(&frozen.document, &names, &frozen.knowledge);
         let particles = input.particles;
-        let particles = particles.map(|clip| input::field(clip, &around, "for"));
+        let particles = particles.map(|clip| input::field(clip, &around, FOR));
         let particles = particles.transpose()?;
         let particles = particles.map(|clip| {
             let sequence = sequence_with(&frozen.document, clip);
             let place = sequence.map(|sequence| (clip, sequence));
             place.ok_or_else(|| {
                 let refusal = Refusal::new(RefusalCode::NotFound).because(CLIP_NOT_FOUND);
-                refusal.in_field("for")
+                refusal.in_field(FOR)
             })
         });
         let particles = particles.transpose()?;
@@ -199,7 +205,10 @@ impl Craft for Import {
             return Err(refused(reasons::MEDIA_ONE_PICTURE).in_field("paths"));
         }
         let file = NamedFile::sole(input.paths)?;
-        let track = self.under_import.track(&file.0, &frozen);
+        let name = particles.map(|(clip, _)| clip.name().to_string());
+        let track = self.under_import.track(&file.0, name, &frozen);
+        // Последней просьба становится, когда ей уже не откажут: иначе она отменила бы прежнюю зря.
+        let particles = particles.map(|place| self.wishes.wish(asking, &frozen, place));
         let errand = ImportErrand {
             file,
             particles,
@@ -210,7 +219,7 @@ impl Craft for Import {
 
     /// Сам файл ни до чего в документе не касается: есть ли он уже в проекте, смотрят, когда он ложится. А частицы, которым нужна картинка, обязаны дожить.
     fn inputs(&self, errand: &ImportErrand, document: &Project, _: &Knowledge) -> Inputs {
-        let Some((clip, sequence)) = errand.particles else {
+        let Some(Wish { clip, sequence, .. }) = errand.particles else {
             return Inputs::none("новый источник ни на что в документе не смотрит");
         };
         let is_there = sequence_with(document, clip) == Some(sequence);
@@ -252,6 +261,7 @@ impl Craft for Import {
                     "type": "object",
                     "properties": {
                         "path": { "type": "string" },
+                        FOR: { "type": "string", "description": "Клип частиц, которому файл нужен картинкой." },
                         "state": { "enum": ["waiting", "reading", "failed"] },
                         "refusal": { "type": "object", "description": "Почему не вышло." },
                     },
@@ -302,27 +312,39 @@ fn becoming(errand: &ImportErrand) -> Result<Becomes, Refusal> {
     Ok(what)
 }
 
+/// Чем кончилась сборка пакета.
+#[derive(Default)]
+struct Laid {
+    media: Option<MediaId>,
+    is_new: bool,
+    /// Клип, которому досталась картинка.
+    shown_by: Option<ClipId>,
+}
+
 /// Читает файл и составляет правку: новый источник, а частицам — сразу и картинка из него.
 fn source_from(
     real: &RealPath,
     errand: &ImportErrand,
     underway: &Underway<'_>,
 ) -> Result<Made, Refusal> {
-    let (sent, particles) = (errand.file.0.clone(), errand.particles);
+    let (sent, particles) = (errand.file.0.clone(), errand.particles.clone());
     let (path, Examined { report, look }) = examined(real, underway)?;
     let spec = report.into_source(&path);
-    let place = particles.map_or(SequenceId::Root, |(_, sequence)| sequence);
+    let place = particles.as_ref();
+    let place = place.map_or(SequenceId::Root, |wish| wish.sequence);
     // Пакет собирают не один раз, и рассказывают о том, что вышло в последний.
-    let laid = Arc::new(Mutex::new(None::<(MediaId, bool)>));
+    let laid = Arc::new(Mutex::new(Laid::default()));
     let last = Arc::clone(&laid);
     let told = move |_: &Project| {
         let laid = laid.lock().unwrap_or_else(PoisonError::into_inner);
-        let media = laid.map(|(media, _)| media.name());
-        let is_new = laid.is_some_and(|(_, is_new)| is_new);
-        Map::from_iter([
+        let media = laid.media.map(|media| media.name());
+        let mut told = Map::from_iter([
             (MEDIA.to_owned(), json!(media)),
-            (CHANGED.to_owned(), json!(is_new)),
-        ])
+            (CHANGED.to_owned(), json!(laid.is_new)),
+        ]);
+        let shown_by = laid.shown_by.map(|clip| json!(clip.name()));
+        told.extend(shown_by.map(|clip| (FOR.to_owned(), clip)));
+        told
     };
     Ok(Made::edit(Edit {
         place: Place::of(place),
@@ -355,11 +377,20 @@ fn source_from(
                     }
                 }
             };
-            if let Some((clip, _)) = particles {
-                let edit = ParticlesEdit::Media(media);
+            let mut shown_by = None;
+            if let Some(wish) = &particles
+                && wish.is_in_force(batch.document()?)
+            {
+                let (clip, edit) = (wish.clip, ParticlesEdit::Media(media));
                 batch.take(EditorCommand::EditParticles { clip, edit })?;
+                wish.gives(ParticlePicture::Media(media));
+                shown_by = Some(clip);
             }
-            *last.lock().unwrap_or_else(PoisonError::into_inner) = Some((media, is_new));
+            *last.lock().unwrap_or_else(PoisonError::into_inner) = Laid {
+                media: Some(media),
+                is_new,
+                shown_by,
+            };
             Ok(())
         }),
     }))

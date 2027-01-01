@@ -8,6 +8,7 @@
 //! | [`import`] | `media.import`: файлы человека становятся материалом проекта |
 //! | [`clean_voices`], [`voice`] | `voice.clean`: голоса клипов чистятся от шума |
 //! | [`speech`] | `speech.transcribe`, `speech.stop`: речь монтажа текстом |
+//! | [`unfinished`] | `voice.find_unfinished`, `voice.restore`: записи голоса, которые никто не дописал |
 //! | [`pages`] | `drawing.*`, `table.*`: рисунки и таблицы из файлов и слежение за ними |
 pub mod cache;
 pub mod captions;
@@ -20,7 +21,9 @@ pub mod import;
 pub mod pages;
 pub mod speech;
 mod under_import;
+pub mod unfinished;
 pub mod voice;
+mod wishes;
 
 use crate::{
     drawings::SpareFonts,
@@ -142,6 +145,8 @@ pub(super) fn all() -> Vec<Served> {
         Served::by(Importing::<Tables>::new()),
         Served::by(Refreshing::<Tables>::new()),
         Served::by(voice::CleanVoice),
+        Served::by(unfinished::FindUnfinished),
+        Served::by(unfinished::Restore),
         Served::by(speech::Transcribe),
         Served::by(speech::StopListening),
     ]

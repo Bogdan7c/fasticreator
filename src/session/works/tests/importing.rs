@@ -3,6 +3,7 @@ use super::*;
 use crate::{
     model::{
         ids::ClipId,
+        media::MediaSource,
         project::{ClipSpec, GapPolicy, LinkPolicy, Speed},
         simulation::{ParticlePicture, ParticlePreset},
         time::{TICKS_PER_SECOND, TimeRange},
@@ -127,6 +128,10 @@ fn neither_a_bad_nor_a_slow_file_holds_the_others() {
     let span = TimeRange::new(Time::ZERO, Time::from_ticks(1000)).unwrap();
     bench.person(EditorCommand::ConnectClip {
         spec: ClipSpec::media("a", ready.id(), span, Time::ZERO, Speed::NORMAL),
+    });
+    // Запись о легшем файле служба снимает чуть позже, чем кончается его работа.
+    bench.until_so("ухода готовых из списка", || {
+        bench.under_import().len() <= 2
     });
     assert_eq!(
         bench.under_import(),
@@ -262,6 +267,129 @@ fn a_picture_for_particles_comes_with_them_or_not_at_all() {
     let drawing = json!({ "paths": ["/files/sun.svg"], "for": cloud.name() });
     let state = bench.ended(bench.imports(drawing)[0]);
     assert_eq!(why(&state), reasons::MEDIA_NOT_A_PICTURE);
+}
+
+/// Просили медленную картинку, потом другую. Победила последняя, а поздний ответ прежней остался источником. То же, если за это время картинку выбрали рукой.
+#[test]
+fn the_last_wish_about_a_picture_wins() {
+    let files = FakeFiles::default();
+    // Читают разом: иначе второй файл ждал бы первого, и поздних ответов не бывало бы.
+    let limits = ClientSettings {
+        files_at_once: 3,
+        ..ClientSettings::default()
+    };
+    let bench = Bench::within(limits, |tools| tools.examine = files.examine());
+    let cloud = snow(&bench);
+    let picture = || {
+        let document = bench.document();
+        let clip = document.clip(cloud).unwrap();
+        clip.simulation().unwrap().picture().cloned()
+    };
+    let media = |name: &str| {
+        let document = bench.document();
+        let mut sources = document.media_sources().iter();
+        sources.find(|own| own.name() == name).map(MediaSource::id)
+    };
+    let asks = |path: &str| bench.imports(json!({ "paths": [path], "for": cloud.name() }))[0];
+    files.hold(Some("slow"));
+    let slow = asks("/files/slow.mp4");
+    bench.wait(slow, "чтения", is_running);
+    let told = bench.ended(asks("/files/fast.mp4"));
+    assert_eq!(result(&told)["for"], json!(cloud.name()));
+    let chosen = Some(ParticlePicture::Media(media("fast.mp4").unwrap()));
+    assert_eq!(picture(), chosen);
+    files.hold(None);
+    let told = bench.ended(slow);
+    assert!(
+        result(&told)["for"].is_null(),
+        "картинка ему уже не досталась"
+    );
+    assert!(media("slow.mp4").is_some(), "файл в проекте всё равно есть");
+    assert_eq!(picture(), chosen);
+
+    files.hold(Some("late"));
+    let late = asks("/files/late.mp4");
+    bench.wait(late, "чтения", is_running);
+    let by_hand = media("slow.mp4").unwrap();
+    bench.person(EditorCommand::EditParticles {
+        clip: cloud,
+        edit: crate::editor::ParticlesEdit::Media(by_hand),
+    });
+    files.hold(None);
+    result(&bench.ended(late));
+    assert!(media("late.mp4").is_some());
+    assert_eq!(picture(), Some(ParticlePicture::Media(by_hand)));
+}
+
+/// Две картинки попросили одну за другой, а составили просьбы наоборот. Последней остаётся та, о которой попросили последней.
+#[test]
+fn the_last_wish_is_the_one_asked_last() {
+    let files = FakeFiles::default();
+    let limits = ClientSettings {
+        files_at_once: 3,
+        ..ClientSettings::default()
+    };
+    let bench = Bench::within(limits, |tools| tools.examine = files.examine());
+    let cloud = snow(&bench);
+    files.answer(FileAnswer::Silent);
+    let asks = |path: &str| {
+        let input = json!({ "paths": [path], "for": cloud.name(), "variant": VariantId::MAIN });
+        bench.accepts(IMPORT, input)
+    };
+    let (first, second) = (asks("/files/first.mp4"), asks("/files/second.mp4"));
+    let late = second.place().unwrap().jobs().next().unwrap();
+    let early = first.place().unwrap().jobs().next().unwrap();
+    files.answer(FileAnswer::Named);
+    result(&bench.ended(late));
+    result(&bench.ended(early));
+    let document = bench.document();
+    let clip = document.clip(cloud).unwrap();
+    let Some(ParticlePicture::Media(media)) = clip.simulation().unwrap().picture() else {
+        panic!("картинки нет вовсе");
+    };
+    let picture = document.media_source(*media).unwrap();
+    assert_eq!(picture.name(), "second.mp4");
+}
+
+/// Вторую просьбу приняли, а составить ещё не успели, и первая тем временем уже дала клипу картинку. Это не выбор человека: победить обязана вторая. А выбранное рукой она не
+/// трогает.
+#[test]
+fn a_picture_given_by_a_former_wish_is_not_a_choice_of_the_person() {
+    for by_hand in [false, true] {
+        let files = FakeFiles::default();
+        let bench = bench_with(&files);
+        let cloud = snow(&bench);
+        files.answer(FileAnswer::Named);
+        let asks = |path: &str| {
+            let input = json!({ "paths": [path], "for": cloud.name(), "variant": VariantId::MAIN });
+            bench.accepts(IMPORT, input)
+        };
+        let (first, second) = (asks("/files/first.mp4"), asks("/files/second.mp4"));
+        let job = |asked: kernel::Placing| asked.place().unwrap().jobs().next().unwrap();
+        result(&bench.ended(job(first)));
+        if by_hand {
+            result(&bench.ended(bench.imports(json!({ "paths": ["/files/own.mp4"] }))[0]));
+            let own = bench.document().media_sources().iter().last().unwrap().id();
+            let edit = crate::editor::ParticlesEdit::Media(own);
+            bench.person(EditorCommand::EditParticles { clip: cloud, edit });
+        }
+        let picture = |document: &Project| {
+            let clip = document.clip(cloud).unwrap();
+            clip.simulation().unwrap().picture().cloned()
+        };
+        let chosen = picture(&bench.document());
+        result(&bench.ended(job(second)));
+        let document = bench.document();
+        let shown = picture(&document);
+        if by_hand {
+            assert_eq!(shown, chosen);
+        } else {
+            let Some(ParticlePicture::Media(media)) = shown else {
+                panic!("картинки нет вовсе");
+            };
+            assert_eq!(document.media_source(media).unwrap().name(), "second.mp4");
+        }
+    }
 }
 
 /// Пока файл читали, ушли в другую ветку или открыли другой проект. Файл ложится туда, где о нём просили, а в чужой проект не ложится.

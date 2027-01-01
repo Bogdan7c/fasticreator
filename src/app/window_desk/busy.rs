@@ -62,6 +62,7 @@ impl EditorApp {
             || self.state.variants.is_asking()
             || self.homeless.is_some()
             || self.left_over.is_asked()
+            || self.unfinished_voices.is_asked()
     }
 
     /// Рука что-то ведёт, или на кадре начато то, что ещё не закончено: контур, перо, рамка вокруг предмета.

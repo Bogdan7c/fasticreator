@@ -298,6 +298,7 @@ impl EditorApp {
             SettingsAction::SetMotionSeconds(seconds) => {
                 self.change_settings(|own| own.motion_seconds = seconds);
             }
+            SettingsAction::SetVoice(voice) => self.change_section(voice, |own| &mut own.voice),
             SettingsAction::SetTracking(tracking) => {
                 self.change_section(tracking, |own| &mut own.tracking);
             }
@@ -359,11 +360,19 @@ impl EditorApp {
     }
 
     /// Раз в кадр: сколько места занято. Прибирает кеш служба, а окно говорит ей, не выбирают ли предел прямо сейчас.
-    pub(super) fn follow_cache(&mut self) {
+    pub(super) fn follow_cache(&mut self, context: &egui::Context) {
         let cache = self.engine_ports.cache();
-        cache.limits_are_chosen(self.state.settings.is_open());
+        let settings = &self.state.settings;
+        let is_shown = settings.is_open() && settings.page == SettingsPage::Storage;
+        let every = self.workspace.settings().files_checked_every();
+        cache.limits_are_chosen(settings.is_open());
+        cache.is_on_screen(is_shown, every);
+        if is_shown {
+            // Пока страница видна, числа на ней идут за диском, даже если руку от мыши убрали.
+            context.request_repaint_after(every);
+        }
         self.state.settings.cache = cache.usage();
-        if self.cache_desk.notices_clearing(cache.eras()) {
+        if self.cache_desk.notices_clearing(cache.clearings()) {
             self.forget_cleared_work();
         }
     }
