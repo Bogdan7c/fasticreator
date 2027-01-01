@@ -1,6 +1,8 @@
 //! Клип бросили на картинку: место ему находит одна работа, путь цели ищет вторая, а отменяется всё вместе.
 use super::{
+    early::{Customer, until},
     objects::{Street, named, told},
+    track_again::film,
     *,
 };
 use crate::test_support::TempDir;
@@ -9,7 +11,9 @@ use crate::{
         effects::BuiltInEffect,
         ids::{ClipId, EffectId},
         mask::MaskShape,
-        project::{ClipEdge, ClipSpec, LinkPolicy, Place},
+        media::{FileContent, MediaKind, MediaStreams},
+        project::{ClipEdge, ClipSpec, LinkPolicy, Place, Speed},
+        settings::FrameSize,
         time::{TICKS_PER_SECOND, TimeRange},
     },
     session::services::objects::{
@@ -97,6 +101,47 @@ impl Street {
             at,
             links: LinkPolicy::IgnoreLinks,
         });
+    }
+
+    /// В файле видео под этим номером.
+    fn holds_film(&self, number: u64) {
+        let document = self.bench.document();
+        let source = document.media_source(self.video).unwrap();
+        let length = source.duration();
+        let found = FileContent::new(MediaStreams::only(MediaKind::Video), length).unwrap();
+        let found = found.with_frame_size(FrameSize::new(1920, 1080).unwrap());
+        self.bench.person(EditorCommand::RenewMediaSource {
+            media: self.video,
+            found: Some(found.unwrap().with_mark(Some(film(number)))),
+        });
+    }
+
+    /// Кладёт поверх ролика другой.
+    fn covers(&self) {
+        let media = self.adds_video(std::path::Path::new("/media/other.mp4"));
+        let whole = TimeRange::new(Time::ZERO, seconds(8)).unwrap();
+        let spec = ClipSpec::media("other", media, whole, Time::ZERO, Speed::NORMAL);
+        self.bench.person(EditorCommand::ConnectClip { spec });
+    }
+
+    /// Сдвигает ролик: в тот же миг монтажа виден другой его кадр.
+    fn slips(&self) {
+        let document = self.bench.document();
+        self.bench.person(EditorCommand::MoveClip {
+            clip: self.clip,
+            to_track: document.track_of_clip(self.clip).unwrap().id(),
+            start: Time::from_ticks(TICKS_PER_SECOND / 2),
+        });
+    }
+
+    /// Правит рядом то, от чего картинка под точкой прежняя.
+    fn dims(&self) {
+        let document = self.bench.document();
+        let mut style = document.clip(self.clip).unwrap().style().clone();
+        style.opacity = 50.0;
+        let clip = self.clip;
+        self.bench
+            .person(EditorCommand::SetClipStyle { clip, style });
     }
 
     fn trims(&self, clip: ClipId, at: Time) {
@@ -269,6 +314,8 @@ fn what_is_seen_already_is_not_looked_for() {
     input["effect"] = json!(format!("effect:{}", effect.value()));
     input["seen"] = json!({
         "subject": "object",
+        "media": format!("media:{}", street.video.value()),
+        "moment": "1s",
         "corners": [
             { "x": -0.2, "y": -0.1 }, { "x": 0.0, "y": -0.1 },
             { "x": 0.0, "y": 0.1 }, { "x": -0.2, "y": 0.1 },
@@ -282,6 +329,53 @@ fn what_is_seen_already_is_not_looked_for() {
     let object = effects.last().unwrap().masks().masks()[0].object().unwrap();
     assert_eq!(object.reading, Some(2));
     street.bench.quiet(CUT_OUT);
+}
+
+/// Лицо увидели на одной картинке, а пока титр ждал места, под точкой оказалась другая: в файле новое видео, сверху лёг другой ролик или прежний сдвинули, и виден другой его кадр. Прежним
+/// углам верить нельзя: на кадр смотрят заново, и титр встаёт у того лица, которое там есть. Картинка прежняя — смотреть незачем, даже если правили рядом.
+#[test]
+fn a_target_seen_on_another_picture_is_looked_for_again() {
+    type Meanwhile = fn(&Street);
+    let deeds: [(&str, Meanwhile, bool); 4] = [
+        ("другое видео в файле", |street| street.holds_film(2), true),
+        ("другой ролик сверху", Street::covers, true),
+        ("другой кадр", Street::slips, true),
+        ("правка рядом", Street::dims, false),
+    ];
+    for (what, meanwhile, is_another) in deeds {
+        let sight = sight();
+        let street = Street::seeing(&sight);
+        street.holds_film(1);
+        let (title, mut input) = street.drops(ON_FACE);
+        let (corner, size) = FACE;
+        let [left, top] = [corner[0] - 0.5, (corner[1] - 0.5) * 9.0 / 16.0];
+        let [right, bottom] = [left + size[0], top + size[1] * 9.0 / 16.0];
+        input["seen"] = json!({
+            "subject": "face",
+            "media": format!("media:{}", street.video.value()),
+            "moment": "1s",
+            "content": film(1).to_string(),
+            "corners": [
+                { "x": left, "y": top }, { "x": right, "y": top },
+                { "x": right, "y": bottom }, { "x": left, "y": bottom },
+            ],
+        });
+        // Там лицо в другом месте, но под точкой оно же.
+        sight.faces.will_find(&[([0.55, 0.3], [0.2, 0.4])]);
+        let customer = Customer::of(&street.bench);
+        street.bench.host.refuse_edits(NoEdits::Ending);
+        let action = customer.action(ATTACH, "pursued", input);
+        let (variant, former) = (VariantId::MAIN, Former::NamedIn("repeats"));
+        let pursued = customer.clerk.pursue(action, Pursuit { variant, former });
+        until("работы", || pursued.is_placed());
+        meanwhile(&street);
+        street.bench.host.accept_edits(NoEdits::Ending);
+        let end = customer.end(&pursued);
+        assert!(matches!(end, JobState::Done { .. }), "{what}: {end:?}");
+        assert_eq!(sight.looks(), usize::from(is_another), "{what}");
+        let stands = street.place_of(title);
+        assert_ne!(stands, [0.0, 0.0], "{what}: титр так и не встал");
+    }
 }
 
 /// Пока на кадр смотрят, титр убрали, отменили бросок или разрезали — ставить больше нечего. Подрезали край — это всё тот же титр.

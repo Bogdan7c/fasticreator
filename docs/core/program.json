@@ -7136,6 +7136,11 @@
             "additionalProperties": false,
             "description": "Что под точкой, если это уже известно. Тогда на кадр не смотрят.",
             "properties": {
+              "content": {
+                "description": "Каким тогда было содержимое файла: `content` из `media`. Не названо — за то, что файл не подменили, отвечаете вы.",
+                "pattern": "^[0-9]+-[0-9a-f]{32}$",
+                "type": ["string","null"]
+              },
               "corners": {
                 "description": "Углы на картинке файла, в долях её ширины от середины.",
                 "items": {
@@ -7164,6 +7169,26 @@
                 "minItems": 4,
                 "type": "array"
               },
+              "media": {
+                "description": "Файл, на картинке которого это увидели.",
+                "oneOf": [
+                  {"pattern":"^media:[0-9]+$","type":"string","x-object":"media"},
+                  {
+                    "additionalProperties": false,
+                    "properties": {"$created":{"type":"string"},"which":{"default":0,"minimum":0,"type":"integer"}},
+                    "required": ["$created"],
+                    "type": "object"
+                  }
+                ],
+                "x-object": "media"
+              },
+              "moment": {
+                "description": "Какой его кадр смотрели. Под точкой теперь другой файл или другой кадр — найденному не верят и смотрят заново.",
+                "pattern": "^-?[0-9]+(\\.[0-9]+)?(/[0-9]+)?s$",
+                "type": "string",
+                "x-clock": "timeline",
+                "x-unit": "seconds"
+              },
               "reading": {
                 "description": "Какое из прочтений сети это было. Нужно, только чтобы вырезать по предмету эффект.",
                 "format": "uint8",
@@ -7177,7 +7202,7 @@
                 "type": "string"
               }
             },
-            "required": ["subject","corners"],
+            "required": ["subject","media","moment","corners"],
             "type": ["object","null"]
           },
           "stance": {
@@ -7856,12 +7881,6 @@
             ],
             "x-object": "tracked_object"
           },
-          "repeats": {
-            "description": "Ключ прежней такой же просьбы, которую повторяют, потому что она устарела. Путь с тех пор поправили — повтор не возьмут: поставленное рукой важнее найденного.",
-            "maxLength": 128,
-            "minLength": 1,
-            "type": ["string","null"]
-          },
           "variant": {
             "description": "Ветка. Не названа — та, которую вы показываете.",
             "format": "uint64",
@@ -7906,7 +7925,6 @@
         "tracking.model_absent",
         "tracking.repairing",
         "tracking.frame_gone",
-        "tracking.path_changed",
         "engine.not_available_here",
         "engine.failed",
         "kernel.crashed",
