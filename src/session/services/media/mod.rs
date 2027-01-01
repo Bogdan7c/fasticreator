@@ -6,6 +6,7 @@
 //! | [`captions`] | `captions.export`: субтитры файлом SRT |
 //! | [`hear`] | `sound.hear`: волны, громкость и частоты файлов и инструментов |
 //! | [`import`] | `media.import`: файлы человека становятся материалом проекта |
+//! | [`renew`], [`known_files`] | `media.source.renew`: файл переписали под прежним именем, и проект узнаёт, что в нём теперь |
 //! | [`clean_voices`], [`voice`] | `voice.clean`: голоса клипов чистятся от шума |
 //! | [`speech`] | `speech.transcribe`, `speech.stop`: речь монтажа текстом |
 //! | [`unfinished`] | `voice.find_unfinished`, `voice.restore`, `voice.discard`: записи голоса, которые никто не дописал |
@@ -18,7 +19,9 @@ pub mod fake;
 mod files_input;
 pub mod hear;
 pub mod import;
+mod known_files;
 pub mod pages;
+pub mod renew;
 pub mod speech;
 mod under_import;
 pub mod unfinished;
@@ -37,6 +40,7 @@ use crate::{
 };
 use cache::{CacheRules, CacheShelf};
 use clean_voices::{CleanVoices, Cleaner};
+use known_files::KnownFiles;
 use pages::{
     drawings::Drawings, followed::Followed, importing::Importing, refreshing::Refreshing,
     tables::Tables,
@@ -77,8 +81,10 @@ pub struct Means {
 /// Что эти службы помнят. Диска и видеокарты здесь нет. Копия — та же самая память.
 #[derive(Clone)]
 pub struct MediaMemory {
-    /// Файлы, за которыми идут рисунки и таблицы проекта.
+    /// Файлы проекта, за которыми следят: рисунки, таблицы, источники.
     pub pages: Followed,
+    /// Какими прочитали файлы источников.
+    pub files: KnownFiles,
     /// Сколько занято в кеше и не пора ли его прибрать.
     pub cache: CacheShelf,
     /// Какие голоса уже чистые.
@@ -102,6 +108,7 @@ impl Media {
         Self {
             memory: MediaMemory {
                 pages: Followed::new(afresh.clone()),
+                files: KnownFiles::default(),
                 voices: CleanVoices::new(shelf.clone()),
                 speech: Speech::new(ear, texts, afresh.clone()),
                 cache: shelf,
@@ -121,7 +128,7 @@ pub struct ChosenForMedia {
     pub new_drawing: NewDrawing,
     /// Идёт ли новая таблица за своим файлом.
     pub tables_follow_files: bool,
-    /// Как часто смотреть, не сменились ли файлы рисунков и таблиц.
+    /// Как часто смотреть, не сменились ли файлы проекта.
     pub files_checked_every: Duration,
     /// Сколько кеша держать.
     pub cache: CacheRules,
@@ -148,6 +155,7 @@ pub(super) fn all() -> Vec<Served> {
         Served::by(cache::Tidy::default()),
         Served::by(hear::Hear::default()),
         Served::by(import::Import::default()),
+        Served::by(renew::Renew),
         Served::by(Importing::<Drawings>::new()),
         Served::by(Refreshing::<Drawings>::new()),
         Served::by(Importing::<Tables>::new()),

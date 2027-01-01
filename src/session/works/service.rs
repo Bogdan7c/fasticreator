@@ -16,8 +16,8 @@ use crate::{
     model::{knowledge::Knowledge, project::Project},
 };
 use kernel::{
-    Acted, Errand, Finished, Host, JobEdit, JobEnd, JobOrder, JobRun, JobSeries, Learned,
-    NotPublished, Outcome, ProjectTurn, Reading, ReadingAsked, ResultIs, Settled, reasons,
+    Acted, Errand, Finished, Host, JobEdit, JobEnd, JobOrder, JobRun, JobSeries, KeptInHistory,
+    Learned, NotPublished, Outcome, ProjectTurn, Reading, ReadingAsked, ResultIs, Settled, reasons,
 };
 use protocol::{
     Capability, CapabilityKind, HistoryEffect, InputVersions, JobInput, Refusal, RefusalCode,
@@ -531,6 +531,11 @@ impl<Own: Craft> Of<Own> {
                 place: edit.place,
                 while_in_hand: edit.while_in_hand,
                 completes: edit.completes.map(PriorEdit::revision),
+                // Что служба обещает в своём описании, то с историей и делает.
+                kept: match self.0.described().history {
+                    HistoryEffect::OneStep => KeptInHistory::Step,
+                    HistoryEffect::None => KeptInHistory::Nothing,
+                },
                 told: &*edit.told,
                 inputs: &inputs,
                 commands: &*edit.commands,

@@ -69,7 +69,7 @@ pub use ports::{
     Readings, Remembered, Resources, Supply, Wanted,
 };
 pub use reads::{Frozen, View};
-pub use results::{Finished, JobEdit, NotMade, WhileInHand};
+pub use results::{Finished, JobEdit, KeptInHistory, NotMade, WhileInHand};
 pub use saving::{AutosaveStart, Moment, ProjectSave, Whole, WorkVersion};
 pub use typed::{Frame, Once, OnceKey, Package, Refused};
 pub use wire::Joined;

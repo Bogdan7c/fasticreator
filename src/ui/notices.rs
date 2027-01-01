@@ -5,6 +5,7 @@
 mod drawings;
 mod effects;
 mod kept_work;
+mod rewritten;
 mod speech;
 mod tables;
 mod templates;
@@ -14,6 +15,7 @@ pub(crate) use crate::shelves::words::lut_error as lut_error_text;
 pub(crate) use drawings::*;
 pub(crate) use effects::*;
 pub(crate) use kept_work::*;
+pub(crate) use rewritten::*;
 pub(crate) use speech::*;
 pub(crate) use tables::*;
 pub(crate) use templates::*;

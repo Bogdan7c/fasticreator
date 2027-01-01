@@ -177,7 +177,8 @@ impl Written {
             ObjectChange::Created => found.push((own(Part::Whole), Hold::Creates)),
             ObjectChange::Removed => found.push((own(Part::Whole), Hold::Writes)),
             ObjectChange::Changed(properties) => {
-                for property in properties {
+                let chosen = properties.into_iter().filter(|own| !is_fact(object, *own));
+                for property in chosen {
                     let (written, leaned) = parts_of(object, property);
                     found.extend(written.map(|part| (own(part), Hold::Writes)));
                     found.extend(leaned.map(|part| (own(part), Hold::LeansOn)));
@@ -199,6 +200,14 @@ impl Written {
         });
         claims.collect()
     }
+}
+
+/// Не выбор, а то, что нашли в файле. Переписали файл — и эти свойства другие у всех, кто бы что ни правил: спорить о них не с кем, а сводит их
+/// [`MediaLibrary::merged`](super::media::MediaLibrary::merged).
+fn is_fact(object: DocumentObject, property: Property) -> bool {
+    const FACTS: [&str; 4] = ["streams", "duration", "frame_size", "frame_rate"];
+    let is_of_file = matches!(property, Property::Field(field) if FACTS.contains(&field));
+    matches!(object, DocumentObject::Media(_)) && is_of_file
 }
 
 /// Место клипа: дорожка, края, начало материала и скорость. Соседний переход стоит на нём же.

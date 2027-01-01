@@ -8,6 +8,7 @@ use crate::{
     error::Result,
     journal::{self, Opening},
     time::MediaTime,
+    timeline::is_among,
 };
 use std::{
     path::{Path, PathBuf},
@@ -54,6 +55,8 @@ struct Awaited {
     clip: ClipPath,
     file: PathBuf,
     opening: Opening,
+    /// Файл переписали, пока его открывали: открытое уже никому не показать.
+    is_outdated: bool,
 }
 
 impl Opener {
@@ -90,12 +93,20 @@ impl Opener {
                 clip: clip.to_vec(),
                 file: file.to_owned(),
                 opening,
+                is_outdated: false,
             });
         }
     }
 
     pub(super) fn is_opening(&self, clip: &[u64]) -> bool {
         self.waiting.iter().any(|awaited| awaited.clip == clip)
+    }
+
+    /// Эти файлы теперь другие. Открытие уже идёт, и прервать его нечем: его итог выбросят.
+    pub(super) fn forget_files(&mut self, replaced: &[PathBuf]) {
+        for awaited in &mut self.waiting {
+            awaited.is_outdated |= is_among(replaced, &awaited.file);
+        }
     }
 
     #[cfg(test)]
@@ -109,15 +120,15 @@ impl Opener {
             return Vec::new();
         };
         let opened: Vec<_> = desk.opened.try_iter().collect();
-        self.forget(&opened);
-        opened
+        self.taken(opened)
     }
 
     /// Ждёт файл клипа, если он уже открывается: второй раз открывать его дольше. Вместе с ним
     /// отдаёт всё, что открылось раньше. `frame` — кадр, который из-за этого стоит.
     pub(super) fn wait_for(&mut self, clip: &[u64], file: &Path, frame: FrameTrace) -> Vec<Opened> {
         let mut waiting = self.waiting.iter();
-        let ours = waiting.find(|awaited| awaited.clip == clip && awaited.file == file);
+        let ours = waiting
+            .find(|awaited| awaited.clip == clip && awaited.file == file && !awaited.is_outdated);
         let Some(ours) = ours else {
             return Vec::new();
         };
@@ -134,14 +145,21 @@ impl Opener {
             }
         }
         waited.end();
-        self.forget(&opened);
+        let opened = self.taken(opened);
         self.waiting.retain(|awaited| awaited.clip != clip);
         opened
     }
 
-    fn forget(&mut self, opened: &[Opened]) {
+    /// Из открывшегося — то, что ещё можно показать. Остального больше не ждут.
+    fn taken(&mut self, mut opened: Vec<Opened>) -> Vec<Opened> {
         let has_come = |clip: &ClipPath| opened.iter().any(|one| one.clip == *clip);
-        self.waiting.retain(|awaited| !has_come(&awaited.clip));
+        let come = self.waiting.extract_if(.., |own| has_come(&own.clip));
+        let come: Vec<Awaited> = come.collect();
+        opened.retain(|one| {
+            let mut own = come.iter().filter(|own| own.clip == one.clip);
+            !own.any(|own| own.is_outdated)
+        });
+        opened
     }
 }
 

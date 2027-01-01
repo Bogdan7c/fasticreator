@@ -281,12 +281,15 @@ fn thumbnail(job: &Job, renderer: &mut FrameRenderer) -> Outcome {
         width: size.width(),
         height: size.height(),
     };
-    let file = Material::File(source_path(source)?.to_owned());
+    let path = source_path(source)?;
     let segment = MediaSegment {
         profile: source.color().profile(),
-        ..MediaSegment::new(file, to_media_time(*at))
+        ..MediaSegment::new(Material::File(path.to_owned()), to_media_time(*at))
     };
-    let timeline = single_frame(source.media().value(), segment, size);
+    let timeline = Timeline {
+        contents: FileContents::of([(path.to_owned(), source.content())]),
+        ..single_frame(source.media().value(), segment, size)
+    };
     let frame = renderer.render(&timeline, MediaTime::ZERO, size)?;
     if let Some(issue) = frame.issues.into_iter().next() {
         return Err(issue.error);

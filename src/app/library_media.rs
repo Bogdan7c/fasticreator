@@ -80,7 +80,8 @@ pub(crate) fn thumbnail_request_size(source_size: FrameSize, maximum_long_edge: 
 // Снимаем provider-safe metadata source без передачи ему доступа к `Project`.
 pub(super) fn resolved_media_source(source: &MediaSource) -> ResolvedMediaSource {
     // Стабильный адрес обязателен и остаётся ключом сопоставления event с cache.
-    let resolved_source = ResolvedMediaSource::new(source.id()).with_color(source.color());
+    let resolved_source =
+        ResolvedMediaSource::of_content(source.content_key()).with_color(source.color());
     // Путь добавляем, только когда source действительно закреплён за материалом.
     let resolved_source = match source.asset_path() {
         // Model source хранит только непустой путь: превращаем его в тип provider boundary.

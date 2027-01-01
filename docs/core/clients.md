@@ -282,6 +282,7 @@ macOS отвечает «connection refused» и живому редактору
 | `settings.reset` | `names`, `expected` | то же |
 | `sound.balance` | `loudness`, `variant` | `edit_directly` |
 | `media.source.relink` | `media`, `path`, `variant` | `edit_directly`, `read_files` |
+| `media.source.renew` | `media`, `variant` | `edit_directly`, `read_files` |
 | `models.fetch` | `models` | `network` |
 | `effect.check` | `effect`, `print` | `compile_shaders` |
 | `cache.measure` | `formats` | `engineering` |
@@ -373,6 +374,11 @@ macOS отвечает «connection refused» и живому редактору
   `media.has_no_sound`, `media.other_kind`; не прочитался — `media.file_missing`, `media.file_unreadable`; изменился, пока его читали, —
   `media.file_changed`. Итог — `media` и `version`, ревизия файла у источника. Команда языка `media.relink` меняет путь, не глядя
   в файл.
+- **`media.source.renew`** перечитывает файл, который переписали под прежним именем. Служба следит за файлами проекта и берётся за это сама, как только файл перестал меняться; просят о том же,
+  чтобы не ждать обхода. Клипы остаются на местах и своей длины, шага отмены нет. Итог: `version` — ревизия файла, `length_before` и `length` — секунды, `length_is` — `same`, `shorter` или
+  `longer` (меньше кадра не в счёт), `clips_past_end` — сколько клипов берут больше, чем в файле есть, `lost` — каких потоков больше нет. Файл не прочитался — работа всё равно удалась: прежнего
+  под этим именем нет, а причина лежит в `problem`. Файла нет вовсе — `media.file_missing`, и проект не меняется: вернётся — его прочтут сами. Команда языка `media.renew` говорит о новом файле,
+  не открывая его.
 - **`models.fetch`** скачивает модели нейросетей. Ответ сразу называет лицензию и размер каждой: `terms: non_commercial` значит, что на сделанном с ней
   зарабатывать нельзя. Скачанное не пропадает ни при отмене, ни при обрыве, а двое за одной моделью вдвоём не ходят. Какие модели есть и что из них
   здесь, говорит чтение `models.list`, право `read_telemetry`.

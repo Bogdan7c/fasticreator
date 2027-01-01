@@ -108,6 +108,7 @@ impl Sides<'_> {
         let montage = |project: &Project| project.montage.clone();
         merged.montage =
             merge_montage([montage(self.ours), montage(self.base), montage(self.theirs)]);
+        merged.cover_shrunk_files([self.ours, self.theirs]);
         for one in [self.ours, self.theirs] {
             merged.rejoin(one);
         }

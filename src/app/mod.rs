@@ -123,6 +123,7 @@ mod picker;
 mod proxy_desk;
 mod record_desk;
 mod relink;
+mod rewritten_files;
 mod table_desk;
 mod template_desk;
 // Подмодуль потока работы с файлом: путь, запись, чтение и вопросы пользователю.
@@ -136,6 +137,8 @@ mod layout;
 #[cfg(test)]
 mod platform_input_tests;
 mod range_actions;
+#[cfg(test)]
+mod rewritten_tests;
 mod root;
 #[cfg(test)]
 mod root_tests;
@@ -424,6 +427,8 @@ pub struct EditorApp {
     media_events: Vec<MediaEvent>,
     /// Замены потерянных файлов, которые ещё разбираются.
     relinks: Vec<relink::AwaitedRelink>,
+    /// Что сказали о файлах, которые переписали под прежним именем.
+    rewritten_files: rewritten_files::RewrittenFiles,
     asked_works: Vec<asked_works::AskedWork>,
     // Последние известные часы кадра: по ним медиасервис планирует сроки ответов.
     media_clock: MediaClock,
@@ -855,6 +860,7 @@ impl EditorApp {
             // Буфер событий кадра пока пуст.
             media_events: Vec::new(),
             relinks: Vec::new(),
+            rewritten_files: Default::default(),
             asked_works: Vec::new(),
             // До первого кадра окна часы стоят в начале отсчёта.
             media_clock: MediaClock::ZERO,

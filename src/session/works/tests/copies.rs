@@ -12,7 +12,10 @@ use crate::{
         project::{ClipSpec, Speed, TrackKind},
         time::TimeRange,
     },
-    session::services::ahead::{prepare::PREPARE, told::PROGRESS, tries::TRY, turns::Obstacles},
+    session::services::{
+        ahead::{prepare::PREPARE, told::PROGRESS, tries::TRY, turns::Obstacles},
+        media::pages::followed::Whereabouts,
+    },
     test_support::DirectEdits as _,
 };
 use kernel::Opened;
@@ -178,6 +181,31 @@ fn a_shown_montage_gets_its_copies_by_itself() {
         plan.is_some_and(|plan| !plan.has_work() && plan.ready() == 3)
     });
     lab.stays_with(4);
+}
+
+/// Файл переписали под прежним именем. Что бы ни вышло с прежним — не померился он или его копия уже лежала готовой, — новый меряют и копируют заново, хотя дело называется так же.
+#[test]
+fn a_rewritten_file_gets_another_copy() {
+    let lab = Lab::with_films(&[("clip.mov", 5.0)]);
+    let file = lab.folder.path().join("clip.mov");
+    lab.shows();
+    assert!(matches!(lab.waits_for(1), CacheTask::WeighFile { .. }));
+    lab.fails();
+    lab.stays_with(1);
+    let pages = lab.bench.engine.pages();
+    until("первого взгляда", || {
+        matches!(pages.whereabouts(&file), Whereabouts::At(_))
+    });
+    std::fs::write(&file, "another film").unwrap();
+    lab.weighs(2);
+    let part = lab.copies(3);
+    lab.writes(&part);
+    lab.stays_with(3);
+    std::fs::write(&file, "the third film of them").unwrap();
+    lab.weighs(4);
+    assert_eq!(lab.copies(5), part);
+    lab.writes(&part);
+    lab.stays_with(5);
 }
 
 /// Окно показало монтаж один раз и свернулось. О том, что копии готовы, узнают и без него: их ждёт следующее дело.

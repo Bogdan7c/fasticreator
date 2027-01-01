@@ -47,7 +47,11 @@ use crate::{
 use kernel::ProjectTurn;
 use media_engine::playback::Wake;
 use protocol::Refusal;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+};
 
 pub(super) fn all() -> Vec<Served> {
     let urgent = turns::Urgent::default();
@@ -92,6 +96,8 @@ pub struct KnownAhead {
     pub postponed: postponed::Postponed,
     /// О каком проекте всё это.
     opened: Arc<Mutex<Option<ProjectTurn>>>,
+    /// Сколько раз переписали каждый файл, пока программа открыта.
+    replaced: Arc<Mutex<HashMap<PathBuf, u64>>>,
 }
 
 impl KnownAhead {
@@ -106,6 +112,7 @@ impl KnownAhead {
             preparing: turns::Preparing::default(),
             postponed: postponed::Postponed::default(),
             opened: Arc::default(),
+            replaced: Arc::default(),
         }
     }
 
@@ -161,6 +168,26 @@ impl KnownAhead {
         self.proxies.calls(Arc::clone(wake));
         self.footage.calls(Arc::clone(wake));
         self.frames.calls(Arc::clone(wake));
+    }
+
+    /// Файл переписали под прежним именем: что посчитали и что не вышло по прежнему, к нему не относится. Планы составят заново.
+    pub(in crate::session) fn file_is_replaced(&self, file: &Path) {
+        // Раньше планов: дело, которое попросят по ним, обязано называться уже по-новому.
+        *self.replaced().entry(file.to_owned()).or_default() += 1;
+        self.proxies.file_is_replaced(file);
+        self.footage.file_is_replaced(file);
+    }
+
+    fn replaced(&self) -> MutexGuard<'_, HashMap<PathBuf, u64>> {
+        self.replaced.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Под каким именем помнят дело. По переписанному файлу оно другое: прежнее сделали или бросили, а за это ещё не брались.
+    fn key_of(&self, piece: &pieces::Piece) -> String {
+        let times = piece
+            .file()
+            .and_then(|file| self.replaced().get(file).copied());
+        times.map_or_else(|| piece.key(), |times| format!("{times}@{}", piece.key()))
     }
 
     /// С этой полки убрали лишнее: увиденному на ней больше не верят. Неудачи помнят дальше: места от них не убыло. Читает папку.

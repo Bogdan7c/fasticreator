@@ -199,6 +199,12 @@ impl Troubles {
     pub fn not_weighed(&mut self, source: PathBuf) {
         self.unreadable.insert(source);
     }
+
+    /// Файл под этим именем теперь другой: прежние неудачи не о нём.
+    pub fn forget_file(&mut self, source: &Path) {
+        self.failed.retain(|(part, _)| part.source != source);
+        self.unreadable.remove(source);
+    }
 }
 
 /// Составляет план. Ходит на диск: есть ли файл, мерили ли его, лежит ли кусок.

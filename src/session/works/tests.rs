@@ -25,6 +25,7 @@ mod own_drafts;
 mod pages;
 mod readings;
 mod reads;
+mod renewing;
 mod replacing;
 mod self_ordered;
 mod series;

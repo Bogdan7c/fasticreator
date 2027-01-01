@@ -32,7 +32,7 @@ use crate::model::ids::{
     TrackId, TransitionId,
 };
 // Импортируем описание источника и политику его удаления: импорт и чистка библиотеки.
-use crate::model::media::{MediaRemovalPolicy, MediaSourceSpec};
+use crate::model::media::{FileContent, MediaRemovalPolicy, MediaSourceSpec};
 // Импортируем типы документа, которые команда несёт: край клипа, описание вставки,
 // скорость, состояние дорожки.
 use crate::model::project::{
@@ -99,6 +99,12 @@ pub enum EditorCommand {
         media: MediaId,
         // Новый путь, проверяемый owner-ом source.
         path: String,
+    },
+    /// Файл под прежним путём переписали: всё посчитанное по нему устарело, а длина и потоки у него новые. Клипы остаются на местах.
+    RenewMediaSource {
+        media: MediaId,
+        /// Что в нём теперь. `None` — прочесть его не вышло.
+        found: Option<FileContent>,
     },
     /// Назначить файлам профиль цвета: изменятся все их клипы.
     SetSourceColor {

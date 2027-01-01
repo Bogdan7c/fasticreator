@@ -116,8 +116,9 @@ material.place	ещё не сделано
 media.add	ещё не сделано
 media.fix_speech	ещё не сделано
 media.relink	ещё не сделано
-media.remove	ещё не сделано
+media.renew	нет пути в окне
 media.set_color	ещё не сделано
+media.source.renew	нет пути в окне
 models.fetch	ещё не сделано
 motion.add	ещё не сделано
 motion.change	ещё не сделано
@@ -187,7 +188,6 @@ table.add_column	та же дорога, что table.write_cell
 table.insert_row	та же дорога, что table.write_cell
 table.paste_cells	та же дорога, что table.write_cell
 table.refill	ещё не сделано
-table.remove	ещё не сделано
 table.remove_column	та же дорога, что table.write_cell
 table.remove_row	та же дорога, что table.write_cell
 table.rename	ещё не сделано

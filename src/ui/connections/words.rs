@@ -155,6 +155,7 @@ pub fn acted(action: &str, shelf: Option<ShelfName>) -> Option<String> {
         "job.cancel" => "Stopped its own work".to_owned(),
         "sound.balance" => "Balanced the sound".to_owned(),
         "media.source.relink" => "Located a missing file".to_owned(),
+        "media.source.renew" => "Read a changed file again".to_owned(),
         "models.fetch" => "Downloaded a model".to_owned(),
         "effect.check" => "Checked an effect".to_owned(),
         "cache.measure" => "Measured the video formats".to_owned(),

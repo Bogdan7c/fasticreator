@@ -6098,6 +6098,53 @@
       "summary": "Читает файл и, если его хватает всем клипам источника, ставит на место прежнего одной правкой. Не подошёл — работа кончается причиной, а проект не меняется."
     },
     {
+      "acts_on": "one_variant",
+      "can_cancel": true,
+      "history": "none",
+      "id": "media.source.renew",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "media": {
+            "description": "Источник из библиотеки.",
+            "oneOf": [
+              {"pattern":"^media:[0-9]+$","type":"string","x-object":"media"},
+              {
+                "additionalProperties": false,
+                "properties": {"$created":{"type":"string"},"which":{"default":0,"minimum":0,"type":"integer"}},
+                "required": ["$created"],
+                "type": "object"
+              }
+            ],
+            "x-object": "media"
+          },
+          "variant": {
+            "description": "Ветка. Не названа — та, которую вы показываете.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": ["integer","null"]
+          }
+        },
+        "required": ["media"],
+        "type": "object"
+      },
+      "kind": "job",
+      "output": {"properties":{"job":{"type":"integer"}},"required":["job"],"type":"object"},
+      "refusals": [
+        "media.not_found",
+        "media.no_file",
+        "media.file_missing",
+        "media.file_changed",
+        "kernel.crashed",
+        "project.replaced",
+        "works.stuck",
+        "session.closing",
+        "job.silent"
+      ],
+      "rights": ["edit_directly","read_files"],
+      "summary": "Перечитывает файл источника, который переписали под прежним именем. Посчитанное по прежнему файлу — волна, картинки, чистый голос, речь — больше к нему не относится. Клипы остаются на местах и своей длины, даже если файл стал короче. Служба следит за файлами проекта и берётся за это сама. Итог: `version` — ревизия файла, `length_before` и `length` — секунды, `length_is` — `same`, `shorter` или `longer` (меньше кадра не в счёт), `clips_past_end` — сколько клипов берут больше, чем в нём есть, `lost` — какие потоки пропали (`video`, `audio`), `problem` — почему не прочли: тогда источник описан по-прежнему. Шага отмены нет: прежнего файла она не вернёт."
+    },
+    {
       "acts_on": "whole",
       "can_cancel": true,
       "history": "none",

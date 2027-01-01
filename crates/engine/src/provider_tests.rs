@@ -1,8 +1,18 @@
 //! Настоящие файлы проходят настоящий разбор: от запроса службы до события с результатом.
 use super::*;
-use crate::{media::MediaService, model::ids::MediaId};
+use crate::{
+    media::MediaService,
+    model::{
+        ids::MediaId,
+        knowledge::Knowledge,
+        media::{MediaSourceSpec, MediaStreams},
+        project::{Place, Project},
+    },
+    test_support::DirectEdits as _,
+};
+use document::editor::{EditorCommand, Rehearsal};
 use media_engine::test_support::{
-    SlowFile, assert_color, counter, gpu, media, quadrants, read_texture,
+    SlowFile, assert_color, counter, gpu, media, quadrants, read_texture, replace_file,
 };
 use std::{
     sync::atomic::{AtomicBool, Ordering},
@@ -120,6 +130,52 @@ fn thumbnail_arrives_as_a_texture_of_the_requested_size() {
     let pixels = read_texture(&texture);
     assert_color(pixels.at(0.25, 0.25), [255, 0, 0]);
     assert_color(pixels.at(0.75, 0.25), [0, 255, 0]);
+}
+
+/// Ролик переписали под прежним именем, а исполнитель держит прежний открытым: карточка всё равно показывает новый.
+#[test]
+fn a_rewritten_film_gets_a_new_thumbnail() {
+    let filmed = |color: &str| {
+        media(
+            &format!("{color}-card.mkv"),
+            &format!("-f lavfi -i color={color}:s=64x36:r=30:d=1 -c:v ffv1 -color_range tv"),
+        )
+    };
+    let name = format!("{}-rewritten.mkv", std::process::id());
+    let path = std::env::temp_dir().join(name);
+    std::fs::copy(filmed("red"), &path).unwrap();
+    let mut film = Project::new(Default::default());
+    let streams = MediaStreams::only(MediaKind::Video);
+    let spec = MediaSourceSpec::new("film", streams, seconds(1.0));
+    let media = film
+        .add_source(spec.with_path(path.to_str().unwrap()))
+        .unwrap();
+    let mut service = service();
+    let mut shown = |film: &Project| {
+        let content = film.media_source(media).unwrap().content_key();
+        let source = ResolvedMediaSource::of_content(content);
+        let intent = MediaIntent::Thumbnail {
+            source: source.with_asset_path(media_path(&path)),
+            at: Time::ZERO,
+            size: FrameSize::new(64, 36).unwrap(),
+        };
+        match ask(&mut service, intent) {
+            MediaEvent::FrameReady {
+                frame: FramePicture::Gpu(texture),
+                ..
+            } => read_texture(&texture).at(0.5, 0.5),
+            other => panic!("нет миниатюры: {other:?}"),
+        }
+    };
+    let red = shown(&film);
+    assert!(red[0] > 200 && red[2] < 50, "{red:?}");
+    replace_file(&path, &filmed("blue"));
+    let renew = EditorCommand::RenewMediaSource { media, found: None };
+    let (place, known) = (Place::MAIN, Knowledge::default());
+    let renewed = Rehearsal::of(&film, place, vec![renew], &known).into_document();
+    let blue = shown(&renewed);
+    assert!(blue[2] > 200 && blue[0] < 50, "{blue:?}");
+    std::fs::remove_file(path).unwrap();
 }
 
 /// Серая съёмка проявляется и в миниатюре: карточка обещает то же, что покажет монтаж.

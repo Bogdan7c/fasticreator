@@ -25,6 +25,8 @@ pub(super) const ALL: &[&Intent] = &[
     &OTHER_DRAWING,
     &OTHER_TABLE,
     &FOUND,
+    &REMOVED,
+    &REMOVED_TABLE,
     &SUBTITLES,
     &CUT_OFF,
     &UNWANTED,
@@ -221,17 +223,60 @@ const OTHER_TABLE: Intent = Intent {
 
 const LOST: &str = "lost-take.wav";
 
+/// Монтаж, а в библиотеке ещё и файл, которого на диске нет и который никто не играет.
+fn with_lost() -> Start {
+    let mut start = Start::plain();
+    let streams = MediaStreams::only(MediaKind::Audio);
+    let lost = MediaSourceSpec::new(LOST, streams, seconds(1.0));
+    let lost = lost.with_path(file(LOST).to_str().unwrap());
+    start.project.add_source(lost).unwrap();
+    start
+}
+
+/// Имя этого файла для программы.
+fn lost_media(start: &Start) -> String {
+    let mut sources = start.project.media_sources().iter();
+    let lost = sources.find(|own| own.name() == LOST).expect("источник");
+    format!("media:{}", lost.id().value())
+}
+
+const REMOVED: Intent = Intent {
+    name: "убрать файл из библиотеки",
+    covers: &["media.remove"],
+    start: with_lost,
+    hand: |window, _| {
+        window.click("Media");
+        open_card_menu(window, LOST);
+        window.click("Remove from library");
+    },
+    program: |speaker, start| {
+        let input = json!({ "media": lost_media(start) });
+        ask(speaker, "media.remove", input)
+    },
+    ends: DONE,
+};
+
+const REMOVED_TABLE: Intent = Intent {
+    name: "убрать таблицу из библиотеки",
+    covers: &["table.remove"],
+    start: with_both,
+    hand: |window, _| {
+        window.click("Media");
+        open_card_menu(window, "cities.csv");
+        window.click("Remove from library");
+    },
+    program: |speaker, start| {
+        let table = start.project.tables().iter().next().expect("таблица");
+        let table = format!("table:{}", table.id().value());
+        ask(speaker, "table.remove", json!({ "table": table }))
+    },
+    ends: DONE,
+};
+
 const FOUND: Intent = Intent {
     name: "найти потерянный файл",
     covers: &["media.source.relink"],
-    start: || {
-        let mut start = Start::plain();
-        let streams = MediaStreams::only(MediaKind::Audio);
-        let lost = MediaSourceSpec::new(LOST, streams, seconds(1.0));
-        let lost = lost.with_path(file(LOST).to_str().unwrap());
-        start.project.add_source(lost).unwrap();
-        start
-    },
+    start: with_lost,
     hand: |window, _| {
         will_choose(window, "voice.wav");
         window.click("Media");
@@ -242,10 +287,7 @@ const FOUND: Intent = Intent {
         });
     },
     program: |speaker, start| {
-        let mut sources = start.project.media_sources().iter();
-        let lost = sources.find(|own| own.name() == LOST).expect("источник");
-        let media = format!("media:{}", lost.id().value());
-        let input = json!({ "media": media, "path": file("voice.wav") });
+        let input = json!({ "media": lost_media(start), "path": file("voice.wav") });
         speaker.work("media.source.relink", input).map(drop)
     },
     ends: DONE,
@@ -397,6 +439,16 @@ fn a_lost_file_is_found_alike() {
 #[test]
 fn a_recording_that_was_cut_off_is_restored_alike() {
     all_ways_agree(&CUT_OFF);
+}
+
+#[test]
+fn a_file_leaves_the_library_alike() {
+    all_ways_agree(&REMOVED);
+}
+
+#[test]
+fn a_table_leaves_the_library_alike() {
+    all_ways_agree(&REMOVED_TABLE);
 }
 
 #[test]
