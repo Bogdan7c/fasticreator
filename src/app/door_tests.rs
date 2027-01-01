@@ -55,6 +55,14 @@ pub(super) struct Bench {
     pub(super) window: Window,
 }
 
+/// Окно пишет проект, только когда велят. Иначе проверку решало бы, успело ли сработать автосохранение.
+pub(super) fn saves_only_when_asked(window: &mut Window) {
+    let app = window.app();
+    if app.save.autosave_enabled() {
+        app.apply_file_choice(crate::ui::file_menu::FileMenuChoice::ToggleAutosave);
+    }
+}
+
 impl Bench {
     fn new() -> Self {
         Self::around(Window::new())
@@ -71,11 +79,7 @@ impl Bench {
             folder: Some(bench.folder.file("run")),
             ..DoorSettings::default()
         };
-        // Иначе проверку решало бы, успело ли сработать автосохранение.
-        let app = bench.window.app();
-        if app.save.autosave_enabled() {
-            app.apply_file_choice(crate::ui::file_menu::FileMenuChoice::ToggleAutosave);
-        }
+        saves_only_when_asked(&mut bench.window);
         bench.set(settings);
         bench
     }
