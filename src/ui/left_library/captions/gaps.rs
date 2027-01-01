@@ -16,23 +16,24 @@ use crate::{
     },
     widgets::{
         button::{ButtonLook, labelled_button},
-        chrome::toggle_switch_with,
         control::{Availability, Selection},
         number_field::{FIELD_HEIGHT, NumberEdit, NumberField, NumberSpec, NumberValue},
     },
     workspace::settings::GapSettings,
 };
-use egui::Ui;
+use egui::{Align, FontId, Label, Layout, RichText, Ui, Vec2};
 use std::ops::RangeInclusive;
 
 const ROW_GAP: f32 = 6.0;
 const BUTTON_GAP: f32 = 8.0;
 const BOTTOM_GAP: f32 = 8.0;
 const FIELD_WIDTH: f32 = 52.0;
+/// Кегль слов рядом с числами: такой же, как у обычной подписи.
+const WORD_SIZE: f32 = 13.0;
 /// Перетаскивание меняет паузу на столько секунд за шаг.
 const STEP: f64 = 0.05;
 
-/// Сколько места снизу занимает полоса.
+/// Сколько места снизу занимает полоса, пока её строки не переносятся.
 pub(super) const HEIGHT: f32 = FIELD_HEIGHT * 2.0 + BUTTON_HEIGHT + ROW_GAP * 4.0 + BOTTOM_GAP;
 
 pub(super) fn show(
@@ -46,14 +47,16 @@ pub(super) fn show(
     ui.spacing_mut().item_spacing.y = ROW_GAP;
     ui.add_space(ROW_GAP);
     pause_row(ui, &mut rules, config);
-    line(ui, |row| {
+    let music = state.transcript.music;
+    music::line_with_keep(ui, music, config, actions, |row| {
+        row.spacing_mut().item_spacing.x = BUTTON_GAP;
         let hint = "Finds a voice without words: uh, um. \
                     It misses some and is sometimes wrong, so listen before you shorten.";
         let label = "Hesitations (experimental)";
-        if switch(row, rules.cuts_hums, label, hint, config) {
+        let position = Selection::of(rules.cuts_hums);
+        if music::labelled_switch(row, position, label, hint, config) {
             rules.cuts_hums = !rules.cuts_hums;
         }
-        music::keep_switch(row, state.transcript.music, config, actions);
     });
     let mut asked = Vec::new();
     let touched = Touched::between(gaps.rules, rules);
@@ -70,7 +73,8 @@ pub(super) fn show(
     } else {
         Availability::enabled()
     };
-    ui.horizontal(|row| {
+    // В узкой панели кнопки и итог переходят на новую строку.
+    ui.horizontal_wrapped(|row| {
         row.spacing_mut().item_spacing.x = BUTTON_GAP;
         let mut button = |label, look, availability, hint| {
             let button = labelled_button(row, None, label, look, availability, config);
@@ -96,7 +100,9 @@ pub(super) fn show(
             asked.push(GapsAction::Close);
         }
         let text = notices::gaps_found(count, Time::from_ticks(shorter));
-        row.colored_label(config.theme.text_secondary, text);
+        let text = RichText::new(text).color(config.theme.text_secondary);
+        // Итог переносится целиком, а не по словам.
+        row.add(Label::new(text).extend());
     });
     let asked = asked.into_iter().map(TranscriptAction::Gaps);
     actions.extend(asked.map(LibraryAction::Transcript));
@@ -106,8 +112,10 @@ pub(super) fn show(
 /// «паузы дольше 0,7 с до 0,3 с».
 fn pause_row(ui: &mut Ui, rules: &mut GapRules, config: &AppConfig) {
     let hint = "Shortens every silence between words that is too long.";
-    line(ui, |row| {
-        if switch(row, rules.shortens_pauses, "Pauses", hint, config) {
+    ui.horizontal_wrapped(|row| {
+        row.spacing_mut().item_spacing.x = BUTTON_GAP;
+        let position = Selection::of(rules.shortens_pauses);
+        if music::labelled_switch(row, position, "Pauses", hint, config) {
             rules.shortens_pauses = !rules.shortens_pauses;
         }
         let availability = if rules.shortens_pauses {
@@ -115,40 +123,33 @@ fn pause_row(ui: &mut Ui, rules: &mut GapRules, config: &AppConfig) {
         } else {
             Availability::disabled("Turn on Pauses first.")
         };
-        let secondary = config.theme.text_secondary;
-        row.colored_label(secondary, "over");
         let spec = NumberSpec::new("pause-longer-than", "Shorten pauses longer than");
         let limits = GapSettings::LONGER_THAN_MS;
-        seconds_field(
-            row,
-            spec,
-            limits,
-            &mut rules.longer_than,
-            availability,
-            config,
-        );
-        row.colored_label(secondary, "to");
+        worded_field(row, "over", config, |unit| {
+            let time = &mut rules.longer_than;
+            seconds_field(unit, spec, limits, time, availability, config);
+        });
         let spec = NumberSpec::new("pause-leave", "Leave of each pause");
         let limits = GapSettings::LEAVE_MS;
-        seconds_field(row, spec, limits, &mut rules.leave, availability, config);
+        worded_field(row, "to", config, |unit| {
+            let time = &mut rules.leave;
+            seconds_field(unit, spec, limits, time, availability, config);
+        });
     });
 }
 
-/// Строка полосы: содержимое стоит по середине её высоты.
-fn line(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
-    ui.horizontal(|row| {
-        row.set_min_height(FIELD_HEIGHT);
-        row.spacing_mut().item_spacing.x = BUTTON_GAP;
-        content(row);
+/// Слово фразы и число после него одним куском: в узкой панели они переносятся вместе.
+fn worded_field(row: &mut Ui, word: &str, config: &AppConfig, field: impl FnOnce(&mut Ui)) {
+    let color = config.theme.text_secondary;
+    let font = FontId::proportional(WORD_SIZE);
+    let written = row.painter().layout_no_wrap(word.to_owned(), font, color);
+    let width = written.size().x.ceil() + BUTTON_GAP + FIELD_WIDTH;
+    let size = Vec2::new(width, FIELD_HEIGHT);
+    row.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |unit| {
+        unit.spacing_mut().item_spacing.x = BUTTON_GAP;
+        unit.colored_label(color, word);
+        field(unit);
     });
-}
-
-/// Отвечает, переключили ли.
-fn switch(row: &mut Ui, is_on: bool, label: &str, hint: &str, config: &AppConfig) -> bool {
-    let enabled = Availability::enabled();
-    let switch = toggle_switch_with(row, Selection::of(is_on), label, enabled, config);
-    music::switch_label(row, label, config).on_hover_text(hint);
-    switch.on_hover_text(hint).clicked()
 }
 
 fn seconds_field(

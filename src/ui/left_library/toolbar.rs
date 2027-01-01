@@ -123,6 +123,11 @@ fn label_galley(ui: &Ui, label: &str, ink: egui::Color32) -> std::sync::Arc<egui
     ui.painter().layout_no_wrap(label.to_owned(), font, ink)
 }
 
+/// Сколько займёт [`labelled_icon_button`] с такой подписью.
+pub(super) fn labelled_icon_width(ui: &Ui, label: &str, config: &AppConfig) -> f32 {
+    labelled_width(&label_galley(ui, label, config.theme.text_secondary))
+}
+
 /// Ширина кнопки со значком и подписью.
 fn labelled_width(text: &egui::Galley) -> f32 {
     (LABEL_INSET * 2.0 + SMALL_ICON + LABEL_GAP + text.size().x).ceil()
