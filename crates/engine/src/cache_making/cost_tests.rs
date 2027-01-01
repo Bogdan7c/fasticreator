@@ -10,6 +10,7 @@ mod clock;
 mod pictures;
 
 use super::frames::timeline_of;
+use super::helper::Orders;
 use super::task::OpenMontage;
 use crate::{
     editor::{CommandOutcome, CompoundEdit, DocumentChange, EditorCommand, EditorController},
@@ -27,7 +28,7 @@ use gpu::TransferDirection;
 use media_engine::Gpu;
 use pictures::Pictures;
 use std::{
-    sync::{Arc, atomic::AtomicBool},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -169,7 +170,7 @@ fn new_edits(clock: &Clock, project: &Project, answer: &mut Answer) {
 fn pictures_of(gpu: &Gpu, project: &Project) -> Pictures {
     let shelves = Shelves::of_system(FootageLooks::usual());
     let montage = OpenMontage::of(project, &shelves).unwrap();
-    let Ok(timeline) = timeline_of(gpu, &montage, &AtomicBool::new(false)) else {
+    let Ok(timeline) = timeline_of(gpu, &montage, &Orders::default()) else {
         panic!("монтаж не собрался");
     };
     Pictures::of(gpu.clone(), timeline)

@@ -21,6 +21,7 @@ use media_engine::{
 };
 use std::{
     collections::{HashSet, VecDeque},
+    hash::{DefaultHasher, Hash as _, Hasher as _},
     sync::Arc,
 };
 
@@ -90,6 +91,15 @@ impl Stock {
             middle: bare.middle,
         })
     }
+}
+
+/// Приметы всех картинок, по которым узнают форму предметов: заменили файл или маску — число другое. Годится, только пока программа работает.
+pub(super) fn print_of_pictures(world: &World) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    for look in world.members.iter().filter_map(|own| own.look.as_ref()) {
+        look.prints.hash(&mut hasher);
+    }
+    hasher.finish()
 }
 
 /// Какие кадры силуэта нужны: от `first`, подряд. Номера — общие для всего мира.

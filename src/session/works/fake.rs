@@ -28,7 +28,13 @@ use crate::{
         time::{TICKS_PER_SECOND, Time, TimeRange},
     },
     session::services::{
-        ahead::{Ahead, Judging, Makers, Making},
+        ahead::{
+            Ahead, Judging, Makers, Making,
+            physics::{
+                place::NoHome,
+                recorder::fake::{Folders, Paper, Settled},
+            },
+        },
         media::{ChosenForMedia, Means, Media, NewDrawing, cache::CacheRules, fake::FakeVoices},
         objects::{
             ObjectChoices, ObjectMeans, Objects, Seeking,
@@ -260,7 +266,15 @@ pub fn spoken_film_with_music() -> Project {
 /// Плёнки кеша «пишет» этот исполнитель: события придумывает проверка.
 pub fn making(maker: &FakeMaker) -> Making {
     let maker = maker.clone();
-    Arc::new(move |task, minder, say| maker.make(task, minder, say))
+    Arc::new(move |task, _, minder, say| maker.make(task, minder, say))
+}
+
+/// Проект с этим фильмом, который лежит в мастерской и никуда не переезжает.
+pub fn settled(folders: &Folders, film: Project) -> Settled {
+    Settled {
+        folder: Some(folders.beside("film.fcreator")),
+        film,
+    }
 }
 
 /// Подставные исполнители служб, которые готовят впрок: любой эффект исправен, а помощник кеша справляется сразу.
@@ -268,6 +282,7 @@ pub fn makers() -> Makers {
     Makers {
         judging: judging(&FakeJudge::passing()),
         making: making(&FakeMaker::obedient()),
+        recorder: Paper::default().recorder(),
     }
 }
 
@@ -660,6 +675,7 @@ pub fn tools(workshop: Arc<dyn Workshop>, exports: &ExportDesk) -> Tools {
         ahead: Ahead::new(
             makers(),
             (KnownProxies::absent(), KnownFrames::absent()),
+            Arc::new(NoHome),
             cache.gates(),
             &attention,
         ),

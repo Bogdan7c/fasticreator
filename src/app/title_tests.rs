@@ -295,6 +295,7 @@ fn an_absent_font_does_not_hide_absent_files() {
                 media: MediaId::from_value(7),
                 path: None,
             }],
+            physics_left_at: Vec::new(),
         }),
         leaving: parting.into(),
     }]);

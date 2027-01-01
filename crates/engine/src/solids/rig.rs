@@ -6,6 +6,7 @@ use super::{
     cast::{Cast, Strip},
     fasten::{Ending, turned},
     gas::PuffView,
+    likeness::Shapes,
     limp::{Asides, Link, Owner as Holder},
     matter::PourView,
     track::REEL_STEPS,
@@ -33,6 +34,8 @@ pub(super) struct Layout {
     pub(super) units: Units,
     /// Отпечаток тел: по нему узнают, годится ли прежний расчёт.
     pub(super) print: u64,
+    /// Облик тел: по нему узнают то же падение, собранное на другом компьютере.
+    pub(super) shapes: Shapes,
     /// Силуэты клипов: по ним видно, чей изменился.
     pub(super) silhouettes: BTreeMap<ClipId, u64>,
     /// Вид полного куска ленты.
@@ -172,6 +175,7 @@ impl Layout {
         Ok(Self {
             units: cast.units,
             print: cast.print(),
+            shapes: Shapes::of(cast, &gpu.card()),
             silhouettes: silhouettes(cast),
             shape: cast.shape(REEL_STEPS),
             first,

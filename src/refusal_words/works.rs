@@ -19,6 +19,7 @@ pub(crate) fn size_text(bytes: u64) -> String {
 /// `subject` — имя файла или клипа, о котором отказ. В самом отказе только номер, а имя по нему находит тот, у кого открыт проект.
 pub(crate) fn work_refusal_text(refusal: &Refusal, subject: Option<&str>) -> String {
     let number = |name: &str| refusal.details.get(name).and_then(Value::as_u64);
+    let is_true = |name: &str| refusal.details.get(name) == Some(&Value::Bool(true));
     // Подробность системы или движка: она без путей и имён файлов.
     let told = refusal.details.get("why").and_then(Value::as_str);
     let why = told.map(|why| format!(": {}", why.replace('_', " ")));
@@ -83,6 +84,27 @@ pub(crate) fn work_refusal_text(refusal: &Refusal, subject: Option<&str>) -> Str
         }
         Some(reasons::FRAMES_ARE_OFF) => {
             "Rendering ahead is off. Turn it on in Settings › Render cache."
+        }
+        Some(reasons::PROJECT_NOT_NAMED) => {
+            "Save the project first: this is kept next to its file."
+        }
+        Some(reasons::PHYSICS_NOTHING) => "Nothing here falls, flows or ripples.",
+        Some(reasons::PHYSICS_NEEDED_ELSEWHERE) => {
+            "Another variant, format or look of this project uses the same kept physics."
+        }
+        Some(reasons::PHYSICS_NOT_BROUGHT) if is_true("is_absent") => {
+            "The folder of the former project file is not there, so its kept physics was not brought. If it is on another disk, connect the disk and try again. If it is gone, keep the physics with this project anew."
+        }
+        Some(reasons::PHYSICS_NOT_BROUGHT) => {
+            return format!(
+                "The kept physics next to the former project file could not be read{why}. It is still there."
+            );
+        }
+        Some(reasons::FILE_OPEN_ELSEWHERE | reasons::FILE_LOCK_UNREADABLE) => {
+            "This project is open somewhere else, and only that window may change the files next to it. Save the project under another name first."
+        }
+        Some(reasons::PHYSICS_NOT_REMOVED) => {
+            return format!("The kept physics could not be deleted{why}.");
         }
         Some(reasons::JOB_FORGOTTEN | reasons::JOB_EXECUTOR_LOST) => {
             "Nobody knows how this work ended. Check the result before you start it again."
@@ -166,6 +188,10 @@ mod tests {
             reasons::RESULT_NOT_STORED,
             reasons::REPLACEMENT_UNCONFIRMED,
             reasons::JOB_FORGOTTEN,
+            reasons::PHYSICS_NOTHING,
+            reasons::PHYSICS_NOT_REMOVED,
+            reasons::PHYSICS_NEEDED_ELSEWHERE,
+            reasons::PHYSICS_NOT_BROUGHT,
             reasons::TRIAL_BROKE,
         ] {
             texts.push(work_refusal_text(&told(reason), None));
