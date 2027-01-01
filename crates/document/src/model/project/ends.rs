@@ -23,6 +23,10 @@ pub enum ClipEnds {
     Kept(EndMarks),
 }
 
+essence::essence! {
+    enum ClipEnds { ByKind, Loose, Kept(part) }
+}
+
 /// Где кончается появление и начинается уход.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EndMarks {
@@ -32,11 +36,19 @@ pub enum EndMarks {
     Placed(EndLengths),
 }
 
+essence::essence! {
+    enum EndMarks { Auto, Placed(part) }
+}
+
 /// Сколько длятся появление и уход.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct EndLengths {
     pub entrance: Time,
     pub exit: Time,
+}
+
+essence::essence! {
+    struct EndLengths { entrance, exit }
 }
 
 inherits!(EndLengths { entrance, exit; });

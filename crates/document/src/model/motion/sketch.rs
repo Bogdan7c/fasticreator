@@ -13,12 +13,20 @@ pub struct DrawStyle {
     pub pen: f32,
 }
 
+essence::essence! {
+    struct DrawStyle { leaves, fill_from, pen }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Leaves {
     /// Проступает заливка: рисунок становится таким, какой он есть.
     Fill,
     /// Одни линии: заливки нет до конца клипа.
     Lines,
+}
+
+essence::essence! {
+    enum Leaves { Fill, Lines }
 }
 
 impl Leaves {

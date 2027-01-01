@@ -18,6 +18,10 @@ pub enum ShapeKind {
     Drawing,
 }
 
+essence::essence! {
+    enum ShapeKind { Rectangle, Ellipse, Polygon, Star, Line, Arrow, Callout, Path, Drawing }
+}
+
 /// Из чего состоит фигура.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShapeBuild {

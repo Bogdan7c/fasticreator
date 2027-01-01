@@ -167,9 +167,21 @@ impl<T: PartialEq> PartialEq for Seen<T> {
     }
 }
 
-/// Описание клипа входит в имя закреплённой физики, поэтому ответ описан так, будто обёртки нет.
+/// Ответ описан так, будто обёртки нет.
 impl<T: fmt::Debug> fmt::Debug for Seen<T> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.answer.fmt(formatter)
+    }
+}
+
+/// Чего ответу не хватило и кто о нём спрашивал, к самому ответу не относится.
+impl<T: essence::Essence> essence::Essence for Seen<T> {
+    fn tell(&self, words: &mut essence::Words<'_>) {
+        let Self { answer, missing: _ } = self;
+        answer.tell(words);
+    }
+
+    fn is_absent(&self) -> bool {
+        self.answer.is_none()
     }
 }

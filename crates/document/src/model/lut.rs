@@ -13,6 +13,10 @@ pub struct LutSettings {
     settings: Settings,
 }
 
+essence::essence! {
+    struct LutSettings { table, input, settings }
+}
+
 impl LutSettings {
     pub fn new(table: Arc<Lut>, input: LutInput) -> Self {
         Self::restored(table, input, KnobValues::new())

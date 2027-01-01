@@ -55,6 +55,10 @@ pub struct Shape {
     wraps: Vec<Vec<ClipId>>,
 }
 
+essence::essence! {
+    struct Shape { kind, values, keyframes, outlines, origin, ties, wraps }
+}
+
 compares!(Shape { kind, outlines, origin, ties, wraps; values, keyframes });
 
 impl Inherit for Shape {

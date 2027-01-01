@@ -14,6 +14,13 @@ impl NoticeOffer {
         }
     }
 
+    /// Имена языка, до которых доводит согласие.
+    pub const fn leads_to(&self) -> &'static [&'static str] {
+        match self {
+            Self::TrackAgain(_) => &["tracking.object.track_again"],
+        }
+    }
+
     pub const fn hint(&self) -> &'static str {
         match self {
             Self::TrackAgain(_) => {

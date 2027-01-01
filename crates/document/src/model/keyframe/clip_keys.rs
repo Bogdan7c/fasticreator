@@ -26,6 +26,10 @@ pub struct ClipKeyframes {
     place_lead: Option<Lead>,
 }
 
+essence::essence! {
+    struct ClipKeyframes { numbers, path, place_lead }
+}
+
 inherits!(ClipKeyframes { place_lead; numbers, path });
 
 impl ClipKeyframes {

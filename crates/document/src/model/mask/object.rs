@@ -12,11 +12,19 @@ pub enum ClueSide {
     Extra,
 }
 
+essence::essence! {
+    enum ClueSide { Object, Extra }
+}
+
 /// Точка в долях сторон кадра файла.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ObjectClue {
     pub at: [f32; 2],
     pub side: ClueSide,
+}
+
+essence::essence! {
+    struct ObjectClue { at, side }
 }
 
 /// Каким сделать край.
@@ -28,6 +36,10 @@ pub enum ObjectEdge {
     Soft,
     /// Волосы, шерсть, ветки: широкая полоса и просветы внутри.
     Hair,
+}
+
+essence::essence! {
+    enum ObjectEdge { Hard, Soft, Hair }
 }
 
 impl ObjectEdge {
@@ -57,6 +69,10 @@ pub struct MaskObject {
     pub fixes: Vec<ObjectFix>,
 }
 
+essence::essence! {
+    struct MaskObject { shown_at, frame, clues, reading, edge, fixes }
+}
+
 inherits!(MaskObject { shown_at, frame, clues, reading, edge, fixes; });
 
 /// Что делает мазок.
@@ -66,6 +82,10 @@ pub enum FixAction {
     Remove,
     /// Здесь тонкие волосы: сеть посмотрит внимательнее.
     Hair,
+}
+
+essence::essence! {
+    enum FixAction { Add, Remove, Hair }
 }
 
 /// Чем проведена правка. Длины — в долях высоты кадра файла.
@@ -78,12 +98,20 @@ pub enum FixFigure {
     Pulled { snap: f32 },
 }
 
+essence::essence! {
+    enum FixFigure { Brush { reach }, Pulled { snap } }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct FixStroke {
     pub action: FixAction,
     pub figure: FixFigure,
     /// В долях сторон кадра файла.
     pub points: Vec<[f32; 2]>,
+}
+
+essence::essence! {
+    struct FixStroke { action, figure, points }
 }
 
 /// Форма предмета, какой человек увидел её перед правкой. Копия дешёвая.
@@ -113,6 +141,14 @@ impl fmt::Debug for SeenCells {
     }
 }
 
+/// Здесь названы сами клетки: по ним поправленный край кладут на соседние кадры.
+impl essence::Essence for SeenCells {
+    fn tell(&self, words: &mut essence::Words<'_>) {
+        words.plain(self.side());
+        words.bytes(self.shares().iter().copied());
+    }
+}
+
 /// Кадр, поправленный руками.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ObjectFix {
@@ -121,6 +157,10 @@ pub struct ObjectFix {
     pub shape: SeenCells,
     /// Мазки по порядку: следующий ложится поверх прежних.
     pub strokes: Vec<FixStroke>,
+}
+
+essence::essence! {
+    struct ObjectFix { at, shape, strokes }
 }
 
 impl MaskObject {

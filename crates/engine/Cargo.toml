@@ -13,6 +13,8 @@ license.workspace = true
 test-support = ["document/test-support", "media-engine/test-support"]
 
 [dependencies]
+# Отпечаток посчитанной физики: по нему файл находят рядом с проектом.
+essence = { path = "../essence" }
 # Модель монтажа и файл проекта: по нему помощникам передают монтаж.
 document = { path = "../document" }
 # Вся работа с видео и звуком через FFmpeg: кадры, воспроизведение, запись файла.

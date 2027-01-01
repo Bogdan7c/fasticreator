@@ -97,6 +97,29 @@ fn a_sign_hangs_on_two_ropes() {
     assert!(middle.x > 10.0 && turn.abs() > 20.0, "{middle:?} {turn}");
 }
 
+/// Верёвку ведут и от предмета к гвоздю, и от предмета к предмету: какой конец первый, человеку всё равно.
+#[test]
+fn a_rope_may_start_at_an_object() {
+    let mut stage = Stage::new();
+    let sign = stage.square(PhysicsRole::Solid, [0.0, 0.0]);
+    let (corner, nail) = (at(0.0, -40.0), at(0.0, -300.0));
+    let rope = stage.link(LinkKind::Rope, corner, nail);
+    stage.grip(rope, LineEnd::Start, sign, corner);
+    // Соседу держаться не за что. По нему видно, что мир посчитан: в сорвавшемся на месте висят все.
+    let loose = stage.square(PhysicsRole::Solid, [500.0, 0.0]);
+    near(stage.look(loose, 5.0).0.y, 490.0, 2.0);
+    near(stage.look(sign, 5.0).0.y, 0.0, 6.0);
+    // Под ней висит ещё один, и держат его двое: верёвка и тот, что выше.
+    let weight = stage.square(PhysicsRole::Solid, [0.0, 250.0]);
+    let (below, above) = (at(0.0, 40.0), at(0.0, 210.0));
+    let second = stage.link(LinkKind::Rope, below, above);
+    stage.grip(second, LineEnd::Start, sign, below);
+    stage.grip(second, LineEnd::Finish, weight, above);
+    near(stage.look(loose, 5.0).0.y, 490.0, 2.0);
+    near(stage.look(weight, 5.0).0.y, 250.0, 12.0);
+    near(stage.look(sign, 5.0).0.y, 0.0, 12.0);
+}
+
 /// Свободный конец верёвки падает, а на полке она лежит и сквозь неё не проходит.
 #[test]
 fn a_loose_rope_drapes_over_a_shelf() {

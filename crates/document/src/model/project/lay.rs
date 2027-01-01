@@ -28,6 +28,10 @@ pub struct LaidArea {
     pub size: MaskVector,
 }
 
+essence::essence! {
+    struct LaidArea { center, size }
+}
+
 impl LaidArea {
     /// Прямоугольник вокруг точек. `None` — точек нет или их места не числа.
     pub fn around(points: impl IntoIterator<Item = MaskVector>) -> Option<Self> {

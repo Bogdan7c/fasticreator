@@ -28,6 +28,10 @@ pub struct KnobAddress {
     pub knob: KeyframeParameter,
 }
 
+essence::essence! {
+    struct KnobAddress { clip, knob }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum LeadSource {
     Knob {
@@ -43,6 +47,10 @@ pub enum LeadSource {
     Formula(Box<LeadFormula>),
 }
 
+essence::essence! {
+    enum LeadSource { Knob { pieces, delay }, Sound(part), Formula(part) }
+}
+
 /// Что делать со своим значением ручки.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LeadWay {
@@ -50,6 +58,10 @@ pub enum LeadWay {
     Instead,
     /// Движение ведущей прибавляется к своему значению: ручку по-прежнему можно крутить.
     OnTop,
+}
+
+essence::essence! {
+    enum LeadWay { Instead, OnTop }
 }
 
 impl LeadWay {
@@ -75,6 +87,10 @@ pub enum LeadScale {
     Copy,
 }
 
+essence::essence! {
+    enum LeadScale { Numbers { from, to }, Place { share }, Copy }
+}
+
 #[derive(Debug, Clone)]
 pub struct Lead {
     pub source: LeadSource,
@@ -84,6 +100,10 @@ pub struct Lead {
     /// Ведущие ручки, какими их нашёл проект, в порядке [`Lead::groups`]. Не часть документа: в файл не
     /// идут и при сравнении не считаются.
     tied: Vec<Arc<TiedKnob>>,
+}
+
+essence::essence! {
+    struct Lead { source, way, scale, is_on, tied }
 }
 
 inherits!(Lead { source, way, scale, is_on, tied; });

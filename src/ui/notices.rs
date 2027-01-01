@@ -327,6 +327,13 @@ pub(crate) fn recording_started_by(name: &str) -> String {
     format!("{name} started a voice recording. Press Escape to stop it.")
 }
 
+/// Программа просила записать голос, а на экране этого никто не видел.
+pub(crate) fn recording_unseen(name: &str) -> String {
+    format!(
+        "{name} asked to record your voice while this window was out of sight. The microphone stayed off."
+    )
+}
+
 /// Дубля на монтаже нет, а записанное цело: человек знает, где его искать.
 pub(crate) fn voice_kept_aside(names: &str, folder: &Path, why: &str) -> String {
     format!("{why} {names} is kept in {}.", folder.display())

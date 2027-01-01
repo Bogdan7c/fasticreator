@@ -18,7 +18,8 @@ pub(super) struct Health(Arc<Mutex<Seen>>);
 struct Seen {
     /// Описания открытых файлов.
     opened: HashMap<PathBuf, (Look, Arc<Head>)>,
-    files: HashMap<PathBuf, (Look, Condition)>,
+    /// Приговор каждому виду файла свой: о прежнем под тем же именем узнают и позже, чем о новом.
+    files: HashMap<PathBuf, HashMap<Look, Condition>>,
     /// Целые файлы, в которых предметы другой формы: картинку заменили, а имя у неё прежнее. Второе число — приметы нынешних картинок.
     foreign: HashSet<(PathBuf, Look, u64)>,
 }
@@ -63,14 +64,19 @@ impl Health {
     fn note(&self, path: &Path, condition: Condition) {
         // Пропавший файл помнить незачем: выбрать его и так нельзя.
         if let Some(look) = look_of(path) {
-            let mut seen = self.seen();
-            seen.files.insert(path.to_owned(), (look, condition));
+            self.judge(path, look, condition);
         }
     }
 
+    fn judge(&self, path: &Path, look: Look, condition: Condition) {
+        let mut seen = self.seen();
+        let looks = seen.files.entry(path.to_owned()).or_default();
+        looks.insert(look, condition);
+    }
+
     fn condition_of(&self, path: &Path) -> Option<Condition> {
-        let (look, condition) = *self.seen().files.get(path)?;
-        (look_of(path) == Some(look)).then_some(condition)
+        let look = look_of(path)?;
+        self.seen().files.get(path)?.get(&look).copied()
     }
 
     pub(super) fn opened(&self, path: &Path) -> Option<Arc<Head>> {
@@ -97,14 +103,14 @@ impl Health {
 
     /// То же о файле, каким его открыли: на его месте мог уже лежать другой.
     pub(super) fn is_rejected_now(&self, path: &Path, look: Look) {
-        let mut seen = self.seen();
-        seen.files
-            .insert(path.to_owned(), (look, Condition::Spoiled));
+        self.judge(path, look, Condition::Spoiled);
     }
 
     /// Отвергли ли файл, каким его открыли. Диска здесь нет: спрашивают об этом на каждом шаге расчёта.
     pub(super) fn is_rejected(&self, path: &Path, look: Look) -> bool {
-        self.seen().files.get(path) == Some(&(look, Condition::Spoiled))
+        let seen = self.seen();
+        let looks = seen.files.get(path);
+        looks.and_then(|looks| looks.get(&look)) == Some(&Condition::Spoiled)
     }
 
     pub(super) fn is_spoiled(&self, path: &Path) -> bool {
@@ -172,5 +178,29 @@ mod tests {
         assert!(health.is_whole(&path));
         fs::remove_file(&path).unwrap();
         assert!(!health.is_whole(&path) && !health.may_suit(&path, 2));
+    }
+
+    /// Файл заменили, а мир, который играл из прежнего, узнал о порче позже всех. Приговор прежнему не снимает приговора с того, что лежит теперь, и наоборот: иначе «Update» принял бы испорченный
+    /// файл за целый и не тронул его.
+    #[test]
+    fn a_late_verdict_on_the_former_file_spares_the_new_one() {
+        let folder = TempDir::new("kept-health-late");
+        let path = folder.path().join("one");
+        let health = Health::default();
+        fs::write(&path, "first").unwrap();
+        let first = look_of(&path).unwrap();
+        fs::write(&path, "second, and it is spoiled").unwrap();
+        health.is_spoiled_now(&path);
+        health.is_rejected_now(&path, first);
+        assert!(health.is_spoiled(&path) && health.is_rejected(&path, first));
+
+        fs::write(&path, "third, and it is as good as it can be").unwrap();
+        health.is_whole_now(&path);
+        assert!(
+            health.is_rejected(&path, first),
+            "играющему из прежнего не поверят"
+        );
+        health.is_rejected_now(&path, first);
+        assert!(health.is_whole(&path));
     }
 }

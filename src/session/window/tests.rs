@@ -113,7 +113,7 @@ fn texts_and_names_are_hidden_without_the_right() {
 #[test]
 fn readiness_is_judged_by_the_last_picture() {
     let desk = Arc::<WindowDesk>::default();
-    let port = WindowPort::new(desk.clone(), Arc::default());
+    let port = WindowPort::new(desk.clone(), Arc::default(), Box::new(|| Duration::ZERO));
     let reason = |action| {
         Actions::ready(&port, action)
             .err()?
@@ -216,10 +216,8 @@ fn the_pace_comes_from_the_settings() {
     assert_eq!(set.playhead, Duration::from_millis(16));
 }
 
-/// Окно спит: просьбу забирают назад, и потом она не исполнится неожиданно.
-#[test]
-fn a_wish_nobody_took_is_taken_back() {
-    let errands = Errands::for_tests(Duration::from_millis(1));
+/// Программа, которую пустили к окну.
+fn asker() -> Asker {
     let host = crate::session::open(
         crate::model::project::Project::new(Default::default()),
         &ClientSettings::default(),
@@ -227,14 +225,65 @@ fn a_wish_nobody_took_is_taken_back() {
     );
     let session = host.unwrap().session();
     let owner = crate::session::connect_window(&session).unwrap().link;
-    let by = Asker {
+    Asker {
         allowed: None,
         client: owner.client(),
         operation: protocol::OperationId::new("one").unwrap(),
         project: session.view(owner).unwrap().project,
         place: Place::root(VariantId::MAIN),
-    };
-    let refusal = errands.ask_window(WindowWish::Pause, by).unwrap_err();
+    }
+}
+
+/// Окно спит: просьбу забирают назад, и потом она не исполнится неожиданно.
+#[test]
+fn a_wish_nobody_took_is_taken_back() {
+    let errands = Errands::for_tests(Duration::from_millis(1));
+    let refusal = errands.ask_window(WindowWish::Pause, asker()).unwrap_err();
     assert_eq!(refusal.reason.as_deref(), Some(reasons::WINDOW_BUSY));
     assert!(errands.take().is_none());
+}
+
+/// Начать успевает кто-то один. Отказали программе — окно начать уже не вправе, даже если просьба у него в руках; начало окно — программа дождётся конца, сколько бы он ни шёл.
+#[test]
+fn a_wish_in_sight_is_begun_or_refused_but_never_both() {
+    let errands = Errands::for_tests(Duration::from_secs(60));
+    let within = Duration::from_millis(50);
+    let ask = || {
+        let wish = WindowWish::Record(RecordVoice::default());
+        errands.ask_window_in_sight(wish, asker(), within)
+    };
+    let take = || {
+        let until = Instant::now() + Duration::from_secs(60);
+        loop {
+            if let Some(errand) = errands.take() {
+                return errand.answer;
+            }
+            assert!(Instant::now() < until, "просьба не дошла");
+            std::thread::yield_now();
+        }
+    };
+    let hidden = |asked: Result<(), Refusal>| {
+        assert_eq!(
+            asked.unwrap_err().reason.as_deref(),
+            Some(reasons::WINDOW_HIDDEN)
+        );
+    };
+    // Никто её не взял, или взял и не успел.
+    hidden(ask());
+    assert_eq!(errands.waiting(), 0);
+    std::thread::scope(|scope| {
+        let asking = scope.spawn(ask);
+        let answer = take();
+        hidden(asking.join().unwrap());
+        assert!(answer.is_given_up() && !answer.begin(), "поздно");
+    });
+    std::thread::scope(|scope| {
+        let asking = scope.spawn(|| {
+            errands.ask_window_in_sight(WindowWish::Pause, asker(), Duration::from_secs(60))
+        });
+        let answer = take();
+        assert!(answer.begin() && !answer.is_given_up());
+        answer.give(Ok(()));
+        assert_eq!(asking.join().unwrap(), Ok(()));
+    });
 }

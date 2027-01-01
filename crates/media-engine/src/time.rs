@@ -11,6 +11,8 @@ pub const TICKS_PER_SECOND: i64 = 35_280_000;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct MediaTime(i64);
 
+essence::essence! { struct MediaTime(ticks) }
+
 impl MediaTime {
     pub const ZERO: Self = Self(0);
     pub const MAX: Self = Self(i64::MAX);

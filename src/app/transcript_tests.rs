@@ -224,6 +224,8 @@ fn a_cancelled_download_can_be_resumed() {
     window.click("Cancel");
     models.wait_for_quiet();
     assert_eq!(last_order(&speech).reach, Reach::Stored);
+    // Что часть уже скачана, окно узнаёт после взгляда на диск: до него кнопка зовётся по-прежнему.
+    waits_for(&mut window, "Resume download");
     window.click("Resume download");
     let failure = StoreError::Network {
         file: "model".into(),

@@ -131,6 +131,133 @@ impl Studio {
     }
 }
 
+/// Сколько секунд ждать подписи на экране.
+fn waits_for_sight(seconds: u32) -> Studio {
+    let mut studio = Studio::new();
+    let app = studio.desk.app();
+    app.change_settings(|own| own.voice.seen_within_seconds = seconds);
+    studio
+}
+
+impl Studio {
+    /// Программа просит записать голос, а `meanwhile` решает, какие кадры достанутся окну. Сам стенд не рисует ни одного.
+    fn asks_while(&mut self, meanwhile: impl FnOnce(&mut Self)) -> Result<Value, Error> {
+        let client = self.desk.client.clone();
+        let errands = self.desk.app().errands.clone();
+        std::thread::scope(|scope| {
+            let asking = scope.spawn(move || client.act("voice.record", json!({})));
+            let until = Instant::now() + PATIENCE;
+            while errands.waiting() == 0 && !asking.is_finished() {
+                assert!(Instant::now() < until, "просьба не дошла");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            meanwhile(self);
+            asking.join().unwrap()
+        })
+    }
+
+    fn was_never_listened_to(&mut self) {
+        // Кадры вернулись, а отказанная просьба уже не оживёт.
+        for _ in 0..5 {
+            self.step();
+        }
+        assert!(
+            self.microphone.state().started.is_empty(),
+            "микрофон включали"
+        );
+        assert!(self.desk.app().asked_voice.is_none());
+        assert_eq!(
+            (self.stage(), self.last()),
+            (VoiceRecordingStage::Idle, None)
+        );
+        assert_eq!(self.desk.state().busy, None);
+    }
+}
+
+fn is_hidden(asked: &Result<Value, Error>) -> bool {
+    let refusal = asked.as_ref().err().and_then(Error::refusal);
+    refusal.is_some_and(|refusal| refusal.reason.as_deref() == Some(reasons::WINDOW_HIDDEN))
+}
+
+/// Окно свернули с панели задач, и система ему об этом не сказала, только кадров больше не даёт: ни одного, или одного, в котором подпись нарисована, а на экран не попала. Микрофон не включают, а программе отвечают в
+/// срок, хотя окно и ответить не может.
+#[test]
+fn a_window_without_frames_never_opens_the_microphone() {
+    for frames in [0, 1] {
+        let mut studio = waits_for_sight(1);
+        let began = Instant::now();
+        let asked = studio.asks_while(|studio| {
+            for _ in 0..frames {
+                studio.step();
+                assert!(
+                    studio.desk.app().asked_voice.is_some(),
+                    "подпись нарисована"
+                );
+            }
+        });
+        assert!(is_hidden(&asked), "{frames}: {asked:?}");
+        assert!(
+            began.elapsed() >= Duration::from_secs(1),
+            "срок из настроек"
+        );
+        studio.was_never_listened_to();
+        if frames > 0 {
+            let notice = studio.desk.app().state.last_notice.clone().unwrap();
+            assert!(notice.contains("Helper asked") && notice.contains("stayed off"));
+        }
+        // Окно вернулось: та же просьба теперь исполнена.
+        studio.desk.done("voice.record", json!({}));
+        assert!(studio.microphone.is_microphone_open());
+    }
+}
+
+/// Окно рисует кадр за кадром, а показа ни одного из них не было. Подпись человек увидел бы, вернувшись, но до этого его не слушают.
+#[test]
+fn frames_that_never_reach_the_screen_prove_nothing() {
+    let mut studio = waits_for_sight(1);
+    studio.desk.app().stand_screen.is_dark = true;
+    let microphone = studio.microphone.clone();
+    let refusal = studio.desk.refused("voice.record", json!({}));
+    assert_eq!(refusal, reasons::WINDOW_HIDDEN);
+    assert!(microphone.state().started.is_empty());
+    studio.was_never_listened_to();
+
+    // Рука этого не ждёт: человек и так смотрит в окно.
+    studio.desk.window().press(Modifiers::NONE, Key::R);
+    assert_eq!(microphone.state().started.len(), 1);
+}
+
+/// Пока подпись идёт на экран, видно, кто просит, микрофон выключен, а Escape или R отменяют запись так же, как на отсчёте.
+#[test]
+fn the_sign_comes_first_and_the_person_may_say_no() {
+    for key in [Key::Escape, Key::R] {
+        // Отказ по сроку здесь ни при чём, и занятая машина не должна успеть до него.
+        let mut studio = waits_for_sight(30);
+        studio.desk.app().stand_screen.is_dark = true;
+        // Просьбы одной программы идут по очереди, и своё же чтение ждало бы ответа. Смотрит другая.
+        let sees = vec![grant(Right::ReadProject)];
+        let watcher = studio.desk.bench.guest("Watcher", sees);
+        let asked = studio.asks_while(|studio| {
+            studio.step();
+            let told = watcher.voice_recording().unwrap();
+            assert_eq!(told.stage, VoiceRecordingStage::Preparing);
+            assert!(!told.is_microphone_open);
+            let busy = watcher.window().unwrap().busy;
+            assert_eq!(busy, Some(WindowBusy::VoiceRecording));
+            let notice = studio.desk.app().state.last_notice.clone().unwrap();
+            assert!(notice.contains("Helper"), "{notice}");
+            studio.desk.window().press(Modifiers::NONE, key);
+            let app = studio.desk.app();
+            assert!(app.asked_voice.is_none(), "{key:?} не отменяет");
+            assert!(app.voice.is_none(), "{key:?} начинает запись");
+        });
+        assert_eq!(asked.unwrap(), Value::Null, "{key:?}");
+        assert_eq!(studio.last(), Some(VoiceRecordingEnd::Cancelled));
+        assert_eq!(studio.stage(), VoiceRecordingStage::Idle);
+        assert!(studio.microphone.state().started.is_empty());
+    }
+}
+
 /// Кадры свёрнутому окну система может и давать, а человек отсчёта не видит. Микрофон при нём не включают, и программе названа причина.
 #[test]
 fn a_hidden_window_does_not_open_the_microphone() {

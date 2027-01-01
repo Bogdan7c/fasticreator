@@ -8,6 +8,8 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+# Какие числа выправленного кадра входят в отпечаток посчитанной физики.
+essence = { path = "../essence" }
 # Привязки к системным библиотекам FFmpeg 9.1 (libavcodec, libavformat, libavfilter и другие).
 ffmpeg-next = "9.1"
 thiserror.workspace = true

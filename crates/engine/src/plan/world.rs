@@ -45,6 +45,13 @@ pub struct World {
     pub(crate) purpose: Purpose,
 }
 
+essence::essence! {
+    struct World { frame, members, forces, links, joints, matters, rippled, companies }
+    apart {
+        purpose: "файл всегда чистовой",
+    }
+}
+
 /// Для чего считают мир.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Purpose {
@@ -66,12 +73,23 @@ pub(crate) struct Member {
     pub(crate) part: Part,
 }
 
+essence::essence! {
+    struct Member { clip, area, bare, part }
+    apart {
+        look: "силуэт снимают с того же клипа, который назван рядом",
+    }
+}
+
 /// Графика, детали которой участвуют в мире поодиночке. С кем они встречаются снаружи, решает она.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Company {
     pub(crate) holder: ClipId,
     pub(crate) rule: Physics,
     pub(crate) clips: BTreeSet<ClipId>,
+}
+
+essence::essence! {
+    struct Company { holder, rule, clips }
 }
 
 /// Клип среди своих соседей.
@@ -106,6 +124,10 @@ pub(crate) enum Part {
     GivesInside,
 }
 
+essence::essence! {
+    enum Part { Takes, GivesForm, GivesInside }
+}
+
 /// Снимок монтажа из одного клипа.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Bare {
@@ -115,6 +137,10 @@ pub(crate) struct Bare {
     pub(crate) middle: MaskVector,
     /// Меняется ли форма со временем: у того, кто падает, она остаётся такой, какой была.
     pub(crate) is_alive: bool,
+}
+
+essence::essence! {
+    struct Bare { plan, zoom, middle, is_alive }
 }
 
 impl Bare {
@@ -146,29 +172,6 @@ impl Bare {
 }
 
 impl World {
-    /// Всё, от чего зависит падение, и ничего, что зависит от компьютера: по этим словам узнают закреплённый расчёт.
-    pub(crate) fn essence(&self) -> impl std::fmt::Debug + '_ {
-        let members = self.members.iter().map(|member| {
-            let bare = member.bare.as_ref();
-            let bare =
-                bare.map(|bare| (bare.plan.essence(), bare.zoom, bare.middle, bare.is_alive));
-            (&member.clip, member.area, member.part, bare)
-        });
-        let others = [
-            &self.forces,
-            &self.links,
-            &self.joints,
-            &self.matters,
-            &self.rippled,
-        ];
-        (
-            self.frame,
-            members.collect::<Vec<_>>(),
-            others,
-            &self.companies,
-        )
-    }
-
     /// Время, в которое хоть кто-то из участников на экране. Когда их отпустят, знает только расчёт, а это — без него.
     pub(crate) fn reach(&self) -> Range<Time> {
         let bodies = self.members.iter().map(|member| &member.clip);

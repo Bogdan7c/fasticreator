@@ -13,12 +13,20 @@ pub struct FormPoint {
     pub after: [f32; 2],
 }
 
+essence::essence! {
+    struct FormPoint { at, before, after }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Form {
     /// Вид из списка ручки.
     Named(Id),
     Drawn(Arc<[FormPoint]>),
     Between(Arc<Passage>),
+}
+
+essence::essence! {
+    enum Form { Named(part), Drawn(part), Between(part) }
 }
 
 /// Место на пути от одной формы к другой.
@@ -28,6 +36,10 @@ pub struct Passage {
     pub to: Form,
     /// Пройденная доля. Пружина уводит её за единицу.
     pub share: f32,
+}
+
+essence::essence! {
+    struct Passage { from, to, share }
 }
 
 impl Form {

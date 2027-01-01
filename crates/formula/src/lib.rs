@@ -67,6 +67,10 @@ pub enum Kind {
     Vector(u8),
 }
 
+essence::essence! {
+    enum Kind { Flag, Number, Vector(part) }
+}
+
 impl Kind {
     pub const fn parts(self) -> usize {
         match self {
@@ -101,6 +105,10 @@ pub enum Repeats {
     Once,
     /// Формуле понятны `index` — номер копии с нуля — и `count` — сколько их.
     PerCopy,
+}
+
+essence::essence! {
+    enum Repeats { Once, PerCopy }
 }
 
 /// Слова, которые формула вправе употреблять, кроме функций, `time`, `seed` и `value`.
