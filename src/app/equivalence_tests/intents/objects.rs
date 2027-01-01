@@ -67,6 +67,7 @@ const ON_LABEL: Intent = Intent {
             },
             "surface": corners,
             "attach": { "who": { "clip": id(start.title) }, "at": "2s" },
+            "shown_on": id(start.street_clip()),
         });
         speaker.work("tracking.object.search", input).map(drop)
     },

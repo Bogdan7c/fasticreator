@@ -72,7 +72,12 @@ fn picture(stage: &mut Stage, name: &str, alpha: &str) -> ClipId {
 
 /// Облик всего, что падает на этой сцене.
 fn shapes(stage: &Stage) -> Shapes {
-    let bodies = stage.plan().bodies().unwrap();
+    shapes_of(&stage.plan())
+}
+
+/// Облик всего, что падает в этом монтаже.
+pub(in super::super) fn shapes_of(plan: &PlaybackPlan) -> Shapes {
+    let bodies = plan.bodies().unwrap();
     let course = stage_of(&bodies).unwrap().course().clone();
     loop {
         if let Some(layout) = course.progress().layout() {

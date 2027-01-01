@@ -64,11 +64,12 @@ fn wait_for_end(client: &Client, kind: &str) {
     }
 }
 
-fn turn(client: &Client, track: u64, volume: f64) {
+/// Чужая программа правит сам монтаж: от голоса остаётся первая его половина.
+fn shortens(client: &Client, clip: u64) {
     let revision = client.situation().unwrap().revision;
     let edit = client.edit(Place::root(VariantId(1)), revision);
-    let input = json!({ "track": format!("track:{track}"), "volume": volume });
-    edit.command("track.set_volume", input).send().unwrap();
+    let input = json!({ "clip": format!("clip:{clip}"), "edge": "end", "at": "6s" });
+    edit.command("clip.trim", input).send().unwrap();
 }
 
 /// Программа заказывает баланс, человек тем временем ставит метку: остаётся и то, и другое, а его `Ctrl+Z` чужого не снимает.
@@ -91,18 +92,18 @@ fn a_person_goes_on_while_a_program_balances() {
     assert_eq!(master(&mut bench), after);
 }
 
-/// Готовое ждёт руки, а под рукой чужая программа меняет громкость: посчитанное устарело, и окно само считает заново. Человек ждал баланса
+/// Готовое ждёт руки, а под рукой чужая программа укорачивает голос: посчитанное устарело, и окно само считает заново. Человек ждал баланса
 /// того, что звучит теперь.
 #[test]
 fn the_window_balances_again_what_sounds_different_now() {
     let mut bench = with_a_voice();
     let helper = bench.helper();
     let app = bench.window.app();
-    let track = app.document().tracks()[0].id().value();
+    let voice = app.document().tracks()[0].clips()[0].id().value();
     app.controller.begin_gesture().unwrap();
     app.balance_sound(LoudnessTarget::Podcast);
     wait_for_balance(&helper);
-    turn(&helper, track, -9.0);
+    shortens(&helper, voice);
     bench.window.settle();
     assert!(bench.window.app().state.balance_progress.is_some());
     drop(bench.window.app().controller.cancel_gesture());

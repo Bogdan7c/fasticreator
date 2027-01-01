@@ -2,7 +2,6 @@
 use super::{
     early::{Customer, until},
     objects::{Street, named, told},
-    track_again::film,
     *,
 };
 use crate::test_support::TempDir;
@@ -10,6 +9,7 @@ use crate::{
     model::{
         effects::BuiltInEffect,
         ids::{ClipId, EffectId},
+        knowledge::Knowledge,
         mask::MaskShape,
         media::{FileContent, MediaKind, MediaStreams},
         project::{ClipEdge, ClipSpec, LinkPolicy, Place, Speed},
@@ -22,6 +22,7 @@ use crate::{
         search::SEARCH,
     },
 };
+use document::file_stamp::ContentMark;
 use projection::Quad;
 
 /// Лицо правее и выше середины: угол и размер в долях сторон картинки.
@@ -103,17 +104,46 @@ impl Street {
         });
     }
 
-    /// В файле видео под этим номером.
-    fn holds_film(&self, number: u64) {
+    /// Ролик лежит на диске, в файле видео под этим номером, и проект об этом знает. Ответ — примета содержимого.
+    fn holds_film(&self, folder: &TempDir, number: u8) -> ContentMark {
+        let file = folder.file(&format!("street-{number}.mp4"));
+        puts_film(&file, number);
+        let mark = ContentMark::at(&file).unwrap();
         let document = self.bench.document();
         let source = document.media_source(self.video).unwrap();
+        if source.asset_path() != file.to_str() {
+            self.bench.person(EditorCommand::RelinkMediaSource {
+                media: self.video,
+                path: file.to_str().unwrap().to_owned(),
+            });
+        }
         let length = source.duration();
         let found = FileContent::new(MediaStreams::only(MediaKind::Video), length).unwrap();
         let found = found.with_frame_size(FrameSize::new(1920, 1080).unwrap());
         self.bench.person(EditorCommand::RenewMediaSource {
             media: self.video,
-            found: Some(found.unwrap().with_mark(Some(film(number)))),
+            found: Some(found.unwrap().with_mark(Some(mark))),
         });
+        mark
+    }
+
+    /// Просьба о титре, брошенном на лицо, которое заказчик уже увидел: на первой секунде ролика с этой приметой.
+    fn drops_on_seen_face(&self, content: ContentMark) -> (ClipId, Value) {
+        let (title, mut input) = self.drops(ON_FACE);
+        let (corner, size) = FACE;
+        let [left, top] = [corner[0] - 0.5, (corner[1] - 0.5) * 9.0 / 16.0];
+        let [right, bottom] = [left + size[0], top + size[1] * 9.0 / 16.0];
+        input["seen"] = json!({
+            "subject": "face",
+            "media": format!("media:{}", self.video.value()),
+            "moment": "1s",
+            "content": content.to_string(),
+            "corners": [
+                { "x": left, "y": top }, { "x": right, "y": top },
+                { "x": right, "y": bottom }, { "x": left, "y": bottom },
+            ],
+        });
+        (title, input)
     }
 
     /// Кладёт поверх ролика другой.
@@ -149,6 +179,23 @@ impl Street {
         self.bench
             .person(EditorCommand::TrimClip { clip, edge, at });
     }
+}
+
+fn puts_film(file: &std::path::Path, number: u8) {
+    std::fs::write(file, vec![number; 300_000]).unwrap();
+}
+
+/// Лицо на другой картинке: в другом месте, но под той же точкой.
+const MOVED_FACE: ([f32; 2], [f32; 2]) = ([0.55, 0.3], [0.2, 0.4]);
+
+/// Где встаёт титр у такого лица, если на кадр посмотрели.
+fn stands_at(face: ([f32; 2], [f32; 2])) -> [f32; 2] {
+    let sight = sight();
+    sight.faces.will_find(&[face]);
+    let street = Street::seeing(&sight);
+    let (title, input) = street.drops(ON_FACE);
+    street.attaches(input);
+    street.place_of(title)
 }
 
 /// Итог поиска дописывают к правке, которой титр встал на место.
@@ -245,6 +292,36 @@ fn a_surface_waits_for_its_path() {
     assert_eq!(search["attach"]["completes"], completes);
 }
 
+/// Титр бросили на этикетку, и он ляжет на неё, когда найдут путь. А сдвинули его, пока искали, — место решили позже броска: он остаётся там, такого же размера, и едет за этикеткой оттуда.
+#[test]
+fn a_title_moved_while_its_surface_is_tracked_is_not_laid() {
+    for is_moved in [false, true] {
+        let sight = sight();
+        let label = Quad([[-0.1, -0.06], [0.1, -0.03], [0.1, 0.05], [-0.1, 0.08]]);
+        sight.surfaces.will_find(&[label], 0);
+        let street = Street::seeing(&sight);
+        street.downloads_surfaces();
+        let (title, mut input) = street.drops([0.0, 0.0]);
+        input["to"] = json!("surface");
+        let job = street.searches(search_of(&street.attaches(input)));
+        let mut by_hand = street.bench.document().clip(title).unwrap().style().clone();
+        if is_moved {
+            (by_hand.pos_x, by_hand.pos_y, by_hand.scale) = (123.0, -77.0, 61.0);
+            let (clip, style) = (title, by_hand.clone());
+            street
+                .bench
+                .person(EditorCommand::SetClipStyle { clip, style });
+            by_hand = street.bench.document().clip(title).unwrap().style().clone();
+        }
+        street.finds(240, Some(Ok(())));
+        assert_eq!(told(street.bench.ended(job))["attached"], true);
+        let document = street.bench.document();
+        let title = document.clip(title).unwrap();
+        assert_eq!(title.style() == &by_hand, is_moved, "{:?}", title.style());
+        assert_eq!(title.follow().unwrap().surface, !is_moved);
+    }
+}
+
 /// Ничего не нашлось — отказ, и титр стоит, где стоял. Лицо просили, а там предмет, — тоже.
 #[test]
 fn nothing_at_the_point_changes_nothing() {
@@ -308,6 +385,8 @@ fn on_a_locked_track_nothing_moves() {
 fn what_is_seen_already_is_not_looked_for() {
     let sight = sight();
     let street = Street::seeing(&sight);
+    let folder = TempDir::new("street-seen");
+    let content = street.holds_film(&folder, 1);
     let effect = street.puts_effect();
     let mut input = street.attaching(ON_THING);
     input["clip"] = json!(named(street.clip));
@@ -316,6 +395,7 @@ fn what_is_seen_already_is_not_looked_for() {
         "subject": "object",
         "media": format!("media:{}", street.video.value()),
         "moment": "1s",
+        "content": content.to_string(),
         "corners": [
             { "x": -0.2, "y": -0.1 }, { "x": 0.0, "y": -0.1 },
             { "x": 0.0, "y": 0.1 }, { "x": -0.2, "y": 0.1 },
@@ -335,46 +415,59 @@ fn what_is_seen_already_is_not_looked_for() {
 /// углам верить нельзя: на кадр смотрят заново, и титр встаёт у того лица, которое там есть. Картинка прежняя — смотреть незачем, даже если правили рядом.
 #[test]
 fn a_target_seen_on_another_picture_is_looked_for_again() {
-    type Meanwhile = fn(&Street);
+    type Meanwhile = fn(&Street, &TempDir);
+    let new_film: Meanwhile = |street, folder| {
+        street.holds_film(folder, 2);
+    };
     let deeds: [(&str, Meanwhile, bool); 4] = [
-        ("другое видео в файле", |street| street.holds_film(2), true),
-        ("другой ролик сверху", Street::covers, true),
-        ("другой кадр", Street::slips, true),
-        ("правка рядом", Street::dims, false),
+        ("другое видео в файле", new_film, true),
+        ("другой ролик сверху", |street, _| street.covers(), true),
+        ("другой кадр", |street, _| street.slips(), true),
+        ("правка рядом", |street, _| street.dims(), false),
     ];
     for (what, meanwhile, is_another) in deeds {
         let sight = sight();
         let street = Street::seeing(&sight);
-        street.holds_film(1);
-        let (title, mut input) = street.drops(ON_FACE);
-        let (corner, size) = FACE;
-        let [left, top] = [corner[0] - 0.5, (corner[1] - 0.5) * 9.0 / 16.0];
-        let [right, bottom] = [left + size[0], top + size[1] * 9.0 / 16.0];
-        input["seen"] = json!({
-            "subject": "face",
-            "media": format!("media:{}", street.video.value()),
-            "moment": "1s",
-            "content": film(1).to_string(),
-            "corners": [
-                { "x": left, "y": top }, { "x": right, "y": top },
-                { "x": right, "y": bottom }, { "x": left, "y": bottom },
-            ],
-        });
-        // Там лицо в другом месте, но под точкой оно же.
-        sight.faces.will_find(&[([0.55, 0.3], [0.2, 0.4])]);
+        let folder = TempDir::new("street-swapped");
+        let content = street.holds_film(&folder, 1);
+        let (title, input) = street.drops_on_seen_face(content);
+        sight.faces.will_find(&[MOVED_FACE]);
         let customer = Customer::of(&street.bench);
         street.bench.host.refuse_edits(NoEdits::Ending);
         let action = customer.action(ATTACH, "pursued", input);
         let (variant, former) = (VariantId::MAIN, Former::NamedIn("repeats"));
         let pursued = customer.clerk.pursue(action, Pursuit { variant, former });
         until("работы", || pursued.is_placed());
-        meanwhile(&street);
+        meanwhile(&street, &folder);
         street.bench.host.accept_edits(NoEdits::Ending);
         let end = customer.end(&pursued);
         assert!(matches!(end, JobState::Done { .. }), "{what}: {end:?}");
-        assert_eq!(sight.looks(), usize::from(is_another), "{what}");
-        let stands = street.place_of(title);
-        assert_ne!(stands, [0.0, 0.0], "{what}: титр так и не встал");
+        assert_eq!(sight.looks() > 0, is_another, "{what}");
+        let face = if is_another { MOVED_FACE } else { FACE };
+        let [own, expected] = [street.place_of(title), stands_at(face)];
+        let is_there = (own[0] - expected[0]).hypot(own[1] - expected[1]) < 0.01;
+        assert!(is_there, "{what}: {own:?} {expected:?}");
+    }
+}
+
+/// Файл подменили раньше просьбы, и проект об этом ещё не знает, или диск о нём молчит. «Неизвестно» — не «прежний»: на кадр смотрят, и титр встаёт у того лица, которое там видно.
+#[test]
+fn a_target_is_not_trusted_when_the_disk_does_not_confirm_its_film() {
+    for is_silent in [false, true] {
+        let sight = sight();
+        let street = Street::seeing(&sight);
+        let folder = TempDir::new("street-unsure");
+        let content = street.holds_film(&folder, 1);
+        let (title, input) = street.drops_on_seen_face(content);
+        sight.faces.will_find(&[MOVED_FACE]);
+        if is_silent {
+            std::fs::remove_file(folder.file("street-1.mp4")).unwrap();
+        } else {
+            puts_film(&folder.file("street-1.mp4"), 2);
+        }
+        street.attaches(input);
+        assert_eq!(sight.looks(), 1, "молчит: {is_silent}");
+        assert_eq!(street.place_of(title), stands_at(MOVED_FACE));
     }
 }
 
@@ -491,4 +584,183 @@ fn a_path_is_sought_in_the_film_the_face_was_seen_in() {
         assert_eq!(told(street.bench.ended(job))["attached"], true);
         assert!(street.follows(title));
     }
+}
+
+/// Едет ли за лицом каждая из масок на ролике и его половинах.
+fn led_masks(street: &Street) -> Vec<bool> {
+    let document = street.bench.document();
+    let clips = document.clips_everywhere();
+    let effects = clips.flat_map(|clip| clip.effects().instances());
+    let masks = effects.flat_map(|effect| effect.masks().masks());
+    masks.map(|mask| mask.follow().is_some()).collect()
+}
+
+/// Размывает лицо на ролике. Ответ — что рассказала привязка.
+fn blurs_the_face(street: &Street) -> Value {
+    let effect = street.puts_effect();
+    let mut input = street.attaching(ON_FACE);
+    input["clip"] = json!(named(street.clip));
+    input["effect"] = json!(format!("effect:{}", effect.value()));
+    street.attaches(input)
+}
+
+/// Лицо размыли, а ролик разрезали раньше, чем попросили о пути. Путь достался бы одной половине, а на второй размытие стояло бы на месте и открыло лицо. Искали только ради него, `completes`, —
+/// не ищут вовсе и говорят почему. Нужен и сам предмет — его находят, но не ведут ни одну половину и говорят об этом.
+#[test]
+fn a_blur_cut_before_its_path_is_asked_for_is_not_half_led() {
+    for completes in [true, false] {
+        let street = Street::seeing(&sight());
+        let told = blurs_the_face(&street);
+        street.splits(street.clip, seconds(3));
+        if completes {
+            let refused = (street.bench).acts(street.bench.owner, SEARCH, search_of(&told));
+            assert_eq!(reason(&refused.unwrap_err()), "tracking.clip_cut");
+        } else {
+            let job = street.searches(told["search"].clone());
+            street.finds(240, Some(Ok(())));
+            let told = super::objects::told(street.bench.ended(job));
+            assert_eq!(told["attached"], false);
+        }
+        assert_eq!(led_masks(&street), [false, false], "{completes}");
+    }
+}
+
+/// Путь для размытия попросили отдельно, и разрезали ролик уже посреди поиска. Найденное не пропадает, но одну половину за ним не ведут, и об этом сказано: обе ждут, чтобы их привязали.
+#[test]
+fn a_blur_cut_during_its_search_is_told_to_be_left() {
+    let street = Street::seeing(&sight());
+    let mut search = blurs_the_face(&street)["search"].clone();
+    search.as_object_mut().unwrap().remove("repeats");
+    let job = street.searches(search);
+    street.splits(street.clip, seconds(3));
+    street.finds(240, Some(Ok(())));
+    let told = told(street.bench.ended(job));
+    assert_eq!(led_masks(&street), [false, false]);
+    assert_eq!(told["attached"], false);
+    assert_eq!(street.objects().len(), 1);
+}
+
+/// Поверх лица положили копию того же ролика. Ехать за тем, что на нём самом, клип не может, и отказала бы в этом вторая работа, когда первая его уже сдвинула и сжала. Отказывает первая, сразу:
+/// клип там, где его отпустили, и на кадр не смотрели.
+#[test]
+fn a_copy_of_the_same_film_is_refused_before_it_is_moved() {
+    for to in ["thing", "face"] {
+        let sight = sight();
+        let street = Street::seeing(&sight);
+        let whole = TimeRange::new(Time::ZERO, seconds(8)).unwrap();
+        let spec = ClipSpec::media("copy", street.video, whole, Time::ZERO, Speed::NORMAL);
+        street.bench.person(EditorCommand::ConnectClip { spec });
+        let before = street.bench.document();
+        let mut clips = before.clips_everywhere();
+        let copy = clips.find(|clip| clip.name() == "copy").unwrap().id();
+        let mut input = street.attaching(ON_FACE);
+        input["clip"] = json!(named(copy));
+        input["to"] = json!(to);
+        let refused = street.bench.acts(street.bench.owner, ATTACH, input);
+        let refused = refused.expect_err("клип сдвинули бы зря");
+        assert_eq!(reason(&refused), "follow.rejected");
+        assert_eq!(sight.looks(), 0);
+        assert_eq!(street.bench.document(), before);
+    }
+}
+
+/// Титр просили не сдвигать, и первая работа ничего не изменила: своей версии у неё нет. Путь ложится отдельной записью, и отмена не трогает чужую правку, которая была до неё.
+#[test]
+fn a_path_is_never_added_to_an_edit_of_something_else() {
+    let street = Street::seeing(&sight());
+    street.dims();
+    let mut input = street.attaching(ON_FACE);
+    input["stance"] = json!("stays");
+    let told = street.attaches(input);
+    let job = street.searches(search_of(&told));
+    street.finds(240, Some(Ok(())));
+    super::objects::told(street.bench.ended(job));
+    assert!(street.follows(street.title));
+    street.bench.undoes();
+    assert!(!street.follows(street.title));
+    let document = street.bench.document();
+    let opacity = document.clip(street.clip).unwrap().style().opacity;
+    assert!((opacity - 50.0).abs() < 1e-3, "отменили и чужое: {opacity}");
+}
+
+/// Титр бросили на лицо и, пока его искали, оттащили в сторону. Место решили позже броска, и оно остаётся, а за лицом титр едет оттуда, где его поставили. Так же и когда под точкой сменилась
+/// картинка и искали дважды.
+#[test]
+fn a_title_dragged_away_meanwhile_keeps_its_place_and_follows_from_there() {
+    for is_repeated in [false, true] {
+        let street = Street::seeing(&sight());
+        let (title, input) = street.drops(ON_FACE);
+        let customer = Customer::of(&street.bench);
+        street.bench.host.refuse_edits(NoEdits::Ending);
+        let action = customer.action(ATTACH, "pursued", input);
+        let (variant, former) = (VariantId::MAIN, Former::NamedIn("repeats"));
+        let pursued = customer.clerk.pursue(action, Pursuit { variant, former });
+        until("работы", || pursued.is_placed());
+        let mut style = street.bench.document().clip(title).unwrap().style().clone();
+        [style.pos_x, style.pos_y] = [-300.0, 200.0];
+        let clip = title;
+        street
+            .bench
+            .person(EditorCommand::SetClipStyle { clip, style });
+        if is_repeated {
+            street.slips();
+        }
+        street.bench.host.accept_edits(NoEdits::Ending);
+        let told = told(customer.end(&pursued));
+        assert_eq!(street.place_of(title), [-300.0, 200.0], "{is_repeated}");
+        let job = street.searches(search_of(&told));
+        street.finds(240, Some(Ok(())));
+        super::objects::told(street.bench.ended(job));
+        assert!(street.follows(title), "{is_repeated}");
+        assert_eq!(street.place_of(title), [-300.0, 200.0], "{is_repeated}");
+    }
+}
+
+/// Один ролик в кадре дважды: ближняя к титру копия крупная и слева, дальняя мелкая и справа. Лицо показали на дальней, и титр едет за нею, хотя ближняя тоже его показывает: едут они по-разному.
+/// Дальнюю разрезали — едет за её половинами. Убрали — берут ближайшую, какая есть.
+#[test]
+fn a_title_follows_the_copy_its_face_was_shown_on() {
+    let street = Street::seeing(&sight());
+    let places = |clip, scale: f32, x: f32| {
+        let mut style = street.bench.document().clip(clip).unwrap().style().clone();
+        style.scale = scale;
+        style.pos_x = x;
+        street
+            .bench
+            .person(EditorCommand::SetClipStyle { clip, style });
+    };
+    let far = street.clip;
+    places(far, 25.0, 600.0);
+    let whole = TimeRange::new(Time::ZERO, seconds(8)).unwrap();
+    let spec = ClipSpec::media("near", street.video, whole, Time::ZERO, Speed::NORMAL);
+    street.bench.person(EditorCommand::ConnectClip { spec });
+    let document = street.bench.document();
+    let near = document.clips_everywhere().find(|own| own.name() == "near");
+    let near = near.unwrap().id();
+    places(near, 50.0, -480.0);
+
+    let (title, input) = street.drops([600.0 + 0.25 * ON_FACE[0], 0.25 * ON_FACE[1]]);
+    let told = street.attaches(input);
+    let job = street.searches(search_of(&told));
+    street.finds(240, Some(Ok(())));
+    super::objects::told(street.bench.ended(job));
+    // На сколько титр уехал к этой секунде.
+    let drift = |at: i64| {
+        let document = street.bench.document();
+        let sights = document.sights_of(title, &Knowledge::default());
+        let title = document.clip(title).unwrap();
+        let x = |at| title.shown_style_at(seconds(at), &sights).pos_x;
+        x(at) - x(1)
+    };
+    let both = [2, 6].map(drift);
+    assert!(both[1] > both[0] + 5.0, "{both:?}");
+    street.splits(far, seconds(4));
+    assert_eq!([2, 6].map(drift), both, "половины");
+    street.bench.undoes();
+    street.deletes(near);
+    assert_eq!([2, 6].map(drift), both, "ехал за ближней копией");
+    street.bench.undoes();
+    street.deletes(far);
+    let other = drift(6);
+    assert!((other - both[1] * 2.0).abs() < 1.0, "{other} {both:?}");
 }

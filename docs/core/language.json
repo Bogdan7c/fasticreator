@@ -3742,7 +3742,7 @@
                   ],
                   "transitions": []
                 },
-                "version": 54
+                "version": 55
               }
             }
           }
@@ -9421,6 +9421,11 @@
         "name": {"type":"string"},
         "outline": {"$ref":"#/input_types/Outline"},
         "path": {"$ref":"#/input_types/ObjectPath"},
+        "shown_on": {
+          "anyOf": [{"$ref":"#/input_types/ClipRef"},{"type":"null"}],
+          "default": null,
+          "description": "Клип, на котором предмет показали. Одно видео бывает в кадре дважды, и едут тогда за этой копией. Не назван — за ближайшей."
+        },
         "source": {"$ref":"#/input_types/MediaRef"},
         "surface": {
           "anyOf": [{"$ref":"#/input_types/SurfaceFit"},{"type":"null"}],
@@ -22141,6 +22146,11 @@
         "object": {"$ref":"#/output_types/ObjectId"},
         "outline": {"$ref":"#/output_types/Outline"},
         "path": {"$ref":"#/output_types/PathRange"},
+        "shown_on": {
+          "anyOf": [{"$ref":"#/output_types/ObjectId"},{"type":"null"}],
+          "default": null,
+          "description": "Клип, на котором предмет показали: из двух копий одного видео едут за этой. Его могли уже убрать — тогда за ближайшей."
+        },
         "source": {"$ref":"#/output_types/ObjectId"},
         "surface": {"anyOf":[{"$ref":"#/output_types/SurfaceFit"},{"type":"null"}],"default":null}
       },
