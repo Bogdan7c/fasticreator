@@ -3,6 +3,7 @@
 //! Выбранный подсвечен, правый щелчок переименовывает и удаляет. Когда места мало, ряд сворачивается в одну
 //! кнопку со списком. Что делать с нажатым, решает хозяин ряда: он получает номер и намерение.
 use super::header_plan::{BarNeeds, BarUse};
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::{
     config::AppConfig,
     widgets::{
@@ -49,6 +50,15 @@ pub(super) struct Words {
     /// `None` — копировать нечего.
     pub(super) copy: Option<&'static str>,
     pub(super) delete: &'static str,
+    pub(super) deeds: ChipDeeds,
+}
+
+/// Имена языка, которыми правят ряд.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct ChipDeeds {
+    pub(super) add: &'static str,
+    pub(super) rename: &'static str,
+    pub(super) remove: &'static str,
 }
 
 /// Что сделали с рядом.
@@ -167,7 +177,10 @@ impl<K: Copy + PartialEq + Hash + Debug> ChipsBar<'_, K> {
         let new = toggle_button(row, label, Selection::Normal, self.config);
         // Кнопка подписана значком: вслух у неё должно быть имя.
         new.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, self.words.new));
-        add(row, NewPress::Button(&new));
+        let new = new.leads_to(&[self.words.deeds.add]);
+        deed::leading(row, &[self.words.deeds.add], |row| {
+            add(row, NewPress::Button(&new));
+        });
         new.on_hover_text(self.words.new_hint);
     }
 
@@ -215,7 +228,9 @@ impl<K: Copy + PartialEq + Hash + Debug> ChipsBar<'_, K> {
         if !self.chips.is_empty() {
             menu_separator(menu, self.config);
         }
-        add(menu, NewPress::Menu);
+        deed::leading(menu, &[self.words.deeds.add], |menu| {
+            add(menu, NewPress::Menu);
+        });
     }
 
     fn menu(&self, button: &Response, chip: &Chip<K>, events: &mut Vec<ChipEvent<K>>) {
@@ -224,18 +239,22 @@ impl<K: Copy + PartialEq + Hash + Debug> ChipsBar<'_, K> {
             .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
             .show(|menu| {
                 menu.set_width(MENU_WIDTH);
-                name_field(menu, chip, events);
+                deed::leading(menu, &[self.words.deeds.rename], |menu| {
+                    name_field(menu, chip, events);
+                });
                 menu_separator(menu, self.config);
                 let copies = |menu: &mut Ui| {
-                    let row = self
-                        .words
-                        .copy
-                        .map(|copy| menu_row(menu, copy, self.config));
+                    let row = self.words.copy.map(|copy| {
+                        menu_row(menu, copy, self.config).leads_to(&[self.words.deeds.add])
+                    });
                     row.is_some_and(|row| row.clicked())
                 };
                 let event = if copies(menu) {
                     Some(ChipEvent::Copy(chip.key))
-                } else if menu_row(menu, self.words.delete, self.config).clicked() {
+                } else if menu_row(menu, self.words.delete, self.config)
+                    .leads_to(&[self.words.deeds.remove])
+                    .clicked()
+                {
                     Some(ChipEvent::Delete(chip.key))
                 } else {
                     None

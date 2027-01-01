@@ -15,6 +15,7 @@ use super::{
     rows::{hint, switch},
 };
 use crate::preferences::touched::Touched;
+use crate::widgets::deed::LeadsTo as _;
 use crate::{
     black_box::{Broken, CaptureStatus, FragmentId, Incident, IncidentState, Opened, Status},
     config::AppConfig,
@@ -205,7 +206,10 @@ fn trouble_list(
             };
             let label = keep_last_label(kept_by_button(wanted, view.status.as_ref()));
             let look = ButtonLook::Raised;
-            if labelled_button(end, None, &label, look, availability, config).clicked() {
+            if labelled_button(end, None, &label, look, availability, config)
+                .stays_here()
+                .clicked()
+            {
                 asked.push(DiagnosticsAction::KeepLast);
             }
         });
@@ -304,7 +308,10 @@ fn card_buttons(
     let report = &view.report;
     let look = ButtonLook::Raised;
     let ready = Availability::enabled();
-    if labelled_button(ui, None, "Forget", look, ready, config).clicked() {
+    if labelled_button(ui, None, "Forget", look, ready, config)
+        .stays_here()
+        .clicked()
+    {
         asked.push(DiagnosticsAction::Forget(incident.id));
     }
     let availability = match incident.state {
@@ -317,7 +324,10 @@ fn card_buttons(
         IncidentState::OnDiskOnly => Availability::disabled("Turn on remembering to make reports"),
     };
     let look = ButtonLook::Raised;
-    if labelled_button(ui, None, "Save report…", look, availability, config).clicked() {
+    if labelled_button(ui, None, "Save report…", look, availability, config)
+        .leads_to(&["diagnostics.save_report"])
+        .clicked()
+    {
         asked.push(DiagnosticsAction::PrepareReport(incident.id));
     }
     let is_open = view.opened(incident.id).is_some();
@@ -332,7 +342,10 @@ fn card_buttons(
         IncidentState::OnDiskOnly => Availability::disabled("Turn on remembering to see them"),
     };
     let look = ButtonLook::Raised;
-    if labelled_button(ui, None, label, look, availability, config).clicked() {
+    if labelled_button(ui, None, label, look, availability, config)
+        .stays_here()
+        .clicked()
+    {
         asked.push(action);
     }
 }

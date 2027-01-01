@@ -4,6 +4,7 @@ use super::{
     recording::{Unit, amount, count, length},
     words,
 };
+use crate::widgets::deed::LeadsTo as _;
 use crate::{
     config::AppConfig,
     ui::settings::rows::{hint, row, switch, ticked, wide},
@@ -142,7 +143,10 @@ pub(super) fn captures(
             Availability::enabled()
         };
         let look = ButtonLook::Raised;
-        if labelled_button(knob, None, "Take it apart now", look, ready, config).clicked() {
+        if labelled_button(knob, None, "Take it apart now", look, ready, config)
+            .leads_to(&["diagnostics.capture"])
+            .clicked()
+        {
             asked.push(DiagnosticsAction::CaptureNow);
         }
     });

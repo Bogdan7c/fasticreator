@@ -23,6 +23,8 @@ use crate::state::effect_choice::EffectChoice;
 use crate::state::effect_tile::{EffectTile, TileKey};
 use crate::state::library::TemplateTiles;
 use crate::state::motion_sound::MotionSound;
+use crate::state::title_tool::CaptionScope;
+use crate::widgets::deed::{self, LeadsTo as _};
 use egui::{Align, Button, Layout, Ui, Vec2};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -132,7 +134,9 @@ pub(crate) fn show(
         let mut edits = Edits::default();
         tabs::scrolled(ui, page, None, |ui| {
             ui.push_id(("inspector-transition", transition.id().value()), |ui| {
-                transitions::show_selected(ui, config, context, tools, transition, &mut edits);
+                deed::leading(ui, &["transition.set_kind"], |ui| {
+                    transitions::show_selected(ui, config, context, tools, transition, &mut edits)
+                });
             });
         });
         return outcome(edits, None);
@@ -140,7 +144,9 @@ pub(crate) fn show(
     if selection.is_empty() && outside::is_open(context.document) {
         let mut edits = Edits::default();
         tabs::scrolled(ui, page, None, |ui| {
-            outside::show_list(ui, config, context.document, &mut edits);
+            deed::leading(ui, &["outside_list.rename"], |ui| {
+                outside::show_list(ui, config, context.document, &mut edits)
+            });
         });
         return outcome(edits, None);
     }
@@ -213,13 +219,25 @@ impl ShownTab<'_> {
         let (config, availability) = (self.config, self.availability);
         self.compound(ui, edits);
         let document = self.context.document;
-        chart::show(ui, config, &part, document, availability, edits);
-        outside::show(ui, config, &part, availability, edits);
-        outside::offer_picture(ui, config, &part, availability, edits);
-        graphic::colors(ui, config, &part, document, availability, edits);
+        deed::leading(ui, &["chart.set"], |ui| {
+            chart::show(ui, config, &part, document, availability, edits)
+        });
+        deed::leading(ui, &["outside.set", "key.set"], |ui| {
+            outside::show(ui, config, &part, availability, edits)
+        });
+        deed::leading(ui, &["outside_list.show", "outside_list.hide"], |ui| {
+            outside::offer_picture(ui, config, &part, availability, edits)
+        });
+        deed::leading(ui, &["graphic.repaint", "key.set"], |ui| {
+            graphic::colors(ui, config, &part, document, availability, edits)
+        });
         let panel = self.panels.masks;
-        particles::show(ui, config, &part, panel, availability, edits);
-        matter::show(ui, config, &part, availability, edits);
+        deed::leading(ui, &["particles.set", "key.set"], |ui| {
+            particles::show(ui, config, &part, panel, availability, edits)
+        });
+        deed::leading(ui, &["physics.set", "key.set"], |ui| {
+            matter::show(ui, config, &part, availability, edits)
+        });
         let kept = self.panels.kept_physics;
         let is_matter = part.clips().next().is_some() && part.clips().all(Clip::is_matter);
         if is_matter {
@@ -227,62 +245,93 @@ impl ShownTab<'_> {
         }
         if part.clips().next().is_some() && part.clips().all(Clip::is_force) {
             // Силу не видно: ни движений, ни масок, ни скорости у неё нет. А у ветра и тяжести нет и места.
-            physics::show_force(ui, config, &part, availability, edits);
+            deed::leading(ui, &["physics.set", "key.set"], |ui| {
+                physics::show_force(ui, config, &part, availability, edits)
+            });
             if part.clips().all(Clip::has_reach) {
-                family::show(ui, config, &part, document, availability, edits);
+                deed::leading(ui, &["clip.set_parent"], |ui| {
+                    family::show(ui, config, &part, document, availability, edits)
+                });
                 let (frame, keep) = (self.panels.masks.frame, self.panels.keep);
-                show_transform(ui, config, &part, frame, keep, availability, edits);
+                deed::leading(
+                    ui,
+                    &["clip.set_look", "key.set", "path.set_point", "knob.stop"],
+                    |ui| show_transform(ui, config, &part, frame, keep, availability, edits),
+                );
             }
             return None;
         }
-        follow::show_clip_follow(ui, config, &part, self.panels.tracks, availability, edits);
+        deed::leading(ui, &["tracking.follow"], |ui| {
+            follow::show_clip_follow(ui, config, &part, self.panels.tracks, availability, edits)
+        });
         let animate = |ui: &mut Ui, edits: &mut Edits| {
+            let scope = self.panels.titles.tool.caption_scope();
             let panel = animate::AnimatePanel {
+                is_for_all_captions: titles::edits_all_captions(&part, scope),
                 masks: self.panels.masks,
                 tools: self.panels.effect_tools(),
                 tiles: self.panels.tiles,
                 usual_length: self.panels.motion_length,
                 sound: self.panels.motion_sound,
             };
-            animate::show(ui, config, &part, panel, availability, edits);
+            deed::leading(ui, &["motion.change", "key.set"], |ui| {
+                animate::show(ui, config, &part, panel, availability, edits)
+            });
             if !is_matter && part.clips().any(kept_physics::takes_part) {
                 kept_physics::show(ui, config, kept, availability, edits);
             }
         };
         if part.capabilities().text {
             let (panel, frame) = (self.panels.titles, self.panels.masks.frame);
-            titles::show_writing(ui, config, &part, panel, frame, availability, edits);
+            deed::leading(ui, &["title.set", "key.set"], |ui| {
+                titles::show_writing(ui, config, &part, panel, frame, availability, edits)
+            });
             // Движение титра нужно чаще, чем его свечение и подложка: оно стоит до оформления.
             animate(ui, edits);
-            titles::show_layers(ui, config, &part, panel, frame, availability, edits);
+            deed::leading(ui, &["title.set", "key.set"], |ui| {
+                titles::show_layers(ui, config, &part, panel, frame, availability, edits)
+            });
         } else {
             let frame = self.panels.masks.frame;
-            shape::show(ui, config, &part, frame, availability, edits);
+            deed::leading(ui, &["shape.set", "key.set"], |ui| {
+                shape::show(ui, config, &part, frame, availability, edits)
+            });
             animate(ui, edits);
         }
         // Кому клип принадлежит — это о его месте в кадре, поэтому стоит рядом с ним.
-        family::show(ui, config, &part, document, availability, edits);
+        deed::leading(ui, &["clip.set_parent"], |ui| {
+            family::show(ui, config, &part, document, availability, edits)
+        });
         let (masks, keep) = (self.panels.masks, self.panels.keep);
-        show_picture(ui, config, &part, masks, keep, availability, edits);
+        let scope = self.panels.titles.tool.caption_scope();
+        show_picture(ui, config, &part, (masks, scope), keep, availability, edits);
         let problems = self.panels.drawing_problems;
-        graphic::file(ui, config, &part, document, problems, availability, edits);
+        deed::leading(ui, &["drawing.refresh"], |ui| {
+            graphic::file(ui, config, &part, document, problems, availability, edits)
+        });
         let tracks = self.panels.tracks;
         let enhance = self.panels.enhance;
-        enhance::show(
-            ui,
-            config,
-            &part,
-            tracks.document,
-            enhance,
-            availability,
-            edits,
-        );
+        deed::leading(ui, &["clip.set_look"], |ui| {
+            enhance::show(
+                ui,
+                config,
+                &part,
+                tracks.document,
+                enhance,
+                availability,
+                edits,
+            )
+        });
         let view = steadiness::StabilizeView {
             answer: self.panels.steady,
             edges: self.panels.steady_edges,
         };
-        steadiness::show(ui, config, &part, tracks, &view, availability, edits);
-        tracks::show(ui, config, &part, tracks, availability, edits);
+        deed::leading(ui, &["clip.set_steadiness"], |ui| {
+            steadiness::show(ui, config, &part, tracks, &view, availability, edits)
+        });
+        deed::leading(ui, &["tracking.remove"], |ui| {
+            tracks::show(ui, config, &part, tracks, availability, edits)
+        });
         self.timing(ui, &part, edits)
     }
 
@@ -290,7 +339,9 @@ impl ShownTab<'_> {
     fn color(&self, ui: &mut Ui, edits: &mut Edits) {
         let part = self.selection.part(EffectTarget::Picture);
         ui.add_space(4.0);
-        source_color::show(ui, self.config, &part, self.availability, edits);
+        deed::leading(ui, &["media.set_color"], |ui| {
+            source_color::show(ui, self.config, &part, self.availability, edits)
+        });
         self.effects(ui, &part, edits);
     }
 
@@ -298,8 +349,12 @@ impl ShownTab<'_> {
         let part = self.selection.part(EffectTarget::Sound);
         let (config, cleaning) = (self.config, self.panels.cleaning);
         self.compound(ui, edits);
-        instrument::show(ui, config, self.selection, self.availability, edits);
-        show_audio(ui, config, &part, cleaning, self.availability, edits);
+        deed::leading(ui, &["instrument.set", "key.set"], |ui| {
+            instrument::show(ui, config, self.selection, self.availability, edits)
+        });
+        deed::leading(ui, &["clip.set_look", "key.set", "knob.stop"], |ui| {
+            show_audio(ui, config, &part, cleaning, self.availability, edits)
+        });
         self.effects(ui, &part, edits);
         self.timing(ui, &part, edits)
     }
@@ -307,7 +362,9 @@ impl ShownTab<'_> {
     fn compound(&self, ui: &mut Ui, edits: &mut Edits) {
         let document = self.context.document;
         let (config, selection) = (self.config, self.selection);
-        compound::show(ui, config, selection, document, self.availability, edits);
+        deed::leading(ui, &["graphic.rename"], |ui| {
+            compound::show(ui, config, selection, document, self.availability, edits)
+        });
         let templates = self.panels.templates;
         template::show(
             ui,
@@ -337,10 +394,14 @@ impl ShownTab<'_> {
     ) -> Option<EditorCommand> {
         let (config, selection, availability) = (self.config, self.selection, self.availability);
         let tools = self.panels.effect_tools();
-        transitions::show_on_cuts(ui, config, part, self.context, tools, availability, edits);
+        deed::leading(ui, &["transition.set_kind"], |ui| {
+            transitions::show_on_cuts(ui, config, part, self.context, tools, availability, edits)
+        });
         // У картинки нарастание — движение Fade из раздела Animate.
         if part.clips().all(|clip| clip.motion_subject().is_none()) {
-            timing::show_fades(ui, config, part, availability, edits);
+            deed::leading(ui, &["clip.set_fades"], |ui| {
+                timing::show_fades(ui, config, part, availability, edits)
+            });
         }
         // Скорость есть у материала, а у слоя и у фигуры его нет.
         let is_drawn = |clip: &Clip| {
@@ -359,7 +420,9 @@ impl ShownTab<'_> {
                 document: self.panels.tracks.document,
                 prepared: self.panels.smooth_frames,
             };
-            timing::show_speed(ui, config, selection, frames, availability, edits)
+            deed::leading(ui, &["clip.set_speeds"], |ui| {
+                timing::show_speed(ui, config, selection, frames, availability, edits)
+            })
         };
         show_global_reset(ui, selection, availability, edits);
         speed
@@ -469,7 +532,7 @@ fn show_picture(
     ui: &mut Ui,
     config: &AppConfig,
     part: &InspectorSelection<'_>,
-    masks: MaskPanel<'_>,
+    (masks, scope): (MaskPanel<'_>, CaptionScope),
     keep: KeepCare,
     availability: Availability,
     edits: &mut Edits,
@@ -478,21 +541,44 @@ fn show_picture(
     // Вещество в чужой форме своего места не имеет, а размножать и гнуть разлитое по всему кадру нечего.
     let takes_form = part.clips().any(Clip::takes_form);
     let is_matter = part.clips().any(Clip::is_matter);
+    // Вид у субтитров из речи общий, и правят его другим именем.
+    let for_captions = titles::edits_all_captions(part, scope);
+    let (place, look): (&[&str], &[&str]) = if for_captions {
+        let place = &["captions.edit", "key.set", "path.set_point", "knob.stop"];
+        (place, &["captions.edit", "key.set", "knob.stop"])
+    } else {
+        let place = &["clip.set_look", "key.set", "path.set_point", "knob.stop"];
+        (place, &["clip.set_look", "key.set", "knob.stop"])
+    };
     if !capabilities.layer && !takes_form {
-        show_transform(ui, config, part, masks.frame, keep, availability, edits);
+        deed::leading(ui, place, |ui| {
+            show_transform(ui, config, part, masks.frame, keep, availability, edits)
+        });
     }
     if capabilities.text {
-        titles::show_room(ui, config, part, masks.frame, availability, edits);
+        deed::leading(ui, &["title.set_overflow"], |ui| {
+            titles::show_room(ui, config, part, (masks.frame, scope), availability, edits)
+        });
     }
-    show_opacity(ui, config, part, availability, edits);
+    deed::leading(ui, look, |ui| {
+        show_opacity(ui, config, part, availability, edits)
+    });
     show_clip_masks(ui, config, part, masks, availability, edits);
     if !is_matter {
-        copies::show(ui, config, part, availability, edits);
-        zones::show(ui, config, part, masks.zones, availability, edits);
-        pins::show(ui, config, part, masks.pins, availability, edits);
+        deed::leading(ui, &["copies.set", "key.set"], |ui| {
+            copies::show(ui, config, part, availability, edits)
+        });
+        deed::leading(ui, &["copies.set", "key.set"], |ui| {
+            zones::show(ui, config, part, masks.zones, availability, edits)
+        });
+        deed::leading(ui, &["pin.set", "key.set"], |ui| {
+            pins::show(ui, config, part, masks.pins, availability, edits)
+        });
     }
     if capabilities.video {
-        show_crop(ui, config, part, availability, edits);
+        deed::leading(ui, look, |ui| {
+            show_crop(ui, config, part, availability, edits)
+        });
     }
 }
 
@@ -517,7 +603,9 @@ fn selection_summary(
     let name = egui::Label::new(fonts::strong(label, 13.0, config.theme.text_primary)).truncate();
     let line = Vec2::new(ui.available_width(), NAME_HEIGHT);
     let line = ui.allocate_ui_with_layout(line, Layout::right_to_left(Align::Center), |line| {
-        let reset = own_look::summary(line, config, selection);
+        let reset = deed::leading(line, &["look.forget"], |line| {
+            own_look::summary(line, config, selection)
+        });
         line.with_layout(Layout::left_to_right(Align::Center), |rest| rest.add(name));
         reset
     });
@@ -564,7 +652,9 @@ fn show_transform(
         edits.commands.extend(reset);
     }
 
-    frame_fit::show(ui, config, selection, keep, availability, edits);
+    deed::leading(ui, &["format.fit", "format.forget"], |ui| {
+        frame_fit::show(ui, config, selection, keep, availability, edits)
+    });
     let uniform = selection.style_value(|style| style.uniform_scale);
     let scale_label = if uniform.single() == Some(&true) {
         "Scale"
@@ -629,8 +719,12 @@ fn show_transform(
         clip_spec(StyleParameter::Rotation),
     );
     show_clip_number(ui, config, selection, parameter, spec, availability, edits);
-    pivot_row(ui, config, selection, availability, edits);
-    motion_blur::show(ui, config, selection, availability, edits);
+    deed::leading(ui, &["clip.set_pivot"], |ui| {
+        pivot_row(ui, config, selection, availability, edits)
+    });
+    deed::leading(ui, &["clip.set_blur"], |ui| {
+        motion_blur::show(ui, config, selection, availability, edits)
+    });
     show_alignment(ui, config, selection, frame, availability, edits);
 }
 
@@ -850,7 +944,9 @@ fn show_audio(
         availability,
         edits,
     );
-    voice::show(ui, config, selection, cleaning, availability, edits);
+    deed::leading(ui, &["clip.set_voice_care"], |ui| {
+        voice::show(ui, config, selection, cleaning, availability, edits)
+    });
 }
 
 /// Глобальный reset остаётся отдельным, явно названным действием.
@@ -863,7 +959,20 @@ fn show_global_reset(
     ui.add_space(16.0);
     // Кнопка не бирюзовая: этим цветом выделены главные действия, а сброс стирает работу.
     let reset = Button::new("Reset all clip properties");
-    if ui.add_enabled(availability.is_enabled(), reset).clicked() {
+    if ui
+        .add_enabled(availability.is_enabled(), reset)
+        .leads_to(&[
+            "clip.set_look",
+            "knob.stop",
+            "clip.set_reversed",
+            "clip.set_speeds",
+            "clip.set_fades",
+            "motion.remove",
+            "clip.set_voice_care",
+            "clip.set_steadiness",
+        ])
+        .clicked()
+    {
         // Группа применяется целиком: вид, скорость и нарастания не расходятся.
         // Место в другом формате своё, и общий сброс его не касается: его возвращает «Reset» у имени клипа.
         let is_placed_by_format = selection.document().worn_format().is_some();

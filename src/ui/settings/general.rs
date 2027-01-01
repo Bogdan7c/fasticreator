@@ -3,6 +3,7 @@ use super::{
     SettingsAction, SettingsView,
     rows::{hint, number, row, switch, wide},
 };
+use crate::widgets::deed;
 use crate::{
     config::AppConfig,
     model::motion::MotionParameter,
@@ -48,14 +49,20 @@ pub(super) fn show(
             actions.push(SettingsAction::Workspace(WorkspaceAction::SetScale(scale)));
         }
     });
-    if switch(ui, config, "Autosave", settings.autosave) {
+    if deed::leading(ui, deed::OWNER_ONLY, |ui| {
+        switch(ui, config, "Autosave", settings.autosave)
+    }) {
         actions.push(SettingsAction::ToggleAutosave);
     }
     if settings.autosave {
-        autosave_period(ui, config, settings, actions);
+        deed::leading(ui, deed::OWNER_ONLY, |ui| {
+            autosave_period(ui, config, settings, actions)
+        });
     }
     hint(ui, config, "Starts after the project is saved once.");
-    unsaved_work(ui, config, settings.unsaved_work, actions);
+    deed::leading(ui, deed::OWNER_ONLY, |ui| {
+        unsaved_work(ui, config, settings.unsaved_work, actions)
+    });
     if switch(ui, config, "Keep music whole", settings.keep_music) {
         actions.push(SettingsAction::ToggleKeepMusic);
     }
@@ -64,7 +71,9 @@ pub(super) fn show(
         config,
         "Cutting words out of the text leaves the music under them playing on.",
     );
-    voice_countdown(ui, config, settings.voice, actions);
+    deed::leading(ui, deed::OWNER_ONLY, |ui| {
+        voice_countdown(ui, config, settings.voice, actions)
+    });
     if switch(ui, config, "Round motion paths", settings.round_paths) {
         actions.push(SettingsAction::ToggleRoundPaths);
     }

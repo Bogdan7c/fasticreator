@@ -15,6 +15,7 @@
 
 // Импортируем путь файла проекта: подсказка показывает, где лежит проект.
 use crate::widgets::clicks::Clicks as _;
+use crate::widgets::deed::LeadsTo as _;
 use std::path::Path;
 // Импортируем системное время: подсказка показывает, когда проект был записан.
 use std::time::SystemTime;
@@ -203,7 +204,8 @@ pub fn show(
                 ButtonLook::Accent,
                 Availability::enabled(),
                 config,
-            );
+            )
+            .leads_to(&["export.video"]);
             // Кнопка списка сочетаний клавиш.
             let shortcuts = labelled_button(
                 pinned,

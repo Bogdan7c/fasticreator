@@ -4,6 +4,7 @@ use super::LibraryAction;
 use crate::config::AppConfig;
 use crate::ui::notices;
 use crate::widgets::control::Availability;
+use crate::widgets::deed::LeadsTo as _;
 use crate::widgets::import_tile::{ImportTileWords, import_tile};
 use egui::{ScrollArea, Ui};
 
@@ -25,7 +26,10 @@ pub(super) fn show(
                 title: notices::LIBRARY_IMPORT_LABEL,
                 hint: notices::LIBRARY_IMPORT_HINT,
             };
-            if import_tile(content, words, availability, config).clicked() {
+            if import_tile(content, words, availability, config)
+                .leads_to(LibraryAction::ImportFiles.leads_to())
+                .clicked()
+            {
                 actions.push(LibraryAction::ImportFiles);
             }
             content.add_space(config.widget_layout.content_gap);

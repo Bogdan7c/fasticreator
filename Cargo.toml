@@ -173,6 +173,13 @@ opt-level = 3
 [profile.dev.package.measure]
 opt-level = 2
 
+# Значки интерфейса рисуются по отсчётам заново в каждом новом окне, а проверки открывают их сотнями; буквы титров укладывают в каждом кадре.
+[profile.dev.package.fasticreator-ui]
+opt-level = 2
+
+[profile.dev.package.lettering]
+opt-level = 2
+
 # Веса нейросетей — гигабайты чисел, и каждое переводится в вид для видеокарты: без оптимизации
 # модель готовилась бы минуту вместо секунд.
 [profile.dev.package.neural]

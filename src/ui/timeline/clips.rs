@@ -15,6 +15,7 @@ use crate::model::time::Time;
 use crate::state::drag::TimelineDrag;
 use crate::ui::timeline::ClipChoice;
 use crate::widgets::clicks::Clicks as _;
+use crate::widgets::deed::LeadsTo as _;
 use crate::widgets::hand::hand_modifiers;
 // Импортируем прямоугольник, границы, живописец и отклик: плашка рисуется по готовому месту.
 use egui::{Color32, Painter, PointerButton, Pos2, Rangef, Rect, Response, Sense, Stroke, Ui};
@@ -543,6 +544,11 @@ fn handle_clip_click(
     // Подпись нужна всегда: она объясняет и выбранность, и границы материала.
     let selection = Selection::of(state.is_clip_selected(clip.id()));
     announce_clip_chip(response, clip, selection);
+    let response = &response.clone().leads_to(match state.timeline.tool {
+        TimelineTool::Select => &["clip.move", "clip.trim", "clip.move_to_new_track"],
+        TimelineTool::Split => &["clip.split"],
+        TimelineTool::Trim => &["timeline.fine_trim", "timeline.restore_cuts"],
+    });
     // Дальше нас интересует только настоящий клик.
     if !response.clicked() {
         return;

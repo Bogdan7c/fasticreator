@@ -1,5 +1,6 @@
 //! Свои шаблоны на вкладке графики: заголовок с кнопкой папки, меню плитки и слова о ней.
 use super::{LibraryAction, labelled_icon_button, own_effects::show_files_row};
+use crate::widgets::deed::LeadsTo as _;
 use crate::{
     config::AppConfig,
     template_shelf::{ShelvedTemplate, TemplateKey},
@@ -67,14 +68,21 @@ pub(super) fn menu(
         } else {
             menu.data_mut(|kept| kept.insert_temp(id, name));
         }
-        if template.content.is_ok() && menu_row(menu, "Add at playhead", config).clicked() {
+        if template.content.is_ok()
+            && menu_row(menu, "Add at playhead", config)
+                .leads_to(LibraryAction::PlaceTemplate(key).leads_to())
+                .clicked()
+        {
             actions.push(LibraryAction::PlaceTemplate(key));
             menu.close();
         }
         if let Some(folder) = template.path.parent() {
             show_files_row(menu, folder, config, actions);
         }
-        if menu_row(menu, "Remove", config).clicked() {
+        if menu_row(menu, "Remove", config)
+            .leads_to(&["shelf.remove"])
+            .clicked()
+        {
             actions.push(LibraryAction::RemoveTemplate(key));
             menu.close();
         }

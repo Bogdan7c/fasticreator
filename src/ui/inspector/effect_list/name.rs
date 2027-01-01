@@ -3,6 +3,7 @@ use super::{
     EffectList,
     row::{DOT_WIDTH, NAME_SIZE},
 };
+use crate::widgets::deed::LeadsTo as _;
 use crate::widgets::keyboard::take_keyboard;
 use crate::{
     editor::EditorCommand,
@@ -72,6 +73,10 @@ impl EffectList<'_> {
             Named::Folder(_) => "Folder name",
         };
         field.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, true, label));
+        let field = field.leads_to(match owner {
+            Named::Effect(_) => &["effect.rename"],
+            Named::Folder(_) => &["effect_folder.rename"],
+        });
         if field.lost_focus() {
             ui.data_mut(|kept| kept.remove::<TypedName>(key));
             let is_cancelled = ui.input(|input| input.key_pressed(Key::Escape));

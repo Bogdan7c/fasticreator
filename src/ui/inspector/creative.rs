@@ -27,6 +27,7 @@ use crate::ui::effect_menu;
 use crate::widgets::button::{ButtonLook, labelled_button};
 use crate::widgets::chrome::{IconButtonSpec, icon_button_with};
 use crate::widgets::control::{Availability, Selection};
+use crate::widgets::deed;
 use crate::widgets::icons::IconKind;
 use crate::widgets::menu::menu_separator;
 use egui::{Align, Label, Layout, Popup, PopupCloseBehavior, RichText, Ui, Vec2};
@@ -228,7 +229,9 @@ fn show_offered_correction(
             });
         });
     });
-    applies_to::show_offered(ui, config, clips);
+    deed::leading(ui, &["effect.add", "effect.add_shared"], |ui| {
+        applies_to::show_offered(ui, config, clips)
+    });
     let panel = KnobPanel {
         config,
         owner: KnobOwner::Offered { clips, kind: &kind },
@@ -294,10 +297,14 @@ fn effect_header(
         row.set_height(HEADER_HEIGHT);
         row.with_layout(Layout::right_to_left(Align::Center), |end| {
             end.add_space(4.0);
-            if small_button(end, IconKind::Trash, "Remove effect", availability, config) {
+            if deed::leading(end, &["effect.remove"], |end| {
+                small_button(end, IconKind::Trash, "Remove effect", availability, config)
+            }) {
                 edits.commands.extend(effect_row.clips.remove(instance));
             }
-            show_effect_menu(end, &effect_row.presets, library, edits);
+            deed::leading(end, &["effect.set", "shelf.put"], |end| {
+                show_effect_menu(end, &effect_row.presets, library, edits)
+            });
             // Маска ограничивает место на картинке: у звукового эффекта его нет.
             if accepts_masks {
                 let hint = "Limit the effect with a mask";

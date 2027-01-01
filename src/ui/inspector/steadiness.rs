@@ -8,6 +8,7 @@ use super::{
     selection_view::{InspectorSelection, PropertyValue},
     tracks::{TrackPanel, search_row},
 };
+use crate::widgets::deed::LeadsTo as _;
 use crate::{
     config::AppConfig,
     model::{
@@ -363,7 +364,11 @@ fn show_state(
     };
     note(ui, trouble.to_owned());
     let button = Button::new(format!("Zoom in {percent:.0}% to hold"));
-    if ui.add_enabled(availability.is_enabled(), button).clicked() {
+    if ui
+        .add_enabled(availability.is_enabled(), button)
+        .leads_to(&["stabilize.study"])
+        .clicked()
+    {
         let change = |clip: &Clip| Some(known(clip).with_most_zoom(percent));
         edits.commands.extend(selection.change_steadiness(change));
     }

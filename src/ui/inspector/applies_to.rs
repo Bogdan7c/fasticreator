@@ -3,6 +3,7 @@ use super::{
     rows::{Edits, combo_row},
     selection_view::{InspectorSelection, pack_commands},
 };
+use crate::widgets::deed;
 use crate::{
     config::AppConfig,
     editor::EditorCommand,
@@ -164,14 +165,16 @@ pub(super) fn show_offered(ui: &mut Ui, config: &AppConfig, clips: &EditedClips<
     } else {
         Sharing::Clips(clips.count()).label()
     };
-    combo_row(
-        ui,
-        config,
-        TITLE,
-        &shown,
-        Availability::disabled("Adjust the color first"),
-        |_| {},
-    );
+    deed::leading(ui, &["effect.add", "effect.add_shared"], |ui| {
+        combo_row(
+            ui,
+            config,
+            TITLE,
+            &shown,
+            Availability::disabled("Adjust the color first"),
+            |_| {},
+        )
+    });
 }
 
 /// Строка «Applies to» под именем открытой правки.
@@ -201,23 +204,25 @@ pub(super) fn show(
         (group.as_deref(), Choice::Group),
         (clips.have_one_source().then_some(everywhere), Choice::File),
     ];
-    combo_row(ui, config, TITLE, shown, availability, |menu| {
-        for (label, choice) in choices {
-            let Some(label) = label else { continue };
-            let is_current = label == shown;
-            if !menu_marked_row(menu, label, is_current, config).clicked() || is_current {
-                continue;
+    deed::leading(ui, &["effect.share", "effect.detach"], |ui| {
+        combo_row(ui, config, TITLE, shown, availability, |menu| {
+            for (label, choice) in choices {
+                let Some(label) = label else { continue };
+                let is_current = label == shown;
+                if !menu_marked_row(menu, label, is_current, config).clicked() || is_current {
+                    continue;
+                }
+                edits.commands.push(match choice {
+                    Choice::Alone => EditorCommand::DetachClipEffect { clip, effect },
+                    Choice::Group => clips.share_with_all(instance),
+                    Choice::File => EditorCommand::ShareClipEffect {
+                        clip,
+                        effect,
+                        target: ShareTarget::Source,
+                    },
+                });
             }
-            edits.commands.push(match choice {
-                Choice::Alone => EditorCommand::DetachClipEffect { clip, effect },
-                Choice::Group => clips.share_with_all(instance),
-                Choice::File => EditorCommand::ShareClipEffect {
-                    clip,
-                    effect,
-                    target: ShareTarget::Source,
-                },
-            });
-        }
+        })
     });
 }
 

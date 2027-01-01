@@ -9,6 +9,7 @@ use super::{
     rows::{Edits, Home, NumberRowSpec, TypedRange, label_column, number_row, section_header},
     selection_view::{InspectorSelection, PropertyValue, TRACK_LOCKED_REASON},
 };
+use crate::widgets::deed;
 use crate::{
     config::AppConfig,
     editor::{
@@ -138,7 +139,9 @@ fn show_rows(
             row.colored_label(config.theme.text_primary, "Crossfade");
         }
         let hint = "Remove transition";
-        if small_button(row, IconKind::Trash, hint, availability, config) {
+        if deed::leading(row, &["transition.remove"], |row| {
+            small_button(row, IconKind::Trash, hint, availability, config)
+        }) {
             let (document, links) = (context.document, context.links);
             let removal = remove_transition(document, transition.id(), links);
             edits.commands.push(removal);
@@ -152,7 +155,9 @@ fn show_rows(
         }
         show_notes(ui, config, tools, owner, availability, edits);
     }
-    duration_row(ui, config, context, transition, availability, edits);
+    deed::leading(ui, &["transition.set_duration"], |ui| {
+        duration_row(ui, config, context, transition, availability, edits)
+    });
     if has_picture {
         let panel = KnobPanel {
             config,

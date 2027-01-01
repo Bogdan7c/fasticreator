@@ -8,6 +8,7 @@ use super::{
     selection_view::{InspectorSelection, PropertyValue},
     tracks::{TrackPanel, push, search_row},
 };
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::{
     config::AppConfig,
     editor::EditorCommand,
@@ -105,7 +106,9 @@ impl FollowSubject<'_> {
         availability: Availability,
         edits: &mut Edits,
     ) {
-        self.choose_object(ui, config, panel, playhead, availability, edits);
+        deed::leading(ui, self.led(), |ui| {
+            self.choose_object(ui, config, panel, playhead, availability, edits);
+        });
         let subject = TrackFor::Follower(self.follower);
         for search in panel
             .tool
@@ -208,6 +211,16 @@ impl FollowSubject<'_> {
         );
         wanted.smoothing = smooth.value.unwrap_or(wanted.smoothing);
         when_hidden_row(ui, config, &mut wanted.when_hidden, availability);
+    }
+
+    /// Имя языка, которым привязывают: у маски, конца линии и кадра они свои.
+    const fn led(&self) -> &'static [&'static str] {
+        match self.follower {
+            Follower::Clip(_) => &["tracking.follow"],
+            Follower::Mask { .. } => &["mask.follow"],
+            Follower::LineEnd { .. } => &["tracking.hold_line_end"],
+            Follower::Frame(_) => &["clip.set_steadiness"],
+        }
     }
 
     fn choose_object(
@@ -389,7 +402,8 @@ fn lay_row(
             ("Fill surface", FILL_HINT, Laying::Fill),
         ] {
             let look = ButtonLook::Raised;
-            let button = labelled_button(row, None, label, look, availability, config);
+            let button = labelled_button(row, None, label, look, availability, config)
+                .leads_to(&["tracking.lay"]);
             if button.on_hover_text(hint).clicked() {
                 edits.track = Some(TrackRequest::Lay(clip, laying));
             }

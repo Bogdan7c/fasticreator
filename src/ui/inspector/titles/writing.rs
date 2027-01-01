@@ -5,6 +5,8 @@ use super::{
     TitleRequest,
     rows::TitleRows,
 };
+use crate::widgets::deed;
+use crate::widgets::spoken;
 use crate::{model::text, state::title_tool::TextSelection, widgets::icons::IconKind};
 use egui::{Key, TextEdit, Ui, text::CharIndex};
 
@@ -43,7 +45,9 @@ fn field(
         editor = editor.hint_text("Mixed — type to replace");
     }
     let enabled = rows.availability.is_enabled();
-    let output = ui.add_enabled_ui(enabled, |ui| editor.show(ui)).inner;
+    let output = spoken::called(ui, "Text", |ui| {
+        ui.add_enabled_ui(enabled, |ui| editor.show(ui)).inner
+    });
     let selected = output
         .cursor_range
         .map(|range| byte_range(&text, range.as_sorted_char_range()));
@@ -115,7 +119,11 @@ fn part_note(end: &mut Ui, rows: &mut TitleRows<'_, '_>, range: text::TextRange)
         })
     });
     let reset = "Match the rest of the text";
-    if has_own_look && small_button(end, IconKind::Reset, reset, availability, config) {
+    if has_own_look
+        && deed::leading(end, &["title.reset_part"], |end| {
+            small_button(end, IconKind::Reset, reset, availability, config)
+        })
+    {
         rows.apply(text::TextEdit::ResetPart {
             range: range.clone(),
         });

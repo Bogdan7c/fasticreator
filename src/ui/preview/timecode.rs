@@ -3,6 +3,7 @@
 //! Щелчок выделяет всё, набор заменяет, Enter переходит, Escape возвращает прежнее.
 //! Понимает полный таймкод, его короткую запись и сдвиг от курсора: `515`, `5:15`, `+10`, `-2:00`.
 
+use crate::widgets::spoken;
 use egui::{Key, TextEdit, Ui, Vec2, text::CCursor, text::CCursorRange};
 
 use crate::config::AppConfig;
@@ -42,7 +43,8 @@ pub(super) fn show(
         .vertical_align(egui::Align::Center)
         .text_color(config.theme.text_primary)
         .id(id);
-    let response = ui.add_sized(FIELD_SIZE, field).on_hover_text(HINT);
+    let response = spoken::called(ui, "Time", |ui| ui.add_sized(FIELD_SIZE, field));
+    let response = response.on_hover_text(HINT);
     if response.gained_focus() {
         select_all(ui, id, &draft);
     }

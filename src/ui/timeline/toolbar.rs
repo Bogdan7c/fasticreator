@@ -4,6 +4,7 @@
 //! Масштаб меняет владелец состояния таймлайна ([`TimelineState`]) — тулбар передаёт ему
 //! точку якоря, посчитанную по видимому окну времени.
 
+use crate::widgets::deed;
 use egui::{Rect, Response, Sense, Ui, Vec2, WidgetInfo, WidgetType};
 
 use crate::config::AppConfig;
@@ -142,7 +143,10 @@ fn show_tools(
     let mut button = |row: &mut Ui, icon, label: &str, request, selection, availability| {
         let tooltip =
             hint_of(request).map_or_else(|| label.to_owned(), |keys| format!("{label} ({keys})"));
-        if toolbar_button(row, icon, &tooltip, selection, availability, config) {
+        let is_pressed = deed::leading(row, request.leads_to(), |row| {
+            toolbar_button(row, icon, &tooltip, selection, availability, config)
+        });
+        if is_pressed {
             actions.push(TimelineAction::Editor(request));
         }
     };
@@ -368,14 +372,17 @@ fn show_modes(
         state.timeline.toggle_main_magnet();
     }
     // Пауза при скраббинге: тянет ли плейхед воспроизведение за собой или останавливает его.
-    if mode_button(
-        right,
-        TimelineIconKind::PauseOnScrub,
-        "Pause on scrubbing",
-        Selection::of(frame.pause_on_scrub),
-        Availability::enabled(),
-        config,
-    ) {
+    let is_pressed = deed::leading(right, &["settings.set"], |right| {
+        mode_button(
+            right,
+            TimelineIconKind::PauseOnScrub,
+            "Pause on scrubbing",
+            Selection::of(frame.pause_on_scrub),
+            Availability::enabled(),
+            config,
+        )
+    });
+    if is_pressed {
         // Настройка принадлежит рабочему пространству, а не документу.
         actions.push(TimelineAction::Workspace(WorkspaceAction::SetPauseOnScrub(
             !frame.pause_on_scrub,

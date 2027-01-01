@@ -1,5 +1,6 @@
 //! Ячейки таблицы. Та, где стоит курсор, — обычное поле ввода: клавиши монтажа в нём молчат.
 use super::TableAction;
+use crate::widgets::deed::LeadsTo as _;
 use crate::widgets::{keyboard::take_keyboard, number_field::select_all};
 use crate::{
     config::AppConfig,
@@ -149,12 +150,20 @@ fn row_number(
     }
     response.context_menu(|menu| {
         let edits = [
-            ("Insert row above", CellEdit::InsertRow(row)),
-            ("Insert row below", CellEdit::InsertRow(row + 1)),
-            ("Delete row", CellEdit::RemoveRow(row)),
+            (
+                "Insert row above",
+                CellEdit::InsertRow(row),
+                "table.insert_row",
+            ),
+            (
+                "Insert row below",
+                CellEdit::InsertRow(row + 1),
+                "table.insert_row",
+            ),
+            ("Delete row", CellEdit::RemoveRow(row), "table.remove_row"),
         ];
-        for (label, edit) in edits {
-            if menu_row(menu, label, config).clicked() {
+        for (label, edit, name) in edits {
+            if menu_row(menu, label, config).leads_to(&[name]).clicked() {
                 actions.push(cells_of(table, edit));
                 menu.close();
             }
@@ -254,13 +263,19 @@ fn column_menu(
     actions: &mut Vec<TableAction>,
 ) {
     response.context_menu(|menu| {
-        if menu_row(menu, "Rename column", config).clicked() {
+        if menu_row(menu, "Rename column", config)
+            .leads_to(&["table.rename_column"])
+            .clicked()
+        {
             let header = CellPlace { row: None, column };
             start_writing(&menu.ctx().clone(), view, table, header);
             menu.close();
         }
         menu_separator(menu, config);
-        if menu_row(menu, "Delete column", config).clicked() {
+        if menu_row(menu, "Delete column", config)
+            .leads_to(&["table.remove_column"])
+            .clicked()
+        {
             actions.push(cells_of(table, CellEdit::RemoveColumn(column)));
             menu.close();
         }
@@ -310,6 +325,10 @@ fn write_cell(
             .margin(Margin::symmetric(INSET as i8 - 1, 4))
             .vertical_align(egui::Align::Center),
     );
+    let field = field.leads_to(match pen.place.row {
+        Some(_) => &["table.write_cell"],
+        None => &["table.rename_column"],
+    });
     let accent = Stroke::new(1.5, config.theme.accent);
     let outside = egui::StrokeKind::Inside;
     ui.painter().rect_stroke(area, 0.0, accent, outside);

@@ -1,5 +1,6 @@
 //! Предложение скачать нейросети и ход скачивания.
 use super::{creative::small_button, rows::TALL_ROW_HEIGHT};
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::{
     config::AppConfig,
     state::track_tool::NetworkView,
@@ -47,7 +48,10 @@ pub(super) fn network_rows(
             } else {
                 "Download"
             };
-            if labelled_button(ui, None, label, ButtonLook::Raised, ready, config).clicked() {
+            if labelled_button(ui, None, label, ButtonLook::Raised, ready, config)
+                .leads_to(&["models.fetch"])
+                .clicked()
+            {
                 answer = Some(NetworkAnswer::Fetch);
             }
             ui.add_space(NETWORK_GAP);
@@ -59,7 +63,9 @@ pub(super) fn network_rows(
                 row.colored_label(secondary, format!("Downloading… {text}"));
                 row.with_layout(Layout::right_to_left(Align::Center), |end| {
                     end.add_space(4.0);
-                    if small_button(end, IconKind::Close, "Stop download", ready, config) {
+                    if deed::leading(end, &["job.cancel"], |end| {
+                        small_button(end, IconKind::Close, "Stop download", ready, config)
+                    }) {
                         answer = Some(NetworkAnswer::Stop);
                     }
                 });
