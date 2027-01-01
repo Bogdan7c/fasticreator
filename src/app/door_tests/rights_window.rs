@@ -10,6 +10,9 @@ use egui::{Key, Modifiers, accesskit::Role};
 use egui_kittest::kittest::{By, NodeT as _};
 use protocol::{ClientRule, Decision};
 
+/// Что карточка говорит о ступени, правах по-своему, сроке и папках.
+mod card;
+
 const ALL_RIGHTS: &str = words::ALL_RIGHTS;
 
 /// Страница с раскрытой карточкой программы и подключённой программой.
@@ -169,7 +172,7 @@ fn another_step_does_not_lift_a_denied_export() {
         } else {
             press(window, "No");
         }
-        for step in ["Suggest", "Watch", "Edit"] {
+        for step in ["Suggest", "Watch", "No access", "Edit"] {
             press(window, step);
             assert_eq!(export_words(window), [Decision::Deny], "{step}");
         }
