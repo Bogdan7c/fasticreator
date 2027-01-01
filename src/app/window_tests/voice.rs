@@ -175,6 +175,38 @@ fn a_program_that_loses_the_microphone_is_not_recorded_further() {
     assert_eq!(studio.takes(), 0);
 }
 
+/// Диск задумался, окно записи не дождалось, а право отобрали, пока файл дописывался: позже на монтаж он не встаёт.
+#[test]
+fn a_take_the_disk_held_past_the_right_is_kept_aside() {
+    let mut studio = Studio::new();
+    studio.desk.done("voice.record", json!({}));
+    studio.counts_down();
+    studio.microphone.state().holds_on = true;
+    let app = studio.desk.app();
+    app.last_work.ends_within(Duration::ZERO);
+    app.keep_voice_take_now();
+    assert_eq!(app.leaving_voices.len(), 1);
+    studio.take_microphone_away();
+    studio.microphone.state().holds_on = false;
+    let path = studio.microphone.state().started.last().unwrap().clone();
+    let take = Take::whole(path, MediaTime::from_secs_f64(6.0), Instant::now());
+    studio.microphone.state().phase = RecordingPhase::Finished(take);
+    for _ in 0..200 {
+        studio.step();
+        if studio.desk.app().leaving_voices.is_empty() {
+            break;
+        }
+    }
+    assert!(studio.desk.app().leaving_voices.is_empty());
+    assert_eq!(studio.takes(), 0, "дубль встал без права");
+    assert!(matches!(
+        studio.last(),
+        Some(VoiceRecordingEnd::Failed { .. })
+    ));
+    let notice = studio.desk.app().state.last_notice.clone().unwrap();
+    assert!(notice.contains("lost its right"), "{notice}");
+}
+
 /// Остановили во время отсчёта — отменили, как и кнопкой. Лишняя остановка ничего не меняет.
 #[test]
 fn stopping_the_countdown_leaves_nothing() {
