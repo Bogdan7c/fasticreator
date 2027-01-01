@@ -3,7 +3,7 @@
 use super::{CopyLook, CopyPart};
 use crate::{
     error::{EngineError, Result},
-    films::film_moment,
+    films::{FilmMatrix, film_moment},
     fingerprint::{Fingerprint, SeenFile},
     render::OriginalFrame,
     time::MediaTime,
@@ -28,6 +28,9 @@ pub(crate) struct About {
     pub(crate) starts: Vec<i64>,
     /// Где кончается последний. `None` — вместе с файлом.
     pub(crate) end: Option<i64>,
+    /// Как лёг цвет ролика. В старых описаниях об этом не сказано: там всегда BT.709.
+    #[serde(default)]
+    pub(crate) matrix: FilmMatrix,
 }
 
 #[derive(Debug)]
@@ -45,6 +48,7 @@ pub(crate) struct CopyFrame {
     /// Момент ролика.
     pub(crate) moment: MediaTime,
     pub(crate) original: OriginalFrame,
+    pub(crate) matrix: FilmMatrix,
     /// Когда кадр виден в исходнике.
     pub(crate) from: MediaTime,
     pub(crate) until: Option<MediaTime>,
@@ -188,6 +192,7 @@ impl<L: CopyLook> CopyShelf<L> {
             original,
             starts,
             end,
+            matrix,
         } = &film.about;
         let next = starts.get(place + 1).copied().or(*end);
         Some(CopyFrame {
@@ -195,6 +200,7 @@ impl<L: CopyLook> CopyShelf<L> {
             part: number,
             moment: film_moment(place),
             original: *original,
+            matrix: *matrix,
             from: MediaTime::from_ticks(*starts.get(place)?),
             until: next.map(MediaTime::from_ticks),
         })
@@ -244,6 +250,7 @@ impl<L: CopyLook> CopyShelf<L> {
             original: OriginalFrame::plain(),
             starts: vec![part.span().start.ticks()],
             end: None,
+            matrix: FilmMatrix::default(),
         };
         let target = self.folder_of(part);
         let target = target.ok_or_else(|| EngineError::SourceMissing(part.source.clone()))?;

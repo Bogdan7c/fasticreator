@@ -176,6 +176,10 @@ impl Film for PlainFilm {
         Ok(())
     }
 
+    fn matrix(&self) -> FilmMatrix {
+        FilmMatrix::Bt709
+    }
+
     fn finish_in_steps(self: Box<Self>, step: Step<'_>) -> crate::error::Result<()> {
         let size = format!("{}x{}", self.size.width, self.size.height);
         let mut program = std::process::Command::new("ffmpeg")

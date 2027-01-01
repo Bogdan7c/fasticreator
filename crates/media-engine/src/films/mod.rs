@@ -10,6 +10,7 @@ use crate::{
     timeline::PixelSize,
 };
 use gpu::{Gpu, Texture};
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 mod format;
@@ -43,12 +44,26 @@ pub(crate) fn film_moment(index: usize) -> MediaTime {
     MediaTime::from_ticks(i64::midpoint(start.ticks(), end.ticks()))
 }
 
+/// В какой матрице лежит цвет своего ролика. Её помнят рядом с роликом, а пометке внутри не верят: декодеры VP8, SpeedHQ и JPEG называют BT.601, что бы ни записал кодер.
+///
+/// По умолчанию — BT.709: так записаны ролики, про которые ничего не сказано.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum FilmMatrix {
+    #[default]
+    Bt709,
+    Bt601,
+}
+
 /// Пишет картинки одну за другой в один файл. Пока он не дописан, под своим именем его нет.
 pub(crate) struct FilmWriter(FilmRoll);
 
 /// Куда ложатся кадры куска. Настоящий ролик пишет [`FilmWriter`], а проверкам кодер видеокарты недоступен.
 pub(crate) trait Film {
     fn add(&mut self, picture: &Texture) -> Result<()>;
+
+    /// Как лёг цвет. Без этого ролик верно не прочесть.
+    fn matrix(&self) -> FilmMatrix;
 
     fn finish(self: Box<Self>) -> Result<()> {
         self.finish_in_steps(&mut || Ok(()))
@@ -66,6 +81,10 @@ impl Film for FilmWriter {
         Self::add(self, picture)
     }
 
+    fn matrix(&self) -> FilmMatrix {
+        self.0.matrix()
+    }
+
     fn finish_in_steps(self: Box<Self>, step: Step<'_>) -> Result<()> {
         Self::finish_in_steps(*self, step)
     }
@@ -81,6 +100,19 @@ impl FilmWriter {
         source_rate: f64,
     ) -> Result<Self> {
         let mut roll = FilmRoll::open(gpu, size, recipe, source_rate)?;
+        roll.begin(path)?;
+        Ok(Self(roll))
+    }
+
+    /// То же для проверок: видеоблока у программной видеокарты нет, и картинки читает и жмёт процессор.
+    #[cfg(test)]
+    pub(crate) fn create_plain(
+        gpu: Gpu,
+        path: &Path,
+        size: PixelSize,
+        coder: (&str, &FilmRecipe),
+    ) -> Result<Self> {
+        let mut roll = FilmRoll::plain_by(gpu, size, coder)?;
         roll.begin(path)?;
         Ok(Self(roll))
     }

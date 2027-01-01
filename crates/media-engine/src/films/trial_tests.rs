@@ -1,7 +1,10 @@
 #![allow(clippy::unwrap_used)]
 //! Ход пробы: пауза, «Стоп», признаки жизни и кого винить. Кодер здесь подставной, а готовый ролик читают по-настоящему.
 use super::*;
-use crate::test_support::{gpu, media};
+use crate::{
+    films::FilmMatrix,
+    test_support::{gpu, media},
+};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const SIDE: PixelSize = PixelSize {
@@ -30,6 +33,10 @@ enum Codec {
 impl Film for ReadyFilm {
     fn add(&mut self, _: &Texture) -> Result<()> {
         Ok(())
+    }
+
+    fn matrix(&self) -> FilmMatrix {
+        FilmMatrix::Bt709
     }
 
     fn finish_in_steps(self: Box<Self>, step: crate::export::Step<'_>) -> Result<()> {

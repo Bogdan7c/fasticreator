@@ -3,7 +3,9 @@
 use super::*;
 use crate::{
     error::EngineError,
-    films::{FilmCoder, FilmFormat, FilmQuality, FilmRate, FilmRecipe},
+    films::{
+        Film, FilmCoder, FilmFormat, FilmMatrix, FilmQuality, FilmRate, FilmRecipe, FilmWriter,
+    },
     render::{Detail, FrameRenderer, RenderPace},
     test_support::*,
     timeline::{MediaSegment, VisualStyle},
@@ -143,6 +145,7 @@ pub(crate) fn put_film(
         original: frame.original.unwrap(),
         starts: starts.iter().copied().map(ticks).collect(),
         end: end.map(ticks),
+        matrix: FilmMatrix::Bt709,
     };
     shelf.put(&part, &about, &folder).unwrap();
 }
@@ -312,6 +315,61 @@ fn any_ffmpeg_coder_can_write_a_copy() {
         let shelf = make(&folder, quadrants(), &recipe);
         compare(&shelf, &montage(quadrants(), None), 1.0);
     }
+}
+
+/// То же, что на видеокарте, но без видеоблока: и ролик, и копию читает процессор. JPEG пишут в BT.601, остальное — в BT.709, а пометке в самом ролике верить нельзя: SpeedHQ и его называет BT.601.
+#[test]
+fn a_copy_by_a_coder_of_the_processor_keeps_the_colours() {
+    let quality = FilmRate::Quality(FilmQuality::High);
+    let source = media(
+        "quadrants-whole-colour.mp4",
+        "-f lavfi -i color=red:s=640x360:r=30:d=1,\
+drawbox=x=320:y=0:w=320:h=180:color=lime:t=fill,\
+drawbox=x=0:y=180:w=320:h=180:color=blue:t=fill,\
+drawbox=x=320:y=180:w=320:h=180:color=white:t=fill,\
+scale=out_color_matrix=bt709:out_range=tv,format=yuv444p \
+-c:v libx264 -crf 4 -colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv",
+    );
+    let coders = [
+        ("mjpeg", "pix_fmt=yuvj422p"),
+        ("mjpeg", "pix_fmt=yuvj444p"),
+        ("dnxhd", "profile=dnxhr_hq:pix_fmt=yuv422p"),
+        ("speedhq", ""),
+        ("cfhd", ""),
+        ("ffv1", ""),
+        ("utvideo", "pix_fmt=gbrp"),
+    ];
+    for (number, (name, options)) in coders.into_iter().enumerate() {
+        eprintln!("{name} {options}");
+        let recipe = on_processor(name, options, quality);
+        let folder = Folder::new(&format!("plain-{number}"));
+        let (shelf, part) = (folder.shelf(), part(source.clone()));
+        let open = |path: &Path, size, _| -> Result<Box<dyn Film>, EngineError> {
+            let film = FilmWriter::create_plain(gpu(), path, size, (name, &recipe))?;
+            Ok(Box::new(film))
+        };
+        let cancel = AtomicBool::new(false);
+        proxy_part(&gpu(), (&shelf, &part), &open, &cancel, &mut |_| {}).unwrap();
+        compare(&shelf, &montage(source.clone(), None), 0.5);
+    }
+}
+
+/// Матрица записана рядом с роликом. В описаниях, сделанных до этого, её нет, и такие копии лежат в BT.709: выбрасывать их не за что.
+#[test]
+fn an_old_description_of_a_copy_means_the_usual_matrix() {
+    let about = crate::copies::About {
+        original: crate::render::OriginalFrame::plain(),
+        starts: vec![0],
+        end: None,
+        matrix: FilmMatrix::Bt601,
+    };
+    let mut written = serde_json::to_value(&about).unwrap();
+    let read = |written: &serde_json::Value| -> crate::copies::About {
+        serde_json::from_value(written.clone()).unwrap()
+    };
+    assert_eq!(read(&written), about);
+    written.as_object_mut().unwrap().remove("matrix").unwrap();
+    assert_eq!(read(&written).matrix, FilmMatrix::Bt709);
 }
 
 #[test]

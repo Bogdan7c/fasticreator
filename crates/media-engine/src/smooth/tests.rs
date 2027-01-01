@@ -12,7 +12,7 @@ use crate::{
     copies::CopyShelf,
     denoise::NoiseLook,
     detail::DetailLook,
-    films::tests as films,
+    films::{FilmMatrix, tests as films},
     render::{FrameRenderer, OriginalFrame, PACKING, RenderPace},
     stacks::FramePrint,
     test_support::*,
@@ -397,6 +397,7 @@ fn put_broken(folder: &Folder, shelf: &SmoothShelf, part: &SmoothPart, original:
         frames: numbered
             .map(|(wanted, place)| (*wanted, Filled::Drawn(place)))
             .collect(),
+        matrix: FilmMatrix::Bt709,
     };
     shelf.put(part, &about, &unfinished).unwrap();
 }

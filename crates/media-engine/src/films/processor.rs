@@ -2,7 +2,10 @@
 //!
 //! Обычно кадры через процессор не ходят. Здесь это выбор владельца: формат, которого видеокарта не
 //! пишет, иначе не получить. Кадр рисует видеокарта, а процессор забирает его готовым.
-use super::recipe::{CONTAINERS, FilmRate, FilmRecipe};
+use super::{
+    FilmMatrix,
+    recipe::{CONTAINERS, FilmRate, FilmRecipe},
+};
 use crate::{
     error::{EngineError, Result},
     export::{
@@ -190,6 +193,15 @@ pub(super) struct ProcessorTrack {
 }
 
 impl ProcessorTrack {
+    /// Как прочесть цвет готового ролика.
+    pub(super) fn film_matrix(&self) -> FilmMatrix {
+        match self.matrix {
+            color::Space::BT470BG => FilmMatrix::Bt601,
+            // У RGB матрицы нет, и читатель её не спросит.
+            _ => FilmMatrix::Bt709,
+        }
+    }
+
     /// Контейнер, в который ляжет этот кодер.
     pub(super) fn container(name: &str) -> Result<Container> {
         let codec = find(name)?;
@@ -469,15 +481,14 @@ fn scaler(
     )
     .map_err(encode_error)?;
     // SAFETY: контекст жив; таблица коэффициентов статическая.
-    unsafe {
+    let status = unsafe {
         let source = ffi::sws_getCoefficients(ffi::SWS_CS_ITU709);
         let target = ffi::sws_getCoefficients(match matrix {
             color::Space::BT470BG => ffi::SWS_CS_ITU601,
             _ => ffi::SWS_CS_ITU709,
         });
-        // Из узкого диапазона — в тот, который ждёт формат. Для пары форматов без
-        // перевода цвета настройка не нужна, и отказ значит только это.
-        let _ = ffi::sws_setColorspaceDetails(
+        // Из узкого диапазона — в тот, который ждёт формат.
+        ffi::sws_setColorspaceDetails(
             scaler.as_mut_ptr(),
             source,
             0, /* srcRange */
@@ -486,7 +497,12 @@ fn scaler(
             0,       /* brightness */
             1 << 16, /* contrast */
             1 << 16, /* saturation */
-        );
+        )
+    };
+    if status < 0 {
+        // Картинка вышла бы, но в чужих цветах. Причины библиотека не называет.
+        let reason = format!("цвет из {from:?} в {format:?} ({matrix:?}) не перевести");
+        return Err(EngineError::Encode(reason));
     }
     Ok(scaler)
 }
@@ -544,6 +560,155 @@ mod tests {
             assert!(!has(name), "{name}");
         }
         assert!(coders.is_sorted_by(|one, other| one.name < other.name));
+    }
+
+    /// Столько точек хватает любому кодеру: мельче DNxHR не берёт.
+    const SIDE: PixelSize = PixelSize {
+        width: 640,
+        height: 360,
+    };
+
+    /// Доли красного и синего в яркости.
+    type Weights = (f64, f64);
+
+    const BT709: Weights = (0.2126, 0.0722);
+    const BT601: Weights = (0.299, 0.114);
+
+    /// Коды цвета: Y, Cb и Cr. `depth` — сколько в коде бит.
+    fn codes(color: [f64; 3], (red, blue): Weights, range: color::Range, depth: u32) -> [f64; 3] {
+        let light = red * color[0] + (1.0 - red - blue) * color[1] + blue * color[2];
+        let (offset, span, chroma) = match range {
+            color::Range::JPEG => (0.0, 255.0, 255.0),
+            _ => (16.0, 219.0, 224.0),
+        };
+        let away = |channel: f64, weight: f64| (channel - light) / (2.0 * (1.0 - weight));
+        [
+            offset + light * span,
+            128.0 + away(color[2], blue) * chroma,
+            128.0 + away(color[0], red) * chroma,
+        ]
+        .map(|code| code * f64::from(1_u32 << (depth - 8)))
+    }
+
+    /// Ровный цвет таким, каким его отдаёт видеокарта: P010, BT.709, обычный диапазон видео.
+    fn from_the_card(color: [f64; 3]) -> frame::Video {
+        let [light, blue, red] = codes(color, BT709, color::Range::MPEG, 10)
+            .map(|code| ((code.round() as u16) << 6).to_le_bytes());
+        let mut taken = frame::Video::new(SOURCE, SIDE.width, SIDE.height);
+        for point in taken.data_mut(0).as_chunks_mut::<2>().0 {
+            *point = light;
+        }
+        for pair in taken.data_mut(1).as_chunks_mut::<4>().0 {
+            *pair = [blue[0], blue[1], red[0], red[1]];
+        }
+        taken
+    }
+
+    /// Коды посреди кадра по описанию формата и сколько в них бит.
+    fn read(ready: &frame::Video) -> ([f64; 3], u32) {
+        // SAFETY: описания форматов статические.
+        let about = unsafe { &*ffi::av_pix_fmt_desc_get(ready.format().into()) };
+        let found = [0, 1, 2].map(|index| {
+            let own = about.comp[index];
+            let plane = own.plane as usize;
+            let rows = ready.plane_height(plane) as usize;
+            // Середина левой половины: строк и столбцов у цветности меньше, а цвет везде один.
+            let at =
+                ready.stride(plane) * (rows / 2) + own.step as usize * 40 + own.offset as usize;
+            let bytes = &ready.data(plane)[at..];
+            let code = if own.depth > 8 {
+                u16::from_le_bytes([bytes[0], bytes[1]])
+            } else {
+                bytes[0].into()
+            };
+            f64::from(code >> own.shift)
+        });
+        (found, about.comp[0].depth as u32)
+    }
+
+    /// Каждому кодеру картинка достаётся в его формате, матрице и диапазоне: сверяются сами коды, без сжатия и без нашего читателя.
+    #[test]
+    fn every_coder_is_given_the_codes_it_will_be_read_by() {
+        let coders = [
+            ("dnxhd", "profile=dnxhr_hq:pix_fmt=yuv422p"),
+            ("mjpeg", ""),
+            ("mjpeg", "pix_fmt=yuvj422p"),
+            ("mjpeg", "pix_fmt=yuvj444p"),
+            ("libx264", ""),
+            ("cfhd", ""),
+            ("ffv1", ""),
+            ("utvideo", "pix_fmt=gbrp"),
+        ];
+        // Чистые цвета и такие, какими они лежат в лёгкой копии: с запасом по краям.
+        let colors = [
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 1.0, 1.0],
+            [0.0, 0.0, 0.0],
+            [0.91, 0.08, 0.08],
+            [0.5, 0.3, 0.2],
+        ];
+        for (name, options) in coders {
+            let recipe = FilmRecipe {
+                coder: crate::films::FilmCoder::Processor(name.to_owned()),
+                options: options.to_owned(),
+                ..FilmRecipe::default()
+            };
+            let rate = crate::films::FRAME_RATE;
+            let mut track = ProcessorTrack::start_plain(name, &recipe, SIDE, rate).unwrap();
+            for color in colors {
+                let ready = track.translated(&from_the_card(color)).unwrap();
+                let (found, depth) = read(&ready);
+                let unit = f64::from(1_u32 << (depth - 8));
+                let wanted = if is_rgb(ready.format()) {
+                    color.map(|channel| channel * 255.0 * unit)
+                } else {
+                    let weights = match ready.color_space() {
+                        color::Space::BT470BG => BT601,
+                        color::Space::BT709 => BT709,
+                        other => panic!("{name}: {other:?}"),
+                    };
+                    codes(color, weights, ready.color_range(), depth)
+                };
+                let about = format!(
+                    "{name} {:?} {color:?}: {found:?} {wanted:?}",
+                    ready.format()
+                );
+                let is_close = found
+                    .iter()
+                    .zip(wanted)
+                    .all(|(one, own)| (one - own).abs() <= 2.0 * unit);
+                assert!(is_close, "{about}");
+            }
+            // JPEG читают только так, что бы ни стояло в пометке.
+            if name == "mjpeg" {
+                let kept = track.translated(&from_the_card([0.5; 3])).unwrap();
+                assert_eq!(kept.color_space(), color::Space::BT470BG);
+                assert_eq!(kept.color_range(), color::Range::JPEG);
+            }
+        }
+    }
+
+    /// Библиотека может и отказаться переводить цвет. Ни одному кодеру, который открылся, она не отказывает.
+    #[test]
+    fn colours_are_translated_for_every_coder() {
+        let rate = crate::films::FRAME_RATE;
+        let mut translated = 0;
+        for coder in processor_coders() {
+            let recipe = FilmRecipe {
+                coder: crate::films::FilmCoder::Processor(coder.name.clone()),
+                options: usual_options(&coder.name).to_owned(),
+                ..FilmRecipe::default()
+            };
+            // Иному кодеру не подходит размер кадра или частота: это не о цвете.
+            if let Ok(mut track) = ProcessorTrack::start_plain(&coder.name, &recipe, SIDE, rate) {
+                let ready = track.translated(&from_the_card([0.5, 0.3, 0.2]));
+                assert!(ready.is_ok(), "{}: {:?}", coder.name, ready.err());
+                translated += 1;
+            }
+        }
+        assert!(translated > 0);
     }
 
     #[test]
