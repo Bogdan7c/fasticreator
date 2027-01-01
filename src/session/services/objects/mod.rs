@@ -178,6 +178,7 @@ impl ObjectMemory {
     /// То, что эти службы помнят о проекте, переходит на этот. Маски и пути поиска называют проект в самом ответе, им переходить незачем.
     pub(in crate::session) fn opens(&self, project: ProjectTurn) {
         self.steady.opens(project);
+        self.masks.opens(project);
     }
 
     /// Как идут маски и накидки.
