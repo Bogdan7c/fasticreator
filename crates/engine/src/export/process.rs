@@ -278,6 +278,7 @@ impl Watch {
                 Ok(HelperMessage::Draft(told)) => draft = self.find(told),
                 Ok(HelperMessage::Unimproved(clips)) => self.report(RunEvent::Unimproved(clips)),
                 Ok(HelperMessage::ReadyToPlace) => self.report(RunEvent::ReadyToPlace),
+                Ok(HelperMessage::Shelved(own)) => self.report(RunEvent::Shelved(own)),
                 Ok(message) => {
                     last = Some(message);
                     break;
@@ -297,6 +298,7 @@ impl Watch {
                 HelperMessage::Progress(_)
                 | HelperMessage::Draft(_)
                 | HelperMessage::Unimproved(_)
+                | HelperMessage::Shelved(_)
                 | HelperMessage::ReadyToPlace
                 | HelperMessage::Skipped(_)
                 | HelperMessage::Rests(_),

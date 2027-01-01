@@ -1,8 +1,10 @@
 //! Просьбы, которые остаются в силе: вход поменяли посреди работы, и её делают заново, хотя за ней никто не смотрит.
 use super::{
     early::{Customer, DRAW, until},
+    track_again::led,
     *,
 };
+use crate::{model::project::TrackingEdit, session::services::objects::search::SEARCH};
 use protocol::VariantId;
 
 /// Столько монтаж стоит нетронутым, прежде чем просят снова.
@@ -90,6 +92,90 @@ fn what_comes_out_is_about_the_montage_of_now() {
     let job = afresh.orders(afresh.owner, balance::BALANCE, podcast());
     afresh.ended(job);
     assert!((bench.master() - afresh.master()).abs() < 1e-9);
+}
+
+/// Остаться в силе — значит посчитать заново, а не переписать то, что решили позже. Дорожку сделали громче — баланс ждут уже для неё. А общий выход, который он ставит, поставили рукой — повтора
+/// нет, сколько бы их ни было до того, и отказ называет, что изменилось.
+#[test]
+fn what_a_hand_has_set_since_is_never_written_over() {
+    let bench = Bench::new();
+    let customer = Customer::of(&bench);
+    bench.host.refuse_edits(NoEdits::Ending);
+    let pursued = customer.stands_on(balance::BALANCE, podcast());
+    until("работы", || pursued.is_placed());
+    let first = pursued.job();
+    louder(&bench, -12.0);
+    until("повтора", || {
+        pursued.is_placed() && pursued.job() != first
+    });
+    let before = bench.document().project_settings();
+    let audio = before.audio().with_master(Volume::from_db(-7.0));
+    let edits = before.with_audio(audio).edits_since(before);
+    bench.person(EditorCommand::EditProjectSettings { edits });
+    bench.host.accept_edits(NoEdits::Ending);
+    let JobState::Failed { refusal } = customer.end_without_a_slip(&pursued) else {
+        panic!("переписали поставленное рукой");
+    };
+    assert_eq!(reason(&refusal), "job.target_changed");
+    assert_eq!(refusal.details["changed"], json!(["output"]));
+    assert!((bench.master() + 7.0).abs() < 1e-6, "{}", bench.master());
+}
+
+/// Пока искали предмет, за которым поедет титр, титр привязали рукой к другому. Это сделали позже: титр остаётся при своей привязке, а лишнего предмета в проекте нет. Так же и чужой программе:
+/// её работа кончается `outdated`, ничего не тронув.
+#[test]
+fn a_title_tied_by_hand_meanwhile_keeps_its_tie() {
+    for is_program in [false, true] {
+        let (street, _) = led();
+        let title = street.title;
+        let tie = |follow| {
+            let clip = title;
+            let seen_at = Time::ZERO;
+            street
+                .bench
+                .person(EditorCommand::EditTracking(TrackingEdit::Follow {
+                    clip,
+                    follow,
+                    seen_at,
+                }));
+        };
+        let tied_to = || {
+            *street
+                .bench
+                .document()
+                .clip(title)
+                .unwrap()
+                .follow()
+                .unwrap()
+        };
+        let by_hand = tied_to();
+        tie(None);
+        let customer = Customer::of(&street.bench);
+        street.bench.host.refuse_edits(NoEdits::Ending);
+        let pursued = if is_program {
+            let job = street.searches(street.leading_title());
+            Ticket::of_tests(Some(job))
+        } else {
+            let pursued = customer.stands_on(SEARCH, street.leading_title());
+            until("поиска", || !street.orders().is_empty());
+            pursued
+        };
+        street.finds(240, Some(Ok(())));
+        // Найденное ждёт, пока разрешат править.
+        until("найденного", || street.orders().is_empty());
+        tie(Some(by_hand));
+        street.bench.host.accept_edits(NoEdits::Ending);
+        match customer.end(&pursued) {
+            JobState::Failed { refusal } if !is_program => {
+                assert_eq!(reason(&refusal), "job.target_changed");
+                assert_eq!(refusal.details["changed"], json!(["follow"]));
+            }
+            JobState::Outdated if is_program => {}
+            end => panic!("{is_program}: {end:?}"),
+        }
+        assert_eq!(tied_to(), by_hand);
+        assert_eq!(street.objects().len(), 1, "{is_program}");
+    }
 }
 
 /// Человек тянет ползунок: на каждый его шаг просить заново незачем. Отпустил — просят один раз.

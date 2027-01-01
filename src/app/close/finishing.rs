@@ -1,0 +1,137 @@
+//! Заказанное человеком, что закрытие окна оборвало бы без следа: подгонка цвета, ввоз файлов, субтитры в файл, своя кривая на полке. Его доводят до конца и только потом закрывают.
+//!
+//! Остальное не держит окна: расшифровка речи, скачивание, кадры впрок кладут готовое на диск по частям и в другой раз продолжают с того же места.
+use super::CloseState;
+use crate::{
+    app::{EditorApp, window_controller::CutShort},
+    session::works::Ticket,
+    ui::{
+        confirm::{self, WorksCloseAnswer},
+        notices,
+    },
+};
+use protocol::JobState;
+use std::time::{Duration, Instant};
+
+/// Чего ждут перед закрытием.
+#[derive(Debug, PartialEq)]
+pub(in crate::app) struct Finishing {
+    since: Instant,
+    /// Всё, чего ждали: сорвалось — человек узнаёт об этом, пока окно ещё здесь.
+    works: Vec<Ticket>,
+}
+
+impl Finishing {
+    fn begin(works: &[CutShort]) -> Self {
+        let mut own = Self {
+            since: Instant::now(),
+            works: Vec::new(),
+        };
+        own.remember(works);
+        own
+    }
+
+    fn remember(&mut self, works: &[CutShort]) {
+        for CutShort { ticket, .. } in works {
+            if !self.works.contains(ticket) {
+                self.works.push(ticket.clone());
+            }
+        }
+    }
+
+    /// Сколько ещё молчать: кончится раньше — и говорить было не о чем. `None` — пора спросить.
+    fn stays_silent_for(&self, appears_after: Duration) -> Option<Duration> {
+        let left = appears_after.checked_sub(self.since.elapsed())?;
+        (!left.is_zero()).then_some(left)
+    }
+}
+
+impl EditorApp {
+    /// Закрывает окно, когда кончится то, что оборвать нельзя. Нет такого — сразу.
+    pub(super) fn close_after_works(&mut self) {
+        let works = self.works_cut_short();
+        if works.is_empty() && !self.shelves.is_waiting() {
+            self.part_with_the_project();
+        } else {
+            self.close = CloseState::FinishesWorks(Finishing::begin(&works));
+        }
+    }
+
+    fn works_cut_short(&self) -> Vec<CutShort> {
+        self.controller
+            .works_cut_short_by_closing(self.engine_ports.works())
+    }
+
+    /// Спрашивают ли о них уже. До этого окно молча ждёт.
+    pub(super) fn asks_about_works(&self) -> bool {
+        let appears_after = self.config.layout.works.appears_after;
+        matches!(&self.close, CloseState::FinishesWorks(own) if own.stays_silent_for(appears_after).is_none())
+    }
+
+    /// Кончилось ли всё, чего ждали. Тогда с проектом расстаются как обычно: о правке, которую внесла работа, спросят или запишут её сами.
+    pub(super) fn follow_works_before_close(&mut self) {
+        if !matches!(self.close, CloseState::FinishesWorks(_)) {
+            return;
+        }
+        // Раньше взгляда на начатые: сорвётся любая между этими двумя взглядами — её увидят.
+        let left = self.works_cut_short();
+        let CloseState::FinishesWorks(finishing) = &mut self.close else {
+            return;
+        };
+        // Одна работа вправе заказать следующую.
+        finishing.remember(&left);
+        let mut states = finishing
+            .works
+            .iter()
+            .map(|own| self.controller.work_state(own));
+        if states.any(|state| matches!(state, JobState::Failed { .. } | JobState::Outdated)) {
+            self.call_off_closing();
+        } else if left.is_empty() && !self.shelves.is_waiting() {
+            self.close = CloseState::Open;
+            self.part_with_the_project();
+        }
+    }
+
+    /// То, что доделывали перед закрытием, сорвалось. Окно остаётся: слова об этом прочтут в нём, и человек решит, закрывать ли.
+    pub(in crate::app) fn call_off_closing(&mut self) {
+        if matches!(self.close, CloseState::FinishesWorks(_)) {
+            self.close = CloseState::Open;
+            self.closing_is_called_off = true;
+        }
+    }
+
+    pub(in crate::app) fn show_works_close_question(&mut self, ui: &mut egui::Ui) {
+        let CloseState::FinishesWorks(finishing) = &self.close else {
+            return;
+        };
+        let appears_after = self.config.layout.works.appears_after;
+        if let Some(left) = finishing.stays_silent_for(appears_after) {
+            confirm::hold_input(ui);
+            ui.ctx().request_repaint_after(left);
+            return;
+        }
+        let mut doing: Vec<&str> = self.works_cut_short().iter().map(|own| own.doing).collect();
+        if self.shelves.is_waiting() {
+            doing.push(notices::WRITING_TO_SHELVES);
+        }
+        // Поиск и путь по нему — две работы с одним именем.
+        doing.dedup();
+        let question = notices::works_close_question(&doing);
+        let Some(answer) = confirm::show_works_close(ui, &self.config, &question) else {
+            return;
+        };
+        let CloseState::FinishesWorks(finishing) =
+            std::mem::replace(&mut self.close, CloseState::Open)
+        else {
+            return;
+        };
+        if answer == WorksCloseAnswer::StopAndClose {
+            for work in &finishing.works {
+                self.controller.stop_work(work);
+            }
+            self.part_with_the_project();
+            // Разрешение на закрытие читается в начале следующего кадра.
+            ui.ctx().request_repaint();
+        }
+    }
+}

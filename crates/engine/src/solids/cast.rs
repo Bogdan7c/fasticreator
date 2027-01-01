@@ -168,10 +168,7 @@ pub(super) struct CastBody {
 }
 
 essence::essence! {
-    struct CastBody { actor, part, form, living }
-    apart {
-        middle: "где тело стоит, записано в шагах",
-    }
+    struct CastBody { actor, part, form, middle, living }
 }
 
 /// Снятые силуэты по клипам.
@@ -661,19 +658,62 @@ impl Cast {
 
     /// Отпечаток самих тел. Миры с разными отпечатками считают порознь с первого шага, а файл с посчитанным носит его в имени.
     pub(super) fn print(&self) -> u64 {
+        // Без `..`: о новом поле надо решить, меняет ли оно падение.
+        let Self {
+            units: Units { pixels },
+            // Кто участвует, назвал документ, а что они делают, записано в шагах.
+            actors: _,
+            links: _,
+            joints: _,
+            forms,
+            bodies,
+            strips,
+            ties,
+            // Сосчитаны по самим связям.
+            own_ties: _,
+            // Где точки опоры стоят, записано в шагах.
+            anchors: _,
+            bonds: Bonds(bonds),
+            spring_ends: _,
+            // Нужно только рисованию.
+            growths: _,
+            // Кто с кем не сталкивается, сведено в `strangers`.
+            apart: _,
+            groups: _,
+            companies: _,
+            brittle,
+            basin,
+            pours,
+            air,
+            puffs,
+            pond,
+            // Сами волны записаны в шагах, а сторона кадра названа сеткой.
+            waters: _,
+            pond_frame: _,
+        } = self;
+        let forms: Vec<_> = forms.iter().map(Form::print).collect();
         let mut mark = Mark::default();
-        mark.tell(&self.bodies);
-        mark.tell(&self.forms.iter().map(Form::print).collect::<Vec<_>>());
-        mark.tell(&self.strips);
-        mark.tell(&self.ties);
-        mark.tell(&self.brittle);
-        self.note_matter(&mut mark);
-        self.note_gas(&mut mark);
-        self.note_waves(&mut mark);
-        mark.tell(&self.bonds.0);
+        mark.tell(bodies);
+        mark.tell(&forms);
+        mark.tell(strips);
+        mark.tell(ties);
+        mark.tell(brittle);
+        mark.tell(basin);
+        mark.tell(pours);
+        mark.tell(air);
+        mark.tell(puffs);
+        mark.tell(pond);
+        mark.tell(bonds);
         mark.tell(&self.strangers());
-        mark.tell(&self.units.pixels);
+        mark.tell(pixels);
         mark.number()
+    }
+
+    /// Центр тяжести в единицах расчёта, растянутый вширь вместе с самой формой.
+    pub(super) fn middle_of(&self, body: &CastBody) -> [f32; 2] {
+        let [x, y] = body.middle;
+        let stretch = self.actors[body.actor].stretch();
+        [x * stretch, y].map(|side| self.units.length(side))
     }
 
     /// Вес одного узелка куска: все они весят поровну.

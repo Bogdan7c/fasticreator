@@ -23,7 +23,9 @@ use crate::model::creative::Transition;
 use crate::model::ids::{CompoundId, MediaId};
 use crate::model::knowledge::Knowledge;
 use crate::model::physics::Bodies;
-use crate::model::project::{ClipContent, MontageView, Project, SequenceId, Surrounded, TrackKind};
+use crate::model::project::{
+    ClipContent, MontageView, Project, SequenceId, Surrounded, TrackKind, describe_together,
+};
 use crate::model::settings::{AudioSettings, FrameSize, ProjectSettings};
 use crate::model::time::Time;
 use essence::{Essence, Words};
@@ -164,6 +166,26 @@ impl PlaybackPlan {
         })
     }
 
+    /// Тот же план, но из файлов в нём только те, из которых складывают картинку: остальная библиотека к ней не относится.
+    #[must_use]
+    pub(crate) fn with_drawn_files(mut self) -> Self {
+        let drawn = self.picture_files();
+        self.sources
+            .retain(|source| drawn.contains(&source.resolved().media()));
+        self
+    }
+
+    /// Тот же план, но клипы открытого монтажа в нём ещё никуда не поставлены: [`Clip::unplaced`].
+    #[must_use]
+    pub(crate) fn unplaced(&self) -> Self {
+        let mut own = self.clone();
+        let tracks = own.montage.visual.tracks.iter_mut();
+        for clip in tracks.flat_map(PlaybackTrack::clips_mut) {
+            clip.clip = clip.clip.unplaced();
+        }
+        own
+    }
+
     /// Мир открытого монтажа без самого плана: по нему узнают, та же ли это физика. `None` — в монтаже никто не падает.
     pub(crate) fn world_of(project: &Project, knowledge: &Knowledge) -> Option<World> {
         let around = Surroundings::of(knowledge, None);
@@ -226,7 +248,16 @@ impl PlaybackPlan {
         let clips = tracks.flat_map(PlaybackTrack::clips);
         let files = clips.filter_map(|clip| match clip.content() {
             ClipContent::Media(media) => Some(*media),
-            _ => None,
+            // Своя картинка каждой частицы.
+            ClipContent::Simulation(simulation) => simulation.media(),
+            ClipContent::Text { .. }
+            | ClipContent::Shape(_)
+            | ClipContent::Adjustment
+            | ClipContent::Compound(_)
+            | ClipContent::Group { .. }
+            | ClipContent::Matter
+            | ClipContent::Instrument(_)
+            | ClipContent::Force => None,
         });
         files.collect()
     }
@@ -298,7 +329,7 @@ fn digest_of(described: &impl std::fmt::Debug) -> u64 {
     }
     let mut digest = Digest(DefaultHasher::new());
     // Запись в счётчик отказать не может.
-    let _ = write!(digest, "{described:?}");
+    let _ = describe_together(|| write!(digest, "{described:?}"));
     digest.0.finish()
 }
 
@@ -336,16 +367,16 @@ impl MontagePlan {
             .collect();
         let mut visual = PlaybackBranch::default();
         let mut audio = PlaybackBranch::default();
+        let views = project.lookout(montage.tracks(), &around.knowledge);
         for (layer_order, track) in montage.tracks().iter().enumerate() {
             let branch = match track.kind() {
                 TrackKind::Video | TrackKind::Text => &mut visual,
                 TrackKind::Audio => &mut audio,
             };
             branch.tracks.push(PlaybackTrack::snapshot(
-                project,
+                &views,
                 track,
                 layer_order,
-                montage.tracks(),
                 around,
                 &insides,
             ));
@@ -443,5 +474,7 @@ impl PlaybackBranch {
     }
 }
 
+#[cfg(test)]
+mod chain_tests;
 #[cfg(test)]
 mod tests;

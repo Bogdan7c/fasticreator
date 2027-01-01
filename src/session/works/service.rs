@@ -2,7 +2,7 @@
 use super::{
     craft::{
         About, Answers, Asking, Craft, Edit, End, Goods, Occupation, Ordered, PriorEdit,
-        SignsOfLife, Telling, Yields,
+        SignsOfLife, Telling, Yields, inputs_of,
     },
     drafts::{self, Placed, Ready},
     recipe::{Order, Origin, Request, SourceFiles},
@@ -22,7 +22,7 @@ use kernel::{
 };
 use protocol::{
     Capability, CapabilityKind, HistoryEffect, InputVersions, JobInput, Refusal, RefusalCode,
-    Value, VariantId,
+    Right, Value, VariantId,
 };
 use serde_json::json;
 use std::{
@@ -40,6 +40,8 @@ pub(super) trait Service: Send + Sync {
     fn about(&self) -> About;
     /// Чем она занята, словами для человека.
     fn doing(&self) -> &'static str;
+    /// Пропадёт ли сделанное, если её оборвать: итог у неё один, правка проекта или файл.
+    fn is_all_or_nothing(&self) -> bool;
     fn variant_of(&self, input: &Value) -> Option<VariantId>;
     fn order(&self, input: &Value, asking: &Asking<'_>) -> Result<Acted, Refusal>;
     /// О чём её спрашивают.
@@ -240,8 +242,8 @@ fn job_of<Own: Craft>(
         priority,
     } = ordered;
     let inputs = about.as_ref().map(|frozen| {
-        let (document, knowledge) = (&frozen.document, &frozen.knowledge);
-        own.inputs(&errand, document, knowledge).into_parts()
+        let seen = (&frozen.document, &frozen.knowledge);
+        inputs_of(own, &errand, seen).into_parts()
     });
     let (versions, files) = inputs.unwrap_or_default();
     let over = own.marked_when_over(&errand);
@@ -330,6 +332,11 @@ impl<Own: Craft> Service for Of<Own> {
         self.0.described().doing
     }
 
+    fn is_all_or_nothing(&self) -> bool {
+        let own = self.0.described();
+        own.history == HistoryEffect::OneStep || own.rights.contains(&Right::WriteFiles)
+    }
+
     #[cfg(test)]
     fn prove_its_inputs(&self) {
         super::proof::prove(&self.0);
@@ -387,9 +394,7 @@ impl<Own: Craft> Service for Of<Own> {
             desk.tools.memory().opens(project);
         }
         let inputs = |document: &Project, knowledge: &Knowledge| {
-            self.0
-                .inputs(&parcel.errand, document, knowledge)
-                .versions()
+            inputs_of(&self.0, &parcel.errand, (document, knowledge)).versions()
         };
         let (made, is_outdated) = {
             let order = (parcel.about, parcel.order_of(&run));
@@ -538,9 +543,7 @@ impl<Own: Craft> Of<Own> {
             return Finished::Settled(host.finish_job(run, Outcome::Failed(refusal), &ordered));
         }
         let inputs = |document: &Project, knowledge: &Knowledge| {
-            self.0
-                .inputs(&parcel.errand, document, knowledge)
-                .versions()
+            inputs_of(&self.0, &parcel.errand, (document, knowledge)).versions()
         };
         host.finish_job_editing(
             run,

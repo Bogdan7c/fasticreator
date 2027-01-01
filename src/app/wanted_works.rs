@@ -27,6 +27,14 @@ struct Wanted {
     since: Instant,
 }
 
+/// Просьба, от которой при закрытии окна не осталось бы ничего.
+#[derive(Debug, Clone)]
+pub struct CutShort {
+    pub ticket: Ticket,
+    /// Чем она занята, словами для человека.
+    pub doing: &'static str,
+}
+
 struct AtWork {
     kind: String,
     owner: Option<ClientId>,
@@ -66,6 +74,26 @@ impl WantedWorks {
         let all = self.all.borrow();
         let own = all.iter().find(|own| own.number == number)?;
         Some(own.ticket.clone())
+    }
+
+    /// Просьбы, которые закрытие окна оборвало бы без следа. Остановленную не считают: от неё отказались сами.
+    pub fn cut_short_by_closing(
+        &self,
+        works: &Works,
+        state_of: impl Fn(&Ticket) -> JobState,
+    ) -> Vec<CutShort> {
+        let all = self.all.borrow();
+        let lost = all.iter().filter(|own| {
+            let state = state_of(&own.ticket);
+            works.is_all_or_nothing(&own.action) && !state.is_over() && state != JobState::Stopping
+        });
+        let named = lost.filter_map(|own| {
+            Some(CutShort {
+                ticket: own.ticket.clone(),
+                doing: works.doing(&own.action)?,
+            })
+        });
+        named.collect()
     }
 
     /// Просьбы, о конце которых окно ещё не слышало, и сколько их было всего.

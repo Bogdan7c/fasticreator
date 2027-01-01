@@ -19,7 +19,7 @@ pub(super) struct Stuck {
     /// Где проект жил, когда спросили. Переехал — до этого места ему дела больше нет.
     lived_at: Option<PathBuf>,
     /// Чего человек хотел, когда выяснилось, что записать нельзя: закрыть окно, открыть другой проект.
-    intent: Option<PendingIntent>,
+    pub(super) intent: Option<PendingIntent>,
     urgency: Urgency,
 }
 

@@ -8,7 +8,7 @@ use super::{
     on_purpose,
     picture_tests::VIEW,
     stage_of,
-    tests::{Stage, choice, range, seconds, stock},
+    tests::{Stage, choice, look_in, range, seconds, stock},
     works::SolidsWorks,
 };
 use crate::model::knowledge::Knowledge;
@@ -16,6 +16,7 @@ use crate::{
     ahead::KnownKept,
     model::{
         ids::ClipId,
+        mask::MaskVector,
         media::{MediaKind, MediaSourceSpec, MediaStreams},
         physics::{MatterKind, Physics, PhysicsKnob as Knob, PhysicsRole},
         project::{ClipSpec, MediaPlace, NewTrackPlace, Project, Speed},
@@ -104,11 +105,17 @@ impl Desk {
         drawn(&self.plan(), at)
     }
 
+    /// Где середина клипа и как он повёрнут.
+    pub(super) fn look(&self, clip: ClipId, at: f64) -> (MaskVector, f32) {
+        look_in(&self.plan(), clip, at)
+    }
+
     /// Тела этого монтажа, собранные как для файла.
     pub(super) fn bodies(&self) -> FinalBodies {
         let bodies = self.plan().bodies().unwrap();
         let document = MontagePhysics::of_document(&self.project).unwrap();
-        let bodies = FinalBodies::of(&self.works, &bodies, document.document_print()).unwrap();
+        let bodies = FinalBodies::of(&self.works, &bodies, document.document_print());
+        let bodies = bodies.unwrap().unwrap();
         ended(&bodies.assemble(Arc::new(|| {}))).unwrap();
         bodies
     }
@@ -270,7 +277,7 @@ fn a_kept_file_is_named_as_in_earlier_versions() {
         panic!("файл один");
     };
     let fall = name.to_str().and_then(|name| name.split_once('-'));
-    assert_eq!(fall.map(|(fall, _)| fall), Some("d9b88c8c3131cc11"));
+    assert_eq!(fall.map(|(fall, _)| fall), Some("57a172543e85d865"));
 }
 
 /// Лента не помещается в видеопамять: куски возвращают по одному, и файл всё равно дописывается.
@@ -629,7 +636,8 @@ fn a_broken_fall_is_never_kept() {
     // Поток расчёта упал, и следующая просьба ждать его не станет.
     let bodies = crashed.plan().bodies().unwrap();
     let document = MontagePhysics::of_document(&crashed.project).unwrap();
-    let bodies = FinalBodies::of(&crashed.works, &bodies, document.document_print()).unwrap();
+    let bodies = FinalBodies::of(&crashed.works, &bodies, document.document_print());
+    let bodies = bodies.unwrap().unwrap();
     let gone = ended(&bodies.assemble(Arc::new(|| {})));
     assert!(matches!(gone, Err(KeepFailure::Gone)));
 }

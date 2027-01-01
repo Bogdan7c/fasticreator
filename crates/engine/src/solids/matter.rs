@@ -16,7 +16,6 @@ use crate::{
     },
     plan::{Purpose, track::PlaybackClip},
 };
-use essence::Mark;
 use physics::{Basin, Build, Form, Hold, Laid, Source, Stuff};
 use std::{ops::Range, sync::Arc};
 
@@ -537,11 +536,6 @@ impl Cast {
     /// Сколько в мире мест под крупинки.
     pub(super) fn grains(&self) -> usize {
         self.basin.as_ref().map_or(0, |basin| basin.grains)
-    }
-
-    pub(super) fn note_matter(&self, mark: &mut Mark) {
-        mark.tell(&self.basin);
-        mark.tell(&self.pours);
     }
 }
 

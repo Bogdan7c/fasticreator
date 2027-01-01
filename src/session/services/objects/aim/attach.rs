@@ -23,9 +23,10 @@ use crate::{
     editor::{DocumentChange, EditorCommand},
     engine::{laid_area, models::chosen, object_tracking::Sought, ports::input},
     model::{
-        ids::{ClipId, EffectId, MaskId},
+        ids::{ClipId, EffectId, MaskId, MediaId},
         knowledge::Knowledge,
         mask::{ClueSide, MaskOwner, MaskTemplate, MaskVector},
+        media::MediaSource,
         project::{ClipContent, Follower, MaskEdit, PictureSpot, Place, Project, TrackFor},
         time::Time,
         tracking::WhenHidden,
@@ -38,6 +39,7 @@ use crate::{
         underway::{Underway, left},
     },
 };
+use document::file_stamp::ContentMark;
 use kernel::{WhileInHand, reasons};
 use media_engine::cutouts::{Clue, Hint, Side};
 use model_store::Model;
@@ -48,6 +50,7 @@ use operations::{
         Around, Wire as _,
         amounts::FramePoint,
         ids::{Numbered as _, Ref},
+        media::ContentMark as WireMark,
         time::Moment,
         tracking as wire,
     },
@@ -56,7 +59,10 @@ use protocol::{ActsOn, HistoryEffect, OperationId, Refusal, RefusalCode, Right, 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, json};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::{
+    path::Path,
+    sync::{Arc, Mutex, PoisonError},
+};
 
 pub const ATTACH: &str = "tracking.attach";
 
@@ -90,6 +96,13 @@ pub enum Stance {
 #[serde(deny_unknown_fields)]
 pub struct Seen {
     subject: Subject,
+    /// Файл, на картинке которого это увидели.
+    media: Ref<MediaId>,
+    /// Какой его кадр смотрели. Под точкой теперь другой файл или другой кадр — найденному не верят и смотрят заново.
+    moment: Moment,
+    /// Каким тогда было содержимое файла: `content` из `media`. Не названо — за то, что файл не подменили, отвечаете вы.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    content: Option<WireMark>,
     /// Углы на картинке файла, в долях её ширины от середины.
     corners: wire::Corners,
     /// Какое из прочтений сети это было. Нужно, только чтобы вырезать по предмету эффект.
@@ -196,7 +209,7 @@ pub struct Aimed {
     pub at: Time,
     pub point: MaskVector,
     pub to: Wished,
-    pub seen: Option<Target>,
+    pub seen: Option<(Target, SeenOn)>,
     pub stance: Option<Stance>,
     pub completes: Option<PriorEdit>,
 }
@@ -214,8 +227,11 @@ impl AttachInput {
             at: Moment::write(&aimed.at),
             point: FramePoint::write(&aimed.point),
             to: aimed.to,
-            seen: aimed.seen.map(|own| Seen {
+            seen: aimed.seen.map(|(own, on)| Seen {
                 subject: own.subject,
+                media: Ref::write(&on.source),
+                moment: Moment::write(&on.moment),
+                content: on.content.as_ref().map(WireMark::write),
                 corners: wire::Corners::write(&own.on_picture),
                 reading: own.reading,
             }),
@@ -223,6 +239,41 @@ impl AttachInput {
             completes: aimed.completes,
             repeats: None,
         }
+    }
+}
+
+/// Картинка, на которой увидели цель.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SeenOn {
+    source: MediaId,
+    /// Кадр файла.
+    moment: Time,
+    /// Содержимое файла, если его уже знали.
+    content: Option<ContentMark>,
+}
+
+impl SeenOn {
+    /// Та, что под точкой в этом документе.
+    pub fn under(document: &Project, spot: &PictureSpot) -> Self {
+        let source = document.media_source(spot.source);
+        Self {
+            source: spot.source,
+            moment: spot.moment,
+            content: source.and_then(MediaSource::content_mark),
+        }
+    }
+
+    /// Та же ли это картинка, что и `now`. О содержимом молчали — верят, но не повтору: между ним и первой просьбой файл и могли подменить.
+    fn is_still(&self, now: &Self, is_repeat: bool) -> bool {
+        let is_same_frame = (self.source, self.moment) == (now.source, now.moment);
+        let is_untold = self.content.is_none() && !is_repeat;
+        is_same_frame && (is_untold || self.content == now.content)
+    }
+
+    /// Не лежит ли в файле уже другое. Проект подмены на диске не замечает. Молчит и сам диск — верят найденному: почему файл не открылся, скажет тот, кто его откроет. Ходит на диск.
+    fn is_in(&self, file: &Path) -> bool {
+        let now = ContentMark::at(file);
+        self.content.is_none() || now.is_none() || self.content == now
     }
 }
 
@@ -275,7 +326,8 @@ pub struct AttachErrand {
     at: Time,
     point: MaskVector,
     to: Wished,
-    seen: Option<Target>,
+    /// Что под точкой, и где это увидели. `None` — на кадр ещё предстоит посмотреть.
+    seen: Option<(Target, SeenOn)>,
     stance: Option<Stance>,
     completes: Option<PriorEdit>,
     spot: PictureSpot,
@@ -283,7 +335,7 @@ pub struct AttachErrand {
     networks: Networks,
 }
 
-pub(in super::super) struct AttachDropped(pub Firsts<First>);
+pub(in super::super) struct AttachDropped(pub Firsts);
 
 /// Под точкой ничего нет.
 fn nothing_here(to: Wished) -> Refusal {
@@ -367,15 +419,28 @@ impl Craft for AttachDropped {
         let point = input::field(input.point, &around, "point")?;
         let seen = input.seen.map(|own| {
             let on_picture = input::field(own.corners, &around, "seen.corners")?;
-            Ok::<_, Refusal>(Target {
+            let target = Target {
                 subject: own.subject,
                 on_picture,
                 reading: own.reading,
-            })
+            };
+            let content = own.content;
+            let content = content.map(|own| input::field(own, &around, "seen.content"));
+            let on = SeenOn {
+                source: input::field(own.media, &around, "seen.media")?,
+                moment: input::field(own.moment, &around, "seen.moment")?,
+                content: content.transpose()?,
+            };
+            Ok::<_, Refusal>((target, on))
         });
+        let seen = seen.transpose()?;
         let spot = dropped.spot_under(&document, (at, point), &frozen.knowledge);
         let spot = spot.ok_or_else(|| nothing_here(input.to).in_field("at"))?;
         let still = Still::of(&frozen.document, (spot.source, spot.moment), "at")?;
+        // Под точкой уже другая картинка — цель на ней ищут заново: прежняя осталась на прежней.
+        let under = SeenOn::under(&frozen.document, &spot);
+        let is_repeat = input.repeats.is_some();
+        let seen = seen.filter(|(_, on)| on.is_still(&under, is_repeat));
         let asked = asking.asked;
         let former = input.repeats.as_ref();
         // О такой просьбе забыли — эта начинает сначала: сверять ей почти нечего, смотрят здесь на один кадр.
@@ -398,7 +463,7 @@ impl Craft for AttachDropped {
             at,
             point,
             to: input.to,
-            seen: seen.transpose()?,
+            seen,
             stance: input.stance,
             completes: input.completes,
             spot,
@@ -430,8 +495,10 @@ impl Craft for AttachDropped {
 
     fn make(&self, errand: &AttachErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
         let file = errand.still.witnessed();
-        let target = match errand.seen {
-            Some(target) => target,
+        let seen = errand.seen;
+        let seen = seen.filter(|(_, on)| on.is_in(errand.still.file()));
+        let target = match seen {
+            Some((target, _)) => target,
             None => errand.look(underway)?,
         };
         errand.first.found_in(errand.still.file());

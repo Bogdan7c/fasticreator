@@ -84,15 +84,14 @@ impl Project {
     /// вышел бы круг.
     fn is_cut_through(&self, clip: ClipId, source: ClipId) -> bool {
         let mut waiting = vec![clip];
-        let mut seen = Vec::new();
+        let mut seen = HashSet::new();
         while let Some(next) = waiting.pop() {
             if next == source {
                 return true;
             }
-            if seen.contains(&next) {
+            if !seen.insert(next) {
                 continue;
             }
-            seen.push(next);
             let matte = self.clip(next).and_then(Clip::matte);
             waiting.extend(matte.into_iter().flat_map(|matte| &matte.pieces));
         }
@@ -179,8 +178,12 @@ impl Project {
 
     /// Забывает маски, которых рядом больше нет, и разрывает круги: в файле бывает что угодно.
     pub(super) fn drop_lost_mattes(&mut self) {
-        let clips = self.tracks().iter().flat_map(|track| track.clips());
-        let known: Vec<ClipId> = clips
+        let clips = || self.tracks().iter().flat_map(|track| track.clips());
+        // Это идёт после каждой правки, а масок-клипов в проекте обычно нет.
+        if clips().all(|clip| clip.matte.is_none()) {
+            return;
+        }
+        let known: HashSet<ClipId> = clips()
             .filter(|clip| clip.has_picture())
             .map(Clip::id)
             .collect();
@@ -196,17 +199,10 @@ impl Project {
                 }
             }
         }
-        let clips = self.tracks().iter().flat_map(|track| track.clips());
-        let cut = clips.filter(|clip| clip.matte.is_some()).map(Clip::id);
-        for id in cut.collect::<Vec<_>>() {
-            let pieces = self.clip(id).and_then(Clip::matte);
-            let pieces = pieces.map(|matte| matte.pieces.clone()).unwrap_or_default();
-            if pieces.iter().any(|piece| self.is_cut_through(*piece, id))
-                && let Some(clip) = self.clip_mut(id)
-            {
-                clip.matte = None;
-            }
-        }
+        self.untie_circles(
+            |clip| Some(&clip.matte.as_ref()?.pieces),
+            |clip| clip.matte = None,
+        );
     }
 }
 

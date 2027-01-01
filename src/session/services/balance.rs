@@ -4,7 +4,8 @@
 //! монтаж звучит так же.
 use crate::session::works::{
     craft::{
-        About, Asking, Craft, Described, Edit, Inputs, Made, Occupation, Ordered, SignsOfLife,
+        About, Asking, Craft, Described, Edit, Inputs, Made, Occupation, Ordered, Replaced,
+        SignsOfLife,
     },
     underway::Underway,
 };
@@ -129,6 +130,14 @@ impl Craft for Balance {
         // Монтаж, который не собирается, не назовёт и сам расчёт.
         let sound = [("sound".to_owned(), print.unwrap_or_default())];
         Inputs::of(sound.into_iter().chain(locks))
+    }
+
+    /// Громкость и потолок общего выхода. Громкости дорожек он тоже ставит, но повтор их не бережёт: подвинули дорожку — баланс ждут уже для неё, и выравнивают её вместе со всеми.
+    fn replaces(&self, _: &BalanceErrand, document: &Project, _: &Knowledge) -> Vec<Replaced> {
+        let audio = document.project_settings().audio();
+        let output = [audio.master(), audio.ceiling()];
+        let output = output.map(|own| own.db().to_bits());
+        vec![Replaced::of("output", &output)]
     }
 
     fn make(&self, errand: &BalanceErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {

@@ -1,13 +1,13 @@
 //! Сравнение и подгонка в живом окне. Образец меряет видеокарта по настоящему кадру, а план, который подгоняют, служба: её видеокарта подставная.
 use super::super::{
-    editing_tests::Window,
+    editing_tests::{PATIENCE, Window},
     random_edits_tests::drag,
     scope_desk::tests::{painted, show_pictures, window as window_on_gpu},
 };
 use super::*;
 use crate::{
-    app::frame_looks::LookPurpose,
-    editor::color_match::MATCH_NAME,
+    app::{Closing, frame_looks::LookPurpose},
+    editor::{EditorCommand, color_match::MATCH_NAME},
     engine::FrameLook,
     library::CardKey,
     model::{
@@ -186,6 +186,66 @@ fn matching_again_replaces_the_earlier_match() {
     assert_ne!(again[0].kind(), first.kind());
 }
 
+/// Клип подогнали, и вторая подгонка уже меряет его. Ответ — коррекция от первой.
+fn matching_twice() -> (Window, ClipId, EffectInstance) {
+    let (mut window, clip) = comparing();
+    take_sample(&mut window);
+    window.click("Match color");
+    measures(&mut window, COLD);
+    finish_work(&mut window);
+    let first = effects(&window, clip).remove(0);
+    window.app().fake_shots.state().painted = None;
+    window.click("Match color");
+    window.wait_until("второй подгонки", |window| {
+        window.app().fake_shots.state().asked.len() == 2
+    });
+    (window, clip, first)
+}
+
+/// Первая ручка коррекции, сдвинутая рукой.
+fn tuned(before: &EffectInstance) -> EffectKind {
+    let settings = before.kind().settings().unwrap();
+    let knobs = settings.effect().knobs().iter();
+    let mut kinds = knobs.filter_map(|knob| before.kind().with_value(knob.id(), &0.25_f32.into()));
+    kinds.find(|kind| kind != before.kind()).unwrap()
+}
+
+/// Пока считают новую подгонку, прежнюю поправили, убрали или отменили. Решили это позже, чем попросили: посчитанное не ложится, меряют только один раз, и человеку сказано почему.
+/// Отменённое можно вернуть.
+#[test]
+fn a_match_changed_meanwhile_is_left_as_the_person_made_it() {
+    for what in ["tuned", "removed", "undone"] {
+        let (mut window, clip, first) = matching_twice();
+        let effect = first.id();
+        match what {
+            "tuned" => window
+                .app()
+                .apply_command(EditorCommand::SetClipEffectKind {
+                    clip,
+                    effect,
+                    kind: tuned(&first),
+                }),
+            "removed" => {
+                let removes = EditorCommand::RemoveClipEffect { clip, effect };
+                window.app().apply_command(removes);
+            }
+            _ => window.press(Modifiers::CTRL, Key::Z),
+        }
+        let own = effects(&window, clip);
+        assert_ne!(own, [first], "{what}");
+        measures(&mut window, WARM);
+        finish_work(&mut window);
+        assert_eq!(effects(&window, clip), own, "{what}");
+        assert_eq!(window.app().fake_shots.state().asked.len(), 2, "{what}");
+        let said = window.app().state.last_notice.clone().unwrap_or_default();
+        assert!(
+            said.contains("changed or removed meanwhile"),
+            "{what}: {said}"
+        );
+        assert_eq!(window.app().controller.can_redo(), what == "undone");
+    }
+}
+
 /// Пока службу ждали, человек поправил картинку. Подгонки он всё ещё ждёт, и меряют заново.
 #[test]
 fn an_edit_meanwhile_makes_it_measure_again() {
@@ -230,6 +290,30 @@ fn a_minimized_window_still_gets_its_match() {
     });
     finish_work(&mut window);
     assert_eq!(effects(&window, clip).len(), 2);
+}
+
+/// Нажали «Match color», свернули окно и закрыли его с панели задач. О несохранённом спрашивают уже про монтаж с коррекцией.
+#[test]
+fn a_match_ordered_right_before_closing_is_done_first() {
+    let (mut window, clip) = comparing();
+    take_sample(&mut window);
+    window.app().controller.holds_works(true);
+    window.click("Match color");
+    assert_eq!(window.app().close_is_asked(), Closing::Underway);
+    measures(&mut window, COLD);
+    let app = window.app();
+    app.controller.holds_works(false);
+    let deadline = std::time::Instant::now() + PATIENCE;
+    while app.save.question().is_none() {
+        let closing = app.follow_closing();
+        assert!(!matches!(closing, Closing::Done | Closing::NotAsked));
+        assert!(std::time::Instant::now() < deadline, "так и не спросили");
+        std::thread::sleep(app.config.background.poll_interval);
+    }
+    assert_eq!(app.follow_closing(), Closing::PersonDecides);
+    let made = effects(&window, clip);
+    assert_eq!(made.len(), 1);
+    assert_eq!(made[0].title(), MATCH_NAME);
 }
 
 /// «Match color» нажали и тут же свернули окно: просьба уходит в том же кадре, и коррекция ложится без единого кадра.

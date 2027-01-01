@@ -151,6 +151,7 @@ fn a_mask_stopped_elsewhere_is_left_without_frames_too() {
         let own = &window.app().cutouts.awaited[0];
         (own.of, own.work.clone())
     };
+    window.wait_until("билета с работой", |_| work.is_placed());
     let job = work.job().unwrap();
     window.app().controller.cancel_job(job);
     let state = |app: &EditorApp| app.cutout_state(of);

@@ -566,10 +566,8 @@ impl EditorApp {
         let path = known.path().clone();
         let input = TrackAgainInput::of(variant, known.id());
         // Просили найти путь по тому, что в файле теперь: подменят его ещё раз — ищут в самом новом. Поправленный рукой путь служба при этом не тронет.
-        let pursuit = Pursuit {
-            variant,
-            former: Former::NamedIn(REPEATS),
-        };
+        let former = Former::Unnamed;
+        let pursuit = Pursuit { variant, former };
         let work = self.controller.pursue(TRACK_AGAIN, &input, pursuit);
         let number = self.searches.next_number();
         self.await_search(number, work, wish, Some(path));
@@ -606,7 +604,7 @@ impl EditorApp {
 /// Отказала ли служба потому, что путь с тех пор поправили рукой или предмет убрали.
 fn is_left_to_hand(refusal: &Refusal) -> bool {
     let reason = refusal.reason.as_deref();
-    reason == Some(reasons::TRACKING_PATH_CHANGED) || reason == Some(TRACKED_OBJECT_NOT_FOUND)
+    reason == Some(reasons::JOB_TARGET_CHANGED) || reason == Some(TRACKED_OBJECT_NOT_FOUND)
 }
 
 /// Отказала ли служба потому, что в файле уже не то видео.

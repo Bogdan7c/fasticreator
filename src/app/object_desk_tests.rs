@@ -28,7 +28,7 @@ use media_engine::{
 };
 use model_store::Presence;
 
-const MODELS: [&str; 2] = ["edgetam", "vitmatte-small-composition-1k"];
+pub(in crate::app) const MODELS: [&str; 2] = ["edgetam", "vitmatte-small-composition-1k"];
 
 /// Видеоклип выделен, сети на диске, под любой точкой — вещь и её часть.
 pub(in crate::app) fn ready() -> (Window, ClipId) {

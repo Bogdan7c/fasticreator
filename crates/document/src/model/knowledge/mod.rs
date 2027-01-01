@@ -21,7 +21,7 @@ pub use world::SeenBodies;
 use super::{
     ear::HeardSounds,
     physics::Bodies,
-    project::{Layouts, Place, Project},
+    project::{Layouts, Place, Project, Sighted},
     steadiness::SteadyPictures,
 };
 use asking::{Reading, Unanswered};
@@ -53,6 +53,8 @@ pub struct Knowledge {
     worlds: Worlds,
     /// Посчитанного здесь нет: это готовые места клипов, которым ни один ответ не нужен.
     layouts: Layouts,
+    /// Взгляды клипов, уже собранные по этим ответам.
+    sighted: Sighted,
     reading: Reading,
 }
 
@@ -73,6 +75,11 @@ impl Knowledge {
     /// Клипы, уже разложенные по другому кадру.
     pub(in crate::model) const fn layouts(&self) -> &Layouts {
         &self.layouts
+    }
+
+    /// Взгляды клипов, уже собранные для показа. `None` — набор для правки: её документ меняется на ходу, и помнить о нём нечего.
+    pub(in crate::model) fn sighted(&self) -> Option<&Sighted> {
+        matches!(self.reading, Reading::AsShown).then_some(&self.sighted)
     }
 
     #[must_use]

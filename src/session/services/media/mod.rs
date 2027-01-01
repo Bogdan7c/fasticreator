@@ -10,7 +10,7 @@
 //! | [`check`] | `media.source.check`: те ли ещё файлы, из которых собран проект |
 //! | [`clean_voices`], [`voice`] | `voice.clean`: голоса клипов чистятся от шума |
 //! | [`speech`] | `speech.transcribe`, `speech.stop`: речь монтажа текстом |
-//! | [`unfinished`] | `voice.find_unfinished`, `voice.restore`, `voice.discard`: записи голоса, которые никто не дописал |
+//! | [`unfinished`] | `voice.find_unfinished`, `voice.restore`, `voice.discard`, `voice.set_aside`: записи голоса, которые никто не дописал |
 //! | [`pages`] | `drawing.*`, `table.*`: рисунки и таблицы из файлов и слежение за ними |
 pub mod cache;
 pub mod captions;
@@ -177,6 +177,7 @@ pub(super) fn all() -> Vec<Served> {
         Served::by(unfinished::FindUnfinished),
         Served::by(unfinished::Restore),
         Served::by(unfinished::Discard),
+        Served::by(unfinished::SetAside),
         Served::by(speech::Transcribe),
         Served::by(speech::StopListening),
     ]

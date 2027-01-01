@@ -8,7 +8,10 @@ use super::{
     VisualClip, VisualContent, VisualTrack,
     shots::{Shot, Shots},
 };
-use crate::time::{Frames, MediaRange, MediaTime};
+use crate::{
+    stacks::Absent,
+    time::{Frames, MediaRange, MediaTime},
+};
 use std::{collections::HashMap, fmt::Debug, sync::Arc};
 
 /// Докуда дошёл расчёт. Отвечает сразу: спрашивающий как раз и решает, стоит ли ждать.
@@ -23,6 +26,11 @@ pub trait Reckoning: Debug + Send + Sync {
     /// Сколько раз его начинали заново. Кадры, нарисованные по обе стороны от этого, вместе не складывают: падение в них могло быть разным.
     fn recounted(&self) -> u64 {
         0
+    }
+
+    /// Без чего он вышел не таким, каким будет: силуэт, о который стукаются, ещё вырезают. Появится недостающее — расчёт станет другим, поэтому ни в файл, ни в готовые кадры такой не кладут.
+    fn absent(&self) -> &[Absent] {
+        &[]
     }
 
     /// Сверяет до конца то, что он взял готовым, пока `go_on` отвечает «да». `false` — оно подвело, и монтаж собирают снова.
@@ -89,6 +97,11 @@ impl Leaning {
     /// См. [`Reckoning::recounted`].
     pub fn recounted(&self) -> u64 {
         self.reckoning.recounted()
+    }
+
+    /// См. [`Reckoning::absent`].
+    pub fn absent(&self) -> &[Absent] {
+        self.reckoning.absent()
     }
 
     /// См. [`Reckoning::is_source_whole`].

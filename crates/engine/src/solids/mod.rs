@@ -77,9 +77,10 @@ pub use luggage::{Aside, Copied, Luggage, LuggagePiece, NotRemoved, There};
 pub use needs::{Needing, Shared, Sorted};
 #[cfg(any(test, feature = "test-support"))]
 pub use paper::PaperPhysics;
-pub use recording::{FinalBodies, KeepFailure, KeptFile, Recording};
+pub use recording::{FinalBodies, KeepFailure, KeptFile, NotWhole, Recording};
 pub use shelf::{KeptShelf, folder_beside};
 pub use shelved::{DocumentPrint, MontagePhysics};
+pub(crate) use stage::absent_in;
 pub(super) use stage::{Posed, carrier_posture_at, line_posture_at, stage_of};
 pub use standing::{CountedOn, KeptStanding, KeptTrouble};
 pub(super) use weather::{Weather, full::GRAVITY};
@@ -121,6 +122,8 @@ impl Units {
 }
 
 #[cfg(test)]
+pub(crate) mod awaited_tests;
+#[cfg(test)]
 mod basis_tests;
 #[cfg(test)]
 mod essence_tests;
@@ -146,6 +149,8 @@ mod matter_tests;
 mod needs_tests;
 #[cfg(test)]
 mod picture_tests;
+#[cfg(test)]
+mod replaced_tests;
 #[cfg(test)]
 mod shard_tests;
 #[cfg(test)]

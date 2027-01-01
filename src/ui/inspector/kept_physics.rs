@@ -8,7 +8,7 @@ use crate::widgets::deed::LeadsTo as _;
 use crate::{
     config::AppConfig,
     model::project::Clip,
-    state::kept_physics::{KeptPhysicsFiles, KeptPhysicsView, KeptPhysicsWork},
+    state::kept_physics::{KeptPhysicsFiles, KeptPhysicsView, KeptPhysicsWork, PhysicsNeeds},
     ui::{editor_request::EditorActionRequest, settings::storage::size_text},
     widgets::{
         button::{ButtonLook, labelled_button},
@@ -34,8 +34,8 @@ pub(super) fn show(
     if !group_header(ui, "Calculation", GroupAtFirst::Folded, config) {
         return;
     }
-    if let Some((_, share)) = view.working {
-        ui.add(ProgressBar::new(share).show_percentage());
+    if let Some((_, share)) = &view.working {
+        ui.add(ProgressBar::new(*share).show_percentage());
     }
     note(ui, config, &standing_text(view));
     if let Some(problem) = &view.problem {
@@ -130,10 +130,26 @@ pub(super) fn show(
     });
 }
 
+/// Чего ждёт сохранение. Без этого предметы упали бы иначе, чем в готовом ролике.
+fn waiting_text(needs: PhysicsNeeds, clip: &str, share: f32) -> String {
+    let percent = (share * 100.0).floor();
+    let doing = match needs {
+        PhysicsNeeds::Outline => format!("Cutting out “{clip}”… {percent}%"),
+        PhysicsNeeds::Cover => {
+            format!("Finding what passes in front of “{clip}”… {percent}%")
+        }
+        PhysicsNeeds::SteadyPath => format!("Stabilizing… {percent}%"),
+    };
+    format!("{doing}. Things here depend on it, so the physics is saved right after")
+}
+
 fn standing_text(view: &KeptPhysicsView) -> String {
-    let text = match (view.working, view.files) {
+    let text = match (&view.working, view.files) {
         (Some((KeptPhysicsWork::Frames, _)), _) => "Rendering the frames where things fall…",
         (Some((KeptPhysicsWork::File, _)), _) => "Saving the physics next to the project…",
+        (Some((KeptPhysicsWork::Waits { needs, clip }, share)), _) => {
+            return waiting_text(*needs, clip, *share);
+        }
         (None, KeptPhysicsFiles::Kept(bytes)) => {
             return format!("Kept with the project, {}", size_text(bytes));
         }
@@ -200,5 +216,19 @@ mod tests {
             ..KeptPhysicsView::default()
         };
         assert!(standing_text(&working).contains("Saving"));
+        let waits = |needs| KeptPhysicsView {
+            working: Some((
+                KeptPhysicsWork::Waits {
+                    needs,
+                    clip: "Floor".to_owned(),
+                },
+                0.846,
+            )),
+            ..working.clone()
+        };
+        let told = |needs| standing_text(&waits(needs));
+        assert!(told(PhysicsNeeds::Outline).starts_with("Cutting out “Floor”… 84%"));
+        assert!(told(PhysicsNeeds::Cover).contains("in front of “Floor”… 84%"));
+        assert!(told(PhysicsNeeds::SteadyPath).starts_with("Stabilizing… 84%"));
     }
 }

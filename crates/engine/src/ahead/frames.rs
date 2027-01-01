@@ -555,7 +555,7 @@ pub(super) fn plan(montage: &Montage<'_>, wish: &Wish, learned: &Learned<'_>) ->
             number: part.number,
             range: part.range,
             whole,
-            is_waiting: part.is_waiting,
+            is_waiting: part.is_waiting(),
             lower: lower.filter(is_doable),
             verdict: verdict_on(part, whole, montage.rate, (wish, learned)),
             original: if learned.shelves.originals.has(whole) {
@@ -597,7 +597,7 @@ fn verdict_on(
         return Verdict::Ready;
     }
     let which = wish.rules.which;
-    let is_settled = !part.is_waiting && !learned.failed.contains(&(whole, wish.style.format));
+    let is_settled = !part.is_waiting() && !learned.failed.contains(&(whole, wish.style.format));
     if !is_settled || which == WhichFrames::Nothing {
         return Verdict::Nothing;
     }

@@ -69,12 +69,25 @@ impl PlaybackSource {
 
     /// Файл, каким его знают на любом компьютере.
     pub(super) fn named(&self) -> NamedFile {
-        let path = self.resolved.asset_path();
+        // Без `..`: о новом свойстве файла надо решить, меняет ли оно силуэт.
+        let Self {
+            // Номер файла за время работы программы.
+            content_key: _,
+            // Какие в нём потоки и сколько он длится, на одной картинке не видно.
+            streams: _,
+            duration: _,
+            // Это свойство самого файла, а он назван.
+            is_still: _,
+            // Размер кадра и цвет — тоже.
+            resolved,
+            replaced_by,
+        } = self;
+        let path = resolved.asset_path();
         let name = path.and_then(|path| Path::new(path.as_str()).file_name());
         NamedFile {
-            media: self.resolved.media(),
+            media: resolved.media(),
             name: name.map(|name| name.to_string_lossy().into_owned()),
-            replaced_by: self.replaced_by,
+            replaced_by: *replaced_by,
         }
     }
 

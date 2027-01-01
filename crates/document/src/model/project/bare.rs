@@ -3,6 +3,7 @@ use super::{Clip, ClipFades, LaidArea, Project, TrackKind};
 use crate::model::{
     clip_style::ClipStyle,
     creative::{EffectInstance, EffectKind},
+    ids::IdAllocator,
     keyframe::{ClipKeyframes, MotionPath, ParameterTracks, StyleParameter},
     mask::MaskStack,
     motion::ClipMotions,
@@ -66,6 +67,8 @@ impl Project {
         own.frames = Default::default();
         let mut project = Self {
             montage: Default::default(),
+            // Монтаж собирают только ради силуэта. Со счётчиком документа его номера вышли бы каждый раз другими, и по ним одно и то же падение было бы не узнать.
+            ids: IdAllocator::temporary(),
             ..self.clone()
         };
         let range = clip.timeline();
@@ -89,6 +92,18 @@ impl Project {
             .find(|track| track.id() == above)?;
         track.clips.push(own);
         Some(BareClip { project, zoom })
+    }
+}
+
+impl Clip {
+    /// Этот же клип, но ещё не поставленный посреди кадра. Куда и насколько крупно его ставят, следует из рамки картинки, а она бывает и от шрифтов компьютера: о самом монтаже это не
+    /// говорит ничего.
+    #[must_use]
+    pub fn unplaced(&self) -> Self {
+        let mut own = self.clone();
+        own.style.set_scale_axes(100.0, 100.0);
+        (own.style.pos_x, own.style.pos_y) = (0.0, 0.0);
+        own
     }
 }
 
@@ -150,5 +165,16 @@ mod tests {
         let kept = kept.iter().filter_map(|effect| effect.kind().catalog_id());
         let kept: Vec<_> = kept.map(|id| id.as_str().to_owned()).collect();
         assert_eq!(kept, ["chroma_key", "warp"]);
+        let free = project.free_number();
+        let again = project.bare(project.clip(star).unwrap(), area).unwrap();
+        assert_eq!(
+            again.project, bare.project,
+            "номера у монтажа каждый раз одни"
+        );
+        assert_eq!(
+            project.free_number(),
+            free,
+            "и документ своих на него не тратит"
+        );
     }
 }

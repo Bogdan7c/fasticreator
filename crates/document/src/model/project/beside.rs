@@ -1,7 +1,7 @@
 //! Кто за кем стоит: связь «рядом» и правки, которые собирают клипы в ряд или столбик.
 use super::{
     Clip, ClipContent, ClipOpError, ClipSights, EditOutcome, LaidArea, Project,
-    belongs::has_lost_pieces, leaning::Aspect, standing,
+    belongs::has_lost_pieces, leaning::Aspect, sights::Stage, standing,
 };
 use crate::model::{
     beside::{Beside, GAP_LIMIT, Side},
@@ -12,6 +12,7 @@ use crate::model::{
     ruler,
     time::Time,
 };
+use std::{collections::HashSet, sync::Arc};
 
 /// Как выстроить клипы.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,9 +75,9 @@ impl Clip {
             }
             let neighbour = sights.neighbour.as_ref()?.piece_at(at)?;
             let their = if self.rides_with(&neighbour.clip) {
-                neighbour.clip.area_in_line(at, &neighbour.sights)?
+                neighbour.in_line_at(at)?
             } else {
-                self.area_beneath(&neighbour.clip, at, &neighbour.sights, sights)?
+                self.area_beneath(neighbour, at, sights)?
             };
             Some(beside.shift(&their, &self.area_to_line_up(own, at, sights)?))
         };
@@ -96,16 +97,10 @@ impl Clip {
 
     /// Где сосед, который едет не так, как этот клип, стоял бы у этого клипа под ним: его видимое место без
     /// того, что несёт сам клип.
-    fn area_beneath(
-        &self,
-        neighbour: &Self,
-        at: Time,
-        their: &ClipSights,
-        own: &ClipSights,
-    ) -> Option<LaidArea> {
-        let moment = neighbour.nearest_moment(at);
-        let area = ruler::drawn_area(neighbour, moment, their)?;
-        let style = neighbour.shown_style_at(moment, their);
+    fn area_beneath(&self, neighbour: &Arc<Stage>, at: Time, own: &ClipSights) -> Option<LaidArea> {
+        let moment = neighbour.clip.nearest_moment(at);
+        let area = neighbour.drawn_at(moment)?;
+        let style = neighbour.style_at(moment);
         let (carry, hitch) = (self.carry_at(at, own), self.hitch_at(at, own));
         let beneath = |corner| {
             let shown = style.on_frame(corner);
@@ -191,18 +186,17 @@ impl Project {
         let Some(own) = self.clip(clip).filter(|clip| clip.has_drawn_size()) else {
             return Vec::new();
         };
+        // Сосед, который сам зависит от этого клипа, не годится: встань тот рядом, вышел бы круг.
+        let waiting = self.waiting_for((Aspect::Place, clip), None);
         let clips = self.tracks().iter().flat_map(|track| track.clips());
         clips
             .filter(|other| other.has_drawn_size() && other.id() != clip)
             .filter(|other| other.start() < own.end() && own.start() < other.end())
-            .filter(|other| !self.waits_for_itself(clip, other.id()))
+            .filter(|other| {
+                let asked = self.asked_of_neighbour(clip, other.id());
+                asked.iter().all(|node| !waiting.contains(node))
+            })
             .collect()
-    }
-
-    /// Зависит ли сосед от самого клипа: встань тот рядом, вышел бы круг.
-    fn waits_for_itself(&self, clip: ClipId, neighbour: ClipId) -> bool {
-        let asked = self.asked_of_neighbour(clip, neighbour, None);
-        self.leans_on(&asked, (Aspect::Place, clip), None)
     }
 
     /// Связь, с которой клип останется там, где он сейчас: сторона та, с которой просвет шире, а просвет —
@@ -404,8 +398,12 @@ impl Project {
 
     /// Забывает соседей, которых больше нет, и разрывает круги: в файле бывает что угодно.
     pub(super) fn drop_lost_neighbours(&mut self) {
-        let clips = self.tracks().iter().flat_map(|track| track.clips());
-        let known: Vec<ClipId> = clips
+        let clips = || self.tracks().iter().flat_map(|track| track.clips());
+        // Это идёт после каждой правки, а рядов в проекте обычно нет.
+        if clips().all(|clip| clip.beside.is_none()) {
+            return;
+        }
+        let known: HashSet<ClipId> = clips()
             .filter(|clip| clip.has_drawn_size())
             .map(Clip::id)
             .collect();
@@ -421,16 +419,20 @@ impl Project {
                 }
             }
         }
-        let clips = self.tracks().iter().flat_map(|track| track.clips());
-        let leaning = clips.filter(|clip| clip.has_drawn_size() && clip.beside.is_some());
-        for id in leaning.map(Clip::id).collect::<Vec<_>>() {
-            let pieces = self.clip(id).and_then(Clip::beside);
-            let pieces = pieces
-                .map(|beside| beside.pieces.clone())
-                .unwrap_or_default();
-            if pieces.iter().any(|piece| self.waits_for_itself(id, *piece))
-                && let Some(clip) = self.clip_mut(id)
-            {
+        self.untie_rows_in_circles();
+    }
+
+    /// Круг рвёт тот клип, до которого дошли первым. Остальным после этого ждать уже некого, поэтому круги каждый раз ищут заново.
+    fn untie_rows_in_circles(&mut self) {
+        loop {
+            let knots = self.waiting_for_themselves();
+            let clips = self.tracks().iter().flat_map(|track| track.clips());
+            let mut rows = clips.filter(|clip| clip.has_drawn_size() && clip.beside.is_some());
+            let circled = rows.find(|clip| knots.contains((Aspect::Place, clip.id())));
+            let Some(circled) = circled.map(Clip::id) else {
+                return;
+            };
+            if let Some(clip) = self.clip_mut(circled) {
                 clip.beside = None;
             }
         }

@@ -19,7 +19,7 @@ use early::{Early, Ripeness, UNTIL_A_RING, WaitingRoom};
 use kernel::{Link, PlacedOrder, Placing, Session, StopFlag, Waker, reasons};
 use lasting::{Asked, Lasting, Verdict};
 pub use lasting::{Former, Pursuit};
-use protocol::{Action, JobId, JobState, Refusal, RefusalCode, Value};
+use protocol::{Action, InputVersions, JobId, JobState, Refusal, RefusalCode, Value};
 use std::sync::{
     Arc, Condvar, Mutex, MutexGuard, PoisonError,
     atomic::{AtomicUsize, Ordering},
@@ -28,9 +28,25 @@ use std::sync::{
 /// Столько просьб разом составляют для одного окна. Не настройка: обычно их одна-две, а каждая держит поток.
 const AT_ONCE: usize = 16;
 
+/// На каких условиях берут просьбу.
+#[derive(Default)]
+struct Terms {
+    /// Начнут работу не раньше, чем кончится эта.
+    after: Option<Ticket>,
+    /// Заменит она только то, что заменила бы первая из повторяемых: [`Placing::only_over`].
+    over: Option<Vec<InputVersions>>,
+}
+
 /// Просьба окна: ещё составляется, принята или отклонена. Копия — о той же просьбе.
 #[derive(Clone, Debug)]
 pub struct Ticket(Arc<Own>);
+
+/// Равны те, что говорят об одной просьбе.
+impl PartialEq for Ticket {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
 
 #[derive(Debug)]
 struct Own {
@@ -366,7 +382,7 @@ impl Scribe {
     }
 
     /// Составляет в стороне. Чем кончилось, скажет билет.
-    fn compose(&self, in_hands: InHands, action: Action, first: Option<Ticket>) {
+    fn compose(&self, in_hands: InHands, action: Action, terms: Terms) {
         let stop = in_hands.ticket.0.stop.clone();
         let placing = match self.session.begin_order(self.link, action, stop) {
             Ok(placing) => placing,
@@ -379,10 +395,15 @@ impl Scribe {
         let thread = thread.spawn(move || {
             #[cfg(test)]
             held.pass();
-            let first = first.map(|first| first.placed()).transpose();
+            let Terms { after, over } = terms;
+            let first = after.map(|first| first.placed()).transpose();
             let placed = first.and_then(|first| {
                 let jobs = first.into_iter().flat_map(PlacedOrder::jobs);
-                jobs.fold(placing, Placing::after).place()
+                let placing = jobs.fold(placing, Placing::after);
+                match over {
+                    Some(first) => placing.only_over(first).place(),
+                    None => placing.place(),
+                }
             });
             let ticket = in_hands.ticket.clone();
             in_hands.end(placed);
@@ -521,7 +542,11 @@ impl Clerk {
         };
         let in_hands = self.scribe.take_up().seated(seat);
         let ticket = in_hands.ticket.clone();
-        self.scribe.compose(in_hands, action, first);
+        let terms = Terms {
+            after: first,
+            ..Terms::default()
+        };
+        self.scribe.compose(in_hands, action, terms);
         ticket
     }
 

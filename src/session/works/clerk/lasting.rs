@@ -5,12 +5,19 @@
 //!
 //! Билет у неё один на все попытки: до самого конца он говорит о нынешней, а между ними — «в очереди». Повторы кончаются вместе с делом: вышло, отказали, остановили, не стало ветки
 //! или проекта. Нужно ли дело ещё, решает служба: повтор для неё — обычная просьба.
-use super::{Early, Fate, Look, Ripeness, Scribe, Ticket, UNTIL_A_RING};
+//!
+//! Остаться в силе — значит посчитать заново, а не переписать более новое решение человека. Что именно работа заменит, она называет сама ([`Craft::replaces`]), и здесь помнят, каким это было
+//! при первой попытке. Поправили это, убрали или отменили — повтора не будет, сколько бы попыток ни прошло, и отказ говорит, что именно изменилось: `job.target_changed`.
+//!
+//! [`Craft::replaces`]: crate::session::works::craft::Craft::replaces
+use super::{Early, Fate, Look, Ripeness, Scribe, Terms, Ticket, UNTIL_A_RING};
 use crate::{
     editor::DocumentRevision, identity::SystemIdentities, model::identity::IdentitySource as _,
 };
-use kernel::View;
-use protocol::{Action, JobState, OperationId, Refusal, RefusalCode, Value, VariantId};
+use kernel::{Link, Session, View, replaced_among};
+use protocol::{
+    Action, InputVersions, JobState, OperationId, Refusal, RefusalCode, Value, VariantId,
+};
 use std::{
     sync::{Arc, OnceLock},
     time::{Duration, Instant},
@@ -128,6 +135,8 @@ struct Repeats {
     action: Asked,
     pursuit: Pursuit,
     calm: Calm,
+    /// Что заменила бы самая первая работа, каким оно было тогда. Пусто — она ещё не кончилась.
+    over: Option<Vec<InputVersions>>,
 }
 
 impl Repeats {
@@ -137,6 +146,10 @@ impl Repeats {
             JobState::Outdated => {}
             state if state.is_over() => return Ripeness::NotNeeded,
             _ => return Ripeness::NotYet(UNTIL_A_RING),
+        }
+        if let Err(refusal) = self.remember_target(session, link) {
+            // Сверить повтор было бы не с чем, а вслепую он затёр бы сделанное рукой.
+            return Ripeness::Never(refusal);
         }
         let view = match session.view_in(link, self.pursuit.variant) {
             Ok(view) => view,
@@ -161,8 +174,26 @@ impl Repeats {
             // Передумали в этот самый миг и остановили ещё прежнюю.
             self.now.give_up(session, link);
         }
-        scribe.compose(in_hands, action, None);
+        let terms = Terms {
+            over: self.over.clone(),
+            ..Terms::default()
+        };
+        scribe.compose(in_hands, action, terms);
         Ripeness::NotYet(UNTIL_A_RING)
+    }
+
+    /// Запоминает, что заменила бы первая работа. У следующих спрашивать незачем: их приняли, только если это прежнее.
+    fn remember_target(&mut self, session: &Session, link: Link) -> Result<(), Refusal> {
+        if self.over.is_none() {
+            // Ждать здесь нечего: работы устарели, а значит, давно составлены.
+            let jobs = self.now.placed()?.jobs();
+            let replaced = jobs.map(|job| {
+                let job = session.job(link, job)?;
+                Ok(replaced_among(&job.versions))
+            });
+            self.over = Some(replaced.collect::<Result<_, Refusal>>()?);
+        }
+        Ok(())
     }
 
     /// Та же просьба, но о монтаже, каким он стал. `None` — назвать её нечем.
@@ -209,6 +240,7 @@ pub(super) fn begin(
         action,
         pursuit,
         calm: Calm::unknown(),
+        over: None,
     };
     let when = Box::new(move |scribe: &Scribe| repeats.look(scribe));
     Ok((ticket, Early::new(in_hands, view.project, when)))

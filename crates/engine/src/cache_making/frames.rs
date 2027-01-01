@@ -150,7 +150,7 @@ impl Studio {
             Some(print) => print,
             None => {
                 let part = SurveyedPart::alone(timeline, task.part);
-                if part.is_waiting {
+                if part.is_waiting() {
                     return Err(Failure::Skipped(Skipped::TooEarly));
                 }
                 let Some(print) = part.whole() else {

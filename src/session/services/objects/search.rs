@@ -31,7 +31,7 @@ use crate::{
     session::works::{
         craft::{
             About, Asking, Craft, Described, Edit, Inputs, Made, Occupation, Ordered, PriorEdit,
-            SignsOfLife, Telling,
+            Replaced, SignsOfLife, Telling,
         },
         tools::Memory,
         underway::{Underway, left},
@@ -264,9 +264,11 @@ pub struct SearchErrand {
     place: Place,
     variant: VariantId,
     first: Arc<First>,
+    /// За чем ехал ведомый в миг просьбы: [`tie_of`]. `None` — вести некого.
+    tied: Option<u64>,
 }
 
-pub(super) struct Search(pub Firsts<First>);
+pub(super) struct Search(pub Firsts);
 
 impl Craft for Search {
     type Input = SearchInput;
@@ -378,6 +380,7 @@ impl Craft for Search {
             place,
             variant: frozen.variant,
             first,
+            tied: followed.and_then(|own| tie_of(&frozen.document, own.who)),
         };
         Ok(Ordered::about(frozen, errand))
     }
@@ -398,6 +401,16 @@ impl Craft for Search {
         let picture = Footage::input(document, source).into_iter();
         let own = picture.chain(whose).chain(place);
         Inputs::of(own).with_files(document.media_source(source))
+    }
+
+    /// Привязка ведомого: найденный путь заменит её своей. Привязали его тем временем к другому — это сделано позже, и трогать нельзя. Ведомого убрали — и затирать нечего: предмет всё равно нужен.
+    fn replaces(&self, errand: &SearchErrand, document: &Project, _: &Knowledge) -> Vec<Replaced> {
+        let own = errand.followed.zip(errand.tied);
+        let own = own.map(|(own, tied)| {
+            let now = tie_of(document, own.who).unwrap_or(tied);
+            Replaced::of("follow", &now)
+        });
+        own.into_iter().collect()
     }
 
     fn make(&self, errand: &SearchErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
@@ -536,6 +549,19 @@ fn is_here(document: &Project, follower: Follower) -> bool {
         Follower::Clip(_) | Follower::LineEnd { .. } | Follower::Frame(_) => true,
         Follower::Mask { mask, .. } => clip.mask(mask).is_some(),
     })
+}
+
+/// За чем он едет сейчас. `None` — его самого больше нет.
+fn tie_of(document: &Project, follower: Follower) -> Option<u64> {
+    let mut clips = document.clips_everywhere();
+    let clip = clips.find(|clip| clip.id() == follower.clip())?;
+    let told = match follower {
+        Follower::Clip(_) => format!("{:?}", clip.follow()),
+        Follower::Mask { mask, .. } => format!("{:?}", clip.mask(mask)?.follow()),
+        Follower::LineEnd { end, .. } => format!("{:?}", clip.shape()?.tie(end)),
+        Follower::Frame(_) => format!("{:?}", clip.steadiness().map(|own| own.mode())),
+    };
+    Some(print_of(&told))
 }
 
 /// То же во всех монтажах сразу: входы сверяют по документу, какой он лежит, а не каким его видно с чьего-то места.

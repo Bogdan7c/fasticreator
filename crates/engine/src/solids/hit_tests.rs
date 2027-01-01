@@ -222,7 +222,8 @@ fn hits_come_when_they_are_ready(mut stage: Stage, clip: ClipId) {
     drop(opener);
     let bodies = plan.bodies().unwrap();
     super::tests::look_in(&plan, clip, 5.99);
-    while bodies.unhurried().readiness().unwrap().ready < seconds(6.0) {
+    // Тот же вопрос, которым о конце узнаёт монтаж: «готово до шести секунд» наступает шагом раньше.
+    while !bodies.unhurried().is_ready_until(seconds(6.0)) {
         std::thread::yield_now();
     }
     assert!(builder.is_outdated(&shelves), "удары досчитались");
@@ -335,7 +336,7 @@ fn a_fall_becomes_a_few_keys_and_comes_back() {
     let plan = stage.plan();
     let bodies = plan.bodies().unwrap();
     super::tests::look_in(&plan, clip, 5.99);
-    while bodies.unhurried().readiness().unwrap().ready < seconds(6.0) {
+    while !bodies.unhurried().is_ready_until(seconds(6.0)) {
         std::thread::yield_now();
     }
     let knowledge = Knowledge::default();
