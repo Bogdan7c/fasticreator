@@ -23,7 +23,7 @@ use crate::{
     model::{project::Project, window_view::WindowView},
     project_file::{
         AtomicProjectWriter, Consent, FilePrint, FileTrouble, LoadError, Locks, OwnFile,
-        ProjectWriter, WorkMarks,
+        ProjectWriter, Variants, WorkMarks,
     },
     saving::{Autosaving, SafetyCopies},
     session::services::ahead::physics::known::KnownPhysics,
@@ -392,10 +392,10 @@ impl ProjectHome {
     /// Берёт работу вместе со всем, что говорит, чья она. Порознь нельзя: проект успели бы сменить, и работа одного легла бы в копию другого.
     pub(super) fn take(&self, host: &Host) -> Taken {
         // Проект меняют под этим же замком.
-        let place = whole(&self.0.place);
+        let mut place = whole(&self.0.place);
         let work = host.work();
         Taken {
-            marks: place.lineage.until(work.1),
+            marks: place.marks_until(work.1, (&work.0.document, &work.0.variants)),
             work,
             turn: place.turn,
             former: place.lives_at(),
@@ -614,7 +614,7 @@ impl ProjectHome {
         let leaves = own.filter(|own| !Arc::ptr_eq(&own.file, &target.own.file));
         let leaves = leaves.map(|own| own.path.clone());
         let physics = PhysicsLeft::behind(place.physics_left_at.clone(), leaves);
-        let marks = place.lineage.until(begin.at);
+        let marks = place.marks_until(begin.at, (&begin.snapshot, &begin.variants));
         let what = What::Project(Box::new(WholeSave::new(begin, (view, marks), physics)));
         // Место ещё под замком: чей снимок взяли позже, у того и номер больше.
         Ok(self.saving(&place, target.own, target.consent, what))
@@ -657,7 +657,7 @@ impl ProjectHome {
             AutosaveStart::Project(begin) => {
                 place.claimed = Some(own.file.real().to_owned());
                 let physics = PhysicsLeft::behind(place.physics_left_at.clone(), None);
-                let marks = place.lineage.until(begin.at);
+                let marks = place.marks_until(begin.at, (&begin.snapshot, &begin.variants));
                 What::Project(Box::new(WholeSave::new(begin, (view, marks), physics)))
             }
             AutosaveStart::Counter(begin) => What::Counter(begin),
@@ -819,6 +819,14 @@ impl Place {
         let chosen = || Some(self.chosen.as_ref()?.path().to_owned());
         let former = || Some(self.copies.first()?.former()?.to_owned());
         own.or_else(chosen).or_else(former)
+    }
+
+    /// Чем отметить запись, в которую вошло всё до `at`.
+    fn marks_until(&mut self, at: Moment, now: (&Project, &Variants)) -> WorkMarks {
+        let in_file = self.in_file.as_ref();
+        self.lineage.until(at, || {
+            in_file.is_some_and(|own| (&own.document, &own.variants) == now)
+        })
     }
 
     fn has_unkept_view(&self) -> bool {

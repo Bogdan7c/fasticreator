@@ -122,6 +122,29 @@ fn one_hung_folder_hides_no_copies_of_the_others() {
     drop(slow.hold());
 }
 
+/// Открыли проект, ничего не поменяли и сохранили, и так раз за разом. Файл остаётся байт в байт прежним: за ним следят и облако, и git. А правка — уже новая работа.
+#[test]
+fn an_untouched_project_is_the_same_byte_for_byte() {
+    let desk = Desk::of_service();
+    let film = desk.file("film.fcreator");
+    desk.mark(1.0);
+    desk.act(SAVE_AS, json!({ "path": film })).unwrap();
+    let written = fs::read(&film).unwrap();
+    for _ in 0..2 {
+        desk.act(OPEN, json!({ "path": film })).unwrap();
+        desk.act(SAVE, Value::Null).unwrap();
+        assert!(fs::read(&film).unwrap() == written, "файл стал другим");
+    }
+    desk.mark(2.0);
+    desk.act(SAVE, Value::Null).unwrap();
+    let marks = |bytes: &[u8]| {
+        let file: Value = serde_json::from_slice(bytes).unwrap();
+        file["marks"].as_array().unwrap().len()
+    };
+    let now = fs::read(&film).unwrap();
+    assert_eq!(marks(&now), marks(&written) + 1);
+}
+
 /// Копии не нашлось, но одно место так и не ответило: программе говорят и об этом. «Копий нет» она приняла бы за ответ.
 #[test]
 fn a_program_is_told_about_silent_places() {

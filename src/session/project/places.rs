@@ -5,11 +5,11 @@
 //! `.имя.lost` о том, что пропало: следующий запуск её покажет.
 #[cfg(test)]
 mod disk;
-mod search;
+mod leftovers;
 
 #[cfg(test)]
 pub use disk::Step;
-pub use search::{LeftOver, Offered, Search};
+pub use leftovers::{LeftOver, Offered, Search};
 
 #[cfg(test)]
 use disk::{DiskUnderCopies, Unfinished, WaitsAtMost};
@@ -338,8 +338,8 @@ impl SafePlaces {
             temporary,
             recent: Vec::new(),
             keeps_discarded_for: Duration::MAX,
-            files_answer_within: search::FILES_ANSWER_WITHIN,
-            places_answer_within: search::PLACES_ANSWER_WITHIN,
+            files_answer_within: leftovers::FILES_ANSWER_WITHIN,
+            places_answer_within: leftovers::PLACES_ANSWER_WITHIN,
             is_in_memory,
             #[cfg(test)]
             disk: DiskUnderCopies::default(),
