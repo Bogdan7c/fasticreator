@@ -3,7 +3,7 @@
 use super::{
     ClientSettings,
     services::{
-        ahead::{Ahead, KnownAhead, Makers, physics::place::NoHome},
+        ahead::{Ahead, KnownAhead, Makers, physics::place::NoHome, shelf_news::ShelfNews},
         media::{
             Means, Media, cache::CacheShelf, clean_voices::CleanVoices, pages::followed::Followed,
             speech::Speech, voice::by_network,
@@ -45,6 +45,8 @@ pub struct EnginePorts {
     pub(super) diagnostics: Arc<Diagnostics>,
     pub(super) works: Works,
     desk: ExportDesk,
+    /// Слышит, чем экспорт пополнил общую полку, пока жив.
+    _shelf_news: Arc<ShelfNews>,
     /// Есть, только пока экспорты кому-то нести в общую очередь.
     worker: Option<ExportWorker>,
     /// Сколько помощнику экспорта можно молчать.
@@ -57,12 +59,15 @@ impl EnginePorts {
         let workshop = Arc::clone(&tools.workshop);
         let resources = MediaResources::new(Arc::clone(&workshop), limits.of_engine());
         let exports = ExportActions::new(Arc::clone(&workshop), desk.clone());
+        // Стол называет внимание: его же слушают и службы.
+        let shelf_news = ShelfNews::of_exports(&tools, tools.attention.exports());
         Self {
             resources: Arc::new(resources),
             exports: Arc::new(exports),
             diagnostics: Arc::new(Diagnostics::new(workshop, limits.of_diagnostics())),
             works: Works::new(tools, settings, limits.staff()),
             desk,
+            _shelf_news: shelf_news,
             worker: None,
             silent_export: limits.silent_export(),
         }
@@ -217,9 +222,8 @@ impl EnginePorts {
     /// Двигает очередь экспорта, как это делал бы её поток, и отвечает, осталась ли в ней работа. Без этого после
     /// [`close`](Self::close) некому добить помощника, который не слышит отмены.
     pub fn is_export_running(&self) -> bool {
-        let mut queue = self.desk.queue();
-        queue.advance();
-        queue.has_work()
+        self.desk.advance();
+        self.desk.queue().has_work()
     }
 
     /// Программа собралась закрыться и сейчас будет ждать, пока чужие программы закончат. Кадров и звука они уже не дождутся:

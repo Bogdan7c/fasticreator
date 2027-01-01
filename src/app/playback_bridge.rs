@@ -876,6 +876,12 @@ impl PlaybackBridge {
         self.solids = Some(solids);
     }
 
+    /// Силуэты предметов лежат в этой папке: в проверках у полок места на диске нет.
+    #[cfg(test)]
+    pub(super) fn keep_cutouts_in(&mut self, folder: PathBuf) {
+        self.shelves.cutouts = media_engine::timeline::CutoutShelf::new(folder);
+    }
+
     /// Где лежит посчитанное впрок.
     pub(super) fn shelves(&self) -> &Shelves {
         &self.shelves

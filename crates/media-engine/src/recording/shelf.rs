@@ -212,16 +212,30 @@ impl Shelf {
 
 /// Меняет рабочее имя на постоянное. Занятого не трогает: номер берут следующий.
 pub(super) fn give_name(working: &Path) -> io::Result<PathBuf> {
-    let folder = working.parent().unwrap_or(Path::new(""));
-    let first = number_of(working).unwrap_or(1);
+    rename(working, |number| format!("{NAME} {number}.{EXTENSION}"))
+}
+
+/// То же в обратную сторону: под рабочим именем запись снова найдут.
+pub(super) fn take_name_away(named: &Path) -> io::Result<PathBuf> {
+    rename(named, working_name)
+}
+
+/// Похоже ли имя на то, какое даём готовым записям мы.
+pub(super) fn is_named_by_us(path: &Path) -> bool {
+    path.extension().is_some_and(|end| end == EXTENSION) && number_of(path).is_some()
+}
+
+fn rename(own: &Path, name: impl Fn(u32) -> String) -> io::Result<PathBuf> {
+    let folder = own.parent().unwrap_or(Path::new(""));
+    let first = number_of(own).unwrap_or(1);
     for number in first..first.saturating_add(NAMES_TRIED) {
-        let place = folder.join(format!("{NAME} {number}.{EXTENSION}"));
-        match free_place::settle(working, &place) {
+        let place = folder.join(name(number));
+        match free_place::settle(own, &place) {
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(error),
             Ok(settled) => {
                 if let Some(error) = settled.draft_stays {
-                    eprintln!("Рабочее имя записи осталось: {error}");
+                    eprintln!("Прежнее имя записи осталось: {error}");
                 }
                 confirm_name(&place);
                 return Ok(place);

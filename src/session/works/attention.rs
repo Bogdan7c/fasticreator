@@ -160,6 +160,11 @@ impl Attention {
         Self(watched)
     }
 
+    /// Очередь видео, по которой судят, свободна ли видеокарта.
+    pub fn exports(&self) -> &ExportDesk {
+        &self.0.exports
+    }
+
     /// Чей показ слушать, пока окно молчит. Проигрыватель у программы один.
     pub fn listens_to(&self, sounding: Sounding) {
         let is_first = self.0.sounding.set(sounding).is_ok();

@@ -3,9 +3,9 @@
 //! Место считают по дереву чужих клипов ([`ClipSights`](super::ClipSights)): каждая связь ведёт в нём строго вглубь. Без конца спрашивать можно
 //! единственным способом: клип меряет себя, чтобы встать в ряд, а мерка спрашивает, где он стоит. Всякий такой вопрос проходит через
 //! `Clip::line_shift`, а тот отвечает только здесь.
-use super::{Clip, Project};
+use super::{Clip, Project, knots::Knots};
 use crate::model::ids::ClipId;
-use std::cell::RefCell;
+use std::{cell::RefCell, collections::HashMap};
 
 thread_local! {
     /// Клипы, чьё место этот поток считает прямо сейчас: снаружи внутрь.
@@ -31,7 +31,47 @@ pub(super) fn ask_once<T>(clip: ClipId, answer: impl FnOnce() -> T) -> Option<T>
     Some(answer())
 }
 
+/// Считает другой клип, как будто его спросили первым: кто ждёт ответа снаружи, на него не влияет. Чужие клипы зависят друг от друга строго вглубь, и
+/// закольцеваться через них нельзя.
+pub(super) fn ask_apart<T>(answer: impl FnOnce() -> T) -> T {
+    /// Возвращает ждущих на место, даже если расчёт сорвался.
+    struct Returning(Vec<ClipId>);
+    impl Drop for Returning {
+        fn drop(&mut self) {
+            WAITING.set(std::mem::take(&mut self.0));
+        }
+    }
+    let _returning = Returning(WAITING.take());
+    answer()
+}
+
 impl Project {
+    /// Рвёт круги из связей одного вида. `pieces_of` — за кого клип держится, `let_go` — отпускает его.
+    ///
+    /// Круг рвёт тот клип, до которого дошли первым. Остальным после этого ждать уже некого, поэтому круги каждый раз ищут заново.
+    pub(super) fn untie_circles(
+        &mut self,
+        pieces_of: fn(&Clip) -> Option<&Vec<ClipId>>,
+        let_go: fn(&mut Clip),
+    ) {
+        loop {
+            let clips = self.tracks().iter().flat_map(|track| track.clips());
+            let tied = clips.filter_map(|clip| Some((clip.id(), pieces_of(clip)?)));
+            let tied: Vec<(ClipId, &Vec<ClipId>)> = tied.collect();
+            let held: HashMap<ClipId, &Vec<ClipId>> = tied.iter().copied().collect();
+            let knots = Knots::from(tied.iter().map(|(clip, _)| *clip), |clip| {
+                held.get(&clip).copied().cloned().unwrap_or_default()
+            });
+            let mut tied = tied.iter().map(|(clip, _)| *clip);
+            let Some(circled) = tied.find(|clip| knots.contains(*clip)) else {
+                return;
+            };
+            if let Some(clip) = self.clip_mut(circled) {
+                let_go(clip);
+            }
+        }
+    }
+
     /// Снимает связи, которых в открытом файле быть не может: с пропавшими клипами и по кругу. Отдаёт тех, кто держался по кругу: все, за кого они
     /// держались, на месте, и человек должен узнать, почему связи больше нет.
     pub(super) fn untie_what_cannot_hold(&mut self) -> Vec<ClipId> {
@@ -100,6 +140,17 @@ mod tests {
         assert_eq!(asked, Some((Some(None), Some(5))));
         assert_eq!(watch::taken(), [one]);
         assert_eq!(ask_once(one, || 3), Some(3));
+    }
+
+    /// О чужом клипе отвечают одинаково, кто бы ни спросил, а потом всё по-старому.
+    #[test]
+    fn a_clip_apart_does_not_know_who_waits() {
+        let clip = ClipId::from_value(1);
+        let asked = ask_once(clip, || {
+            (ask_apart(|| ask_once(clip, || 7)), ask_once(clip, || 5))
+        });
+        assert_eq!(asked, Some((Some(7), None)));
+        watch::taken();
     }
 
     /// Расчёт сорвался на полпути: за дверью никто не остался.

@@ -108,7 +108,8 @@ impl Desk {
     pub(super) fn bodies(&self) -> FinalBodies {
         let bodies = self.plan().bodies().unwrap();
         let document = MontagePhysics::of_document(&self.project).unwrap();
-        let bodies = FinalBodies::of(&self.works, &bodies, document.document_print()).unwrap();
+        let bodies = FinalBodies::of(&self.works, &bodies, document.document_print());
+        let bodies = bodies.unwrap().unwrap();
         ended(&bodies.assemble(Arc::new(|| {}))).unwrap();
         bodies
     }
@@ -629,7 +630,8 @@ fn a_broken_fall_is_never_kept() {
     // Поток расчёта упал, и следующая просьба ждать его не станет.
     let bodies = crashed.plan().bodies().unwrap();
     let document = MontagePhysics::of_document(&crashed.project).unwrap();
-    let bodies = FinalBodies::of(&crashed.works, &bodies, document.document_print()).unwrap();
+    let bodies = FinalBodies::of(&crashed.works, &bodies, document.document_print());
+    let bodies = bodies.unwrap().unwrap();
     let gone = ended(&bodies.assemble(Arc::new(|| {})));
     assert!(matches!(gone, Err(KeepFailure::Gone)));
 }

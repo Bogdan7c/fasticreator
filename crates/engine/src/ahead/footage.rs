@@ -2,7 +2,9 @@
 //!
 //! Каждый шаг берёт готовое у прошлого: шум, детали, плавные кадры. Поэтому кусок следующего шага ждёт, пока на полке не окажется то, из чего его делают. А если с файлом не выходит,
 //! ждать его незачем: следующий шаг берёт исходный.
-use crate::{cache_kind::CacheKind, model::project::Project, shelves::Shelves};
+use crate::{
+    cache_kind::CacheKind, helper_channel::Shelved, model::project::Project, shelves::Shelves,
+};
 use media_engine::{
     copies::{CopyLook, CopyNeed, CopyPart, CopyShelf, away_from},
     denoise::{CleanPart, CleanShelf, NoiseLook},
@@ -12,6 +14,7 @@ use media_engine::{
     time::{MediaRange, MediaTime},
     timeline::{PixelSize, RetouchMark, Timeline},
 };
+use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -38,12 +41,22 @@ impl FootageKind {
 }
 
 /// Что сделать.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum FootageJob {
     Clean(CleanPart),
     Detail(DetailPart),
     /// Сколько кадров по силам одному помощнику.
     Smooth(SmoothPart),
+}
+
+impl From<&FootageJob> for Shelved {
+    fn from(job: &FootageJob) -> Self {
+        match job {
+            FootageJob::Clean(part) => Self::Clean(part.clone()),
+            FootageJob::Detail(part) => Self::Detail(part.clone()),
+            FootageJob::Smooth(part) => Self::Smooth(part.clone()),
+        }
+    }
 }
 
 impl FootageJob {

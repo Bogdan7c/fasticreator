@@ -266,10 +266,11 @@ impl Studio {
             frame: None,
         };
         let shelves = Shelves::within("/nonexistent");
-        let mut queue = self.desk.queue();
-        let submitted = queue.submit(request, &document, Default::default(), &shelves);
+        let submitted = self
+            .desk
+            .submit(request, &document, Default::default(), &shelves);
         submitted.unwrap();
-        queue.advance();
+        self.desk.advance();
     }
 }
 
@@ -343,7 +344,7 @@ fn an_export_has_the_films_for_itself() {
     studio.is_asked_again();
     assert_eq!(studio.begun(), begun, "экспорт досчитывает сам");
     studio.runner.send(RunEvent::Finished);
-    studio.desk.queue().advance();
+    studio.desk.advance();
     studio.until("продолжения", || studio.is_cutting());
     let begun_at = |at: usize| studio.making.state().begun[at].clone();
     assert_eq!(begun_at(begun), begun_at(0), "продолжают с того же");

@@ -9,6 +9,7 @@
 //! - [`frames`] — готовые кадры монтажа и их цена.
 //! - [`trials`] — пробы записи и чтения.
 //! - [`needs`] — чего монтажу не хватает.
+//! - [`shelved`] — чем пополнили общую полку.
 //! - [`process`] — сторона того, кто просит: ведёт помощника, просит подождать, останавливает.
 #[cfg(test)]
 mod cost_tests;
@@ -25,6 +26,7 @@ pub(crate) mod same_as_window_tests;
 mod task;
 mod trials;
 
+pub use crate::helper_channel::Shelved;
 #[cfg(any(test, feature = "test-support"))]
 pub use fake::CacheEvent;
 pub use helper::run as run_helper;

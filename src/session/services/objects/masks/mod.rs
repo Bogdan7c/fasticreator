@@ -20,11 +20,13 @@ pub mod cut_out;
 pub mod cutting;
 mod giving_way;
 mod known_films;
+pub mod outlook;
 pub mod pick;
 mod progress;
 pub mod showing;
 mod survey;
 
+pub(in crate::session) use cut_out::cutting_models_absent;
 pub use known_films::{FilmOf, FilmState, KnownFilms};
 
 use super::Served;
@@ -89,6 +91,12 @@ impl MaskMemory {
     /// Другое число — на диске прибавилось готового, и кадр, который его ждал, теперь другой.
     pub fn grown(&self) -> [u64; 2] {
         [self.cutouts.grown(), self.covers.grown()]
+    }
+
+    /// Экспорт дописал плёнки сам. Какие, видно на полке: картинку собирают заново по ней.
+    pub(in crate::session) fn has_more(&self) {
+        self.cutouts.has_grown();
+        self.covers.has_grown();
     }
 
     /// Делают ли сейчас что-нибудь для этой ветки, или вот-вот возьмутся.

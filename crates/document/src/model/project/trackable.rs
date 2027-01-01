@@ -49,6 +49,35 @@ pub struct DrawnBox {
     pub size: MaskVector,
 }
 
+/// Какой из клипов с одним и тем же видео показывает предмет. Спрашивают здесь и едущие за предметом, и починка пути: показывать его на разных копиях ролика им нельзя.
+pub(super) struct Showing<'a> {
+    /// Клип, на котором предмет показали.
+    shown_on: Option<ClipId>,
+    /// Его дорожка: на ней же стоят и его половины после разреза. Пусто — клипа больше нет, и решает близость.
+    home: Option<&'a Track>,
+}
+
+impl<'a> Showing<'a> {
+    pub(super) fn of(tracks: &'a [Track], object: &TrackedObject) -> Self {
+        let shown_on = object.shown_on();
+        let shows = |track: &&Track| {
+            let own = shown_on.and_then(|clip| track.clip(clip));
+            own.is_some_and(|own| own.media_source() == Some(object.source()))
+        };
+        let home = tracks.iter().find(shows);
+        Self { shown_on, home }
+    }
+
+    /// Меньше — вернее: сам клип, его соседи по дорожке, остальные. Между равными решает тот, кто спросил.
+    pub(super) fn rank(&self, clip: ClipId) -> u8 {
+        match self.home {
+            Some(_) if self.shown_on == Some(clip) => 0,
+            Some(home) if home.clip(clip).is_some() => 1,
+            _ => 2,
+        }
+    }
+}
+
 /// Что и где искать.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TrackPlace {
@@ -169,25 +198,6 @@ impl Project {
         found
     }
 
-    /// Какой из клипов с этим видео показывает предмет: меньше — вернее. Сначала тот, на котором его показали, за ним соседи по дорожке: его половины после разреза. Остальные равны, и решает
-    /// между ними тот, кто спросил. Спрашивают здесь и едущие за предметом, и починка пути: показывать его на разных копиях одного ролика им нельзя.
-    pub(super) fn shows_best(tracks: &[Track], object: &TrackedObject, clip: ClipId) -> u8 {
-        let Some(shown_on) = object.shown_on() else {
-            return 2;
-        };
-        let is_neighbour = |track: &Track| {
-            track
-                .clip(shown_on)
-                .is_some_and(|own| own.media_source() == Some(object.source()))
-                && track.clip(clip).is_some()
-        };
-        match clip == shown_on {
-            true => 0,
-            false if tracks.iter().any(is_neighbour) => 1,
-            false => 2,
-        }
-    }
-
     /// Клип, на котором предмет видно рядом с выделенным: он сам или ближайшее по времени видео.
     pub fn host_near(&self, clip: ClipId, object: ObjectId, at: Time) -> Option<&Clip> {
         let known = self.objects.get(object)?;
@@ -197,13 +207,14 @@ impl Project {
             return Some(own);
         }
         let others = self.clips_to_track(TrackFor::Follower(Follower::Clip(clip)));
+        let showing = Showing::of(self.tracks(), known);
         others
             .into_iter()
             .filter(|clip| clip.media_source() == Some(source))
             .min_by_key(|clip| {
                 let before = clip.start().ticks() - at.ticks();
                 let away = before.max(at.ticks() - clip.end().ticks() + 1).max(0);
-                (away, Self::shows_best(self.tracks(), known, clip.id()))
+                (away, showing.rank(clip.id()))
             })
     }
 

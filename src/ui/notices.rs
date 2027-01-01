@@ -657,6 +657,21 @@ pub const EXPORT_CLOSE_QUESTION: &str =
 pub const EXPORT_CLOSE_KEEP: &str = "Keep Exporting";
 pub const EXPORT_CLOSE_STOP: &str = "Stop and Close";
 
+// Вопрос о закрытии окна, пока не кончилось заказанное.
+pub const WORKS_CLOSE_TITLE: &str = "Not finished yet";
+pub const WORKS_CLOSE_KEEP: &str = "Keep Working";
+pub const WORKS_CLOSE_STOP: &str = "Stop and Close";
+/// Просьба к личной полке — не работа службы, и своего слова у неё нет.
+pub const WRITING_TO_SHELVES: &str = "Saving to your library";
+
+/// `doing` — чем заняты работы, которых ждут.
+pub fn works_close_question(doing: &[&str]) -> String {
+    format!(
+        "{}. The window will close by itself when this is done. If you stop it now, its result is lost.",
+        doing.join(", ")
+    )
+}
+
 /// Для частиц выбрали рисунок, а он ввозится графикой.
 pub const DRAWING_FOR_PARTICLES: &str =
     "The drawing is in Graphics now. Put it on the timeline, then choose it here.";

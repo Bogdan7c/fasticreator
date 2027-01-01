@@ -476,6 +476,15 @@ fn services() -> Vec<Act> {
             ..PLAIN
         },
         Act {
+            name: "voice.set_aside",
+            input: |_, scene| {
+                let file = leave_unfinished(&scene.out(VOICES), 1);
+                json!({ "file": media_engine::recording::restore(&file).unwrap() })
+            },
+            apart: NOT_GRANTED,
+            ..PLAIN
+        },
+        Act {
             name: "voice.clean",
             first: |speaker, scene| {
                 let care = json!({ "evenness": 0.0, "cleaning": 50.0 });

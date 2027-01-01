@@ -66,6 +66,7 @@ const DECLARED: &[(&str, &[Right])] = &[
     ),
     ("voice.restore", &[Right::Microphone, Right::WriteFiles]),
     ("voice.discard", &[Right::Microphone, Right::WriteFiles]),
+    ("voice.set_aside", &[Right::Microphone, Right::WriteFiles]),
     ("player.play", &[Right::ControlPlayback]),
     ("player.pause", &[Right::ControlPlayback]),
     ("player.seek", &[Right::ControlPlayback]),
