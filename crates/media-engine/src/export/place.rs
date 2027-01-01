@@ -223,8 +223,12 @@ impl UnfinishedFile {
         self.publish_when(|| !cancel.load(Ordering::Acquire))
     }
 
-    /// То же, но о переезде спрашивают `may_place`: зовут его один раз, после всех обращений к диску.
+    /// То же, но о переезде спрашивают `may_place`: зовут его один раз, до сверок с диском. Ответа ждут сколько угодно долго — редактор бывает занят, — и всё, на чём стоит переезд (папка,
+    /// черновик, место), сверяют уже после него: иначе заменили бы файл, появившийся во время ожидания.
     pub(crate) fn publish_when(self, may_place: impl FnOnce() -> bool) -> Result<()> {
+        if !may_place() {
+            return Err(EngineError::Cancelled);
+        }
         check(&self.folder, &self.target, &self.terms)?;
         if !self.folder.holds(self.draft.name(), self.draft.file) {
             let gone = io::Error::other("the unfinished file was moved or replaced");
@@ -233,12 +237,8 @@ impl UnfinishedFile {
         let place = self.target.file_name().unwrap_or_default();
         let landing = self.terms.if_taken.landing(self.folder.mark(place));
         let taken = || EngineError::PlaceTaken(self.target.clone());
+        // Вплотную к переезду. Чужую замену ровно между сверкой и переименованием не заметить: переезда «только поверх того самого» система не умеет.
         let landing = landing.ok_or_else(taken)?;
-        // Вплотную к переезду: между ними нет ни одного обращения к диску. Чужую замену ровно в этот миг не заметить: переезда «только поверх того самого»
-        // система не умеет.
-        if !may_place() {
-            return Err(EngineError::Cancelled);
-        }
         let moved = self.folder.move_within(self.draft.name(), place, landing);
         let settled = moved.map_err(|error| match error.kind() {
             io::ErrorKind::AlreadyExists if landing == Landing::Free => taken(),
@@ -391,6 +391,69 @@ mod tests {
             std::fs::remove_file(&target).unwrap();
         }
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Слова редактора ждут долго, и за это время на диске всё могло поменяться. Согласие на замену было о прежнем файле, черновик и папка — о прежних: сверяют их после слова.
+    #[test]
+    fn what_changed_while_the_word_was_awaited_is_not_touched() {
+        let folder = folder("awaited");
+        let target = folder.join("film.mp4");
+        let pinned = FolderMark::of(&folder).unwrap();
+        // Другая программа сохранила своё под тем именем, заменить которое согласились.
+        std::fs::write(&target, "прежнее").unwrap();
+        let agreed = Publishing {
+            if_taken: IfTaken::ReplaceThis(FileMark::at(&target).unwrap()),
+            folder: Some(pinned),
+        };
+        let file = written(&target, agreed).unwrap();
+        let refused = file.publish_when(|| {
+            std::fs::remove_file(&target).unwrap();
+            std::fs::write(&target, "чужое, и длиннее").unwrap();
+            true
+        });
+        assert_eq!(refused, Err(EngineError::PlaceTaken(target.clone())));
+        assert_eq!(
+            std::fs::read_to_string(&target).unwrap(),
+            "чужое, и длиннее"
+        );
+        assert_eq!(left_in(&folder), ["film.mp4"]);
+
+        // Под именем черновика положили другой файл: его не публикуют и не удаляют.
+        let file = written(&target, Publishing::default()).unwrap();
+        let draft = folder.join(file.draft().name());
+        let refused = file.publish_when(|| {
+            std::fs::remove_file(&draft).unwrap();
+            std::fs::write(&draft, "подложенное").unwrap();
+            true
+        });
+        assert!(
+            matches!(refused, Err(EngineError::Output { .. })),
+            "{refused:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&target).unwrap(),
+            "чужое, и длиннее"
+        );
+        assert_eq!(std::fs::read_to_string(&draft).unwrap(), "подложенное");
+        std::fs::remove_file(draft).unwrap();
+
+        // Папку, в которую разрешили писать, переименовали, а на её месте завели другую.
+        let moved = folder.with_extension("moved");
+        let terms = Publishing {
+            folder: Some(pinned),
+            ..Publishing::default()
+        };
+        let file = written(&target, terms).unwrap();
+        let refused = file.publish_when(|| {
+            std::fs::rename(&folder, &moved).unwrap();
+            std::fs::create_dir(&folder).unwrap();
+            true
+        });
+        assert_eq!(refused, Err(EngineError::FolderChanged(folder.clone())));
+        assert_eq!(left_in(&folder), [""; 0]);
+        assert_eq!(left_in(&moved), ["film.mp4"]);
+        std::fs::remove_dir_all(folder).unwrap();
+        std::fs::remove_dir_all(moved).unwrap();
     }
 
     /// Из двух, кто пишет один и тот же файл, место достаётся первому.
