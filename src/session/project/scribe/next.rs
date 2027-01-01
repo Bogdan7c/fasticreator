@@ -8,7 +8,6 @@ use super::{
     Desk, Told,
 };
 use crate::saving::SaveReason;
-use kernel::ProjectTurn;
 use std::{
     sync::{Arc, Mutex},
     time::Instant,
@@ -62,12 +61,14 @@ impl Desk {
             cause,
             asked_at,
         } = next;
+        if self.home.turn() != about {
+            (self.tell)(Told::NotNext(NotNext::Replaced));
+            return;
+        }
         let to = match to {
             Where::Chosen(chosen) => {
-                if self.home.path().is_none() {
-                    // Прежнего места у проекта нет, поэтому и повтор пойдёт сюда.
-                    self.home.choose(chosen.clone());
-                }
+                // Прежнего места у проекта нет — и повтор пойдёт сюда.
+                self.home.choose(about, chosen.clone());
                 Some(chosen.destination())
             }
             // Сорвалось то, посреди чего он и просил. Второй ответ о том же ни к чему.
@@ -76,7 +77,7 @@ impl Desk {
                 return;
             }
             Where::Home => match (self.home.path(), self.home.chosen()) {
-                (Some(path), _) if self.is_all_in_file(about) => {
+                (Some(path), _) if self.is_all_in_file() => {
                     (self.tell)(Told::AllInFile(path));
                     return;
                 }
@@ -105,7 +106,7 @@ impl Desk {
         (self.tell)(Told::NotNext(why));
     }
 
-    fn is_all_in_file(&self, about: ProjectTurn) -> bool {
-        self.home.turn() == about && !self.home.has_work(&self.host) && !self.home.has_unkept_view()
+    fn is_all_in_file(&self) -> bool {
+        !self.home.has_work(&self.host) && !self.home.has_unkept_view()
     }
 }

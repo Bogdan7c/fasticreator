@@ -205,7 +205,7 @@ impl ProjectDesk {
         }
         if self.location.is_none() {
             // Прежнего места у проекта нет, поэтому и повтор пойдёт сюда, без нового вопроса.
-            self.home.choose(chosen.clone());
+            self.home.choose(person.view().project, chosen.clone());
             self.chosen = Some(chosen.clone());
         }
         match self.start_write_to(chosen.destination(), person, Purpose::User) {

@@ -33,6 +33,31 @@ fn a_place_that_answers_late_keeps_what_the_file_has_lost() {
     assert!(first.exists(), "убрали последнее, что было");
 }
 
+/// Записали и тут же начали новый проект, раньше, чем за прежним прибрали. Копии прошлых запусков уходят всё равно: позже о них спросили бы зря.
+#[test]
+fn the_line_is_cleared_even_when_the_project_is_gone() {
+    let desk = Desk::of_service();
+    let places = SafePlaces::within(desk.folder.path());
+    desk.home.keep_copies_in(places.clone());
+    let chain = [1.0, 2.0, 3.0].map(|second| next_launch_after(&desk, second));
+    let (host, home) = (desk.host.clone(), desk.home.clone());
+    let once = AtomicBool::new(false);
+    let starts_anew = move |step: Step, _: &Path| {
+        if step == Step::Tidy && !once.swap(true, Ordering::AcqRel) {
+            let blank = Next::New(Box::new(Project::new(Default::default())));
+            home.replace(&host, blank, host.parting_with_all()).unwrap();
+        }
+        Ok(())
+    };
+    desk.home
+        .keep_copies_in(places.on_disk(|| PATIENCE, starts_anew));
+    let film = desk.file("film.fcreator");
+    desk.act(SAVE_AS, json!({ "path": film })).unwrap();
+    assert_eq!(desk.home.path(), None, "проект не сменили");
+    let left: Vec<_> = chain.iter().filter(|copy| copy.exists()).collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
 /// То же со своей прежней копией: между проверкой файла и уборкой его подменили.
 #[test]
 fn our_own_copy_stays_when_the_file_is_lost_before_the_tidying() {

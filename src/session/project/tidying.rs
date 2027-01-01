@@ -302,7 +302,8 @@ impl ProjectHome {
         }
         {
             let mut place = whole(&self.0.place);
-            if place.turn != confirmed.turn || !place.has_line_to_clear() {
+            // Проект уже сменили, а файл его записан: второго случая прибрать за ним не будет.
+            if place.turn == confirmed.turn && !place.has_line_to_clear() {
                 return;
             }
         }

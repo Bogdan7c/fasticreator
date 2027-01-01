@@ -5,7 +5,7 @@ use super::{
     safety::HungDisk,
     *,
 };
-use crate::session::project::{Destination, Saving};
+use crate::session::project::{Destination, Next, Saving};
 use kernel::{Cause, Host};
 use std::{
     path::Path,
@@ -55,15 +55,11 @@ fn a_save_asked_for_meanwhile_needs_no_frame() {
     }
 }
 
-/// То же, а место назвали в диалоге: «Сохранить как» тоже ждёт конца чужой записи, а не следующего кадра.
-#[test]
-fn a_place_chosen_meanwhile_needs_no_frame() {
-    let folder = TempDir::new("safety-chosen-minimized");
-    let (path, other) = (folder.file("film.fcreator"), folder.file("other.fcreator"));
-    let (mut app, _writes, proceed) = held_by_the_autosave(&path);
+/// «Сохранить как», пока проект пишут: человек называет это место.
+fn choose_while_it_is_written(app: &mut EditorApp, place: &Path) {
     app.save.use_picker(Box::new(Suggested {
         offered: Arc::default(),
-        answer: Some(other.clone()),
+        answer: Some(place.to_owned()),
     }));
     app.apply_file_choice(FileMenuChoice::SaveAs);
     let until = Instant::now() + PATIENCE;
@@ -72,6 +68,16 @@ fn a_place_chosen_meanwhile_needs_no_frame() {
         app.pump_save();
         std::thread::sleep(Duration::from_millis(2));
     }
+}
+
+/// То же, а место назвали в диалоге: «Сохранить как» тоже ждёт конца чужой записи, а не следующего кадра.
+#[test]
+fn a_place_chosen_meanwhile_needs_no_frame() {
+    let folder = TempDir::new("safety-chosen-minimized");
+    let (path, other) = (folder.file("film.fcreator"), folder.file("other.fcreator"));
+    let (mut app, _writes, proceed) = held_by_the_autosave(&path);
+    choose_while_it_is_written(&mut app, &other);
+    let until = Instant::now() + PATIENCE;
     proceed.send(()).unwrap();
     proceed.send(()).unwrap();
     while !other.exists() {
@@ -227,4 +233,35 @@ fn a_save_without_a_place_asks_for_it_in_its_turn() {
     assert_eq!(markers_in(&other), 2);
     assert_eq!(offered.lock().unwrap().len(), 1);
     assert_eq!(fs::read(&film).unwrap(), b"their work");
+}
+
+/// Просили, пока писали один проект, а когда очередь дошла, открыт был уже другой. Просьба была не о нём: его никуда не пишут, место прежнего ему не достаётся, и нового не
+/// спрашивают.
+#[test]
+fn a_request_about_a_project_that_is_gone_goes_to_nobody() {
+    for is_place_named in [true, false] {
+        let folder = TempDir::new("in-turn-gone");
+        let (film, other) = (folder.file("film.fcreator"), folder.file("other.fcreator"));
+        let (mut app, writes, proceed) = held_by_the_autosave(&film);
+        match is_place_named {
+            true => choose_while_it_is_written(&mut app, &other),
+            false => app.apply_file_choice(FileMenuChoice::Save),
+        }
+        let asked = Arc::<Mutex<Vec<PathBuf>>>::default();
+        app.save.use_picker(Box::new(Suggested {
+            offered: asked.clone(),
+            answer: Some(other.clone()),
+        }));
+        let (host, home) = (app.controller.host().clone(), app.controller.home().clone());
+        let another = Next::New(Box::new(Project::new(Default::default())));
+        home.replace(&host, another, host.parting_with_all())
+            .unwrap();
+        proceed.send(()).unwrap();
+        proceed.send(()).unwrap();
+        wait_for_save(&mut app);
+        assert!(!other.exists(), "записали чужой проект");
+        assert!(home.chosen().is_none() && home.path().is_none());
+        assert!(asked.lock().unwrap().is_empty() && !app.save.dialog_open());
+        assert!(writes.try_recv().is_err(), "писали ещё раз");
+    }
 }

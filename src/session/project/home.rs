@@ -456,10 +456,10 @@ impl ProjectHome {
         whole(&self.0.place).chosen.clone()
     }
 
-    /// Человек выбрал место. Пока проект туда не лёг, своим оно не становится.
-    pub fn choose(&self, chosen: ChosenFile) {
+    /// Человек выбрал место проекту `about`. Пока проект туда не лёг, своим оно не становится. Открыт уже другой — ему это место не достаётся.
+    pub fn choose(&self, about: ProjectTurn, chosen: ChosenFile) {
         let mut place = whole(&self.0.place);
-        if place.own.is_none() {
+        if place.turn == about && place.own.is_none() {
             place.chosen = Some(chosen);
         }
     }
