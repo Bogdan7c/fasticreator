@@ -26,6 +26,9 @@ use std::{
 /// Столько монтаж ветки стоит нетронутым, прежде чем просят снова. Не настройка: рука, которая тянет ползунок, меняет его чаще, и работа на каждый его шаг была бы брошена на полпути, а
 /// человек этой паузы не замечает.
 const CALM: Duration = Duration::from_millis(250);
+/// Дольше этого покоя не ждут: правки, которые идут без перерыва, — чужая программа двигает метки, рука так и не отпустила, — откладывали бы повтор вечно. Не настройка: при обычной
+/// работе монтаж успокаивается раньше, и срока никто не замечает, а при непрерывных правках повтор раз в несколько секунд не мешает ни им, ни дороже не обходится.
+const PATIENCE: Duration = Duration::from_secs(3);
 
 /// Чего просят, пока не выйдет.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,10 +91,12 @@ impl Verdict {
     }
 }
 
-/// Сколько монтаж уже стоит.
+/// Сколько монтаж уже стоит и сколько этого ждут.
 struct Calm {
     at: Option<DocumentRevision>,
     since: Instant,
+    /// Когда впервые спросили: отсюда считают названный срок.
+    asked_first: Option<Instant>,
 }
 
 impl Calm {
@@ -99,18 +104,22 @@ impl Calm {
         Self {
             at: None,
             since: Instant::now(),
+            asked_first: None,
         }
     }
 
-    /// Сколько ещё ждать. `None` — он успокоился.
+    /// Сколько ещё ждать. `None` — он успокоился, или ждали уже достаточно.
     fn left(&mut self, view: &View, now: Instant) -> Option<Duration> {
         let is_moving = self.at != Some(view.revision) || view.gesture.is_some();
         if is_moving {
             self.at = Some(view.revision);
             self.since = now;
         }
+        let first = *self.asked_first.get_or_insert(now);
         let stood = now.saturating_duration_since(self.since);
-        CALM.checked_sub(stood).filter(|left| !left.is_zero())
+        let calm = CALM.checked_sub(stood)?;
+        let patience = PATIENCE.checked_sub(now.saturating_duration_since(first))?;
+        Some(calm.min(patience)).filter(|left| !left.is_zero())
     }
 }
 
