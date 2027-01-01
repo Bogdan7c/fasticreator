@@ -17,6 +17,7 @@ mod hands;
 mod hearing;
 mod importing;
 mod masks;
+mod matching;
 mod moved_footage;
 mod objects;
 mod orders;

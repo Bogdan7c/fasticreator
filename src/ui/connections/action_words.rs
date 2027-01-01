@@ -59,6 +59,7 @@ fn words_of(
             "look for unfinished recordings",
         ),
         "voice.restore" => ("Restored a voice recording", "restore a voice recording"),
+        "color.match" => ("Matched the color of a clip", "match the color of a clip"),
         "media.import" => ("Added files", "add files"),
         "drawing.import" => ("Added a drawing", "add a drawing"),
         "drawing.refresh" => (

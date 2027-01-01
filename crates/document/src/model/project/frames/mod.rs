@@ -4,10 +4,12 @@
 //! ([`fit`]), а поправленное руками лежит на самом клипе. Какой формат показан, говорит место, с которого
 //! документ читают ([`view`]).
 mod fit;
+mod laid;
 mod reframe;
 mod view;
 
 pub(super) use fit::land_in;
+pub(in crate::model) use laid::Layouts;
 
 use super::{Clip, ClipOpError, EditOutcome, Project, SequenceId, Track};
 use crate::model::weight::{Weight, weighs};

@@ -6,14 +6,18 @@ use super::{
     search::{Followed, SearchInput, Subject},
 };
 use crate::{
-    editor::EditorCommand,
+    editor::{EditorCommand, color_match::MATCH_NAME},
     engine::{
         cache_gate::CacheGates,
         mask_making::fake::{FakeMaskMaking, MakingProgress},
         object_tracking::Sought,
     },
     model::{
+        creative::{EffectKind, EffectPlacement},
+        effect_name::EffectName,
+        effects::BuiltInEffect,
         ids::MaskId,
+        keyframe::KeyframeParameter,
         knowledge::Knowledge,
         mask::{
             ClueSide, FixAction, FixFigure, FixStroke, MaskObject, MaskOwner, MaskShape,
@@ -42,6 +46,7 @@ use crate::{
 use color::Profile;
 use document::editor::Rehearsal;
 use operations::wire::ids::Numbered as _;
+use property::{Id, KnobValue};
 use protocol::{Value, VariantId};
 use serde_json::json;
 
@@ -355,6 +360,84 @@ pub(super) fn study() -> Trial {
     let mut trial = Stage::of(built.into_document(), input, lacks);
     if let Trial::On(stage) = &mut trial {
         let means = ObjectMeans::default().steadied_by(fake::prompt_steady());
+        stage.tools.objects = Objects::new(means, &CacheGates::default());
+    }
+    trial
+}
+
+/// Под соседний план того же монтажа. Прежняя подгонка на клипе уже есть: читают и её, вместе с ключами на ручке и маской, которой её ограничили.
+pub(super) fn matching() -> Trial {
+    let (scene, film) = film();
+    let correction = EffectKind::from(BuiltInEffect::Correction);
+    let clip = scene.clip;
+    let known = Knowledge::default();
+    let add = EditorCommand::AddClipEffect {
+        clip,
+        kind: correction,
+        placement: EffectPlacement::Last,
+    };
+    let built = Rehearsal::of(&film, Place::MAIN, [add], &known);
+    assert_eq!(built.refused(), [], "монтаж не собрался");
+    let film = built.into_document();
+    let effects = film.clip(clip).unwrap().effects().instances();
+    let effect = effects.last().unwrap().id();
+    let dressed = [
+        EditorCommand::RenameClipEffect {
+            clip,
+            effect,
+            name: EffectName::new(MATCH_NAME),
+        },
+        EditorCommand::SetClipKeyframe {
+            clip,
+            parameter: KeyframeParameter::Effect {
+                effect,
+                key: Id::new("tint").unwrap(),
+            },
+            at: seconds(1.0),
+            value: KnobValue::Number(20.0),
+        },
+        EditorCommand::EditClipMask {
+            clip,
+            edit: MaskEdit::Add {
+                owner: MaskOwner::Effect(effect),
+                template: MaskTemplate::centered(MaskShape::Ellipse, (300.0, 200.0)),
+            },
+        },
+    ];
+    let built = Rehearsal::of(&film, Place::MAIN, dressed, &known);
+    assert_eq!(built.refused(), [], "монтаж не собрался");
+    let worn = kinds::DRESSED_CLIPS.iter().copied();
+    let worn: Vec<_> = worn
+        .filter(|kind| !matches!(*kind, "effects" | "tracks/clips/effects"))
+        .collect();
+    let lacks = [
+        kinds::NOTES,
+        kinds::SPEECH,
+        kinds::BESIDE_THE_FILM,
+        &worn,
+        LOOKS,
+        // Коррекция одна: в папке и общих с другими клипами ручек у неё нет. А маска у неё самая простая, как и у самого клипа.
+        &[
+            "tracks/clips/effects/animation/link",
+            "tracks/clips/effects/animation/repeat",
+            "tracks/clips/effects/folder",
+            "tracks/clips/effects/masks/animation",
+            "tracks/clips/effects/masks/contour",
+            "tracks/clips/effects/masks/follow",
+            "tracks/clips/effects/masks/object",
+            "tracks/clips/effects/masks/poses",
+            "tracks/clips/effects/shared",
+        ],
+        &[kinds::ANSWERS],
+    ];
+    let input = json!({
+        "clip": clip.name(),
+        "at": "1s",
+        "sample": { "from": "shot", "clip": clip.name(), "at": "3s" },
+    });
+    let mut trial = Stage::of(built.into_document(), input, lacks);
+    if let Trial::On(stage) = &mut trial {
+        let means = ObjectMeans::default().measured_by(fake::shots(&fake::prompt_shots()));
         stage.tools.objects = Objects::new(means, &CacheGates::default());
     }
     trial

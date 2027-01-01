@@ -91,6 +91,7 @@ impl Knowledge {
             heard,
             worlds,
             reading: self.reading.clone(),
+            layouts: self.layouts.clone(),
         }
     }
 }

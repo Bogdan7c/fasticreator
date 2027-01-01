@@ -18,6 +18,7 @@ const ORDER: &[&str] = &[
     // Чистое о чужих файлах: этим пользуются и службы сессии.
     "captions",
     "drawings",
+    "disk_news",
     "file_watch",
     // Документ и его клиенты: окно, сервис и чужие программы подключаются сюда.
     "session",
@@ -203,6 +204,7 @@ const EXTERN_BANS: &[(&[&str], &[&[&str]])] = &[
         &[
             "personal_file",
             "file_watch",
+            "disk_news",
             "desktop",
             "font_shelf",
             "curve_shelf",

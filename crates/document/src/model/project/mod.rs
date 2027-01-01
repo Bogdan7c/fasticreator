@@ -184,6 +184,7 @@ pub use compound::{
 pub use difference::compared_fields;
 pub use ends::{ClipEnds, EndLengths, EndMarks};
 pub use fine_trim::{FineTrim, FineTrimKind, Part as FineTrimPart};
+pub(in crate::model) use frames::Layouts;
 pub use frames::{Formats, FrameEdit, FrameFormat, SafeZone};
 pub use lay::{LaidArea, Laying};
 pub use magnetic_move::MagneticMove;
@@ -1247,6 +1248,7 @@ impl Track {
 
     // Находим клип дорожки по устойчивому идентификатору.
     pub fn clip(&self, clip_id: ClipId) -> Option<&Clip> {
+        crate::model::labour::note_search();
         // Ищем клип по идентификатору, а не по позиции в списке.
         self.clips.iter().find(|clip| clip.id() == clip_id)
     }

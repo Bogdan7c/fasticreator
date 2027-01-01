@@ -421,6 +421,8 @@ fn the_hands_work_without_a_window() {
         lists: every,
         effects: every,
         templates: every,
+        // Проверка его не дождётся: чужое замечают по новостям диска.
+        quiet: Duration::from_secs(3600),
     };
     let hands = ShelfHands::start(&home, pace).unwrap();
     let wait = |what: &str, is_done: &dyn Fn() -> bool| {

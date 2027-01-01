@@ -109,6 +109,7 @@ const DECLARED: &[(&str, &[Right])] = &[
     ("table.import", &[Right::EditDirectly, Right::ReadFiles]),
     ("table.refresh", &[Right::EditDirectly, Right::ReadFiles]),
     ("voice.clean", &[Right::EditDirectly]),
+    ("color.match", &[Right::EditDirectly, Right::ReadFrames]),
     (
         "speech.transcribe",
         &[Right::EditDirectly, Right::ReadContent],

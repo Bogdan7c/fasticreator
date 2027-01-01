@@ -33,7 +33,7 @@ pub(super) fn show(
     ui.spacing_mut().item_spacing.y = ROW_GAP;
     ui.add_space(ROW_GAP);
     let music = state.transcript.music;
-    music::line_with_keep(ui, music, config, actions, |row| {
+    music::line_with_keep(ui, SWITCH_SIZE.y, music, config, actions, |row| {
         let count = words.iter().count();
         let text = notices::selected_words(count, words.length());
         row.colored_label(config.theme.text_secondary, text);

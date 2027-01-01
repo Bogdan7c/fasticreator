@@ -22,19 +22,20 @@ const KEEP_HINT: &str = "Music plays on uncut. Turn off to cut it together with 
 /// свою строку. Без музыки на монтаже его нет.
 pub(super) fn line_with_keep(
     ui: &mut Ui,
+    row_height: f32,
     music: MusicOnMontage,
     config: &AppConfig,
     actions: &mut Vec<LibraryAction>,
     lead: impl FnOnce(&mut Ui),
 ) {
     let MusicOnMontage::Present { is_kept } = music else {
-        line(ui, lead);
+        line(ui, row_height, lead);
         return;
     };
     let needed = switch_width(ui, KEEP_LABEL, config);
     let position = Selection::of(is_kept);
     let mut is_toggled = false;
-    let fits = line(ui, |row| {
+    let fits = line(ui, row_height, |row| {
         lead(row);
         let fits = row.available_width() >= needed;
         if fits {
@@ -48,7 +49,7 @@ pub(super) fn line_with_keep(
         fits
     });
     if !fits {
-        line(ui, |row| {
+        line(ui, row_height, |row| {
             is_toggled = labelled_switch(row, position, KEEP_LABEL, KEEP_HINT, config);
         });
     }
@@ -58,10 +59,10 @@ pub(super) fn line_with_keep(
     }
 }
 
-/// Строка полосы: содержимое стоит по середине высоты тумблера.
-fn line<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R) -> R {
+/// Строка полосы: содержимое стоит по середине её высоты.
+fn line<R>(ui: &mut Ui, height: f32, content: impl FnOnce(&mut Ui) -> R) -> R {
     let row = ui.horizontal(|row| {
-        row.set_min_height(SWITCH_SIZE.y);
+        row.set_min_height(height);
         content(row)
     });
     row.inner

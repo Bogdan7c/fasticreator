@@ -477,6 +477,38 @@ fn a_connector_added_elsewhere_is_let_in_at_once() {
     }
 }
 
+/// Дверь открывают, а в это самое время другая программа отключает коннектор. Попадёт отзыв до чтения списка, между чтением и подпиской на новости или после
+/// них — он действует сразу, а не когда до списка дойдёт редкий взгляд.
+#[test]
+fn a_connector_turned_off_while_the_door_opens_is_out_at_once() {
+    /// Редкий взгляд раньше этого не случится, а сам отзыв — дело миллисекунд.
+    const AT_ONCE: Duration = Duration::from_secs(5);
+    let folder = TempDir::new("door-opening");
+    let elsewhere = Program::over(&folder);
+    let (helper, _) = elsewhere.add("Helper", Level::Edit);
+    for round in 0..40 {
+        let back = DoorAction::LetIn(helper.clone());
+        assert_eq!(elsewhere.desk.carry_out(back), Ok(DoorAnswer::Done));
+        let mut opening = Program::over(&folder);
+        assert!(!opening.rights_in_the_core(&helper).is_empty());
+        let home = settings_in(&folder);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_micros(50 * round));
+                let mut list = connectors::Connectors::load(Some(&home));
+                list.edit(&helper, |one| one.is_on = false).unwrap();
+            });
+            opening.open(&folder);
+        });
+        let turned_off = Instant::now();
+        wait("отзыв дошёл", || {
+            opening.rights_in_the_core(&helper).is_empty()
+        });
+        let waited = turned_off.elapsed();
+        assert!(waited < AT_ONCE, "круг {round}: отзыв ждал {waited:?}");
+    }
+}
+
 /// В файле лежит отпечаток, а не секрет; прочитать файл может только владелец.
 #[test]
 fn the_secret_is_shown_once_and_never_kept() {

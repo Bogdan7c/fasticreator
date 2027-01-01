@@ -11,6 +11,7 @@ mod orders;
 mod prices;
 mod reports;
 mod shapes;
+mod shots;
 mod sounds;
 mod waiting;
 

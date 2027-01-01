@@ -48,7 +48,7 @@ pub(super) fn show(
     ui.add_space(ROW_GAP);
     pause_row(ui, &mut rules, config);
     let music = state.transcript.music;
-    music::line_with_keep(ui, music, config, actions, |row| {
+    music::line_with_keep(ui, FIELD_HEIGHT, music, config, actions, |row| {
         row.spacing_mut().item_spacing.x = BUTTON_GAP;
         let hint = "Finds a voice without words: uh, um. \
                     It misses some and is sometimes wrong, so listen before you shorten.";
@@ -114,6 +114,7 @@ fn pause_row(ui: &mut Ui, rules: &mut GapRules, config: &AppConfig) {
     let hint = "Shortens every silence between words that is too long.";
     ui.horizontal_wrapped(|row| {
         row.spacing_mut().item_spacing.x = BUTTON_GAP;
+        row.set_row_height(FIELD_HEIGHT);
         let position = Selection::of(rules.shortens_pauses);
         if music::labelled_switch(row, position, "Pauses", hint, config) {
             rules.shortens_pauses = !rules.shortens_pauses;

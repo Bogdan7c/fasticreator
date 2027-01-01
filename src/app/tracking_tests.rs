@@ -621,9 +621,10 @@ fn a_repair_in_another_variant_does_not_touch_the_box_in_hand() {
     let hidden = Some(model::tracking::Trust::Hidden);
     assert_eq!(trust_at(&window, object, 4.5), hidden, "эта ветка прежняя");
     assert!(window.app().show_variant(protocol::VariantId::MAIN));
-    window.settle();
-    let sure = Some(model::tracking::Trust::Sure);
-    assert_eq!(trust_at(&window, object, 4.5), sure, "а в той починено");
+    // Трекер своё отдал раньше, чем путь лёг в проект: между ними ещё сдача работы.
+    window.wait_until("в той починено", |window| {
+        trust_at(window, object, 4.5) == Some(model::tracking::Trust::Sure)
+    });
 }
 
 #[test]

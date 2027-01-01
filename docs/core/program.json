@@ -4678,6 +4678,161 @@
       "acts_on": "one_variant",
       "can_cancel": true,
       "history": "one_step",
+      "id": "color.match",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "description": "Момент монтажа, в который на него смотрят.",
+            "pattern": "^-?[0-9]+(\\.[0-9]+)?(/[0-9]+)?s$",
+            "type": "string",
+            "x-clock": "timeline",
+            "x-unit": "seconds"
+          },
+          "clip": {
+            "description": "Клип, который подгоняют.",
+            "oneOf": [
+              {"pattern":"^clip:[0-9]+$","type":"string","x-object":"clip"},
+              {
+                "additionalProperties": false,
+                "properties": {"$created":{"type":"string"},"which":{"default":0,"minimum":0,"type":"integer"}},
+                "required": ["$created"],
+                "type": "object"
+              }
+            ],
+            "x-object": "clip"
+          },
+          "place": {
+            "additionalProperties": false,
+            "description": "Где это: ветка, монтаж и формат кадра. Не названо — главный монтаж ветки, которую вы показываете, в основном кадре.",
+            "properties": {
+              "format": {
+                "description": "`None` — основной формат кадра.",
+                "maxLength": 128,
+                "minLength": 1,
+                "type": ["string","null"]
+              },
+              "look": {"description":"`None` — основной вид.","maxLength":128,"minLength":1,"type":["string","null"]},
+              "sequence": {
+                "default": "root",
+                "description": "В каком монтаже действует правка.",
+                "oneOf": [
+                  {"const":"root","description":"Главный монтаж проекта.","type":"string"},
+                  {
+                    "additionalProperties": false,
+                    "description": "Внутренность составного клипа или графики.",
+                    "properties": {"compound":{"format":"uint64","minimum":0,"type":"integer"}},
+                    "required": ["compound"],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "description": "Внутренность графики, которую создала бы проба: счёт тот же, что в её имени «compound:new-1».",
+                    "properties": {"new":{"format":"uint64","minimum":0,"type":"integer"}},
+                    "required": ["new"],
+                    "type": "object"
+                  }
+                ]
+              },
+              "variant": {"format":"uint64","minimum":0,"type":"integer"}
+            },
+            "required": ["variant"],
+            "type": ["object","null"]
+          },
+          "sample": {
+            "description": "Под что подгоняют.",
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "description": "План того же монтажа со всеми его правками, какой он сейчас.",
+                "properties": {
+                  "at": {
+                    "description": "Момент монтажа, в который на него смотрят.",
+                    "pattern": "^-?[0-9]+(\\.[0-9]+)?(/[0-9]+)?s$",
+                    "type": "string",
+                    "x-clock": "timeline",
+                    "x-unit": "seconds"
+                  },
+                  "clip": {
+                    "oneOf": [
+                      {"pattern":"^clip:[0-9]+$","type":"string","x-object":"clip"},
+                      {
+                        "additionalProperties": false,
+                        "properties": {"$created":{"type":"string"},"which":{"default":0,"minimum":0,"type":"integer"}},
+                        "required": ["$created"],
+                        "type": "object"
+                      }
+                    ],
+                    "x-object": "clip"
+                  },
+                  "from": {"const":"shot","type":"string"}
+                },
+                "required": ["from","clip","at"],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "Цвет, измеренный раньше: `sample` из прежнего итога. Самого плана может уже не быть, а десять клипов подгоняют под один и тот же образец.",
+                "properties": {
+                  "bands": {
+                    "description": "Шесть частей кадра, от самой тёмной к самой светлой.",
+                    "items": {
+                      "additionalProperties": false,
+                      "description": "Часть точек кадра, соседних по яркости.",
+                      "properties": {
+                        "color": {
+                          "description": "Средний цвет: красный, зелёный и синий, каждый от нуля до единицы.",
+                          "items": {"format":"float","type":"number"},
+                          "maxItems": 3,
+                          "minItems": 3,
+                          "type": "array"
+                        },
+                        "spread": {
+                          "description": "Насколько цвета расходятся вокруг среднего: ноль — серое, больше — пестрее.",
+                          "format": "float",
+                          "type": "number"
+                        }
+                      },
+                      "required": ["color","spread"],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "from": {"const":"measured","type":"string"}
+                },
+                "required": ["from","bands"],
+                "type": "object"
+              }
+            ]
+          }
+        },
+        "required": ["clip","at","sample"],
+        "type": "object"
+      },
+      "kind": "job",
+      "output": {"properties":{"job":{"type":"integer"}},"required":["job"],"type":"object"},
+      "refusals": [
+        "clip.not_found",
+        "value.out_of_range",
+        "color.no_shot",
+        "color.nothing_to_match",
+        "media.file_missing",
+        "resource.lacking",
+        "engine.not_available_here",
+        "engine.failed",
+        "kernel.crashed",
+        "project.replaced",
+        "works.stuck",
+        "session.closing",
+        "job.silent"
+      ],
+      "rights": ["edit_directly","read_frames"],
+      "summary": "Подгоняет цвет клипа под образец: другой план монтажа или цвет, измеренный раньше. Выходит одной правкой: обычная коррекция «Color match», её видно и можно подвинуть. Повторная подгонка того же клипа меняет её же. Итог называет коррекцию и цвет образца: под него можно подогнать и другие клипы."
+    },
+    {
+      "acts_on": "one_variant",
+      "can_cancel": true,
+      "history": "one_step",
       "id": "drawing.import",
       "input": {
         "additionalProperties": false,

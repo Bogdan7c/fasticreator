@@ -2,7 +2,7 @@
 use crate::{
     captures::{CaptureRefused, CaptureStore, Captured},
     chapter::Opening,
-    collector::{Collector, Left, Rest},
+    collector::{Collector, Left},
     coverage::FileNumber,
     disk::{DiskSink, Run, Watching, run_name},
     fragments::{FragmentId, FragmentNotReady, Holds, PinRefused},
@@ -399,11 +399,11 @@ fn settled(writing: &[Watching], patience: Duration) -> Settled {
 fn collect(shared: &Shared) {
     trace::name_thread(&COLLECTOR);
     while !shared.is_stopping.load(Ordering::Acquire) {
-        let rest = shared.act(|collector| collector.turn(&shared.requests));
-        match rest {
-            Rest::For(length) => thread::park_timeout(length),
-            Rest::UntilWoken => thread::park(),
-        }
+        let sleep = shared.act(|collector| {
+            let rest = collector.turn(&shared.requests);
+            collector.sleep_after(rest)
+        });
+        sleep.sleep();
     }
 }
 

@@ -322,6 +322,8 @@ pub struct EditorApp {
     #[cfg(test)]
     fake_steady: crate::engine::steady_making::fake::FakeSteadyMaking,
     #[cfg(test)]
+    fake_shots: crate::session::works::fake::FakeShots,
+    #[cfg(test)]
     fake_judge: crate::effect_trial::fake::FakeJudge,
     #[cfg(test)]
     fake_speech: crate::engine::speech::fake::FakeSpeech,
@@ -785,6 +787,8 @@ impl EditorApp {
             fake_objects: services.fake_objects,
             #[cfg(test)]
             fake_steady: services.fake_steady,
+            #[cfg(test)]
+            fake_shots: services.fake_shots,
             #[cfg(test)]
             fake_judge: services.fake_judge,
             #[cfg(test)]
@@ -2328,6 +2332,8 @@ mod track_drag_tests;
 #[cfg(test)]
 mod load_tests;
 #[cfg(test)]
+mod still_frame_tests;
+#[cfg(test)]
 mod window_cost_tests;
 // Сквозная provider boundary проверка: UI sync передаёт source metadata сервису без Project.
 #[cfg(test)]
@@ -2410,6 +2416,8 @@ mod icon_sheet_tests;
 // Окно, которое закрывает система: настоящий соседний процесс и настоящий сигнал.
 #[cfg(test)]
 mod ending_tests;
+#[cfg(test)]
+mod rest_tests;
 // Тесты работы с файлом проекта: запись, чтение, предупреждение и autosave.
 #[cfg(test)]
 mod save_tests;

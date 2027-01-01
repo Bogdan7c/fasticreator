@@ -42,7 +42,7 @@ use protocol::{
     ClientId, ClientRule, ConnectorId, Delivery, Grant, QuestionId, Refusal, Right, Secret,
 };
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -193,6 +193,8 @@ pub struct DoorDesk {
     settings: DoorSettings,
     clients: ClientSettings,
     admission: Arc<Admission>,
+    /// Где лежит список коннекторов.
+    folder: Option<PathBuf>,
     gates: Gates,
     owner_is: OwnerIs,
     /// Есть, только пока открыт хоть один канал.
@@ -214,6 +216,7 @@ impl DoorDesk {
             host: host.clone(),
             session,
             admission: Admission::new(host.clone(), door.clone(), folder),
+            folder: folder.map(Path::to_owned),
             door,
             settings,
             clients,
@@ -243,7 +246,7 @@ impl DoorDesk {
         self.clients = *clients;
         // Сторож нужен раньше гостей: иначе первый вошёл бы незамеченным.
         if (settings.local || settings.web) && self.watch.is_none() {
-            match Watch::start(&self.session, &self.admission, self.owner_is.clone()) {
+            match self.start_watch() {
                 Ok(watch) => self.watch = Some(watch),
                 Err(error) => eprintln!("Сторож двери не запустился: {error:#}"),
             }
@@ -257,13 +260,19 @@ impl DoorDesk {
     /// Служба говорит с тем, кто её запустил, через stdin и stdout: им нужен сторож, а каналы могут быть закрыты.
     pub fn door_for_streams(&mut self) -> anyhow::Result<Door> {
         if self.watch.is_none() {
-            self.watch = Some(Watch::start(
-                &self.session,
-                &self.admission,
-                self.owner_is.clone(),
-            )?);
+            self.watch = Some(self.start_watch()?);
         }
         Ok(self.door.clone())
+    }
+
+    fn start_watch(&self) -> anyhow::Result<Watch> {
+        let folder = self.folder.as_deref();
+        Watch::start(
+            &self.session,
+            &self.admission,
+            folder,
+            self.owner_is.clone(),
+        )
     }
 
     /// Права того, за кого ручается сама программа: секрета у него нет, и в список он не попадает.
