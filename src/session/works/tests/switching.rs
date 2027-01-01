@@ -6,6 +6,9 @@ use std::collections::BTreeSet;
 /// Эти отвечают о машине, а не о проекте, и смена проекта их не касается.
 const OF_THE_MACHINE: [&str; 3] = ["cache.formats", "effect.trials", "models.list"];
 
+/// Отвечает только о том, что показывает окно, а показанный мир есть только у настоящего: проверено в `app/physics_desk_tests.rs`.
+const CHECKED_IN_THE_WINDOW: [&str; 1] = ["physics.kept"];
+
 /// Что уже проверено.
 #[derive(Default)]
 pub(super) struct Switching(BTreeSet<&'static str>);
@@ -60,6 +63,7 @@ fn no_reading_answers_about_the_former_project() {
         .map(|(capability, _)| capability.id.clone())
         .collect();
     let checked = switching.0.into_iter().chain(OF_THE_MACHINE);
+    let checked = checked.chain(CHECKED_IN_THE_WINDOW);
     let checked: BTreeSet<String> = checked.map(str::to_owned).collect();
     assert_eq!(
         checked, declared,

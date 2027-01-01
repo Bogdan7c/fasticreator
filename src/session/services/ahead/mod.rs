@@ -148,7 +148,7 @@ impl KnownAhead {
             self.footage.forget_project();
             self.frames.forget_project();
             self.postponed.forget();
-            self.physics.forget_problem();
+            self.physics.forget_project();
         }
     }
 
