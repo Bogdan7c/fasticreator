@@ -191,7 +191,7 @@ impl ProjectHome {
             self.has_been_at(copy.path());
             self.is_kept_in(copy, work.turn);
         } else {
-            copy.withdraw();
+            self.take_away(&copy);
         }
     }
 

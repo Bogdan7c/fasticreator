@@ -2254,7 +2254,7 @@
           "required": ["clip","mask"],
           "type": "object"
         },
-        "refusals": ["clip.not_found","mask.not_found","mask.shape_wrong","track.locked"],
+        "refusals": ["clip.not_found","mask.needs_picture","mask.not_found","mask.shape_wrong","track.locked"],
         "summary": "Говорит, что предмет вырезан верно и теперь, хотя показали его на прежнем видео: файл с тех пор подменили. Маску это не меняет, с неё уходит только пометка."
       },
       "mask.remove": {
@@ -2427,7 +2427,7 @@
       },
       "media.recognize": {
         "creates": [],
-        "example": {"content":"10485760-00112233445566778899aabbccddeeff","media":"media:1"},
+        "example": {"content":"10485760-00112233445566778899aabbccddeeff","media":"media:2"},
         "input": {
           "additionalProperties": false,
           "properties": {"content":{"$ref":"#/input_types/ContentMark"},"media":{"$ref":"#/input_types/MediaRef"}},

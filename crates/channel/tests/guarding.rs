@@ -269,13 +269,14 @@ fn fresh_passes_are_asked_for_before_a_refusal() {
     bench.door.set_passes(Vec::new());
     come_in(web.address(), "helper", &[]);
     assert_eq!(asked.load(Ordering::SeqCst), 1);
-    // Знакомого впускают, никого не спрашивая.
+    // Знакомому список тоже берут свежий: права ему могли поменять, а самого отключить в другой программе.
     come_in(web.address(), "helper", &[]);
-    assert_eq!(asked.load(Ordering::SeqCst), 1);
+    assert_eq!(asked.load(Ordering::SeqCst), 2);
     bench.door.set_passes(Vec::new());
     let page = [("Origin", "http://localhost:5173")];
     come_in(web.address(), "helper", &page);
-    assert_eq!(asked.load(Ordering::SeqCst), 2);
+    // Раз о незнакомой странице из предзапроса и раз о назвавшем секрет.
+    assert_eq!(asked.load(Ordering::SeqCst), 4);
     // Кого нет и в свежем, не пускают по-прежнему.
     let foreign = [("Origin", "http://localhost:5174")];
     assert_eq!(
