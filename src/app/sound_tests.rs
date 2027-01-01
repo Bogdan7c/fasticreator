@@ -697,6 +697,31 @@ fn a_minimized_window_still_gets_its_balance() {
     assert!(said.starts_with("Sound balanced at -1"), "{said}");
 }
 
+/// Пока считали баланс, общий выход поставили рукой. Это решили позже, и посчитанное его не трогает, а человеку сказано почему.
+#[test]
+fn an_output_set_by_hand_meanwhile_is_left_alone() {
+    let mut window = window();
+    add_real_voice(&mut window);
+    let host = window.app().controller.host().clone();
+    // Посчитанное ждёт, пока разрешат править: выход поставят раньше, чем оно ляжет.
+    host.refuse_edits(kernel::NoEdits::Ending);
+    window.app().balance_sound(LoudnessTarget::Podcast);
+    let by_hand = Volume::from_db(-7.0);
+    let before = window.app().document().project_settings();
+    let edits = before
+        .with_audio(before.audio().with_master(by_hand))
+        .edits_since(before);
+    window
+        .app()
+        .apply_command(EditorCommand::EditProjectSettings { edits });
+    host.accept_edits(kernel::NoEdits::Ending);
+    wait_for_balance(&mut window);
+    let document = window.app().controller.stored_document();
+    assert_eq!(document.settings().audio().master(), by_hand);
+    let said = window.app().state.last_notice.clone().unwrap();
+    assert!(said.contains("output volume was set meanwhile"), "{said}");
+}
+
 /// Во время расчёта заглянули в составной клип: баланс ложится на весь монтаж, а человек остаётся там, где был.
 #[test]
 fn balance_is_ready_even_inside_a_compound() {

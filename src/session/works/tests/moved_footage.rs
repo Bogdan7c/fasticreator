@@ -1,10 +1,13 @@
 //! Пока искали предмет, видео поставили из другого файла. Рамку обводили в ролике, а не в пути: переехал тот же — поиск повторяют, а в другом она ни о чём не говорит.
 use super::{
     early::Customer,
-    objects::{Street, told},
+    objects::{Street, named, told},
     *,
 };
-use crate::session::services::objects::search::SEARCH;
+use crate::session::services::objects::{
+    aim::{attach::ATTACH, fake::FakeSight},
+    search::SEARCH,
+};
 use crate::test_support::TempDir;
 use clerk::{Former, Pursuit};
 
@@ -126,4 +129,42 @@ fn a_search_that_stands_remembers_the_film_through_all_its_tries() {
         assert!(matches!(customer.end(&pursued), JobState::Done { .. }));
         assert_eq!(street.objects().len(), 1);
     }
+}
+
+/// Поиск идёт минутами, и за это время через ту же память проходит сколько угодно чужих просьб. Ролик потом переехал — о своей первой просьбе поиск помнит и находит его там.
+#[test]
+fn a_long_search_is_remembered_behind_any_number_of_later_requests() {
+    let folder = TempDir::new("street-long");
+    let put = |name: &str| {
+        let file = folder.file(name);
+        std::fs::write(&file, vec![1; 300_000]).unwrap();
+        file
+    };
+    let sight = FakeSight::default();
+    sight.faces.will_find(&[([0.6, 0.5], [0.1, 0.2])]);
+    let street = Street::seeing(&sight);
+    let relink = |file: &std::path::Path| {
+        street.bench.person(EditorCommand::RelinkMediaSource {
+            media: street.video,
+            path: file.to_str().unwrap().to_owned(),
+        });
+    };
+    relink(&put("street.mp4"));
+    let long = street.searches(street.input());
+    let asked = street.bench.job(long).operation.unwrap();
+    for _ in 0..100 {
+        let point = json!({ "x": 0.15 * 1920.0, "y": 0.1 * 1080.0 });
+        let input = json!({ "clip": named(street.title), "at": "1s", "point": point });
+        let job = street.bench.orders(street.bench.owner, ATTACH, input);
+        told(street.bench.ended(job));
+    }
+    relink(&put("moved.mp4"));
+    assert_eq!(street.bench.ended(long), JobState::Outdated);
+    street.bench.quiet(SEARCH);
+    let mut again = street.input();
+    again["repeats"] = json!(asked);
+    let again = street.searches(again);
+    street.finds(240, Some(Ok(())));
+    told(street.bench.ended(again));
+    assert_eq!(street.objects().len(), 1);
 }

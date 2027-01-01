@@ -4,19 +4,16 @@
 //! чём не просили, нельзя. Ищут при запуске, когда открыли проект из другой папки и когда из записи не вышло дубля.
 use super::{
     EditorApp,
-    asked_works::{AskedFor, Ending},
+    asked_works::{AskedFor, Ending, RestoredVoice},
 };
 use crate::{
     engine::recorder::folders_for,
-    session::{
-        services::media::{
-            import::{IMPORT, MediaImportInput},
-            unfinished::{
-                DISCARD, FIND, FindInput, FoundVoice, RESTORE, UnwantedVoice, VoiceFile, found_in,
-                look_again_in, restored_in,
-            },
+    session::services::media::{
+        import::{IMPORT, MediaImportInput},
+        unfinished::{
+            DISCARD, FIND, FindInput, FoundVoice, RESTORE, RestoredFile, SET_ASIDE, UnwantedVoice,
+            VoiceFile, found_in, look_again_in, restored_in,
         },
-        works::Ticket,
     },
     ui::{
         confirm::{self, UnfinishedAnswer, UnwantedAnswer},
@@ -164,6 +161,7 @@ impl EditorApp {
         }
         let variant = self.controller.variant();
         for own in found {
+            let found = PathBuf::from(&own.file);
             let input = VoiceFile::of(own.file);
             let work = self.controller.order(RESTORE, &input);
             // В библиотеку она ложится следом сама, даже если окно к тому мигу свёрнуто.
@@ -172,7 +170,10 @@ impl EditorApp {
                 Some(MediaImportInput::of(vec![file], None, variant))
             };
             let import = self.controller.order_with_result_of(&work, IMPORT, next);
-            self.await_work(work, AskedFor::RestoredVoice(import));
+            self.await_work(
+                work,
+                AskedFor::RestoredVoice(RestoredVoice { found, import }),
+            );
         }
     }
 
@@ -195,23 +196,60 @@ impl EditorApp {
     }
 
     /// Запись снова обычная: она ложится в библиотеку открытого проекта, а на монтаж её ставит человек.
-    /// `import` — просьба ввезти её.
-    pub(super) fn end_voice_restoring(&mut self, import: Ticket, ending: Ending) {
+    pub(super) fn end_voice_restoring(&mut self, voice: RestoredVoice, ending: Ending) {
         let restored = match &ending.state {
             JobState::Done { result } => restored_in(result.as_ref()),
             _ => None,
         };
         let Some(file) = restored else {
-            return self.state.notify(notices::VOICE_NOT_RESTORED);
+            if ending.is_same_project {
+                return self.state.notify(notices::VOICE_NOT_RESTORED);
+            }
+            // Проект сменили раньше, чем за неё взялись: она так и лежит незаконченной.
+            return self.voice_stays_with_its_project(&voice.found);
         };
         let file = PathBuf::from(file);
-        self.state.notify(notices::voice_restored(&file));
         if ending.is_same_project {
-            self.await_import(&file, import);
-        } else {
-            // Просили для прежнего проекта, а запись нужна тому, который открыт.
-            self.import_files(&[file]);
+            self.state.notify(notices::voice_restored(&file));
+            self.await_import(&file, voice.import);
+        } else if self.controller.has_done(&voice.import) {
+            self.state.notify(notices::voice_restored_before(&file));
         }
+        // Не успела — она уже отложена, и скажет об этом конец той просьбы.
+    }
+
+    /// Открыли другой проект, а запись возвращали для прежнего, и лечь в него она не успела. В нынешний её не кладут: об этом никто не просил. Она снова незаконченная, и прежний предложит её,
+    /// когда его откроют. Заказывают это сразу, и следующих кадров оно не ждёт.
+    pub(super) fn set_voices_of_the_former_project_aside(&mut self) {
+        let mut aside = Vec::new();
+        for asked in &self.asked_works {
+            if let AskedFor::RestoredVoice(voice) = &asked.what
+                && !self.controller.has_done(&voice.import)
+            {
+                let next = |told: &Value| restored_in(Some(told)).map(RestoredFile::of);
+                let order = &self.controller;
+                aside.push(order.order_with_result_of(&asked.work, SET_ASIDE, next));
+            }
+        }
+        for work in aside {
+            self.await_work(work, AskedFor::VoiceSetAside);
+        }
+    }
+
+    pub(super) fn end_voice_setting_aside(&mut self, ending: &Ending) {
+        // Не вернули её или не дали убрать имя — файл в любом случае цел, а о самом возвращении уже сказано.
+        let JobState::Done { result } = &ending.state else {
+            return;
+        };
+        if let Some(file) = restored_in(result.as_ref()).map(PathBuf::from) {
+            self.voice_stays_with_its_project(&file);
+        }
+    }
+
+    fn voice_stays_with_its_project(&mut self, file: &Path) {
+        self.state.notify(notices::VOICE_STAYS_WITH_ITS_PROJECT);
+        // Откроют прежний проект ещё в этот запуск — в его папку заглянут снова.
+        self.offer_what_is_left(&[file.to_owned()]);
     }
 
     pub(super) fn end_voice_discarding(&mut self, ending: &Ending) {

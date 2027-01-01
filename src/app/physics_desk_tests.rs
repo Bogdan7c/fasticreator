@@ -2,21 +2,35 @@
 #![allow(clippy::unwrap_used)]
 use crate::{
     app::{
-        DocumentOrigin, editing_tests::Window, picker::FilePicker, range_actions::FRAMES_ARE_OFF,
+        DocumentOrigin, EditorApp, editing_tests::Window, object_desk::tests::MODELS,
+        picker::FilePicker, range_actions::FRAMES_ARE_OFF,
     },
     cache_making::CacheTask,
     editor::{EditorCommand, PhysicsEdit},
-    engine::solids::{KeptShelf, SolidsWorks},
-    model::{ids::ClipId, physics::PhysicsKnob, project::TrackKind},
+    engine::{
+        mask_making::fake::MakingProgress,
+        solids::{KeptShelf, SolidsWorks},
+    },
+    model::{
+        ids::ClipId,
+        physics::PhysicsKnob,
+        project::{Project, TrackKind},
+    },
     project_file::AtomicProjectWriter,
-    session::services::ahead::physics::recorder::fake::falling_film,
+    session::services::{
+        ahead::physics::recorder::fake::{
+            FLOOR_SECONDS, cuts_floor, falling_film, falling_on_a_cut_out,
+        },
+        objects::masks::{FilmOf, FilmState},
+    },
     state::kept_physics::KeptPhysicsFiles,
     test_support::TempDir,
     ui::file_menu::FileMenuChoice,
     workspace::FrameChoice,
 };
 use egui_kittest::kittest::Queryable as _;
-use media_engine::test_support::gpu;
+use media_engine::{error::EngineError, test_support::gpu};
+use model_store::Presence;
 use property::KnobValue;
 use protocol::VariantId;
 use std::{
@@ -59,14 +73,19 @@ struct Bench {
 
 impl Bench {
     fn new() -> Self {
-        let folder = TempDir::new("physics-desk");
+        Self::with(TempDir::new("physics-desk"), falling_film(), |_| ())
+    }
+
+    /// `prepare` готовит окно раньше, чем в нём откроется `film`.
+    fn with(folder: TempDir, film: Project, prepare: impl FnOnce(&mut EditorApp)) -> Self {
         let mut window = Window::new();
         let app = window.app();
         let solids = SolidsWorks::new(gpu(), Arc::new(|| {})).unwrap();
         let neural = media_engine::Neural::start(gpu(), || {}).unwrap();
         app.card = Some((gpu(), neural));
         app.playback.count_physics_with(solids);
-        app.replace_document(falling_film(), DocumentOrigin::New);
+        prepare(app);
+        app.replace_document(film, DocumentOrigin::New);
         let names = ["second.fcreator", "film.fcreator"].map(|name| folder.file(name));
         let picker = Names(Mutex::new(names.into()));
         let writer = Box::new(AtomicProjectWriter::new());
@@ -95,6 +114,11 @@ impl Bench {
         let clips = self.window.clips(TrackKind::Text);
         let mut clips = clips.iter().filter(|clip| clip.name() == "Буква");
         clips.next().unwrap().id()
+    }
+
+    fn floor(&self) -> ClipId {
+        let clips = self.window.clips(TrackKind::Video);
+        clips[0].id()
     }
 
     /// Другая упругость — другое падение.
@@ -194,6 +218,66 @@ fn keep_with_project_reaches_the_file_and_the_show_takes_it_ready() {
     bench.waits_for("Physics is calculated by itself");
     assert!(bench.files_beside("second").is_empty());
     assert_eq!(bench.files_beside("film").len(), 1, "прежний проект цел");
+}
+
+/// Пол, на который падают, ещё вырезают. Кнопку нажали — окно говорит, чего ждёт и сколько готово, а файла нет. Не вырезали — сказано, почему не сохранили. Вырезали до конца — файл на месте.
+#[test]
+fn keep_with_project_waits_for_the_object_being_cut_out() {
+    let folder = TempDir::new("physics-desk-floor");
+    let (film, _) = falling_on_a_cut_out(&folder);
+    let cuts = MakingProgress::Working(0.846);
+    let outlines = folder.file("cutouts");
+    let mut bench = Bench::with(folder, film.clone(), |app| {
+        app.fake_masks.state().progress = Some(cuts.clone());
+        app.playback.keep_cutouts_in(outlines);
+    });
+    bench.saves_as();
+    // Сетей на компьютере ещё нет: названо то, что человек может скачать.
+    bench.presses("Keep with project");
+    bench.waits_for("The network that cuts out objects is gone from this computer");
+    for model in MODELS {
+        bench.window.app().puts_model(model, Presence::Ready);
+    }
+    // Скачанная сеть кончает работу, и службы спрашивают заново. Здесь её просто положили.
+    bench.window.app().engine_ports.afresh().ask_again();
+    bench.window.wait_until("начатого вырезания", |window| {
+        !window.app().fake_masks.state().cutting.is_empty()
+    });
+    bench.presses("Keep with project");
+    bench.waits_for("Cutting out “Пол”… 84%");
+    assert!(bench.files_beside("film").is_empty());
+
+    let fails = MakingProgress::Failed(EngineError::NothingToTrack);
+    bench.window.app().fake_masks.state().progress = Some(fails);
+    bench.waits_for("The physics depends on the outline of “Пол”, and that did not work out");
+    assert!(bench.files_beside("film").is_empty());
+
+    bench.window.app().fake_masks.state().progress = Some(cuts);
+    // Человек просит вырезать ещё раз и, не дожидаясь, снова сохраняет.
+    let (letter, clip) = (bench.letter(), bench.floor());
+    let mask = film.clip(clip).unwrap().masks().masks()[0].id();
+    let app = bench.window.app();
+    app.state.select_clip(clip);
+    app.cut_out(mask);
+    app.state.select_clip(letter);
+    bench.window.wait_until("новой попытки", |window| {
+        let app = window.app();
+        let of = FilmOf {
+            variant: VariantId::MAIN,
+            clip,
+            mask: Some(mask),
+        };
+        let films = &app.playback.masks().cutouts;
+        let state = films.state_of(app.controller.project_turn(), of);
+        matches!(state, Some(FilmState::Working(_)))
+    });
+    bench.presses("Keep with project");
+    bench.waits_for("Cutting out “Пол”… 84%");
+    let shelves = bench.window.app().playback.shelves().clone();
+    cuts_floor(&film, &shelves, 0.0, FLOOR_SECONDS);
+    bench.window.app().fake_masks.state().progress = Some(MakingProgress::Ready);
+    bench.waits_for("Kept with the project");
+    assert_eq!(bench.files_beside("film").len(), 1);
 }
 
 /// Устаревшее рядом с проектом названо, а новое ложится рядом с прежним: на прежнее ещё ссылается записанный проект.

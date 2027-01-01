@@ -4,7 +4,7 @@
 //! вместе с ней. Поэтому созревшую просьбу он отдаёт обычным потокам [`Scribe`], в том же пределе, что и просьбы окна. Места у них нет — просьба ждёт и его.
 //!
 //! Чего именно ждать, знает сама просьба ([`When`]): её спрашивают после каждого звонка сессии и не позже срока, который она назвала.
-use super::{InHands, Scribe};
+use super::{InHands, Scribe, Terms};
 use kernel::{Ear, ProjectTurn, reasons};
 use protocol::{Action, Refusal, RefusalCode};
 use std::{
@@ -75,7 +75,7 @@ impl Early {
             Ripeness::NotYet(sleep) => Some((self, sleep)),
             Ripeness::Ripe(action) => match scribe.seat() {
                 Some(seat) => {
-                    scribe.compose(self.in_hands.seated(seat), action, None);
+                    scribe.compose(self.in_hands.seated(seat), action, Terms::default());
                     None
                 }
                 // Освободившееся место звонит само.

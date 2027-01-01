@@ -16,6 +16,8 @@ use std::{
 pub struct PaperPhysics {
     physics: MontagePhysics,
     document: DocumentPrint,
+    /// Какими вышли силуэты: документ о них молчит, а падение от них другое.
+    outlines: u64,
 }
 
 impl PaperPhysics {
@@ -24,6 +26,7 @@ impl PaperPhysics {
         Some(Self {
             physics: MontagePhysics::of(project, knowledge)?,
             document: MontagePhysics::of_document(project)?.document_print(),
+            outlines: 0,
         })
     }
 
@@ -33,9 +36,19 @@ impl PaperPhysics {
         Self { document, ..self }
     }
 
+    /// Она же, но предметы вырезаны иначе.
+    #[must_use]
+    pub fn outlined(self, outlines: u64) -> Self {
+        Self { outlines, ..self }
+    }
+
+    fn fall(&self) -> u64 {
+        self.physics.fall_on_paper() ^ self.outlines
+    }
+
     /// Куда она легла бы. Собранных тел на бумаге нет, и вторая часть имени говорит об одном падении.
     pub fn place_on(&self, shelf: &KeptShelf) -> Option<PathBuf> {
-        let [name, fall] = [self.physics.print(), self.physics.fall_on_paper()];
+        let [name, fall] = [self.physics.print(), self.fall()];
         let name = format!("{:016x}-{fall:016x}", name.swap_bytes());
         let folder = shelf.beside_project.as_ref()?;
         Some(folder.join(name).with_extension(EXTENSION))
@@ -43,6 +56,7 @@ impl PaperPhysics {
 
     pub fn write(&self, draft: &Path) -> io::Result<()> {
         let order = TapeOrder::on_paper(&self.physics, self.document, draft);
+        let order = order.outlined(self.fall());
         write_draft(&order, order.reels_on_paper(), &|| ())
     }
 
@@ -58,9 +72,7 @@ impl PaperPhysics {
         let files = shelf.files().into_iter();
         let files = files.filter(|path| !shelf.health.is_spoiled(path));
         let tapes = files.filter_map(|path| shelf.open(&path).ok());
-        let mut tapes: Vec<_> = tapes
-            .filter(|tape| tape.is_on_paper(self.physics.fall_on_paper()))
-            .collect();
+        let mut tapes: Vec<_> = tapes.filter(|tape| tape.is_on_paper(self.fall())).collect();
         tapes.sort_by_key(|tape| !self.physics.names(tape));
         let tape = tapes.into_iter().next()?;
         let is_named_right = self.physics.names(&tape);

@@ -34,6 +34,8 @@ mod scouts;
 mod seen;
 #[cfg(test)]
 mod shown_tests;
+#[cfg(any(test, feature = "test-support"))]
+mod staged;
 #[cfg(test)]
 mod tests;
 mod tidy;
@@ -49,6 +51,8 @@ pub use neural::follow::{Clue, Hint, MOST_CLUES, Reading, Side, Silhouette};
 pub use outline::{Coverage, Loops, outline_of, outline_of_coverage};
 pub use scout::{Answer, Candidate, ObjectScout, ObjectView, SceneOrder, things_at};
 pub use seen::{SeenShape, edge_at, is_cut_out, pack_shape, shape_at, unpack_shape};
+#[cfg(any(test, feature = "test-support"))]
+pub use staged::put_film;
 pub use tidy::tidied;
 
 use crate::{error::Result, fingerprint::SeenFile, timeline::Cutout};

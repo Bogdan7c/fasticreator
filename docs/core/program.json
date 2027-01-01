@@ -6666,6 +6666,8 @@
       "output": {"properties":{"job":{"type":"integer"}},"required":["job"],"type":"object"},
       "refusals": [
         "physics.nothing",
+        "physics.not_whole",
+        "masks.model_absent",
         "project.not_named",
         "physics.folder_busy",
         "file.open_elsewhere",
@@ -6680,7 +6682,7 @@
         "job.silent"
       ],
       "rights": ["save_project","write_files"],
-      "summary": "Считает всю физику монтажа в качестве экспорта и кладёт её файлом рядом с проектом. Дальше показ и экспорт берут её готовой, а на другом компьютере всё падает точно так же. Лежит там такой же целый файл — сразу кончает. Прежние расчёты остаются: лишние уходят, когда проект записан и ни одной его ветке, ни отмене они не нужны."
+      "summary": "Считает всю физику монтажа в качестве экспорта и кладёт её файлом рядом с проектом. Дальше показ и экспорт берут её готовой, а на другом компьютере всё падает точно так же. Лежит там такой же целый файл — сразу кончает. Предметы, о которые стукаются, ещё вырезают или убирают тряску у их ролика — сперва дожидается: чего именно, говорит waits_for в physics.kept. Прежние расчёты остаются: лишние уходят, когда проект записан и ни одной его ветке, ни отмене они не нужны."
     },
     {
       "acts_on": "whole",
@@ -7148,6 +7150,11 @@
             "additionalProperties": false,
             "description": "Что под точкой, если это уже известно. Тогда на кадр не смотрят.",
             "properties": {
+              "content": {
+                "description": "Каким тогда было содержимое файла: `content` из `media`. Не названо — за то, что файл не подменили, отвечаете вы.",
+                "pattern": "^[0-9]+-[0-9a-f]{32}$",
+                "type": ["string","null"]
+              },
               "corners": {
                 "description": "Углы на картинке файла, в долях её ширины от середины.",
                 "items": {
@@ -7176,6 +7183,26 @@
                 "minItems": 4,
                 "type": "array"
               },
+              "media": {
+                "description": "Файл, на картинке которого это увидели.",
+                "oneOf": [
+                  {"pattern":"^media:[0-9]+$","type":"string","x-object":"media"},
+                  {
+                    "additionalProperties": false,
+                    "properties": {"$created":{"type":"string"},"which":{"default":0,"minimum":0,"type":"integer"}},
+                    "required": ["$created"],
+                    "type": "object"
+                  }
+                ],
+                "x-object": "media"
+              },
+              "moment": {
+                "description": "Какой его кадр смотрели. Под точкой теперь другой файл или другой кадр — найденному не верят и смотрят заново.",
+                "pattern": "^-?[0-9]+(\\.[0-9]+)?(/[0-9]+)?s$",
+                "type": "string",
+                "x-clock": "timeline",
+                "x-unit": "seconds"
+              },
               "reading": {
                 "description": "Какое из прочтений сети это было. Нужно, только чтобы вырезать по предмету эффект.",
                 "format": "uint8",
@@ -7189,7 +7216,7 @@
                 "type": "string"
               }
             },
-            "required": ["subject","corners"],
+            "required": ["subject","media","moment","corners"],
             "type": ["object","null"]
           },
           "stance": {
@@ -7868,12 +7895,6 @@
             ],
             "x-object": "tracked_object"
           },
-          "repeats": {
-            "description": "Ключ прежней такой же просьбы, которую повторяют, потому что она устарела. Путь с тех пор поправили — повтор не возьмут: поставленное рукой важнее найденного.",
-            "maxLength": 128,
-            "minLength": 1,
-            "type": ["string","null"]
-          },
           "variant": {
             "description": "Ветка. Не названа — та, которую вы показываете.",
             "format": "uint64",
@@ -7918,7 +7939,6 @@
         "tracking.model_absent",
         "tracking.repairing",
         "tracking.frame_gone",
-        "tracking.path_changed",
         "engine.not_available_here",
         "engine.failed",
         "kernel.crashed",
@@ -8110,6 +8130,32 @@
       ],
       "rights": ["microphone","write_files"],
       "summary": "Делает незаконченную запись голоса обычным файлом: чинит заголовок по тому звуку, который в ней есть, и даёт постоянное имя. Чужого файла не заменяет, а записи, которая уже стоит в открытом проекте, имени не меняет. Итог — `file`, путь, по которому она теперь лежит; в проект его кладёт `media.import`."
+    },
+    {
+      "acts_on": "whole",
+      "can_cancel": true,
+      "history": "none",
+      "id": "voice.set_aside",
+      "input": {
+        "additionalProperties": false,
+        "properties": {"file":{"description":"Полный путь, который назвал `voice.restore`.","type":"string"}},
+        "required": ["file"],
+        "type": "object"
+      },
+      "kind": "job",
+      "output": {"properties":{"job":{"type":"integer"}},"required":["job"],"type":"object"},
+      "refusals": [
+        "engine.failed",
+        "media.file_missing",
+        "media.in_use",
+        "kernel.crashed",
+        "project.replaced",
+        "works.stuck",
+        "session.closing",
+        "job.silent"
+      ],
+      "rights": ["microphone","write_files"],
+      "summary": "Снова считает запись голоса незаконченной: `voice.restore` её вернул, а в проект её так и не взяли, например, потому что открыли другой. Меняется одно имя, и `voice.find_unfinished` назовёт её опять. Итог — `file`, путь, по которому она теперь лежит. Чужого файла и записи, которая стоит в открытом проекте, не трогает."
     }
   ],
   "readings": [
@@ -11417,6 +11463,15 @@
               "description": "Почему файла с этим падением всё равно что нет. damaged — он испорчен; damaged_from_elsewhere — испорчен, а считали его на другом компьютере, и новый расчёт выйдет немного иначе; unreadable — диск его сейчас не отдаёт.",
               "enum": [null,"damaged","damaged_from_elsewhere","unreadable"]
             },
+            "waits_for": {
+              "description": "Чего ждёт запись: без этого падение вышло бы другим. what — силуэта (object_mask), накидки (cover) или пути камеры (steady_path), clip — на каком клипе, share — какая доля готова.",
+              "properties": {
+                "clip": {"type":"string"},
+                "share": {"type":"number"},
+                "what": {"enum":["object_mask","cover","steady_path"]}
+              },
+              "type": ["object","null"]
+            },
             "writing": {"description":"Какая доля файла готова. Пусто — не пишут.","type":["number","null"]}
           },
           "type": "object"
@@ -11424,7 +11479,7 @@
         "type": "array"
       },
       "rights": ["read_project"],
-      "summary": "Физика монтажа, который показывает окно: лежит ли она файлом рядом с проектом, цела ли и нет ли рядом расчёта от другого вида тех же предметов. Пусто — в нём никто не падает или окна нет: тогда о готовом скажет сама physics.keep."
+      "summary": "Физика монтажа, который показывает окно: лежит ли она файлом рядом с проектом, цела ли и нет ли рядом расчёта от другого вида тех же предметов. Пусто — в нём никто не падает или окна нет: тогда о готовом скажет сама physics.keep, а пока она идёт, здесь видно её ход."
     },
     {
       "acts_on": "whole",

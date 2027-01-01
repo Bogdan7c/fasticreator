@@ -237,6 +237,11 @@ impl SaveFlow {
         self.desk.has_file()
     }
 
+    /// Просили ли закрыть окно: пишут перед этим, спрашивают или уже разрешили.
+    pub fn is_closing(&self) -> bool {
+        self.desk.is_closing()
+    }
+
     pub fn take_close_approval(&mut self) -> bool {
         self.desk.take_close_approval()
     }

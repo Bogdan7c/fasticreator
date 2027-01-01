@@ -3,10 +3,14 @@
 //! Расчёт, который сорвался, плеер не останавливает: предметы просто стоят. Ролику, готовому кадру и ответу программе этого мало: они
 //! выдали бы стоящее за упавшее. Здесь собрано, на чьи расчёты отрезок опирается, и не сорвался ли какой-нибудь из них.
 use media_engine::{
+    stacks::Absent,
     time::{Frames, MediaRange, MediaTime},
     timeline::{Leaning, Timeline},
 };
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::{
+    collections::BTreeSet,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 /// Почему работу, которая стоит на физике, пришлось бросить.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,6 +109,12 @@ impl PhysicsWatch {
     /// Начинали ли какой-нибудь из этих расчётов заново. Монтаж собран по прежнему: и места предметов, и удары, на которые отвечают звук и пыль.
     pub(crate) fn is_recounted(&self) -> bool {
         self.0.iter().any(|leaning| leaning.recounted() > 0)
+    }
+
+    /// Чего не хватает этим расчётам: с недостающим они вышли бы другими. Ждут этого или отказываются, но в файл не пишут.
+    pub(crate) fn absent(&self) -> BTreeSet<Absent> {
+        let absent = self.0.iter().flat_map(Leaning::absent);
+        absent.copied().collect()
     }
 
     fn halts(&self) -> Option<Halt> {

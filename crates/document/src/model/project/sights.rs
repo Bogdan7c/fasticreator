@@ -171,6 +171,12 @@ impl ClipSights {
         self.frame
     }
 
+    /// Чьи файлы показывают клипы, по которым этот находит своё место: тряску убирают и у них, и место тогда другое.
+    pub fn sources_around(&self) -> impl Iterator<Item = MediaId> + '_ {
+        let stages = self.stages_around();
+        stages.filter_map(|stage| stage.clip.media_source())
+    }
+
     /// Клипы, по которым этот находит своё место.
     pub(super) fn stages_around(&self) -> impl Iterator<Item = &Stage> {
         let objects = self.masks.iter().chain(&self.carrier);

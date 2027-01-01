@@ -16,6 +16,7 @@ pub mod known;
 pub mod place;
 pub mod recorder;
 pub mod travel;
+pub mod waiting;
 
 use crate::{
     engine::{refusal::EngineRefusal, solids::KeepFailure},

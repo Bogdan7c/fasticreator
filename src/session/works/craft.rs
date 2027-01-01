@@ -15,7 +15,9 @@ use crate::model::{
     project::{Place, Project},
 };
 use document::editor::{Batch, CommandOutcome};
-use kernel::{Asked, Frozen, NotMade, Over, Reading, ReadingAsked, Warrant, WhileInHand, reasons};
+use kernel::{
+    Asked, Frozen, NotMade, Over, REPLACED, Reading, ReadingAsked, Warrant, WhileInHand, reasons,
+};
 use model_store::Catalogue;
 use protocol::{
     ActsOn, HistoryEffect, InputVersions, Priority, Refusal, RefusalCode, Revision, Right, Value,
@@ -25,6 +27,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Map;
 use std::{
+    hash::{DefaultHasher, Hash, Hasher as _},
     path::PathBuf,
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -426,6 +429,14 @@ impl Inputs {
         self
     }
 
+    /// Добавляет к входам то, что работа заменит: [`Craft::replaces`].
+    fn replacing(mut self, replaced: Vec<Replaced>) -> Self {
+        let named = replaced.into_iter();
+        let named = named.map(|own| (format!("{REPLACED}{}", own.name), own.print));
+        self.versions.extend(named);
+        self
+    }
+
     /// Результат ни от чего в документе не зависит. Причину называют вслух: «входов нет» и «забыл назвать» с виду одно и то же, а второе
     /// кладёт на монтаж посчитанное по прежнему.
     pub fn none(why: &'static str) -> Self {
@@ -448,6 +459,32 @@ impl Inputs {
     pub(super) fn into_parts(self) -> (InputVersions, SourceFiles) {
         (self.versions, self.files)
     }
+}
+
+/// То, что лежит в документе и что работа заменит своим.
+pub struct Replaced {
+    name: &'static str,
+    print: u64,
+}
+
+impl Replaced {
+    /// `name` увидит заказчик, если это тем временем изменят: «path», «output». `now` — всё, что пропадёт, когда ляжет найденное.
+    pub fn of(name: &'static str, now: &impl Hash) -> Self {
+        let mut hasher = DefaultHasher::new();
+        now.hash(&mut hasher);
+        let print = hasher.finish();
+        Self { name, print }
+    }
+}
+
+/// Все входы работы: и то, что она читает, и то, что заменит.
+pub(super) fn inputs_of<Own: Craft>(
+    own: &Own,
+    errand: &Own::Errand,
+    (document, knowledge): (&Project, &Knowledge),
+) -> Inputs {
+    let replaced = own.replaces(errand, document, knowledge);
+    own.inputs(errand, document, knowledge).replacing(replaced)
 }
 
 pub trait Craft: Send + Sync + 'static {
@@ -503,6 +540,20 @@ pub trait Craft: Send + Sync + 'static {
     /// перед приёмом. Хоть один вход стал другим, пропал или прибавился — работа кончается `outdated`, и не применяется ничего. Чего здесь
     /// нет, то менять можно, пока идёт расчёт. Умолчания у этого метода нет нарочно: [`Inputs::none`].
     fn inputs(&self, errand: &Self::Errand, document: &Project, knowledge: &Knowledge) -> Inputs;
+
+    /// Что из лежащего в документе эта работа заменит своим, каким бы оно ни было сейчас. Входами это становится само, называть второй раз не надо.
+    ///
+    /// Просьба, которая остаётся в силе ([`Clerk::pursue`](super::Clerk::pursue)), повторяется без человека. Поэтому поправленное, убранное или отменённое после неё повтор не тронет:
+    /// `job.target_changed`. Чужая правка рядом ему не мешает. Пусто — работа только добавляет.
+    fn replaces(
+        &self,
+        errand: &Self::Errand,
+        document: &Project,
+        knowledge: &Knowledge,
+    ) -> Vec<Replaced> {
+        let _ = (errand, document, knowledge);
+        Vec::new()
+    }
 
     /// Сам расчёт, вместе с диском, видеокартой и планом монтажа. Зовут в потоке своего рода. Остановиться велят через [`Underway`], и что
     /// вернуть после этого, неважно.

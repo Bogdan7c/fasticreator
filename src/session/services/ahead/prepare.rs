@@ -107,20 +107,21 @@ impl Prepare {
         if self.urgent.drops() == Some(Drops::Everything) {
             return Vec::new();
         }
+        let known = &now.memory.ahead;
         let masks = now.memory.objects.masks();
         let has_come = |variant, lack| match lack {
-            Lack::Room => !is_cache_full,
+            Lack::Room(seen) => !is_cache_full || known.arrivals() != seen,
             // Больше ничего не делают — тоже ответ: просьба кончится и скажет, чего не дождалась.
             Lack::Masks(seen) => {
                 !masks.is_any_coming(now.open.project, variant) || masks.grown() != seen
             }
         };
-        let known = &now.memory.ahead.postponed;
-        let due = known.due(has_come).into_iter().filter_map(|due| {
+        let postponed = &known.postponed;
+        let due = postponed.due(has_come).into_iter().filter_map(|due| {
             let mut documents = now.open.documents.iter();
             let Some(frozen) = documents.find(|own| own.variant == due.variant) else {
                 // Ветку убрали вместе с тем, о чём просили.
-                known.is_over(due.number);
+                postponed.is_over(due.number);
                 return None;
             };
             let number = due.number;

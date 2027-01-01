@@ -202,6 +202,14 @@ impl ProjectDesk {
         self.request(PendingIntent::CloseWindow, person, events);
     }
 
+    /// Просили ли закрыть окно: ждут записи, ответа человека или того, кто заберёт разрешение.
+    pub fn is_closing(&self) -> bool {
+        let asked = self.question.map(|own| own.intent);
+        let waiting = self.after_write.map(|own| own.intent);
+        let stuck = self.stuck.as_ref().and_then(|own| own.intent);
+        self.close_approved || [asked, waiting, stuck].contains(&Some(PendingIntent::CloseWindow))
+    }
+
     /// Разрешение закрыть окно. Выдаётся один раз.
     pub fn take_close_approval(&mut self) -> bool {
         std::mem::take(&mut self.close_approved)

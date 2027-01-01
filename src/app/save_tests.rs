@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
 // Импортируем egui-типы: кадр рисуется без окна, а закрытие окна приходит событием.
-use egui::{Context, ViewportCommand, ViewportEvent, ViewportId};
+use egui::{Context, ViewportCommand, ViewportId};
 
 // Импортируем всё из родительского модуля приложения.
 use super::*;
@@ -558,9 +558,9 @@ fn close_waits_for_the_answer() {
     // Готовим кадр с просьбой закрыть окно от системы.
     let context = Context::default();
     // Первый кадр: просьба закрытия приходит событием окна.
-    let output = run_frame_output(&context, &mut app, close_request_input(0.0));
+    let output = close_from_system(&context, &mut app, 0.0);
     // Закрытие отменено: приложение сначала спрашивает пользователя.
-    assert!(viewport_commands(&output).contains(&ViewportCommand::CancelClose));
+    assert!(!app.close_is_confirmed());
     // Окно закрывать не разрешено.
     assert!(!viewport_commands(&output).contains(&ViewportCommand::Close));
     // Вопрос задан.
@@ -581,7 +581,7 @@ fn clean_close_does_not_ask() {
     // Кадр с просьбой закрыть окно.
     let context = Context::default();
     // Приложение не спрашивает: терять нечего.
-    let output = run_frame_output(&context, &mut app, close_request_input(0.0));
+    let output = close_from_system(&context, &mut app, 0.0);
     // Вопроса нет.
     assert_eq!(app.save_flow().question(), None);
     // Приложение просит закрыть окно.
@@ -593,22 +593,10 @@ fn clean_close_does_not_ask() {
     assert!(viewport_commands(&final_output).contains(&ViewportCommand::Close));
 }
 
-// Собираем ввод кадра с просьбой закрыть окно.
-fn close_request_input(
-    // Время кадра в секундах.
-    time: f64,
-) -> egui::RawInput {
-    // Начинаем с обычного ввода кадра.
-    let mut input = raw_input(Vec::new(), time);
-    // Добавляем окну событие закрытия: так система сообщает о нажатии крестика.
-    input
-        .viewports
-        .entry(ViewportId::ROOT)
-        .or_default()
-        .events
-        .push(ViewportEvent::Close);
-    // Отдаём готовый ввод.
-    input
+// Просьба закрыть окно от системы и кадр после неё: просьбу принимают раньше кадра.
+fn close_from_system(context: &Context, app: &mut EditorApp, time: f64) -> egui::FullOutput {
+    app.request_close();
+    run_frame_output(context, app, raw_input(Vec::new(), time))
 }
 
 // Собираем команды, которые приложение отправило окну за кадр.

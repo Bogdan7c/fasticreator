@@ -7,11 +7,17 @@ use super::super::request::{
 use super::*;
 use crate::{
     cache_kind::CacheKind,
-    helper_channel::{HelperFailure, Unimproved},
+    cache_making::{CacheTask, Shelved},
+    export::ExportDesk,
+    helper_channel::{HelperFailure, Unimproved, to_line},
     refusal::EngineRefusal,
 };
-use media_engine::films::FilmStyle;
-use std::path::Path;
+use color::Profile;
+use media_engine::{
+    films::{FilmFormat, FilmStyle},
+    steady::EdgePart,
+};
+use std::{path::Path, sync::Mutex};
 
 /// Помощник, который прочитал задание и дальше ведёт себя по сценарию.
 fn queue(script: &str) -> ExportQueue {
@@ -99,6 +105,53 @@ fn clips_left_unimproved_are_told_with_the_ready_file() {
     assert_eq!(queue.jobs()[0].unimproved(), unimproved);
     let file = "movie.mp4".to_owned();
     assert_eq!(news, [ExportNews::Finished { file, unimproved }]);
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// Помощник пополнил общую полку, и об этом узнают все, кто по ней рисует, — даже если самого видео не вышло.
+#[test]
+fn what_the_helper_shelved_is_told_to_everyone() {
+    let folder = folder("export-shelved");
+    let part = EdgePart {
+        source: "/clips/a b.mov".into(),
+        profile: Some(Profile::SLog3),
+        number: 7,
+    };
+    let edges = CacheTask::edges(&part, FilmStyle::default());
+    let shelved = [
+        &edges,
+        &CacheTask::Trial {
+            format: FilmFormat::Hevc,
+        },
+    ]
+    .into_iter()
+    .filter_map(CacheTask::fills)
+    .collect::<Vec<_>>();
+    assert_eq!(shelved, [Shelved::Edges(part)]);
+    let told = to_line(&HelperMessage::Shelved(Box::new(shelved[0].clone()))).unwrap();
+    let runner = HelperProcess {
+        program: "sh".into(),
+        arguments: vec![
+            "-c".into(),
+            format!("read -r task\necho '{}'\necho '\"cancelled\"'", told.trim()).into(),
+        ],
+        wake: Arc::new(|| {}),
+        cancel_patience: Duration::from_millis(200),
+    };
+    let desk = ExportDesk::alone(Box::new(runner), 100);
+    let heard = Arc::<Mutex<Vec<Shelved>>>::default();
+    desk.tells_of_shelved({
+        let heard = Arc::clone(&heard);
+        move |own| heard.lock().unwrap().push(own.clone())
+    });
+    submit(&mut desk.queue(), &folder.join("movie.mp4"));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while desk.queue().has_work() {
+        assert!(Instant::now() < deadline);
+        desk.advance();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(*heard.lock().unwrap(), shelved);
     std::fs::remove_dir_all(folder).unwrap();
 }
 
