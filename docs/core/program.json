@@ -4387,8 +4387,7 @@
                 },
                 {"const":"frames","description":"Готовые кадры монтажа.","type":"string"},
                 {"const":"originals","description":"Кадры для проверки по исходникам.","type":"string"},
-                {"const":"proxies","description":"Лёгкие копии тяжёлых файлов.","type":"string"},
-                {"const":"physics","description":"Физика, посчитанная впрок.","type":"string"}
+                {"const":"proxies","description":"Лёгкие копии тяжёлых файлов.","type":"string"}
               ]
             },
             "type": "array"
@@ -4589,7 +4588,7 @@
         "job.silent"
       ],
       "rights": ["engineering"],
-      "summary": "Готовит заранее то, без чего монтаж играет с заминками: файлы без шума, с прибавленными деталями и с плавными кадрами, если клипы об этом просили, и лёгкие копии файлов, которые компьютер разбирает с трудом. С полем frames рисует готовые кадры отрезка. Не хватило места в кеше или масок, которые ещё делают, — работа кончается и говорит об этом в waits_for, а просьба ждёт дальше под номером request: служба вернётся к ней сама (cache.waiting, cache.forget). Открытое окно готовит нужное само, когда рука спокойна; просят об этом, чтобы дождаться конца, и там, где окна нет. То, что не вышло, работы не срывает: сколько осталось, говорит итог."
+      "summary": "Готовит заранее то, без чего монтаж играет с заминками: края кадров, у которых убирают тряску, файлы без шума, с прибавленными деталями и с плавными кадрами, если клипы об этом просили, и лёгкие копии файлов, которые компьютер разбирает с трудом. С полем frames рисует готовые кадры отрезка. Не хватило места в кеше или масок, которые ещё делают, — работа кончается и говорит об этом в waits_for, а просьба ждёт дальше под номером request: служба вернётся к ней сама (cache.waiting, cache.forget). Открытое окно готовит нужное само, когда рука спокойна; просят об этом, чтобы дождаться конца, и там, где окна нет. То, что не вышло, работы не срывает: сколько осталось, говорит итог."
     },
     {
       "acts_on": "whole",
@@ -5997,6 +5996,269 @@
       "acts_on": "one_variant",
       "can_cancel": true,
       "history": "one_step",
+      "id": "masks.pick",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "around": {
+            "additionalProperties": false,
+            "description": "Рамка вместо точек или вместе с ними. Только для новой маски.",
+            "properties": {
+              "from": {
+                "additionalProperties": false,
+                "description": "Место или размер. Меру называет поле, в котором он стоит.",
+                "properties": {
+                  "x": {
+                    "description": "Вправо.",
+                    "maximum": 10000000.0,
+                    "minimum": -10000000.0,
+                    "type": "number",
+                    "x-unit": "project_pixels"
+                  },
+                  "y": {
+                    "description": "Вниз.",
+                    "maximum": 10000000.0,
+                    "minimum": -10000000.0,
+                    "type": "number",
+                    "x-unit": "project_pixels"
+                  }
+                },
+                "required": ["x","y"],
+                "type": "object"
+              },
+              "to": {
+                "additionalProperties": false,
+                "description": "Место или размер. Меру называет поле, в котором он стоит.",
+                "properties": {
+                  "x": {
+                    "description": "Вправо.",
+                    "maximum": 10000000.0,
+                    "minimum": -10000000.0,
+                    "type": "number",
+                    "x-unit": "project_pixels"
+                  },
+                  "y": {
+                    "description": "Вниз.",
+                    "maximum": 10000000.0,
+                    "minimum": -10000000.0,
+                    "type": "number",
+                    "x-unit": "project_pixels"
+                  }
+                },
+                "required": ["x","y"],
+                "type": "object"
+              }
+            },
+            "required": ["from","to"],
+            "type": ["object","null"]
+          },
+          "at": {
+            "description": "Момент монтажа, в который на кадр смотрят.",
+            "pattern": "^-?[0-9]+(\\.[0-9]+)?(/[0-9]+)?s$",
+            "type": "string",
+            "x-clock": "timeline",
+            "x-unit": "seconds"
+          },
+          "clip": {
+            "description": "Клип, на картинке которого показывают.",
+            "oneOf": [
+              {"pattern":"^clip:[0-9]+$","type":"string","x-object":"clip"},
+              {
+                "additionalProperties": false,
+                "properties": {"$created":{"type":"string"},"which":{"default":0,"minimum":0,"type":"integer"}},
+                "required": ["$created"],
+                "type": "object"
+              }
+            ],
+            "x-object": "clip"
+          },
+          "edge": {
+            "anyOf": [
+              {
+                "description": "Каким сделать край предмета.",
+                "oneOf": [
+                  {"enum":["soft"],"type":"string"},
+                  {"const":"hard","description":"Чёткий: предметы, техника, силуэты.","type":"string"},
+                  {"const":"hair","description":"Волосы, шерсть, ветки.","type":"string"}
+                ]
+              },
+              {"type":"null"}
+            ],
+            "description": "Каким сделать край. Не назван — у новой маски мягкий, у прежней останется свой."
+          },
+          "mask": {
+            "anyOf": [
+              {
+                "oneOf": [
+                  {"pattern":"^mask:[0-9]+$","type":"string","x-object":"mask"},
+                  {
+                    "additionalProperties": false,
+                    "properties": {"$created":{"type":"string"},"which":{"default":0,"minimum":0,"type":"integer"}},
+                    "required": ["$created"],
+                    "type": "object"
+                  }
+                ],
+                "x-object": "mask"
+              },
+              {"type":"null"}
+            ],
+            "description": "Предмет этой маски поправляют: точки добавляются к прежним. Показывают на том же кадре, что и в первый раз."
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "description": "Чья это маска.",
+                "oneOf": [
+                  {"enum":["clip"],"type":"string"},
+                  {
+                    "const": "silhouette",
+                    "description": "Форма, которую клип показывает другим: на неё садятся частицы, за неё они уходят. Самого клипа не режет.",
+                    "type": "string"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "effect": {
+                        "oneOf": [
+                          {"pattern":"^effect:[0-9]+$","type":"string","x-object":"effect"},
+                          {
+                            "additionalProperties": false,
+                            "properties": {"$created":{"type":"string"},"which":{"default":0,"minimum":0,"type":"integer"}},
+                            "required": ["$created"],
+                            "type": "object"
+                          }
+                        ],
+                        "x-object": "effect"
+                      }
+                    },
+                    "required": ["effect"],
+                    "type": "object"
+                  }
+                ]
+              },
+              {"type":"null"}
+            ],
+            "description": "Чья это будет маска: клипа, его силуэта или эффекта на нём. Не названа — клипа."
+          },
+          "place": {
+            "additionalProperties": false,
+            "description": "Где это: ветка, монтаж, вид и формат кадра. Не названо — главный монтаж ветки, которую вы показываете, в основном кадре.",
+            "properties": {
+              "format": {
+                "description": "`None` — основной формат кадра.",
+                "maxLength": 128,
+                "minLength": 1,
+                "type": ["string","null"]
+              },
+              "look": {"description":"`None` — основной вид.","maxLength":128,"minLength":1,"type":["string","null"]},
+              "sequence": {
+                "default": "root",
+                "description": "В каком монтаже действует правка.",
+                "oneOf": [
+                  {"const":"root","description":"Главный монтаж проекта.","type":"string"},
+                  {
+                    "additionalProperties": false,
+                    "description": "Внутренность составного клипа или графики.",
+                    "properties": {"compound":{"format":"uint64","minimum":0,"type":"integer"}},
+                    "required": ["compound"],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "description": "Внутренность графики, которую создала бы проба: счёт тот же, что в её имени «compound:new-1».",
+                    "properties": {"new":{"format":"uint64","minimum":0,"type":"integer"}},
+                    "required": ["new"],
+                    "type": "object"
+                  }
+                ]
+              },
+              "variant": {"format":"uint64","minimum":0,"type":"integer"}
+            },
+            "required": ["variant"],
+            "type": ["object","null"]
+          },
+          "points": {
+            "items": {
+              "additionalProperties": false,
+              "description": "Точка кадра, которой показывают предмет.",
+              "properties": {
+                "at": {
+                  "additionalProperties": false,
+                  "description": "В пикселях проекта от середины кадра.",
+                  "properties": {
+                    "x": {
+                      "description": "Вправо.",
+                      "maximum": 10000000.0,
+                      "minimum": -10000000.0,
+                      "type": "number",
+                      "x-unit": "project_pixels"
+                    },
+                    "y": {
+                      "description": "Вниз.",
+                      "maximum": 10000000.0,
+                      "minimum": -10000000.0,
+                      "type": "number",
+                      "x-unit": "project_pixels"
+                    }
+                  },
+                  "required": ["x","y"],
+                  "type": "object"
+                },
+                "side": {
+                  "default": "object",
+                  "description": "`object` — это предмет, `extra` — лишнее, чего в маске быть не должно.",
+                  "oneOf": [
+                    {"enum":["object"],"type":"string"},
+                    {"const":"extra","description":"Лишнее: этого в маске быть не должно.","type":"string"}
+                  ]
+                }
+              },
+              "required": ["at"],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "step": {
+            "default": 0,
+            "description": "Под одной точкой бывает и часть, и вещь целиком. На сколько предметов крупнее предложенного взять, а меньше нуля — мельче. Дальше последнего не уйти.",
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": ["clip","at"],
+        "type": "object"
+      },
+      "kind": "job",
+      "output": {"properties":{"job":{"type":"integer"}},"required":["job"],"type":"object"},
+      "refusals": [
+        "clip.not_found",
+        "effect.not_found",
+        "mask.not_found",
+        "mask.shape_wrong",
+        "value.out_of_range",
+        "track.locked",
+        "media.has_no_picture",
+        "masks.nothing_here",
+        "masks.other_frame",
+        "masks.fixed_by_hand",
+        "masks.model_absent",
+        "media.file_missing",
+        "media.file_changed",
+        "engine.not_available_here",
+        "engine.failed",
+        "kernel.crashed",
+        "project.replaced",
+        "works.stuck",
+        "session.closing",
+        "job.silent"
+      ],
+      "rights": ["edit_directly"],
+      "summary": "Вырезает предмет, на который показали точками кадра или рамкой, или поправляет уже вырезанный. Это то же, что щелчок по предмету в окне. В итоге — маска, где предмет на картинке и сколько их под этой точкой было: step берёт крупнее или мельче. На весь клип предмет вырезает потом masks.cut_out."
+    },
+    {
+      "acts_on": "one_variant",
+      "can_cancel": true,
+      "history": "one_step",
       "id": "media.import",
       "input": {
         "additionalProperties": false,
@@ -6114,6 +6376,53 @@
       "summary": "Читает файл и, если его хватает всем клипам источника, ставит на место прежнего одной правкой. Не подошёл — работа кончается причиной, а проект не меняется."
     },
     {
+      "acts_on": "one_variant",
+      "can_cancel": true,
+      "history": "none",
+      "id": "media.source.renew",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "media": {
+            "description": "Источник из библиотеки.",
+            "oneOf": [
+              {"pattern":"^media:[0-9]+$","type":"string","x-object":"media"},
+              {
+                "additionalProperties": false,
+                "properties": {"$created":{"type":"string"},"which":{"default":0,"minimum":0,"type":"integer"}},
+                "required": ["$created"],
+                "type": "object"
+              }
+            ],
+            "x-object": "media"
+          },
+          "variant": {
+            "description": "Ветка. Не названа — та, которую вы показываете.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": ["integer","null"]
+          }
+        },
+        "required": ["media"],
+        "type": "object"
+      },
+      "kind": "job",
+      "output": {"properties":{"job":{"type":"integer"}},"required":["job"],"type":"object"},
+      "refusals": [
+        "media.not_found",
+        "media.no_file",
+        "media.file_missing",
+        "media.file_changed",
+        "kernel.crashed",
+        "project.replaced",
+        "works.stuck",
+        "session.closing",
+        "job.silent"
+      ],
+      "rights": ["edit_directly","read_files"],
+      "summary": "Перечитывает файл источника, который переписали под прежним именем. Посчитанное по прежнему файлу — волна, картинки, чистый голос, речь — больше к нему не относится. Клипы остаются на местах и своей длины, даже если файл стал короче. Служба следит за файлами проекта и берётся за это сама. Итог: `version` — ревизия файла, `length_before` и `length` — секунды, `length_is` — `same`, `shorter` или `longer` (меньше кадра не в счёт), `clips_past_end` — сколько клипов берут больше, чем в нём есть, `lost` — какие потоки пропали (`video`, `audio`), `problem` — почему не прочли: тогда источник описан по-прежнему. Шага отмены нет: прежнего файла она не вернёт."
+    },
+    {
       "acts_on": "whole",
       "can_cancel": true,
       "history": "none",
@@ -6168,6 +6477,185 @@
       ],
       "rights": ["network"],
       "summary": "Скачивает модели нейросетей на этот компьютер и сверяет их. Прерванное продолжается с того же места. Лицензию каждой ответ называет сразу: non_commercial значит, что на сделанном с этой моделью зарабатывать нельзя."
+    },
+    {
+      "acts_on": "one_variant",
+      "can_cancel": true,
+      "history": "none",
+      "id": "physics.forget",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "agreed": {
+            "description": "Согласие убрать и то, что нужно ещё кому-то: сюда кладут `question` из отказа `physics.needed_elsewhere`. Годится оно только на показанный вопрос: изменились с тех пор монтаж, файлы или\nте, кому они нужны, — спросят снова.",
+            "type": ["string","null"]
+          },
+          "format": {
+            "description": "Формат кадра проекта. Не назван — основной.",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": ["string","null"]
+          },
+          "look": {
+            "description": "Вид графики. Не назван — первый.",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": ["string","null"]
+          },
+          "sequence": {
+            "default": "root",
+            "description": "В каком монтаже действует правка.",
+            "oneOf": [
+              {"const":"root","description":"Главный монтаж проекта.","type":"string"},
+              {
+                "additionalProperties": false,
+                "description": "Внутренность составного клипа или графики.",
+                "properties": {"compound":{"format":"uint64","minimum":0,"type":"integer"}},
+                "required": ["compound"],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "Внутренность графики, которую создала бы проба: счёт тот же, что в её имени «compound:new-1».",
+                "properties": {"new":{"format":"uint64","minimum":0,"type":"integer"}},
+                "required": ["new"],
+                "type": "object"
+              }
+            ]
+          },
+          "variant": {
+            "description": "Ветка. Не названа — та, которую вы показываете.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": ["integer","null"]
+          },
+          "what": {
+            "default": "montage",
+            "description": "Что убрать.",
+            "oneOf": [
+              {
+                "const": "montage",
+                "description": "Физику названного монтажа: и верную, и устаревшую, и испорченную. Нужна она и другой ветке, формату, виду или соседнему проекту — отказ с вопросом.",
+                "type": "string"
+              },
+              {
+                "const": "unneeded",
+                "description": "Всё, на что больше не ссылается ни записанный проект, ни нынешняя работа, ни отмена. Так прибираются и сами после каждой записи проекта.",
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "kind": "job",
+      "output": {"properties":{"job":{"type":"integer"}},"required":["job"],"type":"object"},
+      "refusals": [
+        "project.not_named",
+        "file.open_elsewhere",
+        "file.not_read",
+        "physics.needed_elsewhere",
+        "physics.not_removed",
+        "kernel.crashed",
+        "project.replaced",
+        "works.stuck",
+        "session.closing",
+        "job.silent"
+      ],
+      "rights": ["save_project","write_files"],
+      "summary": "Удаляет с диска физику, сохранённую рядом с проектом: названного монтажа или всю лишнюю. Недописанное, брошенное прежними версиями, убирает тоже, а чужого в той папке не трогает."
+    },
+    {
+      "acts_on": "one_variant",
+      "can_cancel": true,
+      "history": "none",
+      "id": "physics.keep",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "format": {
+            "description": "Формат кадра проекта. Не назван — основной.",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": ["string","null"]
+          },
+          "look": {
+            "description": "Вид графики. Не назван — первый.",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": ["string","null"]
+          },
+          "sequence": {
+            "default": "root",
+            "description": "В каком монтаже действует правка.",
+            "oneOf": [
+              {"const":"root","description":"Главный монтаж проекта.","type":"string"},
+              {
+                "additionalProperties": false,
+                "description": "Внутренность составного клипа или графики.",
+                "properties": {"compound":{"format":"uint64","minimum":0,"type":"integer"}},
+                "required": ["compound"],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "Внутренность графики, которую создала бы проба: счёт тот же, что в её имени «compound:new-1».",
+                "properties": {"new":{"format":"uint64","minimum":0,"type":"integer"}},
+                "required": ["new"],
+                "type": "object"
+              }
+            ]
+          },
+          "variant": {
+            "description": "Ветка. Не названа — та, которую вы показываете.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": ["integer","null"]
+          }
+        },
+        "type": "object"
+      },
+      "kind": "job",
+      "output": {"properties":{"job":{"type":"integer"}},"required":["job"],"type":"object"},
+      "refusals": [
+        "physics.nothing",
+        "project.not_named",
+        "file.open_elsewhere",
+        "file.not_read",
+        "engine.failed",
+        "works.not_stored",
+        "card.not_opened",
+        "kernel.crashed",
+        "project.replaced",
+        "works.stuck",
+        "session.closing",
+        "job.silent"
+      ],
+      "rights": ["save_project","write_files"],
+      "summary": "Считает всю физику монтажа в качестве экспорта и кладёт её файлом рядом с проектом. Дальше показ и экспорт берут её готовой, а на другом компьютере всё падает точно так же. Лежит там такой же целый файл — сразу кончает. Прежние расчёты остаются: лишние уходят, когда проект записан и ни одной его ветке, ни отмене они не нужны."
+    },
+    {
+      "acts_on": "whole",
+      "can_cancel": true,
+      "history": "none",
+      "id": "physics.move",
+      "input": {"additionalProperties":false,"type":"object"},
+      "kind": "job",
+      "output": {"properties":{"job":{"type":"integer"}},"required":["job"],"type":"object"},
+      "refusals": [
+        "works.not_stored",
+        "physics.not_brought",
+        "project.not_named",
+        "file.open_elsewhere",
+        "file.not_read",
+        "kernel.crashed",
+        "project.replaced",
+        "works.stuck",
+        "session.closing",
+        "job.silent"
+      ],
+      "rights": ["save_project","write_files"],
+      "summary": "Копирует физику, сохранённую рядом с прежним файлом проекта, к новому: проект сохранили под другим именем. Начинается это само; просят об этом, если в прошлый раз не вышло или проект закрыли раньше. Прежнее место остаётся целым, а лежащего на новом не заменяет."
     },
     {
       "acts_on": "whole",
@@ -6489,6 +6977,232 @@
       ],
       "rights": ["edit_directly","read_files"],
       "summary": "Перечитывает файл таблицы и меняет её, если в нём стало другое, или берёт её из другого файла. За файлами, за которыми таблица идёт, редактор смотрит сам."
+    },
+    {
+      "acts_on": "one_variant",
+      "can_cancel": true,
+      "history": "one_step",
+      "id": "tracking.attach",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "description": "Момент монтажа, в который на кадр смотрят.",
+            "pattern": "^-?[0-9]+(\\.[0-9]+)?(/[0-9]+)?s$",
+            "type": "string",
+            "x-clock": "timeline",
+            "x-unit": "seconds"
+          },
+          "clip": {
+            "description": "Клип, который поставили. С `effect` — клип, на котором этот эффект лежит.",
+            "oneOf": [
+              {"pattern":"^clip:[0-9]+$","type":"string","x-object":"clip"},
+              {
+                "additionalProperties": false,
+                "properties": {"$created":{"type":"string"},"which":{"default":0,"minimum":0,"type":"integer"}},
+                "required": ["$created"],
+                "type": "object"
+              }
+            ],
+            "x-object": "clip"
+          },
+          "completes": {
+            "description": "Правка, которой клип или эффект поставили: отменятся они вместе.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": ["integer","null"]
+          },
+          "effect": {
+            "anyOf": [
+              {
+                "oneOf": [
+                  {"pattern":"^effect:[0-9]+$","type":"string","x-object":"effect"},
+                  {
+                    "additionalProperties": false,
+                    "properties": {"$created":{"type":"string"},"which":{"default":0,"minimum":0,"type":"integer"}},
+                    "required": ["$created"],
+                    "type": "object"
+                  }
+                ],
+                "x-object": "effect"
+              },
+              {"type":"null"}
+            ],
+            "description": "Эффект, который ограничат: на лице он поедет за лицом, на предмете будет обрезан по его очертаниям."
+          },
+          "place": {
+            "additionalProperties": false,
+            "description": "Где это: ветка, монтаж, вид и формат кадра. Не названо — главный монтаж ветки, которую вы показываете, в основном кадре.",
+            "properties": {
+              "format": {
+                "description": "`None` — основной формат кадра.",
+                "maxLength": 128,
+                "minLength": 1,
+                "type": ["string","null"]
+              },
+              "look": {"description":"`None` — основной вид.","maxLength":128,"minLength":1,"type":["string","null"]},
+              "sequence": {
+                "default": "root",
+                "description": "В каком монтаже действует правка.",
+                "oneOf": [
+                  {"const":"root","description":"Главный монтаж проекта.","type":"string"},
+                  {
+                    "additionalProperties": false,
+                    "description": "Внутренность составного клипа или графики.",
+                    "properties": {"compound":{"format":"uint64","minimum":0,"type":"integer"}},
+                    "required": ["compound"],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "description": "Внутренность графики, которую создала бы проба: счёт тот же, что в её имени «compound:new-1».",
+                    "properties": {"new":{"format":"uint64","minimum":0,"type":"integer"}},
+                    "required": ["new"],
+                    "type": "object"
+                  }
+                ]
+              },
+              "variant": {"format":"uint64","minimum":0,"type":"integer"}
+            },
+            "required": ["variant"],
+            "type": ["object","null"]
+          },
+          "point": {
+            "additionalProperties": false,
+            "description": "Точка кадра: в пикселях проекта от его середины.",
+            "properties": {
+              "x": {
+                "description": "Вправо.",
+                "maximum": 10000000.0,
+                "minimum": -10000000.0,
+                "type": "number",
+                "x-unit": "project_pixels"
+              },
+              "y": {
+                "description": "Вниз.",
+                "maximum": 10000000.0,
+                "minimum": -10000000.0,
+                "type": "number",
+                "x-unit": "project_pixels"
+              }
+            },
+            "required": ["x","y"],
+            "type": "object"
+          },
+          "seen": {
+            "additionalProperties": false,
+            "description": "Что под точкой, если это уже известно. Тогда на кадр не смотрят.",
+            "properties": {
+              "corners": {
+                "description": "Углы на картинке файла, в долях её ширины от середины.",
+                "items": {
+                  "additionalProperties": false,
+                  "description": "Место или размер. Меру называет поле, в котором он стоит.",
+                  "properties": {
+                    "x": {
+                      "description": "Вправо.",
+                      "maximum": 10000000.0,
+                      "minimum": -10000000.0,
+                      "type": "number",
+                      "x-unit": "none"
+                    },
+                    "y": {
+                      "description": "Вниз.",
+                      "maximum": 10000000.0,
+                      "minimum": -10000000.0,
+                      "type": "number",
+                      "x-unit": "none"
+                    }
+                  },
+                  "required": ["x","y"],
+                  "type": "object"
+                },
+                "maxItems": 4,
+                "minItems": 4,
+                "type": "array"
+              },
+              "reading": {
+                "description": "Какое из прочтений сети это было. Нужно, только чтобы вырезать по предмету эффект.",
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": ["integer","null"]
+              },
+              "subject": {
+                "description": "За чем следят. По этому предмет называют, если заказчик имени не дал: «Face 1».",
+                "enum": ["object","face","surface"],
+                "type": "string"
+              }
+            },
+            "required": ["subject","corners"],
+            "type": ["object","null"]
+          },
+          "stance": {
+            "anyOf": [
+              {
+                "description": "Как клип встаёт возле лица или предмета. На поверхность он ложится всегда одинаково.",
+                "oneOf": [
+                  {
+                    "const": "beside",
+                    "description": "Рядом: над целью, под ней или где поставили, как выбрал человек в настройках. Так встают титры.",
+                    "type": "string"
+                  },
+                  {
+                    "const": "over",
+                    "description": "Поверх: лицо закрывает целиком, на предмет ложится и больше него не становится. Так встают видео и картинки.",
+                    "type": "string"
+                  },
+                  {
+                    "const": "stays",
+                    "description": "Остаётся там и таким, каким поставили. Так встают фигуры и частицы: ими обводят и закрывают.",
+                    "type": "string"
+                  }
+                ]
+              },
+              {"type":"null"}
+            ],
+            "description": "Не названо — по клипу: титр и графика встают рядом, видео и картинка — поверх, остальное не сдвинется."
+          },
+          "to": {
+            "default": "thing",
+            "description": "К чему привязывают.",
+            "oneOf": [
+              {"const":"thing","description":"К лицу под точкой, а нет его — к предмету.","type":"string"},
+              {"const":"face","description":"Только к лицу.","type":"string"},
+              {
+                "const": "surface",
+                "description": "К плоской поверхности: клип ляжет на неё с наклоном. Эффект на поверхность не кладут.",
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "required": ["clip","at","point"],
+        "type": "object"
+      },
+      "kind": "job",
+      "output": {"properties":{"job":{"type":"integer"}},"required":["job"],"type":"object"},
+      "refusals": [
+        "clip.not_found",
+        "effect.not_found",
+        "value.out_of_range",
+        "track.locked",
+        "media.has_no_picture",
+        "tracking.nothing_here",
+        "tracking.surfaces_absent",
+        "masks.model_absent",
+        "media.file_missing",
+        "media.file_changed",
+        "engine.not_available_here",
+        "engine.failed",
+        "kernel.crashed",
+        "project.replaced",
+        "works.stuck",
+        "session.closing",
+        "job.silent"
+      ],
+      "rights": ["edit_directly"],
+      "summary": "Привязывает клип или эффект к тому, что видно в точке кадра. Клип встаёт возле лица или предмета, эффект ограничивается им. Итог называет найденное и готовый вход поиска пути, search: закажите с ним tracking.object.search, и привязанное поедет за целью."
     },
     {
       "acts_on": "one_variant",
@@ -7138,6 +7852,37 @@
       "acts_on": "whole",
       "can_cancel": true,
       "history": "none",
+      "id": "voice.discard",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "description": "Полный путь незаконченной записи, как его назвал `voice.find_unfinished`.",
+            "type": "string"
+          }
+        },
+        "required": ["file"],
+        "type": "object"
+      },
+      "kind": "job",
+      "output": {"properties":{"job":{"type":"integer"}},"required":["job"],"type":"object"},
+      "refusals": [
+        "engine.failed",
+        "media.file_missing",
+        "media.in_use",
+        "kernel.crashed",
+        "project.replaced",
+        "works.stuck",
+        "session.closing",
+        "job.silent"
+      ],
+      "rights": ["microphone","write_files"],
+      "summary": "Убирает незаконченную запись голоса в корзину системы: оттуда её ещё можно вернуть. Чужого файла, идущей записи и той, что стоит в открытом проекте, не трогает."
+    },
+    {
+      "acts_on": "whole",
+      "can_cancel": true,
+      "history": "none",
       "id": "voice.find_unfinished",
       "input": {
         "additionalProperties": false,
@@ -7155,7 +7900,7 @@
       "output": {"properties":{"job":{"type":"integer"}},"required":["job"],"type":"object"},
       "refusals": ["engine.failed","kernel.crashed","project.replaced","works.stuck","session.closing","job.silent"],
       "rights": ["microphone","read_files"],
-      "summary": "Ищет в этих папках записи голоса, которые никто не дописал: программа упала или погас свет. Идущую прямо сейчас не называет, папки нет — нет и записей. Итог — `found`, последние первыми: `file`, сколько в нём `seconds` звука и `written_at`. Файлов не меняет: обычной запись делает `voice.restore`."
+      "summary": "Ищет в этих папках записи голоса, которые никто не дописал: программа упала или погас свет. Идущую прямо сейчас и ту, что уже стоит в открытом проекте, не называет, папки нет — нет и записей. Итог — `found`, последние первыми: `file`, сколько в нём `seconds` звука и `written_at`. Файлов не меняет: обычной запись делает `voice.restore`, а убирает `voice.discard`."
     },
     {
       "acts_on": "whole",
@@ -7185,7 +7930,7 @@
         "job.silent"
       ],
       "rights": ["microphone","write_files"],
-      "summary": "Делает незаконченную запись голоса обычным файлом: чинит заголовок по тому звуку, который в ней есть, и даёт постоянное имя. Чужого файла не заменяет. Итог — `file`, новый путь; в проект его кладёт `media.import`."
+      "summary": "Делает незаконченную запись голоса обычным файлом: чинит заголовок по тому звуку, который в ней есть, и даёт постоянное имя. Чужого файла не заменяет, а записи, которая уже стоит в открытом проекте, имени не меняет. Итог — `file`, путь, по которому она теперь лежит; в проект его кладёт `media.import`."
     }
   ],
   "readings": [
@@ -7312,8 +8057,12 @@
       "output": {
         "items": {
           "properties": {
+            "failed": {
+              "description": "Сколько кусков не вышло. Бывает только у edges: картинку там приближают сильнее.",
+              "type": "integer"
+            },
             "failed_clips": {
-              "description": "У скольких клипов не вышло: файл показывают без улучшения. У proxies и frames этого нет.",
+              "description": "У скольких клипов не вышло: файл показывают без улучшения. У edges, proxies и frames этого нет.",
               "type": "integer"
             },
             "missing": {"description":"Сколько ещё не сделано. То, что не вышло, сюда не входит.","type":"integer"},
@@ -7322,12 +8071,12 @@
               "type": "integer"
             },
             "unmeasured": {
-              "description": "У proxies — о скольких файлах ещё не решили, нужна ли им копия, у frames — о скольких кусках ещё не известно, успевает ли компьютер показать их вживую.",
+              "description": "У edges — у скольких мест монтажа ещё ищут путь камеры: чего не хватает им, станет известно потом. У proxies — о скольких файлах ещё не решили, нужна ли им копия, у frames — о скольких кусках ещё не известно, успевает ли компьютер показать их вживую.",
               "type": "integer"
             },
             "what": {
-              "description": "То же, что в cache.clips, и ещё proxies — лёгкие копии файлов, frames — готовые кадры монтажа на экране.",
-              "enum": ["clean-footage","detailed-footage","smooth-frames","proxies","frames"]
+              "description": "То же, что в cache.clips, и ещё edges — края кадров, у которых убирают тряску, proxies — лёгкие копии файлов, frames — готовые кадры монтажа на экране.",
+              "enum": ["edges","clean-footage","detailed-footage","smooth-frames","proxies","frames"]
             }
           },
           "required": ["what","ready","missing"],
@@ -9961,6 +10710,43 @@
       },
       "rights": ["read_project"],
       "summary": "Что слышат движения клипа: отклик по времени и причина, если не слышно ничего."
+    },
+    {
+      "acts_on": "whole",
+      "can_cancel": false,
+      "history": "none",
+      "id": "physics.kept",
+      "input": {"additionalProperties":false,"properties":{},"type":"object"},
+      "kind": "query",
+      "output": {
+        "items": {
+          "properties": {
+            "beside_project_bytes": {"type":["integer","null"]},
+            "is_checked": {"description":"Нет — файлы ещё проверяют, и остальному верить рано.","type":"boolean"},
+            "is_for_former_look": {
+              "description": "Падение в файле то самое, но записали его, когда предметы выглядели или назывались иначе. Здесь он играет, а на другом компьютере физику посчитали бы заново. physics.keep перепишет его, ничего не считая.",
+              "type": "boolean"
+            },
+            "is_left_behind": {
+              "description": "Она осталась рядом с прежним файлом проекта. Привезёт её physics.move.",
+              "type": "boolean"
+            },
+            "is_outdated": {
+              "description": "Рядом с проектом лежит физика другого вида этого монтажа. Её не показывают.",
+              "type": "boolean"
+            },
+            "trouble": {
+              "description": "Почему файла с этим падением всё равно что нет. damaged — он испорчен; damaged_from_elsewhere — испорчен, а считали его на другом компьютере, и новый расчёт выйдет немного иначе; unreadable — диск его сейчас не отдаёт.",
+              "enum": [null,"damaged","damaged_from_elsewhere","unreadable"]
+            },
+            "writing": {"description":"Какая доля файла готова. Пусто — не пишут.","type":["number","null"]}
+          },
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "rights": ["read_project"],
+      "summary": "Физика монтажа, который показывает окно: лежит ли она файлом рядом с проектом, цела ли и нет ли рядом расчёта от другого вида тех же предметов. Пусто — в нём никто не падает или окна нет: тогда о готовом скажет сама physics.keep."
     },
     {
       "acts_on": "whole",

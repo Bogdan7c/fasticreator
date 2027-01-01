@@ -1,8 +1,9 @@
-//! Незаконченные записи голоса: `voice.find_unfinished` находит их, `voice.restore` делает обычными.
+//! Незаконченные записи голоса: `voice.find_unfinished` находит их, `voice.restore` делает обычными, `voice.discard` убирает в корзину.
 //!
 //! Такой файл остаётся, когда программа упала, систему выключили или диск не дал дописать. Сказанное в нём цело. В проект он сам не ложится: вернуть его или нет, решает человек, а
 //! возвращённый ввозят, как любой файл.
-use super::files_input::NamedFile;
+//!
+//! Под рабочим именем файл мог попасть и на монтаж: имя ему сменить не дали. Такой уже не потерян: его не предлагают, не переименовывают и не убирают, пока его держит открытый проект.
 use crate::{
     model::{knowledge::Knowledge, project::Project},
     session::works::{
@@ -13,16 +14,25 @@ use crate::{
 use kernel::reasons;
 use media_engine::{
     error::EngineError,
-    recording::{Unfinished, restore, unfinished_in},
+    recording::{
+        Unfinished, discard, is_same_file, is_unfinished_name, restore, restore_in_place,
+        unfinished_in,
+    },
 };
+use operations::reasons::MEDIA_IN_USE;
 use protocol::{ActsOn, HistoryEffect, Priority, Refusal, RefusalCode, Right, Value};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, json};
-use std::time::UNIX_EPOCH;
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+    time::UNIX_EPOCH,
+};
 
 pub const FIND: &str = "voice.find_unfinished";
 pub const RESTORE: &str = "voice.restore";
+pub const DISCARD: &str = "voice.discard";
 
 const FOLDERS: &str = "folders";
 const FILE: &str = "file";
@@ -62,6 +72,23 @@ pub fn restored_in(told: Option<&Value>) -> Option<String> {
     Some(told?.get(FILE)?.as_str()?.to_owned())
 }
 
+/// Незаконченные записи, которые держит открытый проект, во всех его ветках.
+struct InUse(BTreeSet<PathBuf>);
+
+impl InUse {
+    fn by(asking: &Asking<'_>) -> Self {
+        let documents = asking.everywhere().iter().map(|own| &own.document);
+        let sources = documents.flat_map(|document| document.media_sources());
+        let files = sources.filter_map(|source| source.asset_path().map(PathBuf::from));
+        Self(files.filter(|file| is_unfinished_name(file)).collect())
+    }
+
+    /// Проект мог записать тот же файл и через ссылку, поэтому сравнивают не имена, а сами файлы.
+    fn holds(&self, real: &Path) -> bool {
+        self.0.iter().any(|own| is_same_file(own, real))
+    }
+}
+
 /// Диск отказал. Слова системы остаются здесь: в них бывают и чужие пути.
 fn refused(error: &EngineError) -> Refusal {
     eprintln!("Незаконченная запись голоса: {error}");
@@ -83,19 +110,25 @@ impl FindInput {
 
 pub(super) struct FindUnfinished;
 
+pub(super) struct FindErrand {
+    folders: Vec<String>,
+    in_use: InUse,
+}
+
 impl Craft for FindUnfinished {
     type Input = FindInput;
-    type Errand = FindInput;
+    type Errand = FindErrand;
 
     fn described(&self) -> Described {
         Described {
             id: FIND,
-            summary: "Ищет в этих папках записи голоса, которые никто не дописал: программа упала или погас свет. Идущую прямо сейчас не называет, папки нет — нет и записей. Итог — `found`, \
-                      последние первыми: `file`, сколько в нём `seconds` звука и `written_at`. Файлов не меняет: обычной запись делает `voice.restore`.",
+            summary: "Ищет в этих папках записи голоса, которые никто не дописал: программа упала или погас свет. Идущую прямо сейчас и ту, что уже стоит в открытом проекте, не называет, папки \
+                      нет — нет и записей. Итог — `found`, последние первыми: `file`, сколько в нём `seconds` звука и `written_at`. Файлов не меняет: обычной запись делает `voice.restore`, \
+                      а убирает `voice.discard`.",
             doing: "Looking for unfinished recordings",
             occupation: Occupation::Files,
             signs: SignsOfLife::Given,
-            about: About::Beside,
+            about: About::BesideOpen,
             rights: &[Right::Microphone, Right::ReadFiles],
             acts_on: ActsOn::Whole,
             history: HistoryEffect::None,
@@ -104,24 +137,28 @@ impl Craft for FindUnfinished {
         }
     }
 
-    fn order(&self, input: FindInput, _: &Asking<'_>) -> Result<Ordered<FindInput>, Refusal> {
+    fn order(&self, input: FindInput, asking: &Asking<'_>) -> Result<Ordered<FindErrand>, Refusal> {
         if input.folders.is_empty() {
             return Err(Refusal::new(RefusalCode::Malformed).in_field(FOLDERS));
         }
-        Ok(beside(input))
+        Ok(beside(FindErrand {
+            folders: input.folders,
+            in_use: InUse::by(asking),
+        }))
     }
 
-    fn inputs(&self, _: &FindInput, _: &Project, _: &Knowledge) -> Inputs {
+    fn inputs(&self, _: &FindErrand, _: &Project, _: &Knowledge) -> Inputs {
         Inputs::none("записи лежат на диске, и до проекта им дела нет")
     }
 
-    fn make(&self, input: &FindInput, underway: &Underway<'_>) -> Result<Made, Refusal> {
+    fn make(&self, errand: &FindErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
         let mut found = Vec::new();
-        for folder in &input.folders {
+        for folder in &errand.folders {
             underway.step();
             let real = underway.enter(Right::ReadFiles, folder)?;
             let own = unfinished_in(real.as_path()).map_err(|error| refused(&error))?;
-            found.extend(own.iter().map(FoundVoice::of));
+            let own = own.iter().filter(|own| !errand.in_use.holds(&own.path));
+            found.extend(own.map(FoundVoice::of));
         }
         found.sort_by_key(|own| std::cmp::Reverse(own.written_at));
         Ok(Made::told(Map::from_iter([(
@@ -138,32 +175,45 @@ impl Craft for FindUnfinished {
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct RestoreInput {
+pub struct VoiceFile {
     /// Полный путь незаконченной записи, как его назвал `voice.find_unfinished`.
     file: String,
 }
 
-impl RestoreInput {
+impl VoiceFile {
     pub const fn of(file: String) -> Self {
         Self { file }
     }
+
+    fn errand(self, asking: &Asking<'_>) -> FileErrand {
+        FileErrand {
+            file: self.file,
+            in_use: InUse::by(asking),
+        }
+    }
+}
+
+/// Одна запись и то, что из таких держит проект.
+pub(super) struct FileErrand {
+    file: String,
+    in_use: InUse,
 }
 
 pub(super) struct Restore;
 
 impl Craft for Restore {
-    type Input = RestoreInput;
-    type Errand = NamedFile;
+    type Input = VoiceFile;
+    type Errand = FileErrand;
 
     fn described(&self) -> Described {
         Described {
             id: RESTORE,
-            summary: "Делает незаконченную запись голоса обычным файлом: чинит заголовок по тому звуку, который в ней есть, и даёт постоянное имя. Чужого файла не заменяет. Итог — `file`, \
-                      новый путь; в проект его кладёт `media.import`.",
+            summary: "Делает незаконченную запись голоса обычным файлом: чинит заголовок по тому звуку, который в ней есть, и даёт постоянное имя. Чужого файла не заменяет, а записи, которая уже \
+                      стоит в открытом проекте, имени не меняет. Итог — `file`, путь, по которому она теперь лежит; в проект его кладёт `media.import`.",
             doing: "Restoring a recording",
             occupation: Occupation::Files,
             signs: SignsOfLife::Given,
-            about: About::Beside,
+            about: About::BesideOpen,
             rights: &[Right::Microphone, Right::WriteFiles],
             acts_on: ActsOn::Whole,
             history: HistoryEffect::None,
@@ -172,20 +222,78 @@ impl Craft for Restore {
         }
     }
 
-    fn order(&self, input: RestoreInput, _: &Asking<'_>) -> Result<Ordered<NamedFile>, Refusal> {
-        Ok(beside(NamedFile(input.file)))
+    fn order(&self, input: VoiceFile, asking: &Asking<'_>) -> Result<Ordered<FileErrand>, Refusal> {
+        Ok(beside(input.errand(asking)))
     }
 
-    fn inputs(&self, _: &NamedFile, _: &Project, _: &Knowledge) -> Inputs {
+    fn inputs(&self, _: &FileErrand, _: &Project, _: &Knowledge) -> Inputs {
         Inputs::none("запись лежит на диске, и до проекта ей дела нет")
     }
 
-    fn make(&self, file: &NamedFile, underway: &Underway<'_>) -> Result<Made, Refusal> {
+    fn make(&self, errand: &FileErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
         underway.step();
-        let real = underway.enter(Right::WriteFiles, &file.0)?;
-        let restored = restore(real.as_path()).map_err(|error| refused(&error))?;
-        let told = json!(restored.to_string_lossy());
+        let real = underway.enter(Right::WriteFiles, &errand.file)?;
+        let path = real.as_path();
+        let restored = if errand.in_use.holds(path) {
+            restore_in_place(path).map(|()| path.to_owned())
+        } else {
+            restore(path)
+        };
+        let told = json!(restored.map_err(|error| refused(&error))?.to_string_lossy());
         Ok(Made::told(Map::from_iter([(FILE.to_owned(), told)])))
+    }
+
+    #[cfg(test)]
+    fn trial(&self) -> crate::session::works::proof::Trial {
+        crate::session::works::proof::Trial::Beside
+    }
+}
+
+pub(super) struct Discard;
+
+impl Craft for Discard {
+    type Input = VoiceFile;
+    type Errand = FileErrand;
+
+    fn described(&self) -> Described {
+        Described {
+            id: DISCARD,
+            summary: "Убирает незаконченную запись голоса в корзину системы: оттуда её ещё можно вернуть. Чужого файла, идущей записи и той, что стоит в открытом проекте, не трогает.",
+            doing: "Removing a recording",
+            occupation: Occupation::Files,
+            signs: SignsOfLife::Given,
+            about: About::BesideOpen,
+            rights: &[Right::Microphone, Right::WriteFiles],
+            acts_on: ActsOn::Whole,
+            history: HistoryEffect::None,
+            answer: Map::new(),
+            refusals: &[
+                reasons::ENGINE_FAILED,
+                reasons::MEDIA_FILE_MISSING,
+                MEDIA_IN_USE,
+            ],
+        }
+    }
+
+    fn order(&self, input: VoiceFile, asking: &Asking<'_>) -> Result<Ordered<FileErrand>, Refusal> {
+        Ok(beside(input.errand(asking)))
+    }
+
+    fn inputs(&self, _: &FileErrand, _: &Project, _: &Knowledge) -> Inputs {
+        Inputs::none("запись лежит на диске, и до проекта ей дела нет")
+    }
+
+    fn make(&self, errand: &FileErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
+        underway.step();
+        let real = underway.enter(Right::WriteFiles, &errand.file)?;
+        if errand.in_use.holds(real.as_path()) {
+            let refusal = Refusal::new(RefusalCode::NotAllowedHere);
+            return Err(refusal.because(MEDIA_IN_USE).in_field(FILE));
+        }
+        let bin = &underway.tools().media.bin;
+        let discarded = discard(real.as_path(), |path| bin(path));
+        discarded.map_err(|error| refused(&error))?;
+        Ok(Made::told(Map::new()))
     }
 
     #[cfg(test)]

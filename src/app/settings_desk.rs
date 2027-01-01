@@ -381,9 +381,8 @@ impl EditorApp {
             context.request_repaint_after(every);
         }
         self.state.settings.cache = cache.usage();
-        if self.cache_desk.notices_clearing(cache.clearings()) {
-            self.forget_cleared_work();
-        }
+        // Кто бы об этом ни просил и чем бы работа ни кончилась: окно забывает, что у него было готового. Службам об этом говорит сама очистка.
+        self.playback.follow_clearings(cache.clearings());
     }
 
     /// Человек просил очистить кеш и должен узнать, сколько места освободилось на самом деле.
@@ -398,13 +397,6 @@ impl EditorApp {
             _ => return,
         };
         self.state.notify(text);
-    }
-
-    /// Кеш очистили, кто бы об этом ни просил и чем бы работа ни кончилась: окно забывает, что у него было готового. Службам об этом говорит сама очистка.
-    fn forget_cleared_work(&mut self) {
-        // Нужное открытому проекту посчитается снова.
-        self.playback.forget_ready_work();
-        self.cache_desk.forget();
     }
 }
 

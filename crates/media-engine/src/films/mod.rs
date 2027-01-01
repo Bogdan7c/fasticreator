@@ -5,8 +5,7 @@
 //! [`crate::export`].
 use crate::{
     error::Result,
-    export::{Step, UnfinishedFile, muxer::Muxer, video::VideoTrack},
-    render::{FrameRenderer, RenderPace},
+    export::Step,
     time::{FrameRate, MediaTime},
     timeline::PixelSize,
 };
@@ -16,6 +15,7 @@ use std::path::Path;
 mod format;
 mod processor;
 mod recipe;
+mod roll;
 #[cfg(test)]
 pub(crate) mod tests;
 mod trial;
@@ -25,7 +25,7 @@ pub use processor::{ProcessorCoder, processor_coders, usual_options};
 pub use recipe::{FilmCoder, FilmRate, FilmRecipe};
 pub use trial::{FilmTrial, Judged, try_format, try_recipe};
 
-use processor::ProcessorTrack;
+pub(crate) use roll::FilmRoll;
 
 /// Кадры лежат ровно, через одинаковое время, а настоящее время каждого знает тот, кто их записал.
 /// Поэтому ролик с неровными кадрами ничего не теряет.
@@ -40,20 +40,8 @@ pub(crate) fn film_moment(index: usize) -> MediaTime {
     MediaTime::from_ticks(i64::midpoint(start.ticks(), end.ticks()))
 }
 
-/// Дорожка ролика: её ведёт либо видеоблок, либо процессор.
-enum Track {
-    Card(VideoTrack),
-    Processor(Box<ProcessorTrack>),
-}
-
-/// Пишет картинки одну за другой. Пока файл не дописан, под своим именем его нет.
-pub(crate) struct FilmWriter {
-    renderer: FrameRenderer,
-    muxer: Muxer,
-    track: Track,
-    file: UnfinishedFile,
-    written: usize,
-}
+/// Пишет картинки одну за другой в один файл. Пока он не дописан, под своим именем его нет.
+pub(crate) struct FilmWriter(FilmRoll);
 
 /// Куда ложатся кадры куска. Настоящий ролик пишет [`FilmWriter`], а проверкам кодер видеокарты недоступен.
 pub(crate) trait Film {
@@ -96,45 +84,13 @@ impl FilmWriter {
         recipe: &FilmRecipe,
         source_rate: f64,
     ) -> Result<Self> {
-        crate::ff::ensure_initialized()?;
-        let file = UnfinishedFile::new(path)?;
-        let (muxer, track) = match &recipe.coder {
-            FilmCoder::Card(format) => {
-                let plan = recipe.card_plan(*format, size, source_rate, FRAME_RATE);
-                let mut muxer = Muxer::create(&file.way_in(), plan.container, path)?;
-                let track = VideoTrack::open(&mut muxer, &plan)?;
-                (muxer, Track::Card(track))
-            }
-            FilmCoder::Processor(name) => {
-                let container = ProcessorTrack::container(name)?;
-                let mut muxer = Muxer::create(&file.way_in(), container, path)?;
-                let track =
-                    ProcessorTrack::open(&mut muxer, name, recipe, size, source_rate, FRAME_RATE)?;
-                (muxer, Track::Processor(Box::new(track)))
-            }
-        };
-        Ok(Self {
-            renderer: FrameRenderer::new(gpu, RenderPace::Offline),
-            muxer,
-            track,
-            file,
-            written: 0,
-        })
+        let mut roll = FilmRoll::open(gpu, size, recipe, source_rate)?;
+        roll.begin(path)?;
+        Ok(Self(roll))
     }
 
     pub(crate) fn add(&mut self, picture: &Texture) -> Result<()> {
-        let index = self.written as i64;
-        match &mut self.track {
-            Track::Card(track) => {
-                let surface = track.draw(&mut self.renderer, picture)?;
-                track.encode(&mut self.muxer, surface, index)?;
-            }
-            Track::Processor(track) => {
-                track.add(&mut self.muxer, &mut self.renderer, picture, index)?;
-            }
-        }
-        self.written += 1;
-        Ok(())
+        self.0.add(picture)
     }
 
     /// Дописывает файл и ставит его на место.
@@ -143,12 +99,7 @@ impl FilmWriter {
     }
 
     /// То же, а после каждого дописанного кадра зовёт `step`.
-    pub(crate) fn finish_in_steps(mut self, step: Step<'_>) -> Result<()> {
-        match &mut self.track {
-            Track::Card(track) => track.finish_in_steps(&mut self.muxer, step)?,
-            Track::Processor(track) => track.finish(&mut self.muxer, step)?,
-        }
-        self.muxer.finish()?;
-        self.file.publish()
+    pub(crate) fn finish_in_steps(self, step: Step<'_>) -> Result<()> {
+        self.0.finish_in_steps(step)
     }
 }

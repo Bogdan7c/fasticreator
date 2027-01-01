@@ -72,7 +72,6 @@ Button «Hair»	рука: инструмент и режим монтажа эт
 Button «Hide Calculation settings»	открывает меню, раздел или окошко
 Button «Info»	открывает меню, раздел или окошко
 Button «Instruments»	открывает меню, раздел или окошко
-Button «Keep with project»	ПРОБЕЛ: физику считают впрок пока только рукой
 Button «Keys»	вид: что и как показано в самом окне
 Button «Layout»	открывает меню, раздел или окошко
 Button «Limit the effect with a mask»	открывает меню, раздел или окошко
@@ -104,7 +103,6 @@ Button «Particles»	открывает меню, раздел или окошк
 Button «Pauses»	открывает меню, раздел или окошко
 Button «Play range»	вид: что и как показано в самом окне
 Button «Playback»	открывает меню, раздел или окошко
-Button «Prepare now»	ПРОБЕЛ: физику считают впрок пока только рукой
 Button «Preview options»	открывает меню, раздел или окошко
 Button «Project frame aspect»	открывает меню, раздел или окошко
 Button «Proxies»	открывает меню, раздел или окошко

@@ -675,3 +675,14 @@ fn a_replaced_film_is_no_failure_of_the_clip() {
     std::fs::write(&film, "another video").unwrap();
     until("пути", &|| state() == "ready");
 }
+
+/// Камеру изучают.
+pub(super) fn forgets_the_former_project(switching: &mut switching::Switching) {
+    let studio = Studio::new();
+    studio.answers(SteadyProgress::Working(0.5));
+    studio.smooths(50.0);
+    studio.until("доли", || studio.progress()["state"] == "working");
+    let input = json!({ "clip": format!("clip:{}", studio.clip.value()) });
+    let [told] = switching.switched(&studio.bench, [("stabilize.progress", input)]);
+    assert_ne!(told[0]["state"], "working", "{told}");
+}

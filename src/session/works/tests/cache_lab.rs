@@ -16,11 +16,13 @@ use crate::{
         frame_costs::FrameCosts,
         ports::{ForFile, Kit, Workshop},
         shelves::Shelves,
+        steady_making::fake::FakeSteadyMaking,
     },
     export::ExportJobId,
     session::services::{
-        ahead::{Ahead, KnownAhead, Makers, turns::Obstacles},
+        ahead::{Ahead, KnownAhead, Makers, Making, physics::place::NoHome, turns::Obstacles},
         media::cache::CacheShelf,
+        objects::{ObjectMeans, Objects},
     },
     workspace::ProxySettings,
 };
@@ -64,10 +66,24 @@ pub(super) struct Lab {
     pub shelves: Shelves,
     /// Чистить кеш проверка может и сама.
     pub gates: CacheGates,
+    /// Кто убирает тряску: он и говорит, каких краёв не хватает.
+    pub steady: FakeSteadyMaking,
+    /// Таблица форматов: у окна и у служб она одна.
+    trials: FormatTrials,
 }
 
 impl Lab {
     pub fn new() -> Self {
+        let maker = FakeMaker::default();
+        Self::making_by(maker.clone(), fake::making(&maker))
+    }
+
+    /// То же, но плёнки пишет вот этот.
+    pub fn with_making(making: Making) -> Self {
+        Self::making_by(FakeMaker::default(), making)
+    }
+
+    fn making_by(maker: FakeMaker, making: Making) -> Self {
         let folder = TempDir::new("cache-lab");
         let exports = FakeRunner::default();
         let care = CacheCare::of(folder.path().join("cache"));
@@ -75,7 +91,6 @@ impl Lab {
         let desk = ExportDesk::new(Box::new(exports.clone()), 1, gates.clone());
         // Проснуться по сроку здесь нельзя: словам окна верят дольше, чем длится проверка.
         let attention = attention::Attention::trusting(desk.clone(), PATIENCE * 10);
-        let maker = FakeMaker::default();
         let trials = FormatTrials::within(folder.path().join("trials"), CARD);
         let proxies = {
             let (trials, paces) = (trials.clone(), folder.path().join("paces"));
@@ -103,19 +118,23 @@ impl Lab {
                 Arc::new(move || Some(FrameCosts::within(costs.clone(), CARD))),
             )
         };
+        let steady = FakeSteadyMaking::default();
         let bench = Bench::with(|tools| {
+            let means = ObjectMeans::default().steadied_by(fake::steady(&steady));
+            tools.objects = Objects::new(means, &gates);
             tools.media.memory.cache = CacheShelf::new(&care, tools.afresh.clone());
             tools.media.cache = care;
             tools.attention = attention.clone();
             tools.workshop = Arc::new(Notes {
-                trials,
+                trials: trials.clone(),
                 shelves: shelves.clone(),
             });
             let makers = Makers {
-                making: fake::making(&maker),
+                making,
                 ..fake::makers()
             };
-            tools.ahead = Ahead::new(makers, (proxies, frames), &gates, &attention);
+            let known = (proxies, frames);
+            tools.ahead = Ahead::new(makers, known, Arc::new(NoHome), &gates, &attention);
         });
         // Готовые кадры нужны не каждой проверке, и просят их отдельно.
         bench.chosen.lock().unwrap().ahead.frames.which = WhichFrames::Nothing;
@@ -128,6 +147,8 @@ impl Lab {
             folder,
             shelves,
             gates,
+            steady,
+            trials,
         }
     }
 
@@ -137,6 +158,7 @@ impl Lab {
         let montage = timeline_of(&self.bench.document(), &self.shelves);
         let montage = Arc::new(montage.unwrap());
         let known = self.known();
+        known.films.learn(&self.trials);
         // Как и окно: сперва говорят, какой проект открыт, потом показывают монтаж.
         known.opens(self.bench.host.everywhere().project);
         let rules = self.bench.chosen.lock().unwrap().proxies.clone();

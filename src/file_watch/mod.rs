@@ -124,8 +124,17 @@ pub(crate) enum Unsettled {
     DiskIsSilent,
 }
 
+/// Каким файл застали впервые и каким он стоит теперь. Тот, кто спрашивает, мог и опоздать: между ними файл успевает смениться.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Stood {
+    pub first: Standing,
+    pub now: Standing,
+}
+
 #[derive(Default)]
 struct Known {
+    /// Каким его застали, когда стали следить.
+    first: Option<Standing>,
     /// Каким он стоял, когда перестал меняться.
     settled: Option<Standing>,
     /// Где он тогда лежал на самом деле: имя могло быть и ссылкой.
@@ -140,6 +149,7 @@ struct Known {
 impl Known {
     fn restless() -> Self {
         Self {
+            first: Some(Standing::Gone),
             settled: Some(Standing::Gone),
             ..Self::default()
         }
@@ -152,6 +162,7 @@ impl Known {
         self.is_silent = false;
         let is_settled = self.settled.is_none() || self.seen == Some(now);
         self.seen = Some(now);
+        self.first.get_or_insert(now);
         if is_settled {
             self.settled = Some(now);
             self.changes = 0;
@@ -282,6 +293,16 @@ impl FileWatch {
     /// Каким он стоит. `None` — на него ещё не смотрели.
     pub(crate) fn settled(&self, path: &Path) -> Option<Standing> {
         self.0.state().files.get(path)?.settled
+    }
+
+    /// То же вместе с первым взглядом.
+    pub(crate) fn stood(&self, path: &Path) -> Option<Stood> {
+        let state = self.0.state();
+        let known = state.files.get(path)?;
+        Some(Stood {
+            first: known.first?,
+            now: known.settled?,
+        })
     }
 
     /// Каким он стоит и под каким настоящим путём. `None` — на него ещё не смотрели.
@@ -509,6 +530,8 @@ mod tests {
         assert!(!known.look(Standing::at(&file)));
         assert!(known.look(Standing::at(&file)));
         assert_eq!(known.settled, Some(Standing::Gone));
+        // Кто спросил только теперь, узнаёт и о том, каким файл застали сначала.
+        assert_eq!(known.first, first);
     }
 
     /// Файл пишут чаще, чем на него смотрят. Прочесть его нельзя, но и молчать об этом нельзя; успокоился — всё как обычно.

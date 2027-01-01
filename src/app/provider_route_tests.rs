@@ -107,9 +107,7 @@ fn library_thumbnail_request_carries_resolved_source_metadata_to_provider() {
         .first()
         .expect("thumbnail request was recorded by provider");
     // Только thumbnail относится к единственному video source без preview clips.
-    let MediaIntent::Thumbnail { source, .. } = request.intent() else {
-        panic!("library must submit a thumbnail request: {request:?}");
-    };
+    let MediaIntent::Thumbnail { source, .. } = request.intent();
     // Provider получает устойчивый source address для correlation результата.
     assert_eq!(source.media(), media);
     // Provider получает валидированный file path, а не обязан искать source в Project.

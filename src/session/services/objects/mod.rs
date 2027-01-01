@@ -11,12 +11,15 @@
 //! | [`steady`] | `stabilize.study`: как шла камера и куда из-за этого сдвинуть каждый кадр |
 //! | [`replaced`] | Ролики, которые заменили посреди работы: когда за них браться снова |
 //! | [`matching`] | `color.match`: подгоняет цвет клипа под образец |
+//! | [`aim`] | `tracking.attach`: ставит брошенное возле того, что видно в точке кадра |
+//! | [`uncut`] | Разрезали ли клип, пока ради него искали |
 //! | [`footage`] | Файл, в котором ищут, и какую его часть смотреть |
 //! | [`known_paths`] | Память о том, что нашли идущие поиски |
 //! | [`seeking`] | Кто ищет и чем он связан с работой |
 //! | [`networks`] | Какие нейросети помогают и как часто |
 //!
 //! Кадры, вложения сетей и маски живут в видеопамяти. Сюда приходят только числа: рамка на каждом кадре.
+pub mod aim;
 mod card;
 mod claims;
 mod footage;
@@ -32,6 +35,7 @@ mod seeking;
 pub mod steady;
 #[cfg(test)]
 pub(in crate::session) mod trials;
+pub mod uncut;
 
 pub use known_paths::KnownPaths;
 #[cfg(test)]
@@ -39,7 +43,8 @@ pub(in crate::session) use seeking::{Seek, Seeking};
 
 use super::Served;
 use crate::engine::cache_gate::CacheGates;
-use kernel::Waker;
+use aim::{Aiming, eye::EyeMeans};
+use kernel::{ProjectTurn, Waker};
 use masks::{MaskMemory, MaskTools, cutting::Cutting};
 use matching::ShotMeans;
 use networks::Searching;
@@ -52,6 +57,7 @@ pub(super) fn all() -> Vec<Served> {
         Served::by(search::Search),
         Served::by(repair::Repair::default()),
         Served::by(matching::Match),
+        Served::by(aim::attach::AttachDropped),
     ];
     all.extend(masks::all());
     all.extend(steady::all());
@@ -67,6 +73,7 @@ pub struct ObjectMeans {
     masks: MaskTools,
     steady: SteadyMeans,
     shots: ShotMeans,
+    eye: EyeMeans,
 }
 
 /// Всё, что этим службам нужно сверх общего: исполнители и что об их работе помнят. Копия — о том же самом.
@@ -90,6 +97,7 @@ pub struct ObjectMemory {
 pub struct ObjectChoices {
     pub searching: Searching,
     pub cutting: Cutting,
+    pub aiming: Aiming,
     /// Сколько байт можно занять полке накидок.
     pub shelf_limit: u64,
     /// Как часто смотреть на ролик, который заменили посреди работы.
@@ -103,6 +111,7 @@ impl Default for ObjectMeans {
             masks: MaskTools::default(),
             steady: steady::on_card(),
             shots: matching::on_card(),
+            eye: aim::eye::on_card(),
         }
     }
 }
@@ -127,6 +136,11 @@ impl ObjectMeans {
     /// То же, но цвет планов меряет вот этот.
     pub(crate) fn measured_by(self, shots: ShotMeans) -> Self {
         Self { shots, ..self }
+    }
+
+    /// То же, но на кадр смотрит вот этот.
+    pub(crate) fn seen_by(self, eye: EyeMeans) -> Self {
+        Self { eye, ..self }
     }
 }
 
@@ -158,6 +172,11 @@ impl Objects {
 }
 
 impl ObjectMemory {
+    /// То, что эти службы помнят о проекте, переходит на этот. Маски и пути поиска называют проект в самом ответе, им переходить незачем.
+    pub(in crate::session) fn opens(&self, project: ProjectTurn) {
+        self.steady.opens(project);
+    }
+
     /// Как идут маски и накидки.
     pub const fn masks(&self) -> &MaskMemory {
         &self.masks

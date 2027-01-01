@@ -10,9 +10,13 @@ use crate::{
     model::{
         media::{MediaKind, MediaSourceSpec, MediaStreams},
         project::{ClipSpec, Speed, TrackKind},
+        settings::FrameSize,
         time::TimeRange,
     },
-    session::services::ahead::{prepare::PREPARE, told::PROGRESS, tries::TRY, turns::Obstacles},
+    session::services::{
+        ahead::{prepare::PREPARE, told::PROGRESS, tries::TRY, turns::Obstacles},
+        media::pages::followed::Whereabouts,
+    },
     test_support::DirectEdits as _,
 };
 use kernel::Opened;
@@ -23,7 +27,7 @@ use media_engine::{
 
 impl Lab {
     /// Монтаж из одного файла длиной в три куска копии.
-    fn with_a_heavy_film() -> Self {
+    pub(super) fn with_a_heavy_film() -> Self {
         Self::with_films(&[("clip.mov", 25.0)])
     }
 
@@ -41,6 +45,7 @@ impl Lab {
             let streams = MediaStreams::only(MediaKind::Video);
             let source = MediaSourceSpec::new(name, streams, seconds(*length));
             let source = source.with_path(file.to_str().unwrap());
+            let source = source.with_video_frame_size(FrameSize::new(1920, 1080).unwrap());
             let media = film.add_source(source).unwrap();
             let clip = ClipSpec::media(name, media, range, Time::ZERO, Speed::NORMAL);
             film.add_clip(track, clip).unwrap();
@@ -135,7 +140,7 @@ fn without_a_window_copies_are_made_only_when_asked() {
     assert_eq!(refused.missing_right, Some(Right::Engineering));
     let told = lab.reads(PROGRESS);
     assert_eq!(
-        (&told[3]["what"], &told[3]["missing"]),
+        (&told[4]["what"], &told[4]["missing"]),
         (&json!("proxies"), &json!(0))
     );
 }
@@ -161,6 +166,50 @@ fn what_is_near_the_playhead_goes_first() {
     assert_eq!(source.file_name().unwrap(), "two.mov");
 }
 
+/// Тот же уход в другое место, но так, как это делает окно: на ходу показа службы никто не будит, а остановили — помощник свободен раньше, чем службы выбрали
+/// заново. За выбранное для прежнего места он не берётся.
+#[test]
+fn a_piece_chosen_for_the_former_place_is_not_taken_up() {
+    let lab = Lab::with_films(&[("one.mov", 5.0), ("two.mov", 5.0)]);
+    let plays = |second| attention::Sight {
+        is_playing: true,
+        ..looking_at(second)
+    };
+    let stock = Arc::clone(&lab.bench.stock);
+    let holds = || {
+        let gate = Gate::default();
+        *stock.stalls.lock().unwrap() = Some(gate.clone());
+        lab.attention.stir();
+        gate.wait_for_work();
+        gate
+    };
+    let releases = |gate: Gate| {
+        *stock.stalls.lock().unwrap() = None;
+        gate.open();
+    };
+    // Окно показывает начало, и кусок для него заказывают уже на ходу показа.
+    let gate = holds();
+    lab.shows();
+    lab.attention.watch(plays(1.0));
+    until("плана копий", || {
+        lab.known().proxies.settled().is_some()
+    });
+    releases(gate);
+    let works = &lab.bench.engine.works;
+    let hand = works.port.service(PREPARE).unwrap().occupation();
+    until("заказа", || works.is_busy(hand));
+    // Показ ушёл в другое место и встал, а службы ещё заняты прежним кругом.
+    let gate = holds();
+    lab.attention.watch(plays(7.0));
+    lab.attention.watch(looking_at(7.0));
+    lab.stays_with(0);
+    releases(gate);
+    let CacheTask::WeighFile { source, .. } = lab.waits_for(1) else {
+        panic!("ждали замера");
+    };
+    assert_eq!(source.file_name().unwrap(), "two.mov");
+}
+
 /// Окно показало монтаж, и никто ни о чём не просил: файл меряют и пишут все куски его копии.
 #[test]
 fn a_shown_montage_gets_its_copies_by_itself() {
@@ -178,6 +227,31 @@ fn a_shown_montage_gets_its_copies_by_itself() {
         plan.is_some_and(|plan| !plan.has_work() && plan.ready() == 3)
     });
     lab.stays_with(4);
+}
+
+/// Файл переписали под прежним именем. Что бы ни вышло с прежним — не померился он или его копия уже лежала готовой, — новый меряют и копируют заново, хотя дело называется так же.
+#[test]
+fn a_rewritten_file_gets_another_copy() {
+    let lab = Lab::with_films(&[("clip.mov", 5.0)]);
+    let file = lab.folder.path().join("clip.mov");
+    lab.shows();
+    assert!(matches!(lab.waits_for(1), CacheTask::WeighFile { .. }));
+    lab.fails();
+    lab.stays_with(1);
+    let pages = lab.bench.engine.pages();
+    until("первого взгляда", || {
+        matches!(pages.whereabouts(&file), Whereabouts::At(_))
+    });
+    std::fs::write(&file, "another film").unwrap();
+    lab.weighs(2);
+    let part = lab.copies(3);
+    lab.writes(&part);
+    lab.stays_with(3);
+    std::fs::write(&file, "the third film of them").unwrap();
+    lab.weighs(4);
+    assert_eq!(lab.copies(5), part);
+    lab.writes(&part);
+    lab.stays_with(5);
 }
 
 /// Окно показало монтаж один раз и свернулось. О том, что копии готовы, узнают и без него: их ждёт следующее дело.
@@ -234,7 +308,7 @@ fn a_hand_on_a_slider_makes_a_copy_stand_still() {
     assert_eq!((lab.started(), lab.maker.state().dropped), (2, 0));
 }
 
-/// Начатое доделывают, а нового не начинают: кеш полон, открыты настройки, помощник нужен окну для более важного.
+/// Начатое доделывают, а нового не начинают: кеш полон или открыты настройки.
 #[test]
 fn obstacles_hold_the_next_copy() {
     let lab = Lab::with_a_heavy_film();
@@ -247,11 +321,12 @@ fn obstacles_hold_the_next_copy() {
     lab.writes(&first);
     lab.stays_with(2);
     lab.fills_cache(false);
-    lab.copies(3);
+    let second = lab.copies(3);
     lab.meets(Obstacles {
-        window_needs_helper: true,
+        is_being_set_up: true,
         ..Default::default()
     });
+    lab.writes(&second);
     lab.stays_with(3);
     assert_eq!(lab.maker.state().dropped, 0);
 }

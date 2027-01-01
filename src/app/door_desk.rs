@@ -6,6 +6,7 @@ use super::{
     window_controller::ShownVersion, window_desk::has_person_acted,
 };
 use crate::{
+    engine::ports::WindowCard,
     model::project::Project,
     session::{
         door::{DoorAction, DoorAnswer, DoorView},
@@ -87,7 +88,11 @@ impl EditorApp {
 
     /// Службам и чужим программам считают на видеокарте окна, по его полкам. Как считать, порт спросит у настроек сам, в миг просьбы.
     fn lend_card(&self) {
-        let card = self.card.as_ref().map(|(gpu, neural)| (gpu, neural));
+        let card = self.card.as_ref().map(|(gpu, neural)| WindowCard {
+            gpu,
+            neural,
+            solids: self.playback.solids(),
+        });
         let shelves = self.playback.shelves();
         if self.lent_card.lend(card, shelves, &self.format_trials) {
             // Ряд начал работать раньше первого кадра окна, и кому-то карты могло не хватить. Прежний отказ к делу больше не относится.
@@ -312,7 +317,9 @@ impl EditorApp {
         let every = self.config.background.diagnostics_interval;
         ui.ctx().request_repaint_after(every);
         let allow_for = self.workspace.settings().door.allow_for();
-        let answered = connections::show_question(ui, &self.config, &questions, allow_for);
+        let variants = self.controller.variants();
+        let answered =
+            connections::show_question(ui, &self.config, &questions, variants, allow_for);
         if let Some((question, answer)) = answered {
             let asked = self.door.carry_out(DoorAction::Answer { question, answer });
             // Пока человек читал, срок мог выйти: программа спросит снова.

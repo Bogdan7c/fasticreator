@@ -45,8 +45,7 @@ impl ExportDesk {
         if queue.has_work() {
             return None;
         }
-        let desk = self.clone();
-        Coder::lent_by(&self.is_lent, move || desk.queue().has_work())
+        Coder::lent_by(&self.is_lent)
     }
 
     /// Не отдали ли ещё кодер. Спрашивают под замком очереди.

@@ -34,6 +34,7 @@ fn words_of(
         "job.cancel" => ("Stopped its own work", "stop its own work"),
         "sound.balance" => ("Balanced the sound", "balance the sound"),
         "media.source.relink" => ("Located a missing file", "locate a missing file"),
+        "media.source.renew" => ("Read a changed file again", "read a changed file again"),
         "models.fetch" => ("Downloaded a model", "download a model"),
         "effect.check" => ("Checked an effect", "check an effect"),
         "cache.measure" => ("Measured the video formats", "measure the video formats"),
@@ -41,6 +42,12 @@ fn words_of(
         "cache.prepare" => (
             "Prepared the montage for playback",
             "prepare the montage for playback",
+        ),
+        "physics.keep" => ("Kept the calculated physics", "keep the calculated physics"),
+        "physics.forget" => ("Removed the kept physics", "remove the kept physics"),
+        "physics.move" => (
+            "Brought the kept physics to the project file",
+            "bring the kept physics to the project file",
         ),
         "sound.hear" => ("Listened to a sound", "listen to a sound"),
         "cache.forget" => (
@@ -59,6 +66,14 @@ fn words_of(
             "look for unfinished recordings",
         ),
         "voice.restore" => ("Restored a voice recording", "restore a voice recording"),
+        "tracking.attach" => (
+            "Attached something to the picture",
+            "attach clips and effects to the picture",
+        ),
+        "voice.discard" => (
+            "Moved a voice recording to the trash",
+            "move a voice recording to the trash",
+        ),
         "color.match" => ("Matched the color of a clip", "match the color of a clip"),
         "media.import" => ("Added files", "add files"),
         "drawing.import" => ("Added a drawing", "add a drawing"),
@@ -77,6 +92,7 @@ fn words_of(
         "tracking.surface.cover" => ("Studied a surface", "study a surface"),
         "stabilize.study" => ("Studied the camera", "study the camera"),
         "masks.cut_out" => ("Cut out an object", "cut out an object"),
+        "masks.pick" => ("Picked an object to cut out", "pick an object to cut out"),
         "settings.set" => ("Changed the editor settings", "change the editor settings"),
         "settings.reset" => ("Reset some editor settings", "reset some editor settings"),
         "variant.make" => ("Made a variant", "make a variant"),

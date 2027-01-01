@@ -299,6 +299,11 @@ fn files() -> Vec<Act> {
             ..PLAIN
         },
         Act {
+            name: "media.source.renew",
+            input: |_, scene| json!({ "media": scene.film.sound }),
+            ..PLAIN
+        },
+        Act {
             name: "media.import",
             input: |_, scene| json!({ "paths": [scene.film.file("voice.wav")] }),
             ..PLAIN
@@ -454,6 +459,13 @@ fn services() -> Vec<Act> {
             ..PLAIN
         },
         Act {
+            name: "voice.discard",
+            // Убранной записи на прежнем месте тоже нет.
+            input: |_, scene| json!({ "file": leave_unfinished(&scene.out(VOICES), 1) }),
+            apart: NOT_GRANTED,
+            ..PLAIN
+        },
+        Act {
             name: "voice.clean",
             first: |speaker, scene| {
                 let care = json!({ "evenness": 0.0, "cleaning": 50.0 });
@@ -509,6 +521,19 @@ fn services() -> Vec<Act> {
             ..PLAIN
         },
         Act {
+            name: "tracking.attach",
+            // Титр у лица, которое видно правее середины.
+            input: |_, scene| {
+                json!({
+                    "clip": scene.film.title,
+                    "at": "3s",
+                    "point": { "x": 288.0, "y": 0.0 },
+                })
+            },
+            apart: NO_CARD,
+            ..PLAIN
+        },
+        Act {
             name: "tracking.object.repair",
             input: |_, scene| json!({ "object": scene.film.car, "at": "1s" }),
             apart: NO_CARD,
@@ -531,6 +556,18 @@ fn services() -> Vec<Act> {
                 edits(speaker, VariantId::MAIN, "tracking.follow", input);
             },
             input: |_, scene| json!({ "clip": scene.film.title }),
+            apart: NO_CARD,
+            ..PLAIN
+        },
+        Act {
+            name: "masks.pick",
+            input: |_, scene| {
+                json!({
+                    "clip": scene.film.street,
+                    "at": "3s",
+                    "points": [{ "at": { "x": 0.0, "y": 0.0 } }],
+                })
+            },
             apart: NO_CARD,
             ..PLAIN
         },
@@ -584,6 +621,20 @@ fn services() -> Vec<Act> {
                 json!({ "frames": { "range": range } })
             },
             apart: NOT_GRANTED,
+            ..PLAIN
+        },
+        // В монтаже никто не падает: закреплять, убирать и везти нечего.
+        Act {
+            name: "physics.keep",
+            ends: Ends::Refused("physics.nothing"),
+            ..PLAIN
+        },
+        Act {
+            name: "physics.forget",
+            ..PLAIN
+        },
+        Act {
+            name: "physics.move",
             ..PLAIN
         },
         Act {

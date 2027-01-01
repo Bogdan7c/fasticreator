@@ -3,7 +3,7 @@ use super::*;
 use crate::{
     engine::{
         format_trials::FormatTrials,
-        ports::{LentCard, SharedFrame},
+        ports::{LentCard, SharedFrame, WindowCard},
     },
     export::{ExportDesk, HelperProcess},
     model::{
@@ -90,7 +90,12 @@ fn a_client_gets_the_very_frame_the_window_shows() {
     let shelves = Shelves::within("/nonexistent");
     let trials = FormatTrials::within("/nonexistent".into(), "test card");
     let (own, neural) = crate::session::works::fake::card();
-    card.lend(Some((&own, &neural)), &shelves, &trials);
+    let window = WindowCard {
+        gpu: &own,
+        neural: &neural,
+        solids: None,
+    };
+    card.lend(Some(window), &shelves, &trials);
     let models = crate::session::works::fake::known_models();
     let card = as_asked(&SettingsHome::in_memory(), &models, card, || None);
     let card = Arc::new(card);

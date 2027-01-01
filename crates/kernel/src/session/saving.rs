@@ -15,7 +15,8 @@ use crate::{
 };
 use document::{
     editor::{
-        AutosaveBegin, AutosaveScope, CountBegin, SaveBegin, SaveState, SaveTarget, SaveTicket,
+        AutosaveBegin, AutosaveScope, CountBegin, PastWork, SaveBegin, SaveState, SaveTarget,
+        SaveTicket,
     },
     model::{identity::ProjectIdentity, project::Project},
     project_file::{SavedVariant, Variants},
@@ -295,6 +296,17 @@ impl Host {
     /// случай. Одной главной отдельно не отдают: положи её кто-нибудь в файл, и непринятая работа веток пропала бы молча.
     pub fn work(&self) -> (Whole, Moment) {
         self.inside(|inside| (inside.whole(), inside.branches.moment()))
+    }
+
+    /// Всё, к чему ещё можно вернуться отменой или повтором: документы до и после каждой правки, которую помнят, во всех ветках. Отдают одни указатели, но правок бывают сотни, поэтому спрашивают об этом
+    /// при уборке, а не в кадре.
+    pub fn undoable_work(&self) -> Vec<PastWork> {
+        self.inside(|inside| {
+            let grown = inside.branches.each_grown().map(|(_, grown)| &grown.branch);
+            let all = std::iter::once(inside.branches.main()).chain(grown);
+            all.flat_map(|branch| branch.editor.past().map(|edit| edit.work()))
+                .collect()
+        })
     }
 
     pub fn work_version(&self) -> WorkVersion {

@@ -68,6 +68,10 @@ pub struct MockScenario {
     outcomes: [MockOutcome; MediaFeature::COUNT],
     // Задержка ответа по разделам.
     latencies: [Duration; MediaFeature::COUNT],
+    // Исход и задержка одного запроса, названного временем миниатюры: раздел один, а порядок
+    // и смесь ответов всё равно нужно воспроизводить.
+    outcome_at: Option<(Time, MockOutcome)>,
+    latency_at: Option<(Time, Duration)>,
 }
 
 // Начальный сценарий: все разделы отвечают готовым результатом с одинаковой задержкой.
@@ -79,6 +83,8 @@ impl Default for MockScenario {
             outcomes: [MockOutcome::Ready; MediaFeature::COUNT],
             // Задержка одна для всех разделов.
             latencies: [DEFAULT_LATENCY; MediaFeature::COUNT],
+            outcome_at: None,
+            latency_at: None,
         }
     }
 }
@@ -101,23 +107,41 @@ impl MockScenario {
         self
     }
 
-    // Читаем исход раздела.
-    fn outcome(&self, feature: MediaFeature) -> MockOutcome {
-        // Возвращаем исход по номеру раздела.
-        self.outcomes[feature.index()]
+    // Назначаем свой исход миниатюре на этом времени: остальные отвечают по разделу.
+    pub fn with_outcome_at(mut self, at: Time, outcome: MockOutcome) -> Self {
+        self.outcome_at = Some((at, outcome));
+        self
     }
 
-    // Читаем задержку раздела.
-    fn latency(&self, feature: MediaFeature) -> Duration {
-        // Возвращаем задержку по номеру раздела.
-        self.latencies[feature.index()]
+    // То же о задержке: так поданный позже запрос отвечает раньше.
+    pub fn with_latency_at(mut self, at: Time, latency: Duration) -> Self {
+        self.latency_at = Some((at, latency));
+        self
+    }
+
+    // Читаем исход запроса.
+    fn outcome(&self, intent: &MediaIntent) -> MockOutcome {
+        let MediaIntent::Thumbnail { at, .. } = intent;
+        match self.outcome_at {
+            Some((own, outcome)) if own == *at => outcome,
+            _ => self.outcomes[intent.feature().index()],
+        }
+    }
+
+    // Читаем задержку запроса.
+    fn latency(&self, intent: &MediaIntent) -> Duration {
+        let MediaIntent::Thumbnail { at, .. } = intent;
+        match self.latency_at {
+            Some((own, latency)) if own == *at => latency,
+            _ => self.latencies[intent.feature().index()],
+        }
     }
 }
 
 // Заготовленный ответ мока: что именно он отдаст, когда срок наступит.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MockAnswer {
-    // Ответ по виду запроса: кадр, отчёт, форма волны.
+    // Готовый кадр.
     Ready,
     // Отказ с причиной.
     Failed(MediaFailure),
@@ -148,18 +172,12 @@ impl ScheduledResponse {
             MockAnswer::Cancelled(reason) => out.push(MediaEvent::Cancelled { request, reason }),
             // Отказ приходит с причиной.
             MockAnswer::Failed(error) => out.push(MediaEvent::Failed { request, error }),
-            // Готовый ответ зависит от вида запроса.
-            MockAnswer::Ready => match self.request.intent() {
-                // Разбор файла отдаёт выдуманный отчёт по имени файла.
-                MediaIntent::AnalyzeSource { path } => out.push(MediaEvent::SourceAnalyzed {
-                    request,
-                    path: path.clone(),
-                    report: simulated_report(path),
-                }),
-                // Миниатюра отдаёт синтетический кадр запрошенного размера.
-                // Миниатюра не несёт композицию проекта: ей нужен только запрошенный источник.
-                MediaIntent::Thumbnail { at, size, .. } => push_frame(out, request, *at, *size),
-            },
+            // Миниатюра отдаёт синтетический кадр запрошенного размера.
+            // Миниатюра не несёт композицию проекта: ей нужен только запрошенный источник.
+            MockAnswer::Ready => {
+                let MediaIntent::Thumbnail { at, size, .. } = self.request.intent();
+                push_frame(out, request, *at, *size);
+            }
         }
     }
 }
@@ -201,12 +219,10 @@ impl MockMediaProvider {
 
     // Назначаем сроки ответов по сценарию.
     fn schedule(&mut self, request: &MediaRequest, now: MediaClock) {
-        // Раздел работы определяет исход и задержку.
-        let feature = request.intent().feature();
-        // Срок ответа: текущий момент плюс задержка раздела.
-        let due = now.advanced(self.scenario.latency(feature));
+        // Срок ответа: текущий момент плюс задержка запроса.
+        let due = now.advanced(self.scenario.latency(request.intent()));
         // Разбираем исход, объявленный сценарием.
-        match self.scenario.outcome(feature) {
+        match self.scenario.outcome(request.intent()) {
             // Отказ приходит вместо ответа.
             MockOutcome::Failed(error) => self.scheduled.push(ScheduledResponse {
                 // Срок отказа тот же, что у ответа раздела.

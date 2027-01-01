@@ -3,7 +3,7 @@
 use super::{
     ClientSettings,
     services::{
-        ahead::{Ahead, KnownAhead},
+        ahead::{Ahead, KnownAhead, Makers, physics::place::NoHome},
         media::{
             Means, Media, cache::CacheShelf, clean_voices::CleanVoices, pages::followed::Followed,
             speech::Speech, voice::by_network,
@@ -78,8 +78,10 @@ impl EnginePorts {
         let attention = Attention::new(desk.clone());
         let afresh = Afresh::default();
         let tools = Tools {
-            ahead: Ahead::of_helpers(
+            ahead: Ahead::new(
+                Makers::of_helpers(),
                 (KnownProxies::absent(), KnownFrames::absent()),
+                Arc::new(NoHome),
                 cache.gates(),
                 &attention,
             ),
@@ -97,6 +99,7 @@ impl EnginePorts {
                     cache,
                     cleaner: by_network(),
                     ear: Arc::new(Hearing::default()),
+                    bin: Arc::new(|_| Err(std::io::ErrorKind::Unsupported.into())),
                 },
                 &afresh,
             ),

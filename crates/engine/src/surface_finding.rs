@@ -77,6 +77,12 @@ pub mod fake {
                 likely,
             };
         }
+
+        /// То же для того, кто спрашивает не из-под руки. `None` — кадр ещё смотрят.
+        pub fn facets_now(&self) -> Option<Facets> {
+            let state = self.state();
+            (!state.is_slow).then(|| state.found.clone())
+        }
     }
 
     impl SurfaceFinding for FakeSurfaceFinding {

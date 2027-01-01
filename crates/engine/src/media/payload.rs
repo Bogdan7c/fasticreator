@@ -2,7 +2,8 @@
 
 // Импортируем потоки материала и вид содержимого: их называет документ, а не медиасервис.
 use super::request::MediaPath;
-use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
+use crate::model::error::ModelError;
+use crate::model::media::{FileContent, MediaKind, MediaSourceSpec, MediaStreams};
 // Импортируем размер кадра: его тоже описывает модель проекта.
 use crate::model::settings::{FrameRate, FrameSize};
 use crate::model::source_color::SourceColor;
@@ -110,6 +111,19 @@ impl SourceReport {
 
     pub const fn is_still(&self) -> bool {
         self.still
+    }
+
+    /// Что нашлось в самом файле: этим обновляют источник, файл которого переписали. Отказ — материала в нём нет.
+    pub fn content(&self) -> Result<FileContent, ModelError> {
+        let content = FileContent::new(self.streams(), self.duration())?;
+        let content = match self.frame_size {
+            Some(size) => content.with_frame_size(size)?,
+            None => content,
+        };
+        Ok(match self.frame_rate {
+            Some(rate) => content.with_frame_rate(rate),
+            None => content,
+        })
     }
 
     /// Описание источника для документа: файл `path` со всем, что в нём нашлось.

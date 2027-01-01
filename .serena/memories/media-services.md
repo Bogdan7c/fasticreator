@@ -11,14 +11,14 @@
 ## Модули
 
 - `mod.rs` — границы модуля; реэкспорт того, чем пользуются приложение, библиотека и интерфейс. Подмодули `pub(crate)`.
-- `capability.rs` — `MediaFeature` (`SourceAnalysis`, `Thumbnails`; `COUNT`, `index()`; волны слушает `sound.hear`, `mem:works`), `UnavailableReason::{EngineMissing, NotImplemented}`, `Capability::{Supported, Unsupported}`, `MediaCapabilities` (`all_supported`, `of`, `with`).
+- `capability.rs` — `MediaFeature` (`Thumbnails`; `COUNT`, `index()`; волны слушает `sound.hear`, `mem:works`), `UnavailableReason::{EngineMissing, NotImplemented}`, `Capability::{Supported, Unsupported}`, `MediaCapabilities` (`all_supported`, `of`, `with`).
 - `request.rs` — `RequestId` (плюс `of_test` под `#[cfg(test)]`), `SessionGeneration`, `DocumentStamp`, `Actuality`, `TransportState`, **`MediaPath`** (непустой путь материала: `new`, `as_str`, `file_name`) с `MediaPathError::Empty`, `TaskWork`, `MediaIntent` (6 видов), `MediaRequest` (id + session + document + intent, конструктор `pub(super)`).
-- `event.rs` — `MediaEvent::{FrameReady, SourceAnalyzed, Failed, Cancelled}`, `MediaFailure`, `CancelReason`; `request()`, `is_final()`.
+- `event.rs` — `MediaEvent::{FrameReady, Failed, Cancelled}`, `MediaFailure`, `CancelReason`; `request()`, `is_final()`.
 - `frame.rs` — `FrameImage` (RGBA8 + размер). Никаких `egui::TextureId`.
 - `payload.rs` — `SourceReport` (builder `of(kind, duration)` + `with_video(size)` / `with_audio()`; `streams() -> MediaStreams` — мок у видео объявляет оба потока, у звука только волну), `Waveform`/`WaveformPeak`.
 - `provider.rs` — `MediaClock` и трейт `MediaProvider { capabilities, submit, drain, cancel }`; вызовы неблокирующие.
 - `service.rs` — `MediaService`: `new`, `capabilities`, `set_document`, `begin_session`, `submit`, `cancel`, `pump_into`, `statistics`. `IN_FLIGHT_CAPACITY = 32`, `SubmitError::{QueueFull{limit}, Unsupported(reason)}`, `CancelError::UnknownRequest`, `MediaStatistics`.
-- `mock.rs` — `MockScenario` (`with_outcome`, `with_latency`), `MockOutcome::{Ready, Failed, PendingForever}`, `MockMediaProvider::{new, with_capabilities}`.
+- `mock.rs` — `MockScenario` (`with_outcome`, `with_latency`, и для одного запроса по времени `with_outcome_at`, `with_latency_at`), `MockOutcome::{Ready, Failed, PendingForever}`, `MockMediaProvider::{new, with_capabilities}`.
 
 ## Инварианты
 
@@ -26,16 +26,14 @@
 - Ответ применяется, только если он относится к текущей сессии; для `Actuality::SessionAndDocument` — ещё и к текущей версии документа.
 - `MediaIntent::replaces` вытесняет прежний `PreviewFrame` и `Transport` того же вида: быстрый seek держит только последний intent. `begin_session` растёт на замене проекта и отменяет прежние запросы с `SessionReplaced`.
 - Отмена только просит: подтверждение приходит событием `Cancelled`.
-- **Шаг 12: разбор идёт по пути файла, а не по `MediaId`** — `MediaIntent::AnalyzeSource { path: MediaPath }`, ответ `MediaEvent::SourceAnalyzed { request, path, report }`. Причина: до подтверждённого разбора источника в документе ещё нет, поэтому идентификатора у него тоже нет; расширение файла не выдаётся за подтверждённый кодек, имя — за длительность.
-- Правило синтетики мока описано в шапке `crates/engine/src/media/mock.rs`: расширение из `MOCK_AUDIO_EXTENSIONS` даёт звук, остальные имена — видео; длительность считается из имени файла детерминированно (`MOCK_MIN_SECONDS` плюс сумма байтов модуло `MOCK_MAX_SPREAD_SECS`). Одинаковые имена дают одинаковый ответ, разные — разный. Отказ разбора объявляется сценарием, а не именем файла.
+- Файлы читает не эта граница, а служба `media.import` (`mem:works`) функциями `provider::{examine, examine_until}`.
+- `mock::simulated_report` — выдуманный отчёт о файле для подставного чтения в `src/session/works/fake.rs`: расширение из `MOCK_AUDIO_EXTENSIONS` даёт звук, остальные имена — видео; длительность детерминированно считается из имени.
 
 ## Приложение и библиотека
 
-- `EditorApp` владеет `media: MediaService`, `frames: FramePresentation`, буферами `media_events` и `probe_batch`, очередью `imports: ImportQueue`.
-- `pump_media` каждый кадр: `start_queued_probes` (порция разбора), `set_document`, `pump_into`, `follow_import_event` и `follow_media_event`; пока `imports.has_work()`, просит следующий кадр.
-- Успешный разбор становится источником документа командой `AddMediaSource`. `SourceReport::frame_size()` переносится через `MediaSourceSpec` в optional `MediaSource::frame_size()` и сериализуется как `SourceFile.frame_size`; отсутствие поля сохраняет совместимость со старыми проектами. Отказ команды возвращает строку в очередь (`ImportQueue::requeue_after_probe`); отказ разбора оставляет строку с причиной и повтором (`mark_failed` / `retry`).
+- `EditorApp` владеет `media: MediaService`, `frames: FramePresentation`, буфером `media_events`.
+- `SourceReport::frame_size()` переносится через `MediaSourceSpec` в optional `MediaSource::frame_size()` и сериализуется как `SourceFile.frame_size`; отсутствие поля сохраняет совместимость со старыми проектами.
 - `replace_document` сбрасывает очередь импорта и выделение библиотеки вместе с началом новой сессии.
-- `analysis_availability(&MediaService)` — доступность кнопки ввоза файлов по разделу `SourceAnalysis`, причина уходит в подсказку и доступное имя.
 
 ## Сборка
 

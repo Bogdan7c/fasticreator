@@ -4,7 +4,7 @@
 use crate::{
     export::{
         Container, VideoCodec,
-        video::{Bits, KeyFrames, PictureCodec, ProResKind, VideoPlan},
+        video::{Bits, KeyFrames, LooksAhead, PictureCodec, ProResKind, VideoPlan},
     },
     ff::hardware::EncoderPicture,
     time::FrameRate,
@@ -145,6 +145,7 @@ impl FilmStyle {
             },
             size,
             frame_rate,
+            looks_ahead: LooksAhead::Never,
             picture: match self.format {
                 FilmFormat::H264 => EncoderPicture::Eight,
                 FilmFormat::Hevc | FilmFormat::HevcSparse | FilmFormat::Av1 => EncoderPicture::Ten,

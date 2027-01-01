@@ -5,7 +5,6 @@
 
 use super::EditorApp;
 use crate::editor::{EditorAction, EditorCommand};
-use crate::engine::solids::KeepPlace;
 use crate::model::ids::ClipId;
 use crate::model::project::{Clip, ClipClipboard, GapPolicy};
 use crate::model::time::TimeSpan;
@@ -180,9 +179,11 @@ impl EditorApp {
             EditorActionRequest::UngroupSelection => self.ungroup_selection(),
             EditorActionRequest::ToggleMaskBelow => self.toggle_mask_below(),
             EditorActionRequest::MakeCompoundIndependent => self.make_selection_independent(),
-            EditorActionRequest::PreparePhysics => self.keep_physics(KeepPlace::Cache),
-            EditorActionRequest::KeepPhysics => self.keep_physics(KeepPlace::Project),
+            EditorActionRequest::PreparePhysics => self.prepare_physics(),
+            EditorActionRequest::KeepPhysics => self.keep_physics(),
             EditorActionRequest::ForgetKeptPhysics => self.forget_kept_physics(),
+            EditorActionRequest::ForgetSharedPhysics => self.forget_shared_physics(),
+            EditorActionRequest::BringPhysics => self.bring_physics(),
             EditorActionRequest::OpenCompound => self.open_selected_compound(),
             EditorActionRequest::RelinkDrawing => self.choose_drawing_file(),
             EditorActionRequest::SaveTemplate(save) => self.save_template(save),

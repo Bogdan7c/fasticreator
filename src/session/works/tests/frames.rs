@@ -18,6 +18,7 @@ use crate::{
         clip_style::ClipStyle,
         media::{MediaKind, MediaSourceSpec, MediaStreams},
         project::{ClipSpec, GapPolicy, LinkPolicy, Speed, TrackKind},
+        settings::FrameSize,
         time::TimeRange,
     },
     session::services::{
@@ -40,8 +41,14 @@ use media_engine::{
 
 impl Lab {
     /// Три клипа по четыре секунды: четыре куска по три. Последний просит убрать шум. Копий файлам не нужно.
-    fn with_three_clips() -> Self {
+    pub(super) fn with_three_clips() -> Self {
         let lab = Self::new();
+        lab.holds_three_clips();
+        lab
+    }
+
+    pub(super) fn holds_three_clips(&self) {
+        let lab = self;
         let mut film = Project::new(Default::default());
         let track = film.add_track(TrackKind::Video, "V1");
         let files = ["street.mp4", "yard.mp4", "night.mp4"];
@@ -51,6 +58,7 @@ impl Lab {
             let streams = MediaStreams::only(MediaKind::Video);
             let source = MediaSourceSpec::new(name, streams, seconds(20.0));
             let source = source.with_path(file.to_str().unwrap());
+            let source = source.with_video_frame_size(FrameSize::new(1920, 1080).unwrap());
             let media = film.add_source(source).unwrap();
             let start = place as f64 * 4.0;
             let range = TimeRange::new(seconds(start), seconds(start + 4.0)).unwrap();
@@ -73,7 +81,6 @@ impl Lab {
             }
             .rules();
         }
-        lab
     }
 
     fn gets_clean(&self, number: usize) {
@@ -523,4 +530,28 @@ fn a_part_spoiled_by_clearing_is_not_a_failure() {
     lab.ends(Err(Stop::Failed(other)));
     assert_ne!(lab.film_at(4).print(), first.print());
     assert!(!lab.known().films.is_in_doubt());
+}
+
+/// Просьба об отрезке ждёт места, а план на экране посчитан.
+pub(super) fn forgets_the_former_project(switching: &mut switching::Switching) {
+    let lab = Lab::with_three_clips();
+    lab.wants(WhichFrames::OnlyAsked);
+    lab.shows();
+    lab.gets_clean(1);
+    lab.shows();
+    lab.fills_cache(true);
+    let order = lab
+        .bench
+        .orders(lab.bench.owner, PREPARE, range("1s", "5s"));
+    lab.bench.ended(order);
+    until("полосы", || !lab.reads(FRAMES).is_empty());
+    let reads = [
+        "cache.waiting",
+        "cache.frames",
+        "cache.progress",
+        "cache.clips",
+    ];
+    let reads = reads.map(|query| (query, json!({})));
+    let [waiting, frames, _, clips] = switching.switched(&lab.bench, reads);
+    assert_eq!([waiting, frames, clips], [json!([]), json!([]), json!([])]);
 }

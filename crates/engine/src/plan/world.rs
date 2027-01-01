@@ -185,6 +185,15 @@ impl World {
         self.members.iter().map(|member| member.clip.clip.name())
     }
 
+    /// Чем предметы падают. Цвет и имя сюда не входят.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn physics_of_members(
+        &self,
+    ) -> impl Iterator<Item = (ClipId, Option<&crate::model::physics::Physics>)> {
+        let members = self.members.iter();
+        members.map(|member| (member.clip.id(), member.clip.clip.physics()))
+    }
+
     /// Все, кто в мире участвует.
     pub(crate) fn takers(&self) -> impl Iterator<Item = ClipId> + '_ {
         let members = self.members.iter().map(|member| member.clip.id());

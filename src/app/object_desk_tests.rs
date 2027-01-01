@@ -13,7 +13,7 @@ use crate::{
     export::{ExportAudio, ExportFormat, ExportQuality, ExportRequest, RunEvent},
     library::CardKey,
     model::{
-        mask::{ClueSide, MaskOperation, MaskParameter},
+        mask::{ClueSide, MaskOperation, MaskParameter, ObjectEdge},
         time::TimeRange,
     },
     state::last_choice::LastChoice,
@@ -63,10 +63,17 @@ pub(in crate::app) fn is_shown(window: &Window, text: &str) -> bool {
 pub(in crate::app) fn start_picking(window: &mut Window) {
     window.click("Add mask");
     // Такое же слово есть у стабилизации: нужна строка меню, она рядом с прямоугольником.
-    let neighbour = window.harness.get_by_label("Rectangle").rect().center();
+    let neighbours: Vec<Pos2> = window
+        .harness
+        .get_all_by_label("Rectangle")
+        .map(|row| row.rect().center())
+        .collect();
     let rows = window.harness.get_all_by_label("Object");
     let row = rows.min_by(|a, b| {
-        let away = |rect: egui::Rect| rect.center().distance(neighbour);
+        let away = |rect: egui::Rect| {
+            let away = neighbours.iter().map(|own| rect.center().distance(*own));
+            away.fold(f32::INFINITY, f32::min)
+        };
         away(a.rect()).total_cmp(&away(b.rect()))
     });
     row.unwrap().click();

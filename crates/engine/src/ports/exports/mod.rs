@@ -361,8 +361,9 @@ impl ExportActions {
             NotEnlisted::SameFile => not_started(ExportValidationError::AlreadyExporting),
             NotEnlisted::Gone => not_over(),
         })?;
+        // Заказчик строки остаётся прежним: повтор не делает чужой снимок монтажа своим. Путь и подробности чужого повторившему по-прежнему не показывают, а следующий
+        // повтор проверяют так же, как этот. Работу же ядро считает за тем, кто попросил повтор.
         let origin = Origin {
-            client: asked.client,
             job: None,
             ..origin
         };

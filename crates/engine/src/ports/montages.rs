@@ -144,7 +144,7 @@ impl Montages {
             seen.map_err(|gone| Refusal::from(operations::fault_of_place(gone)).in_field("place"))?;
         let solids = match &self.solids {
             Some(solids) => solids.clone(),
-            None => self.solids.insert(own_physics(kit)?).clone(),
+            None => self.solids.insert(kit.own_physics()?).clone(),
         };
         let montage = WholeMontage::assemble(Assembly {
             gpu: &kit.gpu,
@@ -182,23 +182,12 @@ impl Montages {
         if views.any(|(_, montage)| montage.has_broken_physics()) {
             self.solids = None;
         }
-        kit.shelves.smooth.look_again();
-        kit.shelves.clean.look_again();
-        kit.shelves.detail.look_again();
+        kit.shelves.forget_files();
     }
 
     pub fn rest(&mut self) {
         *self = Self::default();
     }
-}
-
-fn own_physics(kit: &Kit) -> Result<SolidsWorks, Refusal> {
-    SolidsWorks::new(kit.gpu.clone(), Arc::new(|| {})).map_err(|error| {
-        // Слова драйвера — владельцу, а клиенту вид беды.
-        eprintln!("Физика для клиентов не завелась: {error}");
-        let refusal = Refusal::new(RefusalCode::Failed).because(reasons::ENGINE_FAILED);
-        refusal.with("why", "physics")
-    })
 }
 
 fn not_assembled(error: &AssemblyError) -> Refusal {

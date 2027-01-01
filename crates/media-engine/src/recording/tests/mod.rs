@@ -1,14 +1,15 @@
 //! Запись от звука карты до файла, который читает сам движок.
 mod killed;
-mod losses;
+mod left;
+pub(super) mod losses;
 
 use super::{
-    draft::DiskFile,
+    draft::{DiskFile, Draft},
     feed::{Feed, Gap, Heard},
     *,
 };
 use crate::{analysis, test_support};
-use std::{io, path::Path, sync::atomic::AtomicU32, thread::sleep};
+use std::{io, sync::atomic::AtomicU32, thread::sleep};
 
 const RATE: u32 = 48_000;
 
@@ -22,7 +23,7 @@ pub(super) fn scratch(name: &str) -> PathBuf {
     folder
 }
 
-fn folders(home: &Path) -> TakeFolders {
+pub(super) fn folders(home: &Path) -> TakeFolders {
     TakeFolders {
         usual: home.join("usual"),
         rescued: Some(home.join("rescued")),
@@ -41,7 +42,7 @@ fn started<Source>(
     Recorder::start_with(
         (folders(home), Arc::new(RealDisk)),
         RULES,
-        silent_wake(),
+        (Cutoff::never(), silent_wake()),
         open,
     )
 }
@@ -254,6 +255,83 @@ fn the_light_is_on_until_the_card_lets_go() {
     std::fs::remove_dir_all(home).unwrap();
 }
 
+/// Запись отменили, а устройство ещё слушает. Индикатор об этом говорит до самого конца, а файл уходит, когда оно отпустит. Включаться оно может и после отмены.
+#[test]
+fn a_cancelled_recording_shows_the_light_until_the_card_lets_go() {
+    struct Slow(#[expect(dead_code, reason = "держит источник включённым")] Feed);
+    impl Drop for Slow {
+        fn drop(&mut self) {
+            sleep(Duration::from_millis(400));
+        }
+    }
+    for is_opening in [true, false] {
+        let home = scratch("cancelled");
+        let (tell, told) = mpsc::channel::<()>();
+        let recorder = started(&home, move |maker: FeedMaker| {
+            if is_opening {
+                let _ = told.recv();
+            }
+            let (feed, rate) = steady(1.0, Instant::now())(maker)?;
+            Ok((Slow(feed), rate))
+        });
+        let patience = Instant::now() + Duration::from_secs(10);
+        if is_opening {
+            while !recorder.is_microphone_open() {
+                assert!(Instant::now() < patience, "устройство не просят");
+                sleep(Duration::from_millis(1));
+            }
+        } else {
+            wait_for(&recorder, |phase| *phase == RecordingPhase::Recording);
+        }
+        recorder.abandon();
+        assert!(recorder.is_microphone_open(), "отмену приняли за закрытие");
+        drop(tell);
+        sleep(Duration::from_millis(200));
+        assert!(recorder.is_microphone_open(), "устройство ещё не отпустило");
+        while recorder.is_microphone_open() {
+            assert!(Instant::now() < patience, "микрофон остался открытым");
+            sleep(Duration::from_millis(2));
+        }
+        wait_for(&recorder, is_over);
+        assert!(is_empty(&home.join("usual")));
+        assert_eq!(recorder.left(), Vec::<PathBuf>::new());
+        std::fs::remove_dir_all(home).unwrap();
+    }
+}
+
+/// Отменили, пока диск заводил файл. Потухший индикатор после этого не зажигается: до устройства дело не дойдёт.
+#[test]
+fn a_microphone_cancelled_before_it_opened_stays_closed() {
+    struct Late(mpsc::Receiver<()>);
+    impl Disk for Mutex<Late> {
+        fn create(&self, path: &Path) -> io::Result<Box<dyn DiskFile>> {
+            let _ = self.lock().unwrap().0.recv();
+            RealDisk.create(path)
+        }
+    }
+    let home = scratch("never-opened");
+    let (tell, told) = mpsc::channel();
+    let opened = Arc::new(AtomicBool::new(false));
+    let own = Arc::clone(&opened);
+    let open = move |maker: FeedMaker| {
+        own.store(true, Ordering::Release);
+        steady(1.0, Instant::now())(maker)
+    };
+    let disk = Arc::new(Mutex::new(Late(told)));
+    let ways = (Cutoff::never(), silent_wake());
+    let recorder = Recorder::start_with((folders(&home), disk), RULES, ways, open);
+    recorder.abandon();
+    assert!(!recorder.is_microphone_open());
+    drop(tell);
+    assert!(matches!(
+        wait_for(&recorder, is_over),
+        RecordingPhase::Failed(_)
+    ));
+    assert!(!opened.load(Ordering::Acquire), "микрофон включали зря");
+    assert!(is_empty(&home.join("usual")));
+    std::fs::remove_dir_all(home).unwrap();
+}
+
 /// Папку ищет поток записи: сколько бы диск ни думал, просивший свободен. Негде писать — микрофон и не включали.
 #[test]
 fn nothing_is_heard_while_there_is_nowhere_to_write() {
@@ -273,7 +351,8 @@ fn nothing_is_heard_while_there_is_nowhere_to_write() {
         steady(1.0, Instant::now())(maker)
     };
     let disk = Arc::new(Mutex::new(Closed(told)));
-    let recorder = Recorder::start_with((folders(&home), disk), RULES, silent_wake(), open);
+    let ways = (Cutoff::never(), silent_wake());
+    let recorder = Recorder::start_with((folders(&home), disk), RULES, ways, open);
     assert_eq!(recorder.phase(), RecordingPhase::Opening);
     drop(tell);
     let phase = wait_for(&recorder, is_over);
@@ -316,6 +395,48 @@ fn failures_leave_no_empty_files_and_keep_what_was_said() {
     let take = take_of(&recorder);
     assert_eq!(take.length, test_support::seconds(1.0));
     assert!(take.interrupted.is_some() && !recorder.is_microphone_open());
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+/// Слушать запретили посреди записи: микрофон закрывается сам, никто не зовёт `finish`, а сказанное лежит в файле.
+#[test]
+fn a_cutoff_closes_the_microphone_without_anyone_asking() {
+    let home = scratch("cutoff");
+    let is_forbidden = Arc::new(AtomicBool::new(false));
+    let own = Arc::clone(&is_forbidden);
+    let cutoff = Cutoff::when(move || own.load(Ordering::Acquire));
+    let place = (folders(&home), Arc::new(RealDisk) as Arc<dyn Disk>);
+    let open = steady(1.0, Instant::now());
+    let recorder = Recorder::start_with(place, RULES, (cutoff, silent_wake()), open);
+    wait_for(&recorder, |_| recorder.peaks_after(0).len() == 50);
+    assert!(recorder.is_microphone_open());
+    is_forbidden.store(true, Ordering::Release);
+    let take = take_of(&recorder);
+    assert!(!recorder.is_microphone_open());
+    assert_eq!(take.length, test_support::seconds(1.0));
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+/// Запретили раньше, чем дошли до устройства: его не открывают, и пустых файлов не остаётся.
+#[test]
+fn a_cutoff_that_came_first_leaves_the_device_shut() {
+    let home = scratch("shut");
+    let opened = Arc::new(AtomicBool::new(false));
+    let own = Arc::clone(&opened);
+    let open = move |maker: FeedMaker| {
+        own.store(true, Ordering::Release);
+        steady(1.0, Instant::now())(maker)
+    };
+    let place = (folders(&home), Arc::new(RealDisk) as Arc<dyn Disk>);
+    let ways = (Cutoff::when(|| true), silent_wake());
+    let recorder = Recorder::start_with(place, RULES, ways, open);
+    let phase = wait_for(&recorder, is_over);
+    assert!(matches!(phase, RecordingPhase::Failed(_)), "{phase:?}");
+    assert!(
+        !opened.load(Ordering::Acquire),
+        "микрофон всё-таки включили"
+    );
+    assert!(is_empty(&home.join("usual")) && !recorder.is_microphone_open());
     std::fs::remove_dir_all(home).unwrap();
 }
 
@@ -434,7 +555,7 @@ fn a_recorded_click_lands_on_the_click_that_was_heard() {
     let player = Player::new(gpu(), Arc::new(montage), output, silent_wake()).unwrap();
 
     let home = scratch("loop");
-    let recorder = Recorder::start(folders(&home), RULES, silent_wake());
+    let recorder = Recorder::start(folders(&home), RULES, Cutoff::never(), silent_wake());
     wait_for(&recorder, |phase| *phase == RecordingPhase::Recording);
     player.play(1.0);
     let mut heard = None;
@@ -469,4 +590,20 @@ fn a_recorded_click_lands_on_the_click_that_was_heard() {
     };
     println!("щелчок встал на {landed:.4} с вместо {CLICK_AT}");
     assert!((landed - CLICK_AT).abs() < 0.005, "{landed}");
+}
+
+pub(super) fn shelf(home: &Path) -> Shelf {
+    Shelf::new(folders(home), Arc::new(RealDisk))
+}
+
+pub(super) fn spoken(shelf: &Shelf, samples: &[f32]) -> Draft {
+    let mut draft = shelf.begin_in(&shelf.folders()[0]).unwrap();
+    draft.begin(1000).unwrap();
+    draft.append(samples).unwrap();
+    draft.finish().unwrap();
+    draft
+}
+
+pub(super) fn sound_in(path: &Path) -> Vec<u8> {
+    std::fs::read(path).unwrap()[56..].to_vec()
 }

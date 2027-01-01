@@ -51,7 +51,7 @@ use std::{
 /// На чём проверять службу.
 pub enum Trial {
     On(Box<Stage>),
-    /// До проекта ей дела нет ([`About::Beside`]), и входов у неё не бывает.
+    /// До проекта ей дела нет ([`About::Beside`], [`About::BesideOpen`]), и входов у неё не бывает.
     Beside,
 }
 
@@ -110,7 +110,7 @@ pub fn prove<Own: Craft>(service: &Own) {
     let stage = match service.trial() {
         Trial::On(stage) => stage,
         Trial::Beside => {
-            assert_eq!(own.about, About::Beside, "{}: служба о проекте", own.id);
+            assert_ne!(own.about, About::Project, "{}: служба о проекте", own.id);
             return;
         }
     };
@@ -414,11 +414,14 @@ impl<'a> Lab<'a> {
             helpers: &helpers,
             patience: Duration::from_secs(1),
         };
-        let nothing = |_: &Project, _: &Knowledge| InputVersions::new();
+        // Служба, которая ставит файл сама, сверяется с ядром посреди дела: вход у неё прежний.
+        let now = |document: &Project, knowledge: &Knowledge| {
+            Inputs::versions(service.inputs(&parcel.errand, document, knowledge))
+        };
         let inputs = service.inputs(&parcel.errand, document, knowledge);
         let is_free = inputs.are_none();
         let order = parcel.order_of(&run);
-        let underway = Underway::new((&self.host, &run), &desk, (None, order), &nothing);
+        let underway = Underway::new((&self.host, &run), &desk, (None, order), &now);
         let made = service.make(&parcel.errand, &underway);
         assert!(
             !underway.has_entered_late(),

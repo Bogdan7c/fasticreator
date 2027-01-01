@@ -16,14 +16,16 @@ use crate::model::time::Time;
 use crate::state::client_view::Seat;
 use crate::state::last_choice::ChoiceTurn;
 use crate::state::voice::{MicrophoneSound, PEAKS_PER_SECOND, VoiceStage, VoiceView};
-use kernel::ProjectTurn;
-use kernel::Warrant;
+use kernel::{Host, ProjectTurn, Warrant};
 use media_engine::{
     error::EngineError,
-    recording::{LostSound, RecordingPhase, Take, TakePart},
+    recording::{Cutoff, LostSound, RecordingPhase, Take, TakePart},
 };
 use protocol::ConnectorId;
-use std::time::{Duration, Instant};
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 /// Сколько монтаж должен проиграть, чтобы часы карты успокоились. Привязка дальше не меняется.
 const SETTLING: Duration = Duration::from_secs(1);
@@ -50,6 +52,16 @@ impl StartedBy {
     /// Эта ли программа начала запись.
     pub(super) fn is_program(&self, own: &ConnectorId) -> bool {
         matches!(self, Self::Program { connector, .. } if connector == own)
+    }
+
+    /// Чем поток микрофона сам узнаёт, что слушать больше нельзя: право программы отобрали или вышел срок. Кадра окна он не ждёт. Запись человека никто не обрывает.
+    pub(super) fn cutoff(&self, host: &Host) -> Cutoff {
+        let Some(allowed) = self.warrant().cloned() else {
+            return Cutoff::never();
+        };
+        let host = host.clone();
+        // Вопрос ядру, а не только к пометке на разрешении: срок вышел — заметить это должен кто-то, кроме просьб.
+        Cutoff::when(move || host.lapse_of(&allowed).is_some())
     }
 
     /// Разрешение программы. У записи человека его нет: своё у него не отбирают.
@@ -131,6 +143,7 @@ pub(super) struct VoiceRecording {
     has_stuttered: bool,
     /// Когда пришёл последний столбик волны, по времени окна.
     fresh_at: f64,
+    is_cancelled: bool,
 }
 
 impl VoiceRecording {
@@ -148,6 +161,7 @@ impl VoiceRecording {
             heard_since: None,
             has_stuttered: false,
             fresh_at: 0.0,
+            is_cancelled: false,
         }
     }
 
@@ -249,9 +263,19 @@ impl VoiceRecording {
         self.asked
     }
 
-    /// Человек отменил запись: она уходит вместе с файлом.
-    pub(super) fn abandon(self) {
+    /// Человек отменил запись: она уходит вместе с файлом. Держать её после этого надо, пока открыт микрофон.
+    pub(super) fn abandon(&mut self) {
+        self.is_cancelled = true;
         self.run.abandon();
+    }
+
+    pub(super) const fn is_cancelled(&self) -> bool {
+        self.is_cancelled
+    }
+
+    /// Файлы со сказанным, из которых дубля не вышло.
+    pub(super) fn left(&self) -> Vec<PathBuf> {
+        self.run.left()
     }
 
     /// Монтаж доиграл: дальше говорят в тишине, и остановка проигрывателя уже ничего не значит.

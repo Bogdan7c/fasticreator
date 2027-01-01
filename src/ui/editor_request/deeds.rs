@@ -48,6 +48,10 @@ impl EditorActionRequest {
             Self::MirrorSelection => &["effect.add", "effect.remove"],
             Self::RotateSelection => &["clip.set_look", "key.set"],
             Self::AddMarker => &["marker.add"],
+            Self::PreparePhysics => &["cache.prepare"],
+            Self::KeepPhysics => &["physics.keep"],
+            Self::ForgetKeptPhysics | Self::ForgetSharedPhysics => &["physics.forget"],
+            Self::BringPhysics => &["physics.move"],
             Self::Range(RangeEdit::Render) => &["cache.prepare"],
             Self::TogglePlayback => TransportAction::TogglePlayback.leads_to(),
             Self::Shuttle(direction) => TransportAction::Shuttle(direction).leads_to(),
@@ -63,9 +67,6 @@ impl EditorActionRequest {
             | Self::SelectAllClips
             | Self::SelectClipAtPlayhead
             | Self::ToggleSpeedLine
-            | Self::PreparePhysics
-            | Self::KeepPhysics
-            | Self::ForgetKeptPhysics
             | Self::OpenCompound
             | Self::OpenChartTable
             | Self::CloseCompound

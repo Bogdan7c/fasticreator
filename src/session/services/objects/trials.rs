@@ -1,6 +1,7 @@
 //! Монтаж, на котором проверяют входы служб о предметах: ролик с маской и замедлением, титр над ним, предмет с известным путём и ещё один формат кадра.
 use super::{
     ObjectMeans, Objects,
+    aim::fake::FakeSight,
     masks::cut_out::CutOutInput,
     repair::RepairInput,
     search::{Followed, SearchInput, Subject},
@@ -361,6 +362,59 @@ pub(super) fn study() -> Trial {
     if let Trial::On(stage) = &mut trial {
         let means = ObjectMeans::default().steadied_by(fake::prompt_steady());
         stage.tools.objects = Objects::new(means, &CacheGates::default());
+    }
+    trial
+}
+
+/// Титр бросили на лицо в середине кадра. Путь предмета и маска ролика к делу не относятся, а сам он, его замедление и формат — да: где в файле эта точка, зависит от них.
+pub(super) fn attach() -> Trial {
+    let (scene, film) = film();
+    let lacks = [
+        kinds::NOTES,
+        kinds::SPEECH,
+        kinds::BESIDE_THE_FILM,
+        kinds::DRESSED_CLIPS,
+        LOOKS,
+        &[kinds::ANSWERS],
+    ];
+    let input = json!({
+        "clip": scene.title.name(),
+        "at": "1s",
+        "point": { "x": 0.0, "y": 0.0 },
+    });
+    let mut trial = Stage::of(film, input, lacks);
+    if let Trial::On(stage) = &mut trial {
+        let sight = FakeSight::default();
+        sight.faces.will_find(&[([0.4, 0.4], [0.2, 0.2])]);
+        let means = ObjectMeans::default().seen_by(sight.means());
+        stage.tools.objects = Objects::new(means, &CacheGates::default());
+    }
+    trial
+}
+
+/// Клип, на который показали в середине кадра. О силуэте и других масках служба не спрашивает, а сам ролик, его замедление и формат ей нужны: где в файле эта точка, зависит от них.
+pub(super) fn pick() -> Trial {
+    let (scene, film) = film();
+    let lacks = [
+        kinds::NOTES,
+        kinds::SPEECH,
+        kinds::BESIDE_THE_FILM,
+        kinds::DRESSED_CLIPS,
+        LOOKS,
+        &[kinds::ANSWERS],
+    ];
+    let input = json!({
+        "clip": scene.clip.name(),
+        "at": "1s",
+        "points": [{ "at": { "x": 0.0, "y": 0.0 } }],
+    });
+    let mut trial = Stage::of(film, input, lacks);
+    if let Trial::On(stage) = &mut trial {
+        let sight = FakeSight::default();
+        sight.things.will_find(&[0.3], 0);
+        let means = ObjectMeans::default().seen_by(sight.means());
+        stage.tools.objects = Objects::new(means, &CacheGates::default());
+        stage.tools.models = fake::models_for_masks();
     }
     trial
 }

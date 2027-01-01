@@ -23,12 +23,15 @@ use crate::{
 };
 use egui::{Key, Modifiers, Vec2, accesskit::Role};
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
-use kernel::{Arrival, DiskFiles, Link, Rights, Session, Standing};
+use kernel::{Arrival, DiskFiles, Link, Rights, Session, Standing, names_a_place};
 use protocol::{
     ClientKind, ClientName, ConnectorId, Decision, Grant, Greeting, MakeVariant, RemoveVariant,
     Right, Scope, VariantId,
 };
-use std::time::{Duration, Instant};
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
 
 /// Дольше этого сравнения не ждут: проверка обязана упасть, а не зависнуть.
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -158,14 +161,28 @@ fn neighbour(window: &mut Window) -> (Session, Link) {
     neighbour_of(window.app())
 }
 
-/// То же у программы без стенда окна.
+/// То же у программы без стенда окна. Папок соседу не назвали, и файлов для него нет.
 pub(super) fn neighbour_of(app: &mut EditorApp) -> (Session, Link) {
+    neighbour_within(app, &[])
+}
+
+/// Сосед, которому разрешили файлы в этих папках.
+pub(super) fn neighbour_within(app: &mut EditorApp, folders: &[&Path]) -> (Session, Link) {
+    let folders = folders.iter().map(|folder| folder.display().to_string());
+    let folders: Vec<String> = folders.collect();
     let host = app.controller.host().clone();
     let connector = ConnectorId::new("helper").unwrap();
     let grants = Right::ALL.iter().map(|right| Grant {
         right: *right,
         decision: Decision::Allow,
-        scope: Scope::default(),
+        scope: Scope {
+            folders: if names_a_place(*right) {
+                folders.clone()
+            } else {
+                Vec::new()
+            },
+            ..Scope::default()
+        },
     });
     host.set_rights(&connector, Rights::read(&DiskFiles, grants.collect()));
     let arrival = Arrival {

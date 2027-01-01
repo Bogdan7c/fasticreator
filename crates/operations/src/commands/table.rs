@@ -375,6 +375,7 @@ both_ways! {
         AddMedia { file: spec } = (Command::AddMediaSource { spec });
         RemoveMedia { media, policy } = (Command::RemoveMediaSource { media, policy });
         RelinkMedia { media, path } = (Command::RelinkMediaSource { media, path });
+        RenewMedia { media, file: found } = (Command::RenewMediaSource { media, found });
         SetMediaColor { media: sources, color } = (Command::SetSourceColor { sources, color });
         FixSpeech { media, fix, heard } = (Command::FixSpeech { media, fix, heard });
         AddTable { table: spec } = (Command::EditTable(TableEdit::Add(spec)));

@@ -1,13 +1,14 @@
-//! Посчитать физику впрок и закрепить её за проектом: на другом компьютере она сыграет так же.
+//! Нарисовать падение впрок и закрепить его физику за проектом: на другом компьютере она сыграет так же.
 use super::{
     knobs::{GroupAtFirst, group_header},
     particles::note,
     rows::Edits,
 };
+use crate::widgets::deed::LeadsTo as _;
 use crate::{
     config::AppConfig,
     model::project::Clip,
-    state::kept_physics::{KeptPhysicsPlace, KeptPhysicsView},
+    state::kept_physics::{KeptPhysicsFiles, KeptPhysicsView, KeptPhysicsWork},
     ui::{editor_request::EditorActionRequest, settings::storage::size_text},
     widgets::{
         button::{ButtonLook, labelled_button},
@@ -38,7 +39,7 @@ pub(super) fn show(
     }
     note(ui, config, &standing_text(view));
     if let Some(problem) = &view.problem {
-        note(ui, config, &format!("Could not save it: {problem}"));
+        note(ui, config, problem);
     }
     if view.working.is_some() {
         // Пока файл пишут, нажимать нечего.
@@ -47,39 +48,78 @@ pub(super) fn show(
     ui.horizontal_wrapped(|row| {
         let mut button = |text: &str, hint: &str, when: Availability, request| {
             let button = labelled_button(row, None, text, ButtonLook::Raised, when, config);
+            let button = button.leads_to(request.leads_to());
             if button.on_hover_text(hint).clicked() {
                 edits.request = Some(request);
             }
         };
-        if !view.is_prepared && view.kept.is_none() {
+        if !view.is_prepared {
             button(
                 "Prepare now",
-                "Calculate all the physics here in export quality. Playback and the export will take it ready",
+                "Render the frames where things fall ahead of time, so they play without stutter",
                 availability,
                 EditorActionRequest::PreparePhysics,
             );
         }
-        if view.kept.is_none() {
-            let where_to_keep = if view.is_project_saved {
-                availability
-            } else {
-                Availability::disabled(
-                    "Save the project first: the physics is kept next to its file",
-                )
-            };
-            let text = if view.is_outdated {
-                "Update the kept physics"
-            } else {
-                "Keep with project"
-            };
+        let where_to_keep = if view.is_project_saved {
+            availability
+        } else {
+            Availability::disabled("Save the project first: the physics is kept next to its file")
+        };
+        const KEEPS: &str = "Save the calculated physics next to the project. On another computer it will play exactly the same";
+        const UPDATE: &str = "Update the kept physics";
+        let to_keep = match view.files {
+            KeptPhysicsFiles::Nothing => Some(("Keep with project", KEEPS)),
+            KeptPhysicsFiles::Outdated | KeptPhysicsFiles::Damaged => Some((UPDATE, KEEPS)),
+            KeptPhysicsFiles::ForFormerLook => Some((
+                UPDATE,
+                "Write the same motion down for the new look. Nothing is calculated again",
+            )),
+            KeptPhysicsFiles::DamagedFromElsewhere => Some((
+                UPDATE,
+                "Calculate the physics on this computer and keep it. Things will fall a little differently than in the damaged file",
+            )),
+            // Привезти не вышло: ждать прежнего диска человек не обязан.
+            KeptPhysicsFiles::LeftBehind if view.problem.is_some() => {
+                Some(("Keep with project", KEEPS))
+            }
+            // Пока смотрят, предлагать нечего: файл, может быть, уже лежит.
+            KeptPhysicsFiles::Checking
+            | KeptPhysicsFiles::Kept(_)
+            | KeptPhysicsFiles::Unreadable
+            | KeptPhysicsFiles::LeftBehind => None,
+        };
+        if let Some((text, hint)) = to_keep {
             button(
                 text,
-                "Save the calculated physics next to the project. On another computer it will play exactly the same",
+                hint,
                 where_to_keep,
                 EditorActionRequest::KeepPhysics,
             );
         }
-        if view.kept.is_some() || view.is_outdated {
+        if view.files == KeptPhysicsFiles::LeftBehind {
+            button(
+                "Bring it here",
+                "Copy the kept physics from the folder next to the former project file",
+                where_to_keep,
+                EditorActionRequest::BringPhysics,
+            );
+        }
+        if view.is_shared {
+            button(
+                "Remove anyway",
+                "The other variant will calculate this physics again when needed",
+                availability,
+                EditorActionRequest::ForgetSharedPhysics,
+            );
+        } else if matches!(
+            view.files,
+            KeptPhysicsFiles::Kept(_)
+                | KeptPhysicsFiles::ForFormerLook
+                | KeptPhysicsFiles::Damaged
+                | KeptPhysicsFiles::DamagedFromElsewhere
+                | KeptPhysicsFiles::Outdated
+        ) {
             button(
                 "Remove from project",
                 "Delete the kept physics. It will be calculated again when needed",
@@ -91,45 +131,72 @@ pub(super) fn show(
 }
 
 fn standing_text(view: &KeptPhysicsView) -> String {
-    match (view.working, view.kept) {
-        (Some((KeptPhysicsPlace::Cache, _)), _) => "Preparing the physics…".to_owned(),
-        (Some((KeptPhysicsPlace::Project, _)), _) => "Saving the physics next to the project…".into(),
-        (None, Some(bytes)) => format!("Kept with the project, {}", size_text(bytes)),
-        (None, None) if view.is_outdated && view.is_prepared => {
-            "Ready on this computer. The physics kept with the project is out of date".to_owned()
+    let text = match (view.working, view.files) {
+        (Some((KeptPhysicsWork::Frames, _)), _) => "Rendering the frames where things fall…",
+        (Some((KeptPhysicsWork::File, _)), _) => "Saving the physics next to the project…",
+        (None, KeptPhysicsFiles::Kept(bytes)) => {
+            return format!("Kept with the project, {}", size_text(bytes));
         }
-        (None, None) if view.is_outdated => {
-            "The physics kept with the project is out of date, so it is not used".to_owned()
+        (None, KeptPhysicsFiles::ForFormerLook) => {
+            "The physics was kept for the former look. It plays here, but on another computer it would be calculated again"
         }
-        (None, None) if view.is_prepared => "Ready in export quality on this computer".to_owned(),
-        (None, None) => {
+        (None, KeptPhysicsFiles::Damaged) => {
+            "The file with the kept physics is damaged, so it is not used"
+        }
+        (None, KeptPhysicsFiles::DamagedFromElsewhere) => {
+            "The file with the kept physics is damaged, so it is not used. It was calculated on another computer, and here things fall a little differently. If you have a copy of the file, put it back"
+        }
+        (None, KeptPhysicsFiles::Unreadable) => {
+            "The file with the kept physics cannot be read right now"
+        }
+        (None, KeptPhysicsFiles::Checking) => "Checking the files next to the project…",
+        (None, KeptPhysicsFiles::LeftBehind) => {
+            "The kept physics stayed next to the former project file"
+        }
+        (None, KeptPhysicsFiles::Outdated) => {
+            "The physics kept with the project is out of date, so it is not used"
+        }
+        (None, KeptPhysicsFiles::Nothing) if view.is_prepared => {
+            "The frames are ready. Keep the physics with the project to get the very same motion on another computer"
+        }
+        (None, KeptPhysicsFiles::Nothing) => {
             "Physics is calculated by itself. Keep it with the project to get the very same motion on another computer"
-                .to_owned()
         }
-    }
+    };
+    text.to_owned()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Устаревшее не выдаётся за закреплённое, а место на диске видно.
+    /// Устаревшее не выдаётся за закреплённое, непроверенное — за отсутствующее, а место на диске видно.
     #[test]
     fn the_state_is_told_in_plain_words() {
-        let view = KeptPhysicsView {
-            kept: Some(84_000_000),
-            ..KeptPhysicsView::default()
+        let told = |files| {
+            standing_text(&KeptPhysicsView {
+                files,
+                is_prepared: true,
+                ..KeptPhysicsView::default()
+            })
         };
-        assert_eq!(standing_text(&view), "Kept with the project, 84.0 MB");
-        let outdated = KeptPhysicsView {
-            is_outdated: true,
-            is_prepared: true,
-            ..KeptPhysicsView::default()
-        };
-        assert!(standing_text(&outdated).contains("out of date"));
+        let kept = told(KeptPhysicsFiles::Kept(84_000_000));
+        assert_eq!(kept, "Kept with the project, 84.0 MB");
+        assert!(told(KeptPhysicsFiles::Outdated).contains("out of date"));
+        assert!(told(KeptPhysicsFiles::ForFormerLook).contains("former look"));
+        let [here, elsewhere] = [
+            KeptPhysicsFiles::Damaged,
+            KeptPhysicsFiles::DamagedFromElsewhere,
+        ]
+        .map(told);
+        assert!(here.contains("damaged") && !here.contains("another computer"));
+        assert!(elsewhere.contains("damaged") && elsewhere.contains("another computer"));
+        assert!(told(KeptPhysicsFiles::Unreadable).contains("cannot be read"));
+        assert!(told(KeptPhysicsFiles::Checking).contains("Checking"));
+        assert!(told(KeptPhysicsFiles::LeftBehind).contains("former project file"));
         let working = KeptPhysicsView {
-            working: Some((KeptPhysicsPlace::Project, 0.5)),
-            is_outdated: true,
+            working: Some((KeptPhysicsWork::File, 0.5)),
+            files: KeptPhysicsFiles::Outdated,
             ..KeptPhysicsView::default()
         };
         assert!(standing_text(&working).contains("Saving"));

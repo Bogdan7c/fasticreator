@@ -69,6 +69,12 @@ pub mod fake {
             });
             self.state().faces = faces.collect();
         }
+
+        /// То же для того, кто спрашивает не из-под руки. `None` — кадр ещё смотрят.
+        pub fn faces_now(&self) -> Option<Vec<Face>> {
+            let state = self.state();
+            (!state.is_slow).then(|| state.faces.clone())
+        }
     }
 
     impl FaceFinding for FakeFaceFinding {

@@ -127,6 +127,7 @@ fn finish_with(
     desk.host.finish_job_editing(
         run,
         &JobEdit {
+            kept: KeptInHistory::Step,
             place: Address::MAIN,
             while_in_hand,
             completes: None,
@@ -443,6 +444,7 @@ fn a_result_may_complete_the_edit_it_belongs_to() {
         let finished = desk.host.finish_job_editing(
             run,
             &JobEdit {
+                kept: KeptInHistory::Step,
                 place: Address::MAIN,
                 while_in_hand: WhileInHand::GoesBeside,
                 completes: Some(named),
@@ -462,6 +464,52 @@ fn a_result_may_complete_the_edit_it_belongs_to() {
         let expected = if is_joined { &before } else { &last };
         assert_eq!(desk.document(), *expected, "{between:?}");
     }
+}
+
+/// Файл переписала чужая программа, а служба рассказала об этом документу. Версия у него новая, и о ней узнают все, хотя сам проект с виду прежний. Отменяется же по-прежнему последнее, что
+/// сделал человек: прежнего файла его отмена не вернёт.
+#[test]
+fn a_fact_about_the_world_leaves_no_step_to_undo() {
+    let (desk, _) = desk();
+    let ann = desk.editor("ann");
+    let before = desk.document();
+    ann.send("mark", vec![mark(1.0)]).unwrap();
+    order(&ann, "dim", json!({}));
+    let run = start(&desk);
+    let (marked, known) = (desk.document(), desk.revision());
+    let media = marked.media_sources()[0].id();
+    let content = || desk.document().media_source(media).unwrap().content_key();
+    let former = content();
+    let clip = first_clip(&marked);
+    ann.listen(&[Topic::Document]);
+    let renewed = EditorCommand::RenewMediaSource { media, found: None };
+    let finished = desk.host.finish_job_editing(
+        run,
+        &JobEdit {
+            kept: KeptInHistory::Nothing,
+            place: Address::MAIN,
+            while_in_hand: WhileInHand::GoesBeside,
+            completes: None,
+            told: &|_| Map::new(),
+            inputs: &|document: &Project, _: &Knowledge| opacity_of(document, clip),
+            commands: &|batch: &mut Batch| Ok(batch.take(renewed.clone()).map(drop)?),
+        },
+    );
+    assert_eq!(settled(finished), Settled::Accepted);
+    assert_ne!(desk.revision(), known);
+    let now = content();
+    assert_ne!(now, former);
+    assert_eq!(desk.document(), marked);
+    let touched = ann.news().into_iter().find_map(|news| match news {
+        EventBody::Edited { touched, .. } => Some(touched),
+        _ => None,
+    });
+    let touched = touched.expect("о новом файле не рассказали");
+    assert_eq!(touched[0].object, ObjectId::Media(media.value()));
+    assert_eq!(touched[0].properties, ["path"]);
+    ann.undo("undo", desk.revision()).unwrap();
+    assert_eq!(desk.document(), before);
+    assert_eq!(content(), now, "отмена вернула прежний файл");
 }
 
 /// Чья работа в ветке ещё не принята. Не узнай начало ветки об отмене, своя работа выглядела бы здесь удалённой в главной.
@@ -527,6 +575,7 @@ fn a_result_does_not_join_an_acceptance() {
         let finished = desk.host.finish_job_editing(
             start(&desk),
             &JobEdit {
+                kept: KeptInHistory::Step,
                 place: Address::MAIN,
                 while_in_hand: WhileInHand::GoesBeside,
                 completes: Some(desk.revision()),
@@ -702,6 +751,7 @@ fn answers_between_the_two_locks_are_an_input_too() {
         let finished = desk.host.finish_job_editing(
             run,
             &JobEdit {
+                kept: KeptInHistory::Step,
                 place: Address::MAIN,
                 while_in_hand: WhileInHand::Waits,
                 completes: None,

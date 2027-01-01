@@ -201,7 +201,7 @@ impl EditorApp {
             place,
             called: Subject::Object,
             surface: Some(surface.on_picture),
-            dropped_at: None,
+            sake: None,
             when_hidden: WhenHidden::default(),
             asked: self.turn_of_request(),
         });

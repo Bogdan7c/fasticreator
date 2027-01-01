@@ -3,10 +3,13 @@
 //! Рисуют кусками по нескольку секунд. Какими они выйдут, знает разбор монтажа, а он есть только у того, что на экране. Поэтому, если просят о другом, помощнику называют номер куска, и
 //! отпечаток узнаёт он сам.
 use super::{
-    helper::Pace,
-    making::{Ended, LOOKS_EVERY, Work, do_one, is_cache_full, prepared},
+    edges::EdgesTally,
+    helper::{Helper, Pace},
+    making::{Ended, LOOKS_EVERY, Taken, Work, do_one, is_cache_full, prepared},
     pieces::{Piece, UnseenPart},
     postponed::{Lack, Request, Waiting},
+    seen_from,
+    told::{edges_total, totals_of_footage},
 };
 use crate::{
     engine::{
@@ -99,9 +102,8 @@ impl FramesInput {
             look: self.look,
             format: self.format,
         };
-        let place = operations::place_of(&place).map_err(|fault| in_frames(fault.into()))?;
-        let seen = frozen.document.seen_from(place, &frozen.knowledge);
-        let seen = seen.map_err(|gone| in_frames(operations::fault_of_place(gone).into()))?;
+        let seen = seen_from(&frozen.document, &frozen.knowledge, &place);
+        let seen = seen.map_err(in_frames)?;
         let names = input::no_names();
         let around = Around::new(&seen, &names, &frozen.knowledge);
         let range = input::field(self.range, &around, "frames.range")?;
@@ -246,7 +248,14 @@ pub(super) fn do_range(
             Some(number) => Some(Waiting::Again(number)),
             None => Asker::of(underway).map(Waiting::New),
         };
-        let kept = which.and_then(|which| postponed.waits(which, request, lack, course.shown));
+        // Проект успели сменить — просьба прежнего в список нового не встаёт.
+        let mut kept = None;
+        if let Some(which) = which {
+            let known = &underway.tools().ahead.known;
+            known.hears_of(underway.project(), |known| {
+                kept = known.postponed.waits(which, request, lack, course.shown);
+            });
+        }
         if let Some(number) = kept {
             answer.insert(WAITS_FOR.to_owned(), json!(lack.name()));
             answer.insert(REQUEST.to_owned(), json!(number));
@@ -257,7 +266,14 @@ pub(super) fn do_range(
     Ok(Made::told(answer))
 }
 
-/// Рисует кадры отрезка. Сперва готовит файлы, по которым их рисуют, — тоже только этого отрезка.
+/// По строке на всё, из чего рисуют кадры.
+fn rows_of_files(edges: &EdgesTally, footage: &FootagePlan) -> Vec<Value> {
+    let mut rows = vec![edges_total(edges)];
+    rows.extend(totals_of_footage(footage));
+    rows
+}
+
+/// Рисует кадры отрезка. Сперва готовит края и файлы, по которым их рисуют, — тоже только этого отрезка.
 fn one_course(
     (document, asked): (&Project, &AskedRange),
     begun: Option<Begun>,
@@ -265,7 +281,7 @@ fn one_course(
     say: &dyn Fn(f32),
 ) -> Result<Course, Refusal> {
     let Some(work) = Work::of(document, Some(asked.range), underway)? else {
-        let mut rows = super::told::totals_of_footage(&FootagePlan::default());
+        let mut rows = rows_of_files(&EdgesTally::default(), &FootagePlan::default());
         rows.push(row_of(asked.shelf, &[], 0));
         return Ok(Course {
             rows,
@@ -282,12 +298,14 @@ fn one_course(
         known.frames.asks(asked.version, numbers)
     });
     // Сколько труда в файлах, до плана неизвестно: отдаём им первую половину, а кадрам — вторую. Файлов не нужно — вся полоса достаётся кадрам.
-    let (pieces, _) = work.footage()?;
-    let share_of_files = if pieces.is_empty() { 0.0 } else { 0.5 };
     let lacking = || {
-        let (pieces, plan) = work.footage()?;
-        Ok((pieces, super::told::totals_of_footage(&plan)))
+        let (mut pieces, edges) = work.edges()?;
+        let (improved, footage) = work.footage()?;
+        pieces.extend(improved);
+        Ok((pieces, rows_of_files(&edges, &footage)))
     };
+    let (pieces, _) = lacking()?;
+    let share_of_files = if pieces.is_empty() { 0.0 } else { 0.5 };
     let mut rows = work.one_by_one(&lacking, &mut |share| say(share * share_of_files))?;
     let begun = begun.filter(|begun| begun.version == asked.version);
     let begun = begun.unwrap_or_else(|| Begun {
@@ -295,7 +313,7 @@ fn one_course(
         left: parts.numbers.clone(),
         settled: Vec::new(),
     });
-    let (left, _) = work.footage()?;
+    let (left, _) = lacking()?;
     let Drawn { begun, lack } = if !left.is_empty() && is_cache_full(underway) {
         // Файлам не хватило места, а рисовать по неулучшенным незачем: такие кадры никому не нужны.
         Drawn {
@@ -378,6 +396,20 @@ impl<'a> Parts<'a> {
         begun: Begun,
         say: &mut dyn FnMut(f32),
     ) -> Result<Drawn, Refusal> {
+        // Все куски рисует один помощник: падение считают один раз, а второго кодера в одном процессе не бывает.
+        let mut helper = Helper::default();
+        let drawn = self.draw_with(&mut helper, (document, underway), begun, say);
+        helper.leaves(underway);
+        drawn
+    }
+
+    fn draw_with(
+        &self,
+        helper: &mut Helper,
+        (document, underway): (&Project, &Underway<'_>),
+        begun: Begun,
+        say: &mut dyn FnMut(f32),
+    ) -> Result<Drawn, Refusal> {
         let calm = underway.settings().calm;
         let pace = match self.asked.shelf {
             // Готовые кадры уступают руке, даже когда о них попросили.
@@ -391,7 +423,7 @@ impl<'a> Parts<'a> {
             document,
             pace,
             underway,
-            prints: self.prints_in(&*Self::plan(underway)?),
+            prints: self.prints_in(&*Self::plan(helper, underway)?),
         };
         let masks = underway.tools().objects.memory().masks();
         let Begun {
@@ -414,7 +446,7 @@ impl<'a> Parts<'a> {
             for (at, number) in left.iter().enumerate() {
                 let done = settled.len() + early.len();
                 let mut say = |share: f32| say((done as f32 + share) / whole);
-                match self.draw_one(*number, &way, &mut say)? {
+                match self.draw_one(*number, &way, helper, &mut say)? {
                     Outcome::NoRoom => {
                         let rest = left[at..].iter().copied().chain(early).collect();
                         return Ok(drawn(rest, settled, Some(Lack::Room)));
@@ -474,17 +506,19 @@ impl<'a> Parts<'a> {
         &self,
         number: i64,
         way: &Way<'_>,
+        helper: &mut Helper,
         say: &mut dyn FnMut(f32),
     ) -> Result<Outcome, Refusal> {
         let underway = way.underway;
         let shelf = self.asked.shelf;
-        let mut draw = |piece| {
+        let mut draw = |piece, helper: &mut Helper| {
             let piece = Arc::new(piece);
-            do_one(&piece, way.document, way.pace, underway, say)
+            let how = (way.pace, Taken::Asked);
+            do_one((&piece, way.document), how, helper, underway, say)
         };
         loop {
             let era = underway.tools().ahead.gates.era(shelf.kind());
-            let plan = Self::plan(underway)?;
+            let plan = Self::plan(helper, underway)?;
             let mut print = match self.look_at(number, &plan, &way.prints) {
                 Now::Ready(print) => {
                     let print = Some(print);
@@ -496,14 +530,14 @@ impl<'a> Parts<'a> {
             if shelf == FramesShelf::Playback && is_cache_full(underway) {
                 return Ok(Outcome::NoRoom);
             }
-            let mut ended = draw(self.piece(number, print))?;
+            let mut ended = draw(self.piece(number, print), helper)?;
             // Пока готовили файлы, монтаж на экране стал другим, а окно его ещё не пересобрало. Каким выйдет кусок, скажет помощник.
             if print.is_some()
                 && let Ended::Lost(refusal) = &ended
                 && is_about_another_montage(refusal)
             {
                 print = None;
-                ended = draw(self.piece(number, print))?;
+                ended = draw(self.piece(number, print), helper)?;
             }
             return Ok(match ended {
                 Ended::Ready => Outcome::Ready(Written { print, era }),
@@ -537,7 +571,7 @@ impl<'a> Parts<'a> {
     }
 
     /// План монтажа на экране. Пока его считают, ждут: по нему видно, что уже готово. Экрана нет — план пуст.
-    fn plan(underway: &Underway<'_>) -> Result<Arc<FramesPlan>, Refusal> {
+    fn plan(helper: &mut Helper, underway: &Underway<'_>) -> Result<Arc<FramesPlan>, Refusal> {
         let known = &underway.tools().ahead.known.frames;
         loop {
             if let Some(plan) = known.settled() {
@@ -546,6 +580,7 @@ impl<'a> Parts<'a> {
             if underway.should_stop() {
                 return Err(left());
             }
+            helper.yields(underway);
             underway.wait_for_news_within(LOOKS_EVERY);
         }
     }

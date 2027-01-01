@@ -4,6 +4,7 @@
 //! с ключевыми кадрами движок спрашивает через [`StyleSource`], поэтому правило
 //! интерполяции остаётся в одном месте — в модели документа.
 mod cleaning;
+mod contents;
 mod copies;
 mod cutout;
 mod dust;
@@ -35,6 +36,8 @@ mod voice_map;
 mod waves;
 
 pub use cleaning::{VoiceCleaning, VoiceFile, VoiceNeed, VoiceShelf};
+pub(crate) use contents::is_among;
+pub use contents::{FileContents, SeenContents};
 pub use copies::CopiesSource;
 pub(crate) use cutout::cutouts_of;
 pub use cutout::{
@@ -165,6 +168,8 @@ pub struct Timeline {
     pub audio_layers: Vec<AudioLayer>,
     /// Звуки, которые рождаются ударами. Самих ударов здесь ещё может и не быть.
     pub echoes: Vec<Echo>,
+    /// Какими стоят файлы этого монтажа и всех вложенных.
+    pub contents: FileContents,
 }
 
 impl Timeline {

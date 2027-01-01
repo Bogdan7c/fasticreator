@@ -11,6 +11,7 @@ use crate::{
                 hear::HEAR,
                 import::IMPORT,
                 pages::{drawings, tables},
+                renew::RENEW,
             },
             relink::RELINK,
         },
@@ -35,6 +36,7 @@ impl EditorApp {
         for done in self.controller.take_done_works() {
             match done.kind.as_str() {
                 RELINK => self.follow_done_relink(&done),
+                RENEW => self.follow_rewritten_file(&done),
                 HEAR => self.follow_heard(&done),
                 drawings::REFRESH => self.follow_refreshed_drawing(&done),
                 // Таблицей файл становится и при обычном ввозе, в том числе в ветку, которой на экране нет.

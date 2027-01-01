@@ -43,6 +43,7 @@ mod numbers;
 mod pairs;
 mod places;
 mod property_edits;
+mod renewed_file;
 mod reverting;
 mod rules;
 mod several_hands;

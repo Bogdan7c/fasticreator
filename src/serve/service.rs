@@ -29,13 +29,13 @@ use crate::{
         ClientSettings, EnginePorts, Keeper, ProgramPorts,
         door::{DoorDesk, DoorSettings, GateView, OwnerIs},
         project::{
-            Ended, LOOKS_EVERY, NotWritten, ProjectActions, ProjectHome, ReplacesItself,
+            Beside, Ended, LOOKS_EVERY, NotWritten, ProjectActions, ProjectHome, ReplacesItself,
             SafePlaces, Scribe, StoreError, Told,
         },
         screen::NoScreen,
         services::{
             ahead::{Ahead, Makers},
-            media::{Ear, Means, Media, clean_voices::Cleaner, voice::by_network},
+            media::{Bin, Ear, Means, Media, clean_voices::Cleaner, voice::by_network},
             objects::{ObjectMeans, Objects},
         },
         window::NoWindow,
@@ -113,6 +113,8 @@ pub(super) struct Hands {
     pub cleaner: Cleaner,
     /// Кто слушает речь.
     pub ear: Ear,
+    /// Корзина системы.
+    pub bin: Bin,
     /// Кеш, на полки которого службы кладут готовое.
     pub cache: CacheCare,
     /// Чем службы ищут предметы.
@@ -134,6 +136,7 @@ impl Service {
             makers: Makers::of_helpers(),
             cleaner: by_network(),
             ear: Arc::new(Hearing::default()),
+            bin: Arc::new(crate::desktop::move_to_trash),
             objects: ObjectMeans::default(),
             cache,
         };
@@ -158,6 +161,7 @@ impl Service {
             makers,
             cleaner,
             ear,
+            bin,
             cache,
             objects,
         } = hands;
@@ -200,8 +204,11 @@ impl Service {
             Some(FrameCosts::of_card(own.trials.card()))
         });
         let frames = KnownFrames::new(FrameShelves::of_system(), costs);
-        let ahead = Ahead::new(makers, (proxies, frames), cache.gates(), &attention);
+        let beside = Beside::of(home.clone());
+        let known = (proxies, frames);
+        let ahead = Ahead::new(makers, known, beside.clone(), cache.gates(), &attention);
         let effects = ahead.known.effects.clone();
+        let physics = ahead.known.physics.clone();
         let afresh = Afresh::default();
         let fonts = fonts_with(shelves_home.fonts_folder().map(std::path::Path::to_owned));
         let tools = Tools {
@@ -219,6 +226,7 @@ impl Service {
                     cache,
                     cleaner,
                     ear,
+                    bin,
                 },
                 &afresh,
             ),
@@ -245,6 +253,7 @@ impl Service {
             }
         });
         replaces.serve(&host);
+        beside.serve(&host, &physics);
         engine.carry_exports(&host, OwnerReads::TheTerminal)?;
         engine.start_works(&host)?;
         home.tell_trouble(&host);

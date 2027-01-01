@@ -7,6 +7,7 @@ use crate::{
     automation::{SoundAutomation, listen_to},
     broken_physics::PhysicsWatch,
     ears::hear_for_motions,
+    effect_permits::EffectPermits,
     effect_trial::{HelperJudge, permits_now},
     frame_look::FrameLook,
     helpers::Alone,
@@ -20,7 +21,7 @@ use crate::{
     plan::{MontagePlan, PlaybackPlan, Purpose, SnapshotError, track::PlaybackClip},
     project_file::unresolved_sources,
     shelves::{Shelves, steady_shelf},
-    solids::{SolidsWorks, Stock},
+    solids::{DocumentPrint, FinalBodies, SolidsWorks, Stock},
     steady_making::known_paths,
     timeline::{build_timeline, build_timeline_in},
 };
@@ -91,11 +92,73 @@ pub(crate) struct WholeMontage {
 }
 
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum AssemblyError {
+pub enum AssemblyError {
     #[error("The sound cannot be heard: {0}")]
     Unheard(#[from] EngineError),
     #[error("The project cannot be read: {0:?}")]
     Unreadable(#[from] SnapshotError),
+}
+
+/// Монтаж, о котором узнали всё, от чего зависят и картинка, и звук, и физика.
+struct Settled {
+    project: Project,
+    knowledge: Knowledge,
+    /// [`WholeMontage::heard`].
+    heard: Option<HeardSounds>,
+    offline: HashSet<MediaId>,
+    unsteady: HashSet<MediaId>,
+    shelves: Shelves,
+    permits: EffectPermits,
+}
+
+impl Settled {
+    fn of(
+        (gpu, shelves): (&Gpu, Shelves),
+        project: Project,
+        knowledge: &Knowledge,
+        cancel: &AtomicBool,
+    ) -> Result<Self, AssemblyError> {
+        // За пределом полки следит тот, кто на неё кладёт.
+        let steadied = known_paths(&project, knowledge, &steady_shelf(u64::MAX));
+        let unsteady = steadied.waiting().map(|order| order.source).collect();
+        let knowledge = knowledge.with_steady_pictures(steadied.pictures(&project));
+        let known = knowledge.heard().clone();
+        let (project, knowledge) = hear_for_motions(project, &knowledge, cancel)?;
+        Ok(Self {
+            heard: Some(knowledge.heard().clone()).filter(|heard| *heard != known),
+            offline: unresolved_sources(&project).into_iter().collect(),
+            unsteady,
+            shelves: Shelves {
+                steadied,
+                ..shelves
+            },
+            permits: permits_now(&HelperJudge::new(gpu), &project, &Alone::until(cancel)),
+            project,
+            knowledge,
+        })
+    }
+}
+
+/// Тела монтажа, какими их увидит экспорт. Ни картинки, ни звука для этого не собирают. `None` — в монтаже никто не падает. `document` — отпечаток того же падения по одному документу: `project` здесь
+/// уже под звуком, и по нему этого отпечатка не узнать.
+pub fn bodies_for_file(
+    (gpu, shelves): (&Gpu, Shelves),
+    solids: &SolidsWorks,
+    (project, knowledge): (Project, &Knowledge),
+    document: DocumentPrint,
+    cancel: &AtomicBool,
+) -> Result<Option<FinalBodies>, AssemblyError> {
+    let settled = Settled::of((gpu, shelves), project, knowledge, cancel)?;
+    let stock = Stock {
+        offline: settled.offline,
+        shelves: settled.shelves,
+        permits: settled.permits,
+        purpose: Purpose::Final,
+    };
+    let worlds = Some(solids.maker(stock));
+    let plan = PlaybackPlan::snapshot_with(&settled.project, &settled.knowledge, worlds)?;
+    let bodies = plan.bodies();
+    Ok(bodies.and_then(|own| FinalBodies::of(solids, &own, document)))
 }
 
 impl WholeMontage {
@@ -111,19 +174,15 @@ impl WholeMontage {
             cancel,
             because,
         } = assembly;
-        // За пределом полки следит тот, кто на неё кладёт.
-        let steadied = known_paths(&project, knowledge, &steady_shelf(u64::MAX));
-        let unsteady = steadied.waiting().map(|order| order.source).collect();
-        let knowledge = knowledge.with_steady_pictures(steadied.pictures(&project));
-        let known = knowledge.heard().clone();
-        let (project, knowledge) = hear_for_motions(project, &knowledge, cancel)?;
-        let heard = Some(knowledge.heard().clone()).filter(|heard| *heard != known);
-        let offline: HashSet<MediaId> = unresolved_sources(&project).into_iter().collect();
-        let shelves = Shelves {
-            steadied,
-            ..shelves
-        };
-        let permits = permits_now(&HelperJudge::new(gpu), &project, &Alone::until(cancel));
+        let Settled {
+            project,
+            knowledge,
+            heard,
+            offline,
+            unsteady,
+            shelves,
+            permits,
+        } = Settled::of((gpu, shelves), project, knowledge, cancel)?;
         let stock = Stock {
             offline: offline.clone(),
             shelves: shelves.clone(),

@@ -4,7 +4,10 @@ use super::{
     close::{RepairableDisk, answer_button, saved_and_edited, wait_for_close},
     *,
 };
-use crate::{project_file::encode, saving::Autosaving, session::project::SafePlaces, ui::notices};
+use crate::{
+    app::variant_panel_tests::neighbour_within, project_file::encode, saving::Autosaving,
+    session::project::SafePlaces, ui::notices,
+};
 use kernel::{Link, Session};
 use protocol::{Action, EventNumber, OperationId, Request, RequestId, ServerMessage};
 use std::path::Path;
@@ -40,9 +43,10 @@ pub(super) fn last_event((session, link): (&Session, Link)) -> EventNumber {
     situation.event
 }
 
-/// Чужая программа записывает проект в другой файл, и дальше он живёт там.
+/// Чужая программа записывает проект в другой файл, и дальше он живёт там. Папку этого файла ей разрешили.
 pub(super) fn neighbour_saves_as(app: &mut EditorApp, path: &Path) {
-    let (session, link) = crate::app::variant_panel_tests::neighbour_of(app);
+    let folder = path.parent().expect("папка файла");
+    let (session, link) = neighbour_within(app, &[folder]);
     let request = Request::Act(Action {
         operation: OperationId::new("save-elsewhere").unwrap(),
         seen: Some(last_event((&session, link))),

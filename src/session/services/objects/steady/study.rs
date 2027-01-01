@@ -345,7 +345,7 @@ impl Craft for Study {
         let student = (own.means.steady)(underway);
         let mut student = student.inspect_err(|_| steady.has_no_card(visit))?;
         if let Task::Measure(motion, filmed) = &errand.task {
-            let mut work = steady.begin(*motion);
+            let mut work = steady.begin(underway.project(), *motion);
             let measured = measure(
                 &mut *student,
                 (*motion, filmed),
@@ -355,7 +355,7 @@ impl Craft for Study {
             is_over(&measured)?;
             return Ok(Made::told(errand.told(measured.err().as_ref())));
         }
-        let mut work = steady.begin(errand.ask.print());
+        let mut work = steady.begin(underway.project(), errand.ask.print());
         let outcome = errand.studied(&mut *student, (steady, &mut work), underway);
         is_over(&outcome)?;
         Ok(errand.answered(steady, &outcome))
@@ -440,6 +440,7 @@ fn mark_of(askers: &[&Asker<'_>]) -> u64 {
 impl Need<'_> {
     fn named(&self) -> Named {
         Named {
+            ask: self.ask.clone(),
             print: self.ask.print(),
             motion: self.ask.motion(),
             questions: self.askers.iter().map(|own| own.question.clone()).collect(),

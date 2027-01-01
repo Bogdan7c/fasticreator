@@ -304,6 +304,11 @@ impl Speech {
         })
     }
 
+    /// Открыт этот проект: что слушали и что не вышло в прежнем, о нём ничего не говорит.
+    pub(in crate::session::services::media) fn opens(&self, project: ProjectTurn) {
+        self.turn_to(&mut self.known(), project);
+    }
+
     /// Который проект открыт позже, решил хозяин, когда его открывал: разговор идёт за этим счётом и только вперёд. Опоздавший со своим прежним проектом не меняет ничего.
     fn turn_to(&self, known: &mut Known, project: ProjectTurn) {
         if known.project.is_some_and(|own| own >= project) {

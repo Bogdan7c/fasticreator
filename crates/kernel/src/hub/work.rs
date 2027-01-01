@@ -9,6 +9,7 @@ use crate::{
     },
     reasons, record,
     rights::{Need, Permit, Warrant, forbidden},
+    session::Requester,
     time::Now,
 };
 use protocol::{ClientId, EventBody, InputVersions, Job, JobId, Refusal, RefusalCode};
@@ -202,7 +203,7 @@ impl Hub {
     }
 
     /// Кто заказал эту работу. `None` — служба взялась сама.
-    pub(crate) fn customer_of(&mut self, run: &JobRun) -> Option<ClientId> {
+    pub(crate) fn customer_of(&mut self, run: &JobRun) -> Option<(ClientId, Requester)> {
         self.jobs.customer_of(run)
     }
 

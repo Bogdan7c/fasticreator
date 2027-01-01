@@ -315,6 +315,8 @@ pub enum UnfinishedAnswer {
     Restore,
     /// Спросить в следующий раз.
     Later,
+    /// Не нужны. Об этом ещё переспросят.
+    Discard,
 }
 
 pub fn show_unfinished_voices(
@@ -338,8 +340,39 @@ pub fn show_unfinished_voices(
                 ButtonRole::Secondary,
                 UnfinishedAnswer::Later,
             ),
+            (
+                notices::DISCARD_VOICES,
+                ButtonRole::Secondary,
+                UnfinishedAnswer::Discard,
+            ),
         ],
         UnfinishedAnswer::Later,
+    )
+}
+
+/// Точно ли эти записи не нужны.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnwantedAnswer {
+    /// Вернуться к прежнему вопросу.
+    Keep,
+    ToTrash,
+}
+
+pub fn show_unwanted_voices(ui: &mut Ui, config: &AppConfig, text: &str) -> Option<UnwantedAnswer> {
+    ask(
+        ui,
+        config,
+        Id::new("unwanted_voices"),
+        (notices::UNWANTED_VOICES_TITLE, text, AskedAbout::FIXED),
+        &[
+            ("Keep", ButtonRole::Main, UnwantedAnswer::Keep),
+            (
+                notices::VOICES_TO_TRASH,
+                ButtonRole::Secondary,
+                UnwantedAnswer::ToTrash,
+            ),
+        ],
+        UnwantedAnswer::Keep,
     )
 }
 
@@ -443,7 +476,17 @@ impl Answers for UnfinishedAnswer {
     fn leads_to(self) -> &'static [&'static str] {
         match self {
             Self::Restore => &["voice.restore"],
-            Self::Later => &[],
+            // Об этом ещё переспросят.
+            Self::Discard | Self::Later => &[],
+        }
+    }
+}
+
+impl Answers for UnwantedAnswer {
+    fn leads_to(self) -> &'static [&'static str] {
+        match self {
+            Self::ToTrash => &["voice.discard"],
+            Self::Keep => &[],
         }
     }
 }
