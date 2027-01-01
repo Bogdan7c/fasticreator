@@ -33,7 +33,7 @@ irreversible | crates/engine/src/effect_trial/records.rs | места | 3 | св
 irreversible | crates/engine/src/file_paces.rs | места | 2 | своё | замер скорости файлов
 irreversible | crates/engine/src/format_trials.rs | места | 2 | своё | итоги проб форматов
 irreversible | crates/engine/src/frame_costs.rs | места | 2 | своё | замер цены кадров
-irreversible | crates/engine/src/recipe_check.rs | места | 2 | своё | итог пробы лёгких копий
+irreversible | crates/engine/src/recipe_check.rs | места | 3 | своё | итог последней пробы записи: лежит в кеше, и прежний убирают перед новой
 irreversible | crates/engine/src/solids/abandoned.rs | места | 3 | crates/engine/src/solids/abandoned.rs::a_file_set_aside_is_not_lost | физика рядом с проектом: испорченный файл отставляют и возвращают, если новый не встал
 irreversible | crates/engine/src/solids/kept.rs | места | 1 | своё | черновик записи падения
 irreversible | crates/engine/src/solids/luggage.rs | места | 3 | src/session/works/tests/physics.rs::what_became_needed_meanwhile_is_not_removed | физика рядом с проектом: убирают ту, что не нужна ни одной ветке в этот миг
