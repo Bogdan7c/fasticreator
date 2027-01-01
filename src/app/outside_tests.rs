@@ -93,12 +93,7 @@ impl Studio {
             )
         };
         // Так же подписано и имя самой графики, но оно выше вынесенного наружу.
-        field
-            .into_iter()
-            .filter(is_field)
-            .next_back()
-            .unwrap()
-            .click();
+        field.into_iter().rfind(is_field).unwrap().click();
         self.window.settle();
         self.window
             .press(Modifiers::CTRL | Modifiers::COMMAND, Key::A);
