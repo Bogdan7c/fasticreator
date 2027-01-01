@@ -154,7 +154,10 @@ impl FrameRenderer {
         let copy = &layer.copy;
         let reason = match self.copy_source(clip, layer, reading) {
             Ok(Some((picture, path))) => {
-                return Some((picture.standing_for(copy.original, copy.from), path));
+                return Some((
+                    picture.standing_for((copy.original, copy.matrix), copy.from),
+                    path,
+                ));
             }
             Ok(None) => "в ролике нет кадров".to_owned(),
             Err(error) => error.to_string(),
@@ -235,7 +238,7 @@ impl FrameRenderer {
                 if layer.share >= 1.0 {
                     pictures.clear();
                 }
-                pictures.push((picture.already_packed(), layer.share));
+                pictures.push((picture.already_packed(layer.copy.matrix), layer.share));
             }
         }
         self.packed_pictures(&pictures, size)

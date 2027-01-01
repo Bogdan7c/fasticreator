@@ -92,6 +92,9 @@ pub(super) fn shared_planes(format: Pixel) -> Result<Planes> {
 }
 
 pub(super) fn upload(gpu: &Gpu, frame: &frame::Video) -> Result<Uploaded> {
+    if is_bottom_up(frame) {
+        return upload(gpu, &top_down(frame)?);
+    }
     if let Some(planes) = planes_of(frame.format()) {
         return upload_planes(gpu, frame, &planes);
     }
@@ -111,6 +114,25 @@ pub(super) fn upload(gpu: &Gpu, frame: &frame::Video) -> Result<Uploaded> {
     let planes = planes_of(target)
         .ok_or_else(|| EngineError::Gpu(format!("формат {target:?} нельзя загрузить").into()))?;
     upload_planes(gpu, &converted, &planes)
+}
+
+/// Начинается ли кадр с нижней строки: шаг строк у него отрицательный. Так отдают кадры AMV, часть H.263 и несжатые AVI.
+fn is_bottom_up(frame: &frame::Video) -> bool {
+    // SAFETY: кадр жив, читаются одни числа.
+    let strides = unsafe { (*frame.as_ptr()).linesize };
+    strides.iter().any(|stride| *stride < 0)
+}
+
+/// Тот же кадр с верхней строки: видеокарте строки отдают подряд, а обёртка FFmpeg считает шаг положительным и прочла бы чужую память.
+fn top_down(frame: &frame::Video) -> Result<frame::Video> {
+    let mut turned = frame::Video::new(frame.format(), frame.width(), frame.height());
+    // SAFETY: оба кадра живы, формат и размер одни; копирование по контракту FFmpeg понимает шаг любого знака.
+    let status = unsafe { ffi::av_frame_copy(turned.as_mut_ptr(), frame.as_ptr()) };
+    if status < 0 {
+        let error = ffmpeg_next::Error::from(status);
+        return Err(EngineError::filter("copy", error));
+    }
+    Ok(turned)
 }
 
 /// Описание формата FFmpeg.
@@ -273,6 +295,34 @@ mod tests {
             assert_eq!(planes.layout, layout, "{format:?}");
             assert_eq!(planes.samples.depth, depth, "{format:?}");
             assert_eq!((planes.chroma.across, planes.chroma.down), (across, down));
+        }
+    }
+
+    /// Кадр, у которого первой в памяти лежит нижняя строка, ложится в видеопамять верхом вверх.
+    #[test]
+    fn a_bottom_up_frame_is_turned() {
+        const SIDE: u32 = 16;
+        let mut frame = frame::Video::new(Pixel::YUV420P, SIDE, SIDE);
+        for plane in 0..3 {
+            let stride = frame.stride(plane);
+            for (row, line) in frame.data_mut(plane).chunks_mut(stride).enumerate() {
+                line.fill(row as u8);
+            }
+            let rows = frame.plane_height(plane) as usize;
+            // SAFETY: указатель встаёт на последнюю строку той же плоскости, а шаг ведёт от неё назад.
+            unsafe {
+                let raw = frame.as_mut_ptr();
+                (*raw).data[plane] = (*raw).data[plane].add(stride * (rows - 1));
+                (*raw).linesize[plane] = -(*raw).linesize[plane];
+            }
+        }
+        let gpu = crate::test_support::gpu();
+        let uploaded = upload(&gpu, &frame).unwrap();
+        for (texture, rows) in uploaded.planes.iter().zip([16, 8, 8]) {
+            let read = gpu.read_texture(texture).unwrap();
+            let seen = read.bytes.chunks(read.size.width as usize);
+            let wanted = (0..rows).rev();
+            assert!(seen.map(|line| line[0]).eq(wanted), "{rows}");
         }
     }
 
