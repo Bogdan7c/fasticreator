@@ -2367,6 +2367,8 @@ mod outside_tests;
 #[cfg(test)]
 mod own_lut_tests;
 #[cfg(test)]
+mod panel_width_tests;
+#[cfg(test)]
 mod picking_tests;
 #[cfg(test)]
 mod pin_tests;
