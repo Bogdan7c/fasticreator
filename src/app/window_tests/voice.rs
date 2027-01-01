@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     app::voice_recording::StartedBy,
-    engine::recorder::fake::FakeMicrophone,
+    engine::recorder::{VoiceRun as _, fake::FakeMicrophone},
     session::door::{Access, Level},
     test_support::TempDir,
 };
@@ -14,9 +14,10 @@ use media_engine::{
     time::MediaTime,
 };
 use protocol::{
-    ConnectorId,
+    ConnectorId, Grant,
     window::{VoiceRecordingEnd, VoiceRecordingStage, WindowBusy},
 };
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Окно с микрофоном и программа, которой его открыли.
 struct Studio {
@@ -52,8 +53,21 @@ impl Studio {
         self.sets_rights([Right::Microphone]);
     }
 
+    /// Микрофон и всё остальное открыты на столько секунд от нынешней: срок считают по календарю, целыми секундами.
+    fn microphone_for(&mut self, seconds: u64) {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        let access = Access {
+            until: Some(now.as_secs() + seconds),
+            ..Access::usual(Level::Edit)
+        };
+        self.applies(access.grants_with([Right::Microphone]));
+    }
+
     fn sets_rights(&mut self, more: impl IntoIterator<Item = Right>) {
-        let grants = Access::usual(Level::Edit).grants_with(more);
+        self.applies(Access::usual(Level::Edit).grants_with(more));
+    }
+
+    fn applies(&mut self, grants: Vec<Grant>) {
         let host = self.desk.app().controller.host().clone();
         host.set_rights(&self.connector, Rights::read(&DiskFiles, grants));
     }
@@ -173,6 +187,30 @@ fn a_program_that_loses_the_microphone_is_not_recorded_further() {
     studio.steps_until(VoiceRecordingStage::Idle);
     assert_eq!(studio.last(), Some(VoiceRecordingEnd::Cancelled));
     assert_eq!(studio.takes(), 0);
+}
+
+/// Свёрнутому окну кадров не дают, а микрофон всё равно закрывается: и когда право отобрали, и когда вышел его срок. Настоящий микрофон спрашивает об этом из своего потока
+/// (`media-engine`, `a_cutoff_closes_the_microphone_without_anyone_asking`), здесь проверено, что окно дало ему, чем спрашивать.
+#[test]
+fn the_microphone_closes_without_a_frame_of_the_window() {
+    let mut studio = Studio::new();
+    studio.desk.done("voice.record", json!({}));
+    studio.counts_down();
+    assert!(studio.microphone.is_microphone_open());
+    studio.take_microphone_away();
+    assert!(!studio.microphone.is_microphone_open(), "право отобрали");
+
+    let mut studio = Studio::new();
+    // С запасом: отсчёт под нагрузкой не должен сам выйти за срок.
+    studio.microphone_for(6);
+    studio.desk.done("voice.record", json!({}));
+    studio.counts_down();
+    assert!(studio.microphone.is_microphone_open());
+    let patience = Instant::now() + Duration::from_secs(20);
+    while studio.microphone.is_microphone_open() {
+        assert!(Instant::now() < patience, "срок вышел, а микрофон открыт");
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 /// Диск задумался, окно записи не дождалось, а право отобрали, пока файл дописывался: позже на монтаж он не встаёт.

@@ -5,7 +5,7 @@ pub use folder::{folders_for, is_take};
 
 use media_engine::{
     playback::Wake,
-    recording::{LostSound, Recorder, RecordingPhase, RecordingRules, TakeFolders},
+    recording::{Cutoff, LostSound, Recorder, RecordingPhase, RecordingRules, TakeFolders},
 };
 
 /// Идущая запись. Отпустили её — микрофон закроется, а файл допишется и останется на диске.
@@ -32,7 +32,8 @@ pub struct VoiceOrder {
 
 pub trait VoiceInput {
     /// Начинает писать в новый файл: папку заводит и имя выбирает поток записи. Отказ диска или микрофона приходит через [`VoiceRun::phase`].
-    fn start(&mut self, order: VoiceOrder) -> Box<dyn VoiceRun>;
+    /// `cutoff` поток микрофона спрашивает сам: по нему запись обрывают, не дожидаясь хозяина.
+    fn start(&mut self, order: VoiceOrder, cutoff: Cutoff) -> Box<dyn VoiceRun>;
 }
 
 /// Микрофон, выбранный в системе.
@@ -45,9 +46,9 @@ impl SystemMicrophone {
 }
 
 impl VoiceInput for SystemMicrophone {
-    fn start(&mut self, order: VoiceOrder) -> Box<dyn VoiceRun> {
+    fn start(&mut self, order: VoiceOrder, cutoff: Cutoff) -> Box<dyn VoiceRun> {
         let VoiceOrder { folders, rules } = order;
-        Box::new(Recorder::start(folders, rules, self.0.clone()))
+        Box::new(Recorder::start(folders, rules, cutoff, self.0.clone()))
     }
 }
 
@@ -102,6 +103,8 @@ pub mod fake {
         pub holds_on: bool,
         /// Закрыть микрофон велели.
         pub is_asked_to_close: bool,
+        /// Чем последнюю запись обрывают со стороны.
+        pub cutoff: Cutoff,
     }
 
     /// Копия указывает на тот же микрофон: одна у приложения, другая у теста.
@@ -119,6 +122,7 @@ pub mod fake {
                 lost: LostSound::default(),
                 holds_on: false,
                 is_asked_to_close: false,
+                cutoff: Cutoff::never(),
             })))
         }
     }
@@ -130,8 +134,9 @@ pub mod fake {
     }
 
     impl VoiceInput for FakeMicrophone {
-        fn start(&mut self, order: VoiceOrder) -> Box<dyn VoiceRun> {
+        fn start(&mut self, order: VoiceOrder, cutoff: Cutoff) -> Box<dyn VoiceRun> {
             let mut state = self.state();
+            state.cutoff = cutoff;
             state.peaks.clear();
             state.lost = LostSound::default();
             state.is_asked_to_close = false;
@@ -160,12 +165,15 @@ pub mod fake {
         }
 
         fn is_microphone_open(&self) -> bool {
+            // Настоящий спрашивает из своего потока; здесь спрашивают, когда смотрят, и без замка: ответ ходит в ядро.
+            let cutoff = self.state().cutoff.clone();
+            let is_cut = cutoff.is_due();
             let state = self.state();
             let is_going = matches!(
                 state.phase,
                 RecordingPhase::Opening | RecordingPhase::Recording
             );
-            state.holds_on || (is_going && !state.is_asked_to_close)
+            state.holds_on || (is_going && !state.is_asked_to_close && !is_cut)
         }
 
         fn lost(&self) -> LostSound {
