@@ -136,6 +136,22 @@ fn a_passed_term_stops_the_files_between_two_publications() {
     assert!(matches!(next, Err(NotPublished::Stopped)), "{next:?}");
 }
 
+/// Перед шагом, который не отменить (ролик встаёт на своё место), спрашивают ядро. Оно само доводит сроки до нынешнего мига, даже
+/// если о работе с тех пор никто не докладывал.
+#[test]
+fn a_step_that_cannot_be_undone_sees_the_term_that_has_just_passed() {
+    let (desk, ann) = asker();
+    let asked = ann.act("collect", "words.collect", json!({}));
+    assert_eq!(refused_as(asked), RefusalCode::NeedsConfirmation);
+    answer(&desk, Answer::For(Duration::from_secs(60)));
+    ann.act("collect", "words.collect", json!({})).unwrap();
+    let run = desk.host.start_next_job(&["words.collect"]).unwrap();
+    assert!(desk.host.is_still_wanted(&run));
+
+    desk.clock.pass(120);
+    assert!(!desk.host.is_still_wanted(&run));
+}
+
 /// То же о потоке событий: подписка обрывается вместе со сроком, и новое разрешение прежнюю не оживляет.
 #[test]
 fn a_passed_term_closes_the_stream() {
