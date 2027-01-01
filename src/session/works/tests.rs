@@ -35,6 +35,7 @@ mod sound;
 mod speech;
 mod stands;
 mod steady;
+mod switching;
 mod unfinished;
 mod voices;
 

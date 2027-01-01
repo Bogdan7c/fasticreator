@@ -21,7 +21,7 @@ use crate::{
         underway::{Underway, left},
     },
 };
-use kernel::{Frozen, Reading, ReadingAsked, reasons};
+use kernel::{Frozen, ProjectTurn, Reading, ReadingAsked, reasons};
 use media_engine::{
     cleaning::{clean_minute, is_clean},
     error::EngineError,
@@ -122,7 +122,11 @@ fn look_at_shelf(
 }
 
 /// Чем кончится работа, если минуты нет. Сюда сходятся все отказы: память о голосе не должна остаться при «ещё идёт».
-fn not_cleaned(why: NotCleaned, errand: &VoiceErrand, voices: &CleanVoices) -> Refusal {
+fn not_cleaned(
+    why: NotCleaned,
+    errand: &VoiceErrand,
+    (project, voices): (Option<ProjectTurn>, &CleanVoices),
+) -> Refusal {
     let refusal = match why {
         NotCleaned::Engine(EngineError::Cancelled) => {
             voices.has_stopped();
@@ -134,7 +138,7 @@ fn not_cleaned(why: NotCleaned, errand: &VoiceErrand, voices: &CleanVoices) -> R
         }
         NotCleaned::Refused(refusal) => refusal,
     };
-    voices.has_failed(&errand.voice, &refusal);
+    voices.has_failed(project, &errand.voice, &refusal);
     refusal
 }
 
@@ -175,7 +179,7 @@ fn clean(errand: &VoiceErrand, underway: &Underway<'_>) -> Result<(), NotCleaned
         for (done, minute) in missing.iter().copied().enumerate() {
             let before = done as f32 / missing.len() as f32;
             let mut watch = |share: f32| {
-                voices.is_at(voice, minute, share);
+                voices.is_at(underway.project(), voice, minute, share);
                 underway.report_in_loop(before + share / missing.len() as f32);
                 !underway.should_stop()
             };
@@ -318,7 +322,8 @@ impl Craft for CleanVoice {
     fn make(&self, errand: &VoiceErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
         let memory = &underway.tools().media.memory;
         let cleaned = clean(errand, underway);
-        cleaned.map_err(|why| not_cleaned(why, errand, &memory.voices))?;
+        let of_whom = (underway.project(), &memory.voices);
+        cleaned.map_err(|why| not_cleaned(why, errand, of_whom))?;
         let mut told = Map::from_iter([(MINUTES.to_owned(), json!(errand.minutes))]);
         told.extend(
             errand

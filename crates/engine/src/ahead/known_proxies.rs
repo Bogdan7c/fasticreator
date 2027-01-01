@@ -142,6 +142,11 @@ impl KnownProxies {
         self.planned.ask_once(self.question(montage, rules))
     }
 
+    /// Что вышло по [`plan_of`](Self::plan_of): без окна чтения рассказывают об этом. Зовут, убедившись, что проект тот же.
+    pub fn planned(&self, plan: &Arc<ProxyPlan>) {
+        self.planned.shows_unasked(plan);
+    }
+
     fn question(&self, montage: Arc<Timeline>, rules: &ProxyRules) -> Question {
         let mut kept = self.kept();
         if kept.shelf.look() != rules.scale {
@@ -576,6 +581,11 @@ mod tests {
         };
         let alone = ask();
         assert!(alone.has_work());
+        assert!(
+            !bench.known.plan().has_work(),
+            "сам ответ ничего не показывает"
+        );
+        bench.known.planned(&alone);
         assert_eq!(bench.known.plan(), alone, "больше рассказать не о чем");
         assert_eq!(bench.known.of_shown(), None, "и сами за неё не берутся");
         let empty = Arc::new(

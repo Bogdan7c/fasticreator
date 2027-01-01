@@ -154,7 +154,7 @@ impl<Kind: Page> Craft for Refreshing<Kind> {
                 let content = content.inspect_err(|refusal| {
                     // Работу бросили — о файле это не говорит ничего.
                     if !underway.should_stop() {
-                        pages.is_in_trouble(named, refusal);
+                        pages.is_in_trouble(underway.project(), named, refusal);
                     }
                 })?;
                 pages.is_read(named);

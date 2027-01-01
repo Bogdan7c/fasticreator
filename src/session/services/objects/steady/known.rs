@@ -46,6 +46,15 @@ struct Memory {
     window: OnceLock<Waker>,
 }
 
+/// Дело, которое сейчас считают.
+#[derive(Clone, Copy)]
+struct InWork {
+    /// Для какого проекта: `None` — проект работе ни при чём.
+    project: Option<ProjectTurn>,
+    print: Print,
+    share: f32,
+}
+
 #[derive(Default)]
 struct State {
     project: Option<ProjectTurn>,
@@ -57,7 +66,7 @@ struct State {
     motions: HashMap<Print, Known<Option<EngineError>>>,
     answers: HashMap<Print, Known<Answer>>,
     /// Что делают сейчас и какая часть позади.
-    work: Option<(Print, f32)>,
+    work: Option<InWork>,
     /// Сколько кусков краёв легло на диск. Лёг кусок, пока придумывали путь, — путь мог его и не застать.
     arrived: u64,
     /// Есть ли на чём считать: нет — сами не берутся.
@@ -143,6 +152,14 @@ impl KnownSteady {
     fn wake(&self) {
         if let Some(window) = self.0.window.get() {
             window.wake();
+        }
+    }
+
+    /// Открыт этот проект: сделанное и не вышедшее в прежнем о нём не говорит. Назад счёт не идёт.
+    pub(in crate::session::services::objects) fn opens(&self, project: ProjectTurn) {
+        let mut state = self.state();
+        if state.project.is_none_or(|own| own < project) {
+            state.enter(project);
         }
     }
 
@@ -237,16 +254,21 @@ impl KnownSteady {
         self.state().card.arrives();
     }
 
-    /// Работа взялась за это.
-    pub(super) fn begin(&self, print: Print) -> OwnStudy {
+    /// Работа взялась за это для такого проекта.
+    pub(super) fn begin(&self, project: Option<ProjectTurn>, print: Print) -> OwnStudy {
         let arrived = {
             let mut state = self.state();
             state.card.works();
-            state.work = Some((print, 0.0));
+            state.work = Some(InWork {
+                project,
+                print,
+                share: 0.0,
+            });
             state.arrived
         };
         self.wake();
         OwnStudy {
+            project,
             print,
             arrived,
             era: self.era(),
@@ -260,10 +282,12 @@ impl KnownSteady {
         let state = self.state();
         let Some(answer) = knowledge.steady_pictures().settled(ask.question()) else {
             let is_own = |work: Print| work == ask.print() || Some(work) == ask.motion();
-            let own = state.work.filter(|(work, _)| is_own(*work));
-            return own.map_or(SteadyState::Queued, |(_, share)| {
-                SteadyState::Working(share)
+            // Дело прежнего проекта идёт, пока его поток не заметил отмену: о нынешнем оно не говорит.
+            let own = state.work.filter(|work| {
+                let is_of_now = work.project.is_none() || work.project == state.project;
+                is_of_now && is_own(work.print)
             });
+            return own.map_or(SteadyState::Queued, |work| SteadyState::Working(work.share));
         };
         if let Some(path) = answer.and_then(path_in) {
             return SteadyState::Ready(Arc::clone(path));
@@ -349,6 +373,7 @@ impl Answer {
 
 /// Дело в руках одной работы. Отпустили, не сказав, чем кончилось, — о нём забывают: возьмутся снова.
 pub(super) struct OwnStudy {
+    project: Option<ProjectTurn>,
     print: Print,
     /// Сколько кусков краёв лежало, когда за дело взялись.
     arrived: u64,
@@ -361,7 +386,11 @@ pub(super) struct OwnStudy {
 impl OwnStudy {
     /// Позади такая доля.
     pub fn report(&mut self, share: f32) {
-        self.known.state().work = Some((self.print, share));
+        self.known.state().work = Some(InWork {
+            project: self.project,
+            print: self.print,
+            share,
+        });
         if self.told_at.elapsed() >= TELLS_EVERY {
             self.told_at = Instant::now();
             self.known.wake();
@@ -407,7 +436,8 @@ impl Drop for OwnStudy {
         {
             let mut state = self.known.state();
             // Зависшую руку ряд заменяет новой, и чужого дела отставшая не трогает.
-            if state.work.is_some_and(|(work, _)| work == self.print) {
+            let is_own = |work: InWork| work.print == self.print && work.project == self.project;
+            if state.work.is_some_and(is_own) {
                 state.work = None;
             }
         }

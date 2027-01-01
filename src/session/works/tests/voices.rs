@@ -430,3 +430,14 @@ fn only_an_ordered_voice_can_be_asked_for() {
     assert_eq!(refusal.code, RefusalCode::Forbidden);
     assert!(studio.voices.asked().is_empty());
 }
+
+/// Голос очистить не вышло.
+pub(super) fn forgets_the_former_project(switching: &mut switching::Switching) {
+    let studio = Studio::new();
+    let lost = VoiceAnswer::Failed(EngineError::SourceMissing(TALK.into()));
+    studio.voices.answer(lost);
+    studio.cleans(0, true);
+    studio.until("неудачи", |studio| studio.is(0, "failed"));
+    let [told] = switching.switched(&studio.bench, [("voice.status", json!({}))]);
+    assert_eq!(told[0]["state"], "working", "{told}");
+}

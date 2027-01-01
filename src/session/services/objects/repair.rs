@@ -234,6 +234,7 @@ impl RepairErrand {
         let seeker = Seeker {
             job: underway.job(),
             variant: self.variant,
+            project: underway.project(),
         };
         let own_path = paths.begin_repair(seeker, Repaired(self.repair.start));
         let seeking = Seeking {

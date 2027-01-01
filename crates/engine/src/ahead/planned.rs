@@ -154,6 +154,15 @@ impl<P: Planning> Planned<P> {
         true
     }
 
+    /// Экрана нет, и спросят, как идут дела, — рассказать больше не о чем, кроме этого плана. Говорит спросивший, а не поток планов: проект, о котором он
+    /// спрашивал, к этому мигу могли закрыть.
+    pub fn shows_unasked(&self, plan: &Arc<P::Plan>) {
+        let mut kept = self.kept();
+        if kept.asked.is_none() {
+            kept.plan = Arc::clone(plan);
+        }
+    }
+
     /// Спрашивает о монтаже, которого на экране нет: ответ придёт один раз. Не пришёл — считать нечем.
     pub fn ask_once(&self, question: P::Question) -> Receiver<Arc<P::Plan>> {
         let (answer, heard) = channel();
@@ -249,15 +258,6 @@ fn run<P: Planning>(planning: &mut P, kept: &Weak<Mutex<Kept<P>>>, asks: &Receiv
             let Some(plan) = planning.plan(&question, &|| false).map(Arc::new) else {
                 continue;
             };
-            let Some(kept) = kept.upgrade() else {
-                return;
-            };
-            let mut kept = lock(&kept);
-            if kept.asked.is_none() {
-                // Окна нет, и спросят, как идут дела, — рассказать больше не о чем.
-                kept.plan = Arc::clone(&plan);
-            }
-            drop(kept);
             // Спросивший мог и уйти.
             let _ = answer.send(plan);
         }

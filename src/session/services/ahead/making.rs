@@ -399,6 +399,11 @@ impl<'a> Work<'a> {
         let known = &tools.ahead.known.footage;
         let plan =
             self.answer(&known.plan_of(asked, self.document, &self.shelves, style.format))?;
+        let project = self.underway.project();
+        tools
+            .ahead
+            .known
+            .hears_of(project, |known| known.footage.planned(&plan));
         let jobs = plan.in_order(self.playhead()).into_iter();
         let pieces = jobs.map(|job| Piece::Footage(job, style)).collect();
         Ok((pieces, plan))
@@ -408,6 +413,12 @@ impl<'a> Work<'a> {
         let known = &self.underway.tools().ahead.known.proxies;
         let rules = &self.underway.settings().proxies;
         let plan = self.answer(&known.plan_of(Arc::clone(&self.montage), rules))?;
+        let project = self.underway.project();
+        self.underway
+            .tools()
+            .ahead
+            .known
+            .hears_of(project, |known| known.proxies.planned(&plan));
         let jobs = plan.in_order(self.playhead()).into_iter();
         Ok((jobs.map(Piece::Proxy).collect(), plan))
     }

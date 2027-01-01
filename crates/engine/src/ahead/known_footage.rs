@@ -92,6 +92,11 @@ impl KnownFootage {
         self.0.ask_once(question)
     }
 
+    /// Что вышло по [`plan_of`](Self::plan_of): без окна чтения рассказывают об этом. Зовут, убедившись, что проект тот же.
+    pub fn planned(&self, plan: &Arc<FootagePlan>) {
+        self.0.shows_unasked(plan);
+    }
+
     /// Готовое легло на диск: пишет его другой процесс, и полки о нём ещё не знают. `shelves` — те, для которых делали; у окна они могли уже смениться.
     pub fn arrived(&self, job: &FootageJob, shelves: &Shelves) {
         let shown = self.0.asked().map(|asked| asked.shelves);

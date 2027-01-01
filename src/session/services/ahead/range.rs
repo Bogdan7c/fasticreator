@@ -240,7 +240,13 @@ pub(super) fn do_range(
             begun,
             ..request.clone()
         };
-        if let Some(number) = postponed.waits(number, request, lack, course.shown) {
+        // Проект успели сменить — просьба прежнего в список нового не встаёт.
+        let mut kept = None;
+        let known = &underway.tools().ahead.known;
+        known.hears_of(underway.project(), |known| {
+            kept = known.postponed.waits(number, request, lack, course.shown);
+        });
+        if let Some(number) = kept {
             answer.insert(WAITS_FOR.to_owned(), json!(lack.name()));
             answer.insert(REQUEST.to_owned(), json!(number));
         }

@@ -126,6 +126,8 @@ impl SpeechListening for FakeSpeech {
         let mut state = self.state();
         state.progress = None;
         state.turn = None;
+        // Настоящее ухо забывает и услышанное: на диске оно остаётся.
+        state.transcripts = Transcripts::default();
     }
 
     fn heard(&self) -> HeardSpeech {

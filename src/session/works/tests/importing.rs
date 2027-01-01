@@ -424,3 +424,14 @@ fn a_file_lands_where_it_was_asked_for() {
     assert!(names(&bench.document()).is_empty());
     assert!(bench.under_import().is_empty());
 }
+
+/// Файл читают.
+pub(super) fn forgets_the_former_project(switching: &mut switching::Switching) {
+    let files = FakeFiles::default();
+    let bench = bench_with(&files);
+    files.answer(FileAnswer::Silent);
+    let job = bench.imports(json!({ "paths": ["/files/leaf.mp4"] }))[0];
+    bench.wait(job, "чтения", is_running);
+    let [under] = switching.switched(&bench, [("media.imports", json!({}))]);
+    assert_eq!(under, json!([]));
+}
