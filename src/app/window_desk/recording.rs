@@ -117,7 +117,8 @@ impl EditorApp {
     /// Подпись, которую ещё не видели, если в собранном кадре она есть: имя программы нарисовано целиком, и ничего на нём не лежит.
     pub(crate) fn unseen_sign(&self, context: &Context) -> Option<SignNumber> {
         let asked = self.asked_voice.as_ref()?;
-        if asked.seen_at.is_some() {
+        // Система говорит, что окна не видно. Очередь показа примет такой кадр, как любой другой, а человеку он ничего не покажет.
+        if asked.seen_at.is_some() || self.is_out_of_sight(context) {
             return None;
         }
         let drawn = self.state.drawn_program.filter(|own| own.is_whole)?;

@@ -80,10 +80,12 @@ pub(super) fn show_progress(
     None
 }
 
-/// Что сейчас с записью.
+/// Что сейчас с записью. Слушают ли человека, судят по устройству: право могли забрать, и микрофон закрылся раньше, чем запись узнала об этом.
 fn words(voice: &VoiceView, microphone_is_open: bool) -> String {
     match voice.stage {
         VoiceStage::Preparing => "Turning on the microphone…".to_owned(),
+        VoiceStage::Counting(_) if !microphone_is_open => "The microphone is off".to_owned(),
+        VoiceStage::Recording(_) if !microphone_is_open => "Saving the recording…".to_owned(),
         VoiceStage::Counting(_) => "The microphone is on".to_owned(),
         // Пропажа важнее тишины: её ещё можно переговорить, если узнать сразу.
         VoiceStage::Recording(_) if !voice.lost.is_none() => {

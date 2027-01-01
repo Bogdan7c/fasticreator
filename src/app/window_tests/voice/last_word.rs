@@ -113,6 +113,26 @@ fn a_covered_name_does_not_open_the_microphone() {
     assert!(studio.was_opened());
 }
 
+/// Кадр с именем нарисован, пока система говорит, что окно закрыто другими. Очередь показа его приняла и закончила, а человек его не видел: ждут кадра, который нарисуют уже перед ним.
+#[test]
+fn a_frame_drawn_behind_other_windows_proves_nothing() {
+    let mut studio = waits_for_sight(30);
+    let asked = studio.asks_while(|studio| {
+        studio.step();
+        // Единственный кадр на виду до экрана не дошёл.
+        studio.desk.app().stand_screen.fate = FrameFate::Dropped;
+        studio.system_says(false, true);
+        studio.step();
+        studio.desk.app().stand_screen.fate = FrameFate::Completed;
+        studio.system_says(false, false);
+        studio.step();
+        assert!(studio.microphone.state().started.is_empty());
+        studio.step();
+        assert!(studio.was_opened());
+    });
+    assert_eq!(asked.unwrap(), Value::Null);
+}
+
 /// Драйвер не говорит, что стало с кадром. Это не «окно скрыто»: причина своя, её слышит и человек, а рукой он пишет как обычно.
 #[test]
 fn a_driver_that_confirms_nothing_is_named() {
