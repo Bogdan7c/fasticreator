@@ -306,6 +306,18 @@ fn a_frame_needs_its_right_and_a_card() {
     diagnostics::wait_for_rows(&doctor, "commands.applied");
 }
 
+/// Из предложенных способов отдачи берут первый, который движок исполняет. Если такого нет, отказ названный, а не байты наугад.
+#[test]
+fn the_way_of_delivery_is_agreed_or_refused() {
+    let bench = Bench::new(drawn_film());
+    let ask = |program: &Program| program.lease("project.frame", json!({ "at": "1s" }));
+    let remote = bench.come("remote", &TO_SEE, vec![Delivery::Exported, Delivery::Raw]);
+    assert_eq!(ask(&remote).unwrap().delivery, Delivery::Raw);
+    let unserved = vec![Delivery::Exported, Delivery::Encoded];
+    let refused = ask(&bench.come("picky", &TO_SEE, unserved)).unwrap_err();
+    assert_eq!(reason(&refused), reasons::LEASE_DELIVERY);
+}
+
 /// Закрытые порты отказывают, а не ждут вечно и не заводят потоков заново.
 #[test]
 fn a_closed_port_refuses() {
