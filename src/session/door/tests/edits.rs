@@ -213,7 +213,10 @@ fn only_an_added_folder_opens_files_to_a_step() {
     assert!(may_write());
     // Ступень, названная программно без папок, файловых строк не оставляет, а список программы не трогает.
     program.let_do(&id, Access::usual(Level::Edit));
-    assert_eq!(program.seen(&id).connector.folders, [first.clone()]);
+    assert_eq!(
+        program.seen(&id).connector.folders,
+        std::slice::from_ref(&first)
+    );
     assert!(!may_write());
     set(&[]);
     assert!(!may_write());
