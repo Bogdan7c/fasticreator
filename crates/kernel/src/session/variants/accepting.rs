@@ -84,7 +84,7 @@ impl Inside {
         let from = work.from;
         let read = |variant| Need::new(Right::ReadProject).in_variant(variant);
         let foresee = |inside: &mut Self, need: Need| {
-            let needs = [need.for_operation(case.operation.clone())];
+            let needs = [case.need(need)];
             let foreseen = inside.hub.foresee_all(link, &needs, now);
             foreseen.map_err(Halted::Told)
         };
@@ -115,9 +115,7 @@ impl Inside {
         let mut needs = vec![merge, read(from)];
         needs.extend(self.reading_to_carry(link, (from, into), now)?);
         let needs = needs.into_iter();
-        let needs: Vec<_> = needs
-            .map(|need| need.for_operation(case.operation.clone()))
-            .collect();
+        let needs: Vec<_> = needs.map(|need| case.need(need)).collect();
         if !work.prevails.is_empty() && !self.is_owner(link) && !self.is_own(link, into) {
             // Право принимать — ещё не право решать за человека, чья работа лучше.
             return Err(Refusal::new(RefusalCode::Forbidden)

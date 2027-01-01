@@ -4,8 +4,11 @@ use crate::{
     state::connections::StandingEdit,
 };
 use channel::Why;
-use protocol::{Question, Right, ShelfName};
+use kernel::{Because, Origin, Ruling};
+use protocol::{ClientRule, Decision, Grant, Question, Right, RuledRight};
 use std::time::{Duration, SystemTime};
+
+pub use super::action_words::{acted, wanted};
 
 pub const ABOUT: &str =
     "Other programs can work in your project next to you. You decide what each one may do.";
@@ -18,12 +21,311 @@ pub const CHANGE_SETTINGS: &str = "Change the editor settings";
 pub const ABOUT_SETTINGS: &str =
     "Theme, playback, noise and the like. Connections, autosave and disk space stay yours.";
 pub const CHANGE_SHELVES: &str = "Change your presets";
+pub const EXPORT_VIDEO: &str = "Export video";
 pub const OWN_EFFECTS: &str = "Bring its own effects";
+pub const NO_RIGHTS_TO_NARROW: &str = "It has no rights to narrow.";
+pub const UNTIL_DISCONNECT: &str = "Until it disconnects";
+pub const DENIED_BUT_HERE: &str = "Denied for the program, but you allowed it until it disconnects";
+pub const NEW_CONNECTIONS_TOO: &str = "New connections of this program too";
 pub const ABOUT_SHELVES: &str = "Presets, curves, title styles, templates, LUTs and fonts are shared by all your projects. \
      A removed preset, curve or style is gone for good.";
 pub const DOWNLOAD_MODELS: &str = "Download models";
 pub const ABOUT_MODELS: &str = "Neural networks from the editor’s own list. The editor goes online for them, and some take gigabytes of your disk.";
 pub const NOBODY: &str = "Nothing is connected yet.";
+pub const ENGINEERING_NOW: &str = "Captures, speed and memory settings now need “Engineering”";
+pub const ALL_RIGHTS: &str = "All rights…";
+pub const HIDE_RIGHTS: &str = "Hide rights";
+pub const NEWCOMERS_LIMITED: &str = "New connections of this program stay limited";
+/// Потолок живёт в памяти ядра: перезапуск редактора начинает без него.
+pub const NEWCOMERS_FORGOTTEN: &str = "Restarting the editor forgets this.";
+pub const WEARING_DROPS: &str =
+    "A role replaces this program’s own “Yes” and “Ask”. Its “No”, time and folders stay.";
+pub const NO_FOLDER_YET: &str = "Add a folder first: files are allowed only inside folders.";
+/// Строки об одном праве говорят разное: переключатель не показывает ни одного ответа.
+pub const MIXED_ANSWERS: &str = "Mixed: the answer differs from place to place";
+pub const MIXED_LIMITS: &str = "Mixed";
+pub const TIME_IS_OVER: &str = "Its time is over";
+pub const STILL_KEPT_OUT: &str = "Its time or folders still keep it out";
+pub const FOLDER_UNREADABLE: &str = "A folder of it cannot be read, so it is closed";
+pub const BYTES_SPENT: &str = "Everything it was allowed to take is taken";
+pub const LIFT_NEWCOMERS: &str = "Lift for new ones";
+pub const TAKE_OFF_ROLE: &str = "Take off the role";
+pub const MAKE_ROLE: &str = "Make a role from these rights";
+pub const DELETE_ROLE: &str = "Delete role";
+pub const NO_ROLE: &str = "No role";
+pub const ABOUT_ROLES: &str =
+    "One set of rights for several programs: change it here and it changes for all of them.";
+
+/// Группы прав, как они стоят в полном списке: наблюдение, изменения, инженерные, внешние.
+pub const GROUPS: [(&str, &[Right]); 4] = [
+    (
+        "Sees",
+        &[
+            Right::ReadProject,
+            Right::ReadContent,
+            Right::ReadFrames,
+            Right::ReadSound,
+            Right::ReadSources,
+            Right::ReadSettings,
+            Right::ReadTelemetry,
+            Right::ReadDeep,
+        ],
+    ),
+    (
+        "Changes",
+        &[
+            Right::EditOwnVariant,
+            Right::EditDirectly,
+            Right::Merge,
+            Right::SaveProject,
+            Right::Export,
+            Right::ControlPlayback,
+            Right::ChangeSettings,
+            Right::ChangeShelves,
+        ],
+    ),
+    ("Engineering", &[Right::Engineering, Right::CompileShaders]),
+    (
+        "Outside",
+        &[
+            Right::ReadFiles,
+            Right::WriteFiles,
+            Right::Network,
+            Right::Microphone,
+            Right::RunPrograms,
+        ],
+    ),
+];
+
+/// Имя права в списке. У права, которое есть и на первом уровне, название то же самое: одно право — одно имя.
+pub const fn title(right: Right) -> &'static str {
+    match right {
+        Right::ReadProject => "Project structure",
+        Right::ReadContent => "Texts and names",
+        Right::ReadFrames => "Frames",
+        Right::ReadSound => "Sound",
+        Right::ReadSources => "Original files",
+        Right::ReadSettings => SEE_SETTINGS,
+        Right::ReadTelemetry => "Speed counters",
+        Right::ReadDeep => "Inside the engine",
+        Right::EditOwnVariant => "Its own variant",
+        Right::EditDirectly => "Your variants",
+        Right::Merge => "Merge variants",
+        Right::SaveProject => "Save project",
+        Right::Export => EXPORT_VIDEO,
+        Right::ControlPlayback => "Playback, pointing",
+        Right::ChangeSettings => CHANGE_SETTINGS,
+        Right::ChangeShelves => CHANGE_SHELVES,
+        Right::Engineering => "Captures and speed",
+        Right::CompileShaders => OWN_EFFECTS,
+        Right::ReadFiles => "Read files",
+        Right::WriteFiles => "Write files",
+        Right::Network => DOWNLOAD_MODELS,
+        Right::Microphone => "Microphone",
+        Right::RunPrograms => "Run programs",
+        _ => "Another right",
+    }
+}
+
+/// Что именно станет видно или возможно: у чувствительных прав это сказано заранее.
+pub const fn reveals(right: Right) -> Option<&'static str> {
+    Some(match right {
+        Right::ReadContent => {
+            "Your titles, captions, spoken words, table cells, file names and paths."
+        }
+        Right::ReadFrames => "Pictures of your video, as you see them.",
+        Right::ReadSound => "Your voice and music.",
+        Right::ReadSources => "Whole copies of your original files.",
+        Right::ReadDeep => "Pictures between effects and the full journal of what the editor did.",
+        Right::Engineering => {
+            "Captures from inside, clearing and measuring the cache, speed and memory settings."
+        }
+        Right::Network => "The editor goes online for it.",
+        Right::Microphone => "Whatever your microphone hears.",
+        Right::RunPrograms => "Other programs started on this computer.",
+        _ => return None,
+    })
+}
+
+/// Откуда взялся ответ ядра — словами окна.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Source {
+    /// Сказал владелец об этом коннекторе.
+    Own,
+    Role(String),
+    /// Право на файлы разрешено, но у программы нет ни одной папки, поэтому не действует.
+    NeedsFolder,
+    /// Никто не называл: права нет.
+    NotGiven,
+}
+
+impl Source {
+    /// `worn` — имя роли, которую носит программа.
+    pub fn of(ruling: &Ruling, worn: Option<&str>) -> Self {
+        match (ruling.because, ruling.origin, worn) {
+            (Because::NeedsFolder, ..) => Self::NeedsFolder,
+            (_, Some(Origin::Own), _) => Self::Own,
+            (_, Some(Origin::Role), Some(role)) => Self::Role(role.to_owned()),
+            _ => Self::NotGiven,
+        }
+    }
+}
+
+/// Решение о праве и его причина полной фразой. `Ask` значит «каждый раз»: этого переключатель сам не говорит.
+pub fn reason(decision: Decision, source: &Source) -> String {
+    match (decision, source) {
+        (Decision::Ask, Source::Role(name)) => format!("Role “{name}” asks you each time"),
+        (Decision::Allow, Source::Role(name)) => format!("Allowed by role “{name}”"),
+        (Decision::Deny, Source::Role(name)) => format!("Denied by role “{name}”"),
+        (_, Source::NeedsFolder) => NO_FOLDER_YET.to_owned(),
+        (Decision::Ask, _) => "You are asked each time".to_owned(),
+        (_, Source::NotGiven) => "Not given".to_owned(),
+        (Decision::Allow, Source::Own) => "Allowed by you".to_owned(),
+        (Decision::Deny, Source::Own) => "Denied by you".to_owned(),
+    }
+}
+
+/// Причина под переключателем — только когда он сам её не показывает. `worn` — роль, которую носит программа:
+/// при ней переключатель может стоять на «Role» и ничего не говорить о том, что из роли выходит.
+pub fn shown_reason(ruling: &Ruling, worn: Option<&str>) -> Option<String> {
+    // Отказ по сроку, месту или счёту переключатель не объясняет никогда.
+    let kept_out = match ruling.because {
+        Because::Expired => Some(TIME_IS_OVER),
+        Because::FolderUnreadable => Some(FOLDER_UNREADABLE),
+        Because::BytesSpent => Some(BYTES_SPENT),
+        _ => None,
+    };
+    if let Some(why) = kept_out.filter(|_| ruling.decision == Decision::Deny) {
+        return Some(why.to_owned());
+    }
+    let source = Source::of(ruling, worn);
+    let told = || reason(ruling.decision, &source);
+    match (&source, ruling.decision, worn) {
+        (Source::Role(_) | Source::NeedsFolder, _, _) | (_, Decision::Ask, _) => Some(told()),
+        // Свой запрет поверх роли: роль могла это разрешать.
+        (Source::Own, Decision::Deny, Some(role)) => {
+            Some(format!("{}, over role “{role}”", told()))
+        }
+        (Source::NotGiven, _, Some(role)) => Some(format!("Role “{role}” does not give it")),
+        _ => None,
+    }
+}
+
+/// Где и докуда действует то, что вышло, и где выходит иначе. `None` — без оговорок.
+pub fn reach(ruling: &Ruling, now: u64) -> Option<String> {
+    if ruling.decision == Decision::Deny {
+        return None;
+    }
+    let mut parts = Vec::new();
+    let deciding = ruling
+        .grants
+        .iter()
+        .find(|own| own.decision == ruling.decision);
+    parts.extend(deciding.and_then(|grant| limits(grant, now)));
+    for (decision, told) in [
+        (Decision::Deny, "No in some variants"),
+        (Decision::Ask, "asks in some variants"),
+    ] {
+        let mut other = ruling.grants.iter();
+        let is_narrower = |own: &Grant| own.decision == decision && !own.scope.variants.is_empty();
+        if decision != ruling.decision && other.any(is_narrower) {
+            parts.push(told.to_owned());
+        }
+    }
+    let most = deciding.and_then(|grant| grant.scope.most_bytes);
+    if let (Some(most), Some(left)) = (most, ruling.bytes_left)
+        && left < most
+    {
+        parts.push(format!("{} left", about_size(left)));
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+/// Остаток не обязан быть круглым: мелкое отбрасывают, обещать лишнего нельзя.
+fn about_size(bytes: u64) -> String {
+    match bytes >> 20 {
+        0 => format!("{bytes} B"),
+        megabytes => format!("{megabytes} MB"),
+    }
+}
+
+/// Пределы выдачи словами. `None` — их нет.
+pub fn limits(grant: &Grant, now: u64) -> Option<String> {
+    let scope = &grant.scope;
+    if grant.decision == Decision::Deny {
+        return None;
+    }
+    let mut parts = Vec::new();
+    match scope.folders.len() {
+        0 => {}
+        1 => parts.push(format!("only in {}", scope.folders[0])),
+        folders => parts.push(format!("only in {folders} folders")),
+    }
+    if !scope.variants.is_empty() {
+        parts.push("only in some variants".to_owned());
+    }
+    if let Some(most) = scope.most_bytes {
+        parts.push(format!("up to {}", size(most)));
+    }
+    if let Some(until) = scope.until {
+        parts.push(left(until, now));
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+/// Объём крупнейшей мерой, в которой он целый.
+pub fn size(bytes: u64) -> String {
+    const STEPS: [(u64, &str); 3] = [(1 << 30, "GB"), (1 << 20, "MB"), (1 << 10, "KB")];
+    // Только целой мерой без остатка: свой предел в 1536 МБ не должен читаться как «1 GB».
+    let step = STEPS
+        .iter()
+        .find(|(step, _)| bytes >= *step && bytes.is_multiple_of(*step));
+    match step {
+        Some((step, unit)) => format!("{} {unit}", bytes / step),
+        None => format!("{bytes} B"),
+    }
+}
+
+/// Что владелец решил об одном подключении, одной строкой. `program` — что выходит по этому праву коннектору.
+pub fn ruled(right: Right, decided: ClientRule, program: Option<&Ruling>) -> String {
+    let name = title(right);
+    let is_denied =
+        program.is_some_and(|own| own.decision == Decision::Deny && own.origin.is_some());
+    let is_kept_out =
+        program.is_some_and(|own| own.decision != Decision::Allow && !own.can_be_lifted);
+    match decided {
+        ClientRule::AllowWhileHere if is_kept_out => {
+            format!("{name}: you allowed it, but its time or folders still keep it out")
+        }
+        ClientRule::AllowWhileHere if is_denied => {
+            format!("{name}: denied for the program, but you allowed it until it disconnects")
+        }
+        ClientRule::AllowWhileHere => format!("{name}: you allowed it until it disconnects"),
+        ClientRule::Deny => format!("{name}: you denied this connection"),
+        ClientRule::Ask => format!("{name}: this connection asks you"),
+        _ => format!("{name}: as the program"),
+    }
+}
+
+/// Чем урезаны новые подключения программы и сколько это держится.
+pub fn newcomers(rules: &[RuledRight]) -> String {
+    let told = rules.iter().map(|own| {
+        let answer = match own.rule {
+            ClientRule::Ask => "asks you",
+            _ => "denied",
+        };
+        format!("{} {answer}", title(own.right))
+    });
+    let told = told.collect::<Vec<_>>().join(", ");
+    format!("{NEWCOMERS_LIMITED}: {told}. {NEWCOMERS_FORGOTTEN}")
+}
+
+pub fn worn_by(names: &[String]) -> String {
+    match names {
+        [] => "Nobody wears it".to_owned(),
+        names => format!("Worn by {}", names.join(", ")),
+    }
+}
 
 /// Чего просят у владельца, после имени программы.
 pub fn wish(question: &Question) -> String {
@@ -140,84 +442,6 @@ pub fn deed(deed: &Deed, now: SystemTime) -> String {
     format!("Last: {what} · {}", ago(past))
 }
 
-/// Действие словами. `None` — их ещё не придумали: имени из языка сообщений человеку не показывают, и о таком действии напоминает
-/// проверка `every_action_has_words_for_the_person`.
-pub fn acted(action: &str, shelf: Option<ShelfName>) -> Option<String> {
-    let thing = shelf.map_or("something of yours", thing);
-    Some(match action {
-        "project.save" | "project.save_as" => "Saved the project".to_owned(),
-        "project.open" => "Opened a project".to_owned(),
-        "project.new" => "Started a new project".to_owned(),
-        "export.video" => "Started a video export".to_owned(),
-        "export.retry" => "Repeated a video export".to_owned(),
-        "diagnostics.capture" => "Looked inside the frame on screen".to_owned(),
-        "diagnostics.save_report" => "Saved a diagnostics report".to_owned(),
-        "job.cancel" => "Stopped its own work".to_owned(),
-        "sound.balance" => "Balanced the sound".to_owned(),
-        "media.source.relink" => "Located a missing file".to_owned(),
-        "models.fetch" => "Downloaded a model".to_owned(),
-        "effect.check" => "Checked an effect".to_owned(),
-        "cache.measure" => "Measured the video formats".to_owned(),
-        "proxy.try" => "Tried the format of proxies".to_owned(),
-        "cache.prepare" => "Prepared the montage for playback".to_owned(),
-        "sound.hear" => "Listened to a sound".to_owned(),
-        "cache.forget" => "Called off a part waiting to be prepared".to_owned(),
-        "cache.clear" => "Cleared part of the cache".to_owned(),
-        "cache.tidy" => "Tidied the cache".to_owned(),
-        "speech.transcribe" => "Transcribed the speech".to_owned(),
-        "speech.stop" => "Stopped transcribing".to_owned(),
-        "voice.clean" => "Cleaned a voice".to_owned(),
-        "voice.find_unfinished" => "Looked for unfinished recordings".to_owned(),
-        "voice.restore" => "Restored a voice recording".to_owned(),
-        "media.import" => "Added files".to_owned(),
-        "drawing.import" => "Added a drawing".to_owned(),
-        "drawing.refresh" => "Updated a graphic from its file".to_owned(),
-        "table.import" => "Added a table".to_owned(),
-        "table.refresh" => "Updated a table from its file".to_owned(),
-        "captions.export" => "Saved subtitles to a file".to_owned(),
-        "tracking.object.search" => "Looked for an object".to_owned(),
-        "tracking.object.repair" => "Fixed the path of an object".to_owned(),
-        "tracking.surface.cover" => "Studied a surface".to_owned(),
-        "stabilize.study" => "Studied the camera".to_owned(),
-        "color.match" => "Matched the color of a clip".to_owned(),
-        "masks.cut_out" => "Cut out an object".to_owned(),
-        "settings.set" => "Changed the editor settings".to_owned(),
-        "settings.reset" => "Reset some editor settings".to_owned(),
-        "variant.make" => "Made a variant".to_owned(),
-        "variant.rename" => "Renamed a variant".to_owned(),
-        "variant.remove" => "Deleted a variant".to_owned(),
-        "variant.choose" => "Switched to another variant".to_owned(),
-        "variant.accept" => "Took changes from a variant".to_owned(),
-        "history.revert" => "Took back an earlier edit".to_owned(),
-        "window.point_at" => "Pointed at something".to_owned(),
-        "player.play" => "Started playback".to_owned(),
-        "voice.record" => "Started a voice recording".to_owned(),
-        "voice.stop" => "Stopped the voice recording".to_owned(),
-        "player.pause" => "Stopped playback".to_owned(),
-        "player.seek" => "Moved the playhead".to_owned(),
-        "shelf.put" => format!("Saved {thing}"),
-        "shelf.rename" => format!("Renamed {thing}"),
-        "shelf.remove" => format!("Removed {thing}"),
-        "shelf.import" => format!("Added {thing}"),
-        "shelf.export" => format!("Copied {thing} to a folder"),
-        _ => return None,
-    })
-}
-
-/// Вещь с этой полки, какой её зовут в окне.
-const fn thing(shelf: ShelfName) -> &'static str {
-    match shelf {
-        ShelfName::EffectPresets => "a preset",
-        ShelfName::Curves => "a curve",
-        ShelfName::TitleStyles => "a title style",
-        ShelfName::Effects => "an effect",
-        ShelfName::Luts => "a LUT",
-        ShelfName::Templates => "a template",
-        ShelfName::Fonts => "a font",
-        _ => "something of yours",
-    }
-}
-
 pub fn ago(past: Duration) -> String {
     let minutes = past.as_secs() / 60;
     match minutes {
@@ -272,6 +496,129 @@ pub fn refused(times: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Все сочетания «ответ × источник», без роли и с ролью: фраза целиком и то, что пишут под переключателем.
+    #[test]
+    fn every_answer_and_source_is_told_in_a_whole_phrase() {
+        use Decision::{Allow, Ask, Deny};
+        let role = || Source::Role("Colorist".to_owned());
+        let asked = "You are asked each time";
+        let role_asks = "Role “Colorist” asks you each time";
+        let role_allows = "Allowed by role “Colorist”";
+        let role_denies = "Denied by role “Colorist”";
+        let over_role = "Denied by you, over role “Colorist”";
+        let not_in_role = "Role “Colorist” does not give it";
+        // Ответ, источник, полная фраза, под переключателем без роли и при роли.
+        let table = [
+            (Allow, Source::Own, "Allowed by you", None, None),
+            (Ask, Source::Own, asked, Some(asked), Some(asked)),
+            (Deny, Source::Own, "Denied by you", None, Some(over_role)),
+            (
+                Allow,
+                role(),
+                role_allows,
+                Some(role_allows),
+                Some(role_allows),
+            ),
+            (Ask, role(), role_asks, Some(role_asks), Some(role_asks)),
+            (
+                Deny,
+                role(),
+                role_denies,
+                Some(role_denies),
+                Some(role_denies),
+            ),
+            (
+                Allow,
+                Source::NotGiven,
+                "Not given",
+                None,
+                Some(not_in_role),
+            ),
+            (Ask, Source::NotGiven, asked, Some(asked), Some(asked)),
+            (Deny, Source::NotGiven, "Not given", None, Some(not_in_role)),
+            (
+                Deny,
+                Source::NeedsFolder,
+                NO_FOLDER_YET,
+                Some(NO_FOLDER_YET),
+                Some(NO_FOLDER_YET),
+            ),
+        ];
+        for (decision, source, whole, alone, worn) in table {
+            assert_eq!(reason(decision, &source), whole, "{decision:?} {source:?}");
+            let origin = match source {
+                Source::Own | Source::NeedsFolder => Some(Origin::Own),
+                Source::Role(_) => Some(Origin::Role),
+                Source::NotGiven => None,
+            };
+            let because = match source {
+                Source::NeedsFolder => Because::NeedsFolder,
+                _ => Because::Granted,
+            };
+            let told = |worn| shown_reason(&ruling(decision, because, origin), worn);
+            // Без роли то, что идёт из роли, не бывает.
+            if !matches!(source, Source::Role(_)) {
+                assert_eq!(told(None).as_deref(), alone, "{decision:?} {source:?}");
+            }
+            let told = told(Some("Colorist"));
+            assert_eq!(told.as_deref(), worn, "{decision:?} {source:?} при роли");
+        }
+    }
+
+    fn ruling(decision: Decision, because: Because, origin: Option<Origin>) -> Ruling {
+        Ruling {
+            right: Right::Export,
+            decision,
+            because,
+            origin,
+            grants: Vec::new(),
+            bytes_left: None,
+            can_be_lifted: false,
+        }
+    }
+
+    /// Вышедший срок ни причиной «вы запретили», ни обещанием разрешить «пока здесь» не называют.
+    #[test]
+    fn an_ended_right_is_called_ended_and_is_not_offered_to_a_connection() {
+        let ended = ruling(Decision::Deny, Because::Expired, Some(Origin::Own));
+        assert_eq!(shown_reason(&ended, None).as_deref(), Some(TIME_IS_OVER));
+        assert_eq!(
+            shown_reason(&ended, Some("Colorist")).as_deref(),
+            Some(TIME_IS_OVER)
+        );
+        let told = ruled(Right::Export, ClientRule::AllowWhileHere, Some(&ended));
+        assert!(told.contains("still keep it out"), "{told}");
+    }
+
+    /// Составной ответ называет и главное, и где выходит иначе.
+    #[test]
+    fn a_right_that_differs_between_variants_says_so() {
+        let grant = |decision, variants: &[u64]| Grant {
+            right: Right::ReadSound,
+            decision,
+            scope: protocol::Scope {
+                variants: variants
+                    .iter()
+                    .map(|own| protocol::VariantId(*own))
+                    .collect(),
+                ..protocol::Scope::default()
+            },
+        };
+        let mut said = ruling(Decision::Allow, Because::Granted, Some(Origin::Own));
+        said.grants = vec![grant(Decision::Deny, &[1]), grant(Decision::Allow, &[])];
+        assert_eq!(reach(&said, 0).as_deref(), Some("No in some variants"));
+        said.grants = vec![grant(Decision::Allow, &[2])];
+        assert_eq!(reach(&said, 0).as_deref(), Some("only in some variants"));
+    }
+
+    #[test]
+    fn a_size_is_told_without_losing_a_part_of_it() {
+        assert_eq!(size(1 << 30), "1 GB");
+        assert_eq!(size(1536 << 20), "1536 MB");
+        assert_eq!(size(100 << 20), "100 MB");
+        assert_eq!(size(1500), "1500 B");
+    }
 
     #[test]
     fn every_right_is_asked_for_in_its_own_words() {

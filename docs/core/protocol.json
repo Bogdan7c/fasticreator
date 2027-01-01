@@ -1160,6 +1160,11 @@
             "output": true,
             "refusals": {"description":"Постоянные имена причин отказа.","items":{"type":"string"},"type":"array"},
             "rights": {"items":{"$ref":"#/$defs/Right"},"type":"array"},
+            "rights_by_input": {
+              "description": "Права, которых сверх `rights` потребует то, что названо во входе: файл по пути, свой код, инженерная настройка. Какое из них\nпонадобится, решает сам вход, а отказ называет недостающее.",
+              "items": {"$ref":"#/$defs/Right"},
+              "type": "array"
+            },
             "summary": {"description":"Одна фраза для того, кто видит список впервые.","type":"string"}
           },
           "required": ["id","kind","summary","input","output","rights","acts_on","history","can_cancel"],
@@ -1203,6 +1208,15 @@
           "maxLength": 128,
           "minLength": 1,
           "type": "string"
+        },
+        "ClientRule": {
+          "description": "Что владелец решил об одном подключении поверх прав его коннектора. Клиент такого о себе сказать не может: в языке нет\nтакой просьбы.",
+          "oneOf": [
+            {"enum":["deny"],"type":"string"},
+            {"const":"as_connector","description":"Как у коннектора.","type":"string"},
+            {"const":"ask","description":"Спрашивать, даже если коннектору можно и так.","type":"string"},
+            {"const":"allow_while_here","description":"Можно, пока он не отключится.","type":"string"}
+          ]
         },
         "ColorMeaning": {
           "description": "Что означают числа картинки.",
@@ -1972,7 +1986,12 @@
             "is_here": {"description":"`false` — связь оборвалась, и ядро ещё ждёт его обратно.","type":"boolean"},
             "kind": {"$ref":"#/$defs/ClientKind"},
             "name": {"$ref":"#/$defs/ClientName"},
-            "refusals": {"items":{"$ref":"#/$defs/RefusalNote"},"type":"array"}
+            "refusals": {"items":{"$ref":"#/$defs/RefusalNote"},"type":"array"},
+            "rules": {
+              "description": "Что владелец решил о нём самом. `grants` это уже учитывают.",
+              "items": {"$ref":"#/$defs/RuledRight"},
+              "type": "array"
+            }
           },
           "required": ["id","name","kind","is_here","grants"],
           "type": "object"
@@ -2031,6 +2050,10 @@
         "Question": {
           "description": "Чего клиент просит у владельца. Владелец решает ровно об этом: ответ не открывает ни соседней папки, ни\nдругого варианта.",
           "properties": {
+            "action": {
+              "description": "Ради чего спрашивают: действие или чтение по имени. Согласие «один раз» достаётся только ему и тому же входу.",
+              "type": ["string","null"]
+            },
             "bytes": {
               "default": 0,
               "description": "Сколько байт уйдёт клиенту. Ноль — дело не в них.",
@@ -2249,6 +2272,12 @@
             },
             {"const":"run_programs","description":"Запуск внешних программ и расширений.","type":"string"}
           ]
+        },
+        "RuledRight": {
+          "additionalProperties": false,
+          "properties": {"right":{"$ref":"#/$defs/Right"},"rule":{"$ref":"#/$defs/ClientRule"}},
+          "required": ["right","rule"],
+          "type": "object"
         },
         "Scope": {
           "additionalProperties": false,
@@ -3400,6 +3429,10 @@
     "path.unreadable": "Путь не прочитать.",
     "pattern.length_wrong": "Круга такой длины не бывает.",
     "pattern.not_found": "Паттерна с таким номером нет.",
+    "physics.needed_elsewhere": "Эта же сохранённая физика нужна и другому монтажу. Кому в этом проекте — в places (и коротко, номера веток, — в variants), каким соседним проектам — в projects. Удалить её всё равно: прислать question из этого отказа в поле agreed.",
+    "physics.not_brought": "Физику рядом с прежним файлом проекта не прочесть, и к новому она не доехала. Прежняя цела, а попробовать ещё раз можно: physics.move.",
+    "physics.not_removed": "Файл с посчитанной физикой не удалился. Что именно случилось, говорит why.",
+    "physics.nothing": "В этом монтаже никто не падает, ничего не льётся и не рябит: считать нечего.",
     "physics.rejected": "Такому клипу физика не подходит, или в этой роли он участвовать не может.",
     "picture.too_large": "Такую большую картинку здесь не отдают. Предел стороны — в most.",
     "pin.not_found": "Такой булавки у клипа нет.",
@@ -3434,8 +3467,11 @@
     "revision.unknown": "Такой версии ещё не было.",
     "right.already_known": "Права этого коннектора в этой сессии уже названы.",
     "right.bytes_spent": "Отдано столько байт, сколько разрешил владелец.",
+    "right.client_limited": "Владелец урезал это самое подключение: соседям того же коннектора может быть можно.",
     "right.denied": "Владелец прямо запретил.",
     "right.expired": "Срок права вышел.",
+    "right.folder_unreadable": "Папку из выдачи не прочесть: что ею прикрыто, неизвестно, и это закрыто.",
+    "right.needs_folder": "Права на файлы действуют только в папках программы, а ни одной у неё нет.",
     "right.not_granted": "Такого права не выдавали.",
     "right.other_project": "Право выдано на ветку другого проекта или не сказано, какого. Номера веток у каждого свои.",
     "right.other_variant": "Право выдано на другой вариант проекта.",

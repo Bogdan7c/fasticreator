@@ -19,7 +19,7 @@ use crate::{
     },
     export::ExportJobId,
     session::services::{
-        ahead::{Ahead, KnownAhead, Makers, turns::Obstacles},
+        ahead::{Ahead, KnownAhead, Makers, Making, physics::place::NoHome, turns::Obstacles},
         media::cache::CacheShelf,
     },
     workspace::ProxySettings,
@@ -68,6 +68,16 @@ pub(super) struct Lab {
 
 impl Lab {
     pub fn new() -> Self {
+        let maker = FakeMaker::default();
+        Self::making_by(maker.clone(), fake::making(&maker))
+    }
+
+    /// То же, но плёнки пишет вот этот.
+    pub fn with_making(making: Making) -> Self {
+        Self::making_by(FakeMaker::default(), making)
+    }
+
+    fn making_by(maker: FakeMaker, making: Making) -> Self {
         let folder = TempDir::new("cache-lab");
         let exports = FakeRunner::default();
         let care = CacheCare::of(folder.path().join("cache"));
@@ -75,7 +85,6 @@ impl Lab {
         let desk = ExportDesk::new(Box::new(exports.clone()), 1, gates.clone());
         // Проснуться по сроку здесь нельзя: словам окна верят дольше, чем длится проверка.
         let attention = attention::Attention::trusting(desk.clone(), PATIENCE * 10);
-        let maker = FakeMaker::default();
         let trials = FormatTrials::within(folder.path().join("trials"), CARD);
         let proxies = {
             let (trials, paces) = (trials.clone(), folder.path().join("paces"));
@@ -112,10 +121,11 @@ impl Lab {
                 shelves: shelves.clone(),
             });
             let makers = Makers {
-                making: fake::making(&maker),
+                making,
                 ..fake::makers()
             };
-            tools.ahead = Ahead::new(makers, (proxies, frames), &gates, &attention);
+            let known = (proxies, frames);
+            tools.ahead = Ahead::new(makers, known, Arc::new(NoHome), &gates, &attention);
         });
         // Готовые кадры нужны не каждой проверке, и просят их отдельно.
         bench.chosen.lock().unwrap().ahead.frames.which = WhichFrames::Nothing;

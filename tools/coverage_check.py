@@ -124,12 +124,17 @@ def enum_variants(path: str, name: str) -> list[str]:
 
 
 def test_names() -> set[str]:
-    """Имена всех функций с `#[test]` в коде программы и крейтов."""
+    """Имена всех функций с `#[test]` в коде программы и крейтов и проверок, которые объявляет `checked! {}` стенда равенства."""
     names = set()
     attributed = re.compile(r"#\[test\]\s*(?:(?:#\[[^\]]*\]|//[^\n]*)\s*)*(?:pub(?:\(\w+\))?\s+)?fn\s+(\w+)")
+    intents = re.compile(r"^checked! \{\n(.*?)^\}", re.MULTILINE | re.DOTALL)
+    declared = re.compile(r"(\w+): \w+,")
     for folder in ("src", "crates", "tests"):
         for path in (ROOT / folder).rglob("*.rs"):
-            names.update(attributed.findall(path.read_text(encoding="utf-8")))
+            source = path.read_text(encoding="utf-8")
+            names.update(attributed.findall(source))
+            for block in intents.findall(source):
+                names.update(declared.findall(block))
     return names
 
 

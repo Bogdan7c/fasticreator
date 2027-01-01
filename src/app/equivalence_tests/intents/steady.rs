@@ -6,7 +6,9 @@ use crate::{
 };
 use serde_json::json;
 
-pub(super) const ALL: &[&Intent] = &[&SMOOTHED];
+checked! {
+    a_camera_is_smoothed_the_same_by_every_way: SMOOTHED,
+}
 
 /// Тряску убирают впервые, со всеми обычными числами. Рука просит только плавности, и камеру служба изучает сама; программа может попросить её и прямо, а путь у обоих один.
 const SMOOTHED: Intent = Intent {
@@ -31,9 +33,4 @@ const SMOOTHED: Intent = Intent {
 
 fn is_steadied(window: &mut Window) -> bool {
     matches!(window.app().state.steady, SteadyView::Ready { .. })
-}
-
-#[test]
-fn a_camera_is_smoothed_the_same_by_every_way() {
-    all_ways_agree(&SMOOTHED);
 }

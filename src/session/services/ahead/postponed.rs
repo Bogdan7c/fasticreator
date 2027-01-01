@@ -6,6 +6,7 @@ use super::range::{Begun, FramesInput};
 use crate::{
     engine::{ahead::AskedFrames, ports::input},
     session::works::{
+        asker::{Asker, Whose},
         craft::{
             About, Asking, Craft, Described, Inputs, Made, Occupation, Ordered, SignsOfLife,
             Telling,
@@ -14,7 +15,7 @@ use crate::{
         underway::Underway,
     },
 };
-use kernel::{Reading, ReadingAsked, reasons};
+use kernel::{Reading, ReadingAsked, Warrant, reasons};
 use operations::wire::time::Span;
 use protocol::{ActsOn, HistoryEffect, Priority, Refusal, RefusalCode, Right, Value, VariantId};
 use schemars::JsonSchema;
@@ -73,12 +74,33 @@ pub struct Listed {
     pub stage: Stage,
 }
 
+/// О какой просьбе речь, когда её оставляют ждать.
+pub(super) enum Waiting {
+    /// О только что присланной: её номера ещё нет.
+    New(Asker),
+    /// О той, что уже помнят под этим номером.
+    Again(u64),
+}
+
+/// Что вышло из просьбы снять просьбу.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Dropped {
+    /// Больше не ждёт: либо снята, либо осталась другим.
+    Done,
+    /// Такой нет.
+    Nothing,
+    /// Есть, но просил не тот, кто снимает.
+    NotOwn,
+}
+
 /// Просьба, за которую пора взяться или уже взялись.
 pub(super) struct Due {
     pub number: u64,
     pub variant: VariantId,
     /// Имя дела. С каждым разом другое: под прежним сделанного второй раз не закажут.
     pub key: String,
+    /// На чьём праве. `None` — это дело хозяина.
+    pub on_behalf: Option<Warrant>,
 }
 
 /// Память. Копия — та же самая.
@@ -94,6 +116,8 @@ struct Requests {
 struct Kept {
     number: u64,
     request: Request,
+    /// Кто просил. Не осталось никого, чья просьба в силе, — не ждут.
+    askers: Vec<Asker>,
     /// Который раз за неё берутся.
     tries: u64,
     stage: Stage,
@@ -107,28 +131,39 @@ impl Postponed {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Просьба ждёт. `number` — под каким номером её уже знают. Ответ — номер, а `None` — её тем временем сняли или помнить больше некуда.
+    /// Просьба ждёт. Ответ — номер, а `None` — её тем временем сняли, помнить больше некуда или прав под ней уже нет.
     pub(super) fn waits(
         &self,
-        number: Option<u64>,
+        which: Waiting,
         request: Request,
         lack: Lack,
         shown: Option<AskedFrames>,
     ) -> Option<u64> {
         let mut requests = self.requests();
-        let same = |own: &&mut Kept| match number {
-            Some(number) => own.number == number,
+        let same = |own: &&mut Kept| match &which {
+            Waiting::Again(number) => own.number == *number,
             // О том же самом второй раз не помнят.
-            None => own.request.variant == request.variant && own.request.input == request.input,
+            Waiting::New(_) => {
+                own.request.variant == request.variant && own.request.input == request.input
+            }
         };
         if let Some(own) = requests.all.iter_mut().find(same) {
             own.request = request;
             own.tries += 1;
             own.stage = Stage::Waits(lack);
             own._shown = shown;
+            if let Waiting::New(asker) = which {
+                // Тот же клиент просит заново — действует новое разрешение.
+                own.askers
+                    .retain(|former| former.client() != asker.client());
+                own.askers.push(asker);
+            }
             return Some(own.number);
         }
-        if number.is_some() || requests.all.len() >= KEPT_AT_MOST {
+        let Waiting::New(asker) = which else {
+            return None;
+        };
+        if requests.all.len() >= KEPT_AT_MOST {
             return None;
         }
         requests.last += 1;
@@ -136,11 +171,47 @@ impl Postponed {
         requests.all.push(Kept {
             number,
             request,
+            askers: vec![asker],
             tries: 0,
             stage: Stage::Waits(lack),
             _shown: shown,
         });
         Some(number)
+    }
+
+    /// Больше не ждать того, кто это говорит. Просьбу хозяина программа не трогает, а общую оставляет остальным.
+    pub(super) fn drops(&self, number: u64, whose: Whose) -> Dropped {
+        let mut requests = self.requests();
+        let Some(place) = requests.all.iter().position(|own| own.number == number) else {
+            return Dropped::Nothing;
+        };
+        let own = &mut requests.all[place];
+        if let Whose::Client(client) = whose {
+            let before = own.askers.len();
+            own.askers.retain(|asker| asker.client() != Some(client));
+            if own.askers.len() == before {
+                return Dropped::NotOwn;
+            }
+            // Начатое могло стоять на праве ушедшего: за просьбу берутся заново.
+            own.tries += 1;
+            if !own.askers.is_empty() {
+                return Dropped::Done;
+            }
+        }
+        requests.all.remove(place);
+        Dropped::Done
+    }
+
+    /// Забывает тех, кто лишился права, а с ними и просьбы, которые больше никому не нужны. Вернувшееся право их не возвращает.
+    fn forget_lapsed(requests: &mut Requests) {
+        requests.all.retain_mut(|own| {
+            let before = own.askers.len();
+            own.askers.retain(Asker::stands);
+            if own.askers.len() != before {
+                own.tries += 1;
+            }
+            !own.askers.is_empty()
+        });
     }
 
     /// За неё взялись. `None` — её уже сняли.
@@ -181,7 +252,8 @@ impl Postponed {
 
     /// За что браться сейчас, по порядку просьб. `has_come` — появилось ли недостающее. То, за что уже взялись, называют тоже: перестать — значит велеть бросить.
     pub(super) fn due(&self, has_come: impl Fn(VariantId, Lack) -> bool) -> Vec<Due> {
-        let requests = self.requests();
+        let mut requests = self.requests();
+        Self::forget_lapsed(&mut requests);
         let due = requests.all.iter().filter(|own| match own.stage {
             Stage::Waits(lack) => has_come(own.request.variant, lack),
             Stage::Underway(_) => true,
@@ -190,13 +262,15 @@ impl Postponed {
             number: own.number,
             variant: own.request.variant,
             key: format!("range:{}:{}", own.number, own.tries),
+            on_behalf: Asker::on_behalf(own.askers.iter()),
         })
         .collect()
     }
 
     /// Все живые просьбы, по порядку.
     pub fn listed(&self) -> Vec<Listed> {
-        let requests = self.requests();
+        let mut requests = self.requests();
+        Self::forget_lapsed(&mut requests);
         let listed = requests.all.iter().map(|own| Listed {
             number: own.number,
             variant: own.request.variant,
@@ -224,16 +298,17 @@ impl Craft for Forget {
     fn described(&self) -> Described {
         Described {
             id: FORGET,
-            summary: "Снимает просьбу cache.prepare, которая ждёт места в кеше или масок. Уже нарисованное остаётся в кеше. За просьбу успели взяться снова — работу бросают.",
+            summary: "Снимает просьбу cache.prepare, которая ждёт места в кеше или масок. Программа снимает только то, что просила сама, хозяин окна — любую. Уже нарисованное остаётся в кеше. За просьбу успели взяться снова — работу бросают.",
             doing: "Taking a request back",
             occupation: Occupation::Files,
             signs: SignsOfLife::Given,
             about: About::Beside,
-            rights: &[Right::Engineering],
+            // Остановить своё вправе всякий, кто это просил: прав для этого не нужно, как и для `job.cancel`.
+            rights: &[],
             acts_on: ActsOn::Whole,
             history: HistoryEffect::None,
             answer: Map::new(),
-            refusals: &[reasons::NOTHING_WAITS],
+            refusals: &[reasons::NOTHING_WAITS, reasons::OWNER_ONLY],
         }
     }
 
@@ -257,9 +332,14 @@ impl Craft for Forget {
 
     fn make(&self, input: &ForgetInput, underway: &Underway<'_>) -> Result<Made, Refusal> {
         let tools = underway.tools();
-        if !tools.ahead.known.postponed.is_over(input.request) {
-            let refusal = Refusal::new(RefusalCode::NotFound).because(reasons::NOTHING_WAITS);
-            return Err(refusal.in_field("request"));
+        let postponed = &tools.ahead.known.postponed;
+        let refused = match postponed.drops(input.request, Whose::stopped_by(underway)) {
+            Dropped::Done => None,
+            Dropped::Nothing => Some((RefusalCode::NotFound, reasons::NOTHING_WAITS)),
+            Dropped::NotOwn => Some((RefusalCode::Forbidden, reasons::OWNER_ONLY)),
+        };
+        if let Some((code, reason)) = refused {
+            return Err(Refusal::new(code).because(reason).in_field("request"));
         }
         // Работа, которая успела начаться, узнаёт об этом сразу.
         tools.attention.stir();
@@ -353,12 +433,12 @@ mod tests {
     fn a_request_lives_until_it_is_done_or_taken_back() {
         let postponed = Postponed::default();
         let first = postponed
-            .waits(None, request("3s"), Lack::Room, None)
+            .waits(Waiting::New(Asker::Owner), request("3s"), Lack::Room, None)
             .unwrap();
-        let again = postponed.waits(None, request("3s"), Lack::Room, None);
+        let again = postponed.waits(Waiting::New(Asker::Owner), request("3s"), Lack::Room, None);
         assert_eq!(again, Some(first), "о том же самом второй раз не помнят");
         let second = postponed
-            .waits(None, request("6s"), Lack::Room, None)
+            .waits(Waiting::New(Asker::Owner), request("6s"), Lack::Room, None)
             .unwrap();
         assert_eq!(keys(&postponed, false), Vec::<String>::new());
         let due = keys(&postponed, true);
@@ -371,11 +451,11 @@ mod tests {
             [due[0].clone()],
             "взялись — не бросают"
         );
-        postponed.waits(Some(first), request("3s"), Lack::Room, None);
+        postponed.waits(Waiting::Again(first), request("3s"), Lack::Room, None);
         assert_ne!(keys(&postponed, true)[0], due[0]);
 
         assert!(postponed.is_over(first) && !postponed.is_over(first));
-        let late = postponed.waits(Some(first), request("3s"), Lack::Room, None);
+        let late = postponed.waits(Waiting::Again(first), request("3s"), Lack::Room, None);
         assert_eq!(late, None, "её уже сняли");
         assert!(postponed.starts(first).is_none());
         let left: Vec<u64> = postponed.listed().iter().map(|own| own.number).collect();
@@ -388,8 +468,14 @@ mod tests {
     #[test]
     fn only_so_many_requests_are_kept() {
         let postponed = Postponed::default();
-        let ask =
-            |second: usize| postponed.waits(None, request(&format!("{second}s")), Lack::Room, None);
+        let ask = |second: usize| {
+            postponed.waits(
+                Waiting::New(Asker::Owner),
+                request(&format!("{second}s")),
+                Lack::Room,
+                None,
+            )
+        };
         assert!((1..=KEPT_AT_MOST).all(|second| ask(second).is_some()));
         assert_eq!(ask(KEPT_AT_MOST + 1), None);
         assert_eq!(postponed.listed().len(), KEPT_AT_MOST);

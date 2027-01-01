@@ -25,10 +25,13 @@ operations::reasons! {
     RIGHTS_KNOWN = "right.already_known", "Права этого коннектора в этой сессии уже названы.";
     NOT_GRANTED = "right.not_granted", "Такого права не выдавали.";
     DENIED = "right.denied", "Владелец прямо запретил.";
+    CLIENT_LIMITED = "right.client_limited", "Владелец урезал это самое подключение: соседям того же коннектора может быть можно.";
     OTHER_VARIANT = "right.other_variant", "Право выдано на другой вариант проекта.";
     OTHER_PROJECT = "right.other_project", "Право выдано на ветку другого проекта или не сказано, какого. Номера веток у каждого свои.";
     OUTSIDE_FOLDERS = "right.outside_folders", "Файл лежит вне папок, на которые выдано право.";
     PLACE_NOT_NAMED = "right.place_not_named", "Право ограничено местом, а место в просьбе не названо.";
+    NEEDS_FOLDER = "right.needs_folder", "Права на файлы действуют только в папках программы, а ни одной у неё нет.";
+    FOLDER_UNREADABLE = "right.folder_unreadable", "Папку из выдачи не прочесть: что ею прикрыто, неизвестно, и это закрыто.";
     EXPIRED = "right.expired", "Срок права вышел.";
     BYTES_SPENT = "right.bytes_spent", "Отдано столько байт, сколько разрешил владелец.";
     OWNER_SAID_NO = "right.owner_said_no", "Владелец ответил «нет».";
@@ -174,6 +177,10 @@ operations::reasons! {
     PIECE_NOT_WRITTEN = "cache.piece_not_written", "Кусок, который готовили впрок, не вышел. Показ обходится без него. Подробности видит владелец.";
     TRIAL_BROKE = "cache.trial_broke", "Проба записи сорвалась: помощник погиб, замолчал или не сохранил ответ. Негодной запись из-за этого не названа, и попробовать ещё раз можно сразу. Вид беды, если он известен, сказан в why.";
     FRAMES_ARE_OFF = "frames.off", "Готовые кадры монтажа выключены: настройка render_cache.frames.";
+    PHYSICS_NOTHING = "physics.nothing", "В этом монтаже никто не падает, ничего не льётся и не рябит: считать нечего.";
+    PHYSICS_NOT_REMOVED = "physics.not_removed", "Файл с посчитанной физикой не удалился. Что именно случилось, говорит why.";
+    PHYSICS_NEEDED_ELSEWHERE = "physics.needed_elsewhere", "Эта же сохранённая физика нужна и другому монтажу. Кому в этом проекте — в places (и коротко, номера веток, — в variants), каким соседним проектам — в projects. Удалить её всё равно: прислать question из этого отказа в поле agreed.";
+    PHYSICS_NOT_BROUGHT = "physics.not_brought", "Физику рядом с прежним файлом проекта не прочесть, и к новому она не доехала. Прежняя цела, а попробовать ещё раз можно: physics.move.";
     NOTHING_WAITS = "cache.nothing_waits", "Просьбы с таким номером нет: она исполнена, снята, или открыли другой проект. Живые называет cache.waiting.";
 
     // Службы: файлы и речь.

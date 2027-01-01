@@ -3,19 +3,20 @@
 use super::*;
 use crate::{
     decode::stream::DecodePath,
+    render::{FrameRenderer, RenderPace},
     test_support::{clip, gpu, read_pixels, read_texture, segment, timeline},
     timeline::{VisualContent, VisualStyle},
 };
 use gpu::{Format, Purpose, Size};
 use std::io::Write as _;
 
-const SIDE: PixelSize = PixelSize {
+pub(super) const SIDE: PixelSize = PixelSize {
     width: 320,
     height: 192,
 };
 
 /// Плавный переход цвета, свой у каждого кадра.
-fn color(frame: usize, column: u32, row: u32) -> [u8; 3] {
+pub(super) fn color(frame: usize, column: u32, row: u32) -> [u8; 3] {
     [
         (column * 200 / SIDE.width) as u8 + 20,
         (row * 200 / SIDE.height) as u8 + 20,
@@ -23,7 +24,7 @@ fn color(frame: usize, column: u32, row: u32) -> [u8; 3] {
     ]
 }
 
-fn picture(frame: usize) -> Texture {
+pub(super) fn picture(frame: usize) -> Texture {
     let bytes: Vec<u8> = (0..SIDE.height)
         .flat_map(|row| {
             (0..SIDE.width).flat_map(move |column| {

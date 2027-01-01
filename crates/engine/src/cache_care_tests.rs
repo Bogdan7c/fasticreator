@@ -129,7 +129,7 @@ fn the_oldest_goes_first_whatever_it_is_and_fresh_work_stays() {
     let foreign = home.put(CacheKind::Covers, "holiday.mp4", 900, 90);
     assert_eq!(
         measure(&home.0).0,
-        [300, 0, 100, 500, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        [300, 0, 100, 500, 0, 0, 0, 0, 0, 0, 0, 0]
     );
 
     tidied(&home, &limited(850));
@@ -149,7 +149,7 @@ fn a_kind_is_cleared_alone_and_the_answer_is_remembered() {
     let care = CacheCare::of(home.0.clone());
     assert_eq!(care.fill().usage(), None);
     assert!(!care.fill().is_full(1), "пока не смотрели, места хватает");
-    let left = CacheUsage([0, 0, 0, 500, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    let left = CacheUsage([0, 0, 0, 500, 0, 0, 0, 0, 0, 0, 0, 0]);
     let copy = care.fill().clone();
     let swept = care.clear(&[CacheKind::Covers], &|| false);
     assert_eq!((swept.freed, swept.left.unwrap()), (100, left));
@@ -314,4 +314,28 @@ fn a_tidied_shelf_gets_another_number() {
     assert_eq!(care.tidy(&limited(150), &|| false).freed, 100);
     assert_ne!(care.era(CacheKind::Frames), 0);
     assert_eq!(care.era(CacheKind::Covers), 0);
+}
+
+/// Физику впрок раньше складывали в кеш. Теперь её оттуда не берёт никто: своё уходит, чужое остаётся.
+#[test]
+fn a_shelf_that_is_no_more_is_emptied() {
+    let home = Home::new("retired");
+    let folder = home.0.join("physics");
+    fs::create_dir_all(&folder).unwrap();
+    let put = |name: &str| {
+        let path = folder.join(name);
+        fs::write(&path, [0; 100]).unwrap();
+        path
+    };
+    let ready = put("00000000000000aa");
+    let draft = put("00000000000000bb.77-part");
+    let foreign = put("notes.txt");
+    let care = CacheCare::of(home.0.clone());
+    let swept = care.tidy(&limited(10_000), &|| false);
+    assert_eq!(swept.freed, 200);
+    assert!(!ready.exists() && !draft.exists() && foreign.exists());
+    fs::remove_file(&foreign).unwrap();
+    care.tidy(&limited(10_000), &|| false).left.unwrap();
+    assert!(!folder.exists());
+    care.tidy(&limited(10_000), &|| false).left.unwrap();
 }

@@ -23,8 +23,15 @@
 //! | `stage` | Тела глазами клипов: позы для рисования |
 //! | `answers` | Короткие ответы окну о названных клипах |
 //! | `basis` | Что из прежнего расчёта пригодилось и почему остальное считают заново: словами |
-//! | `kept` | Посчитанное файлом: в кеше или рядом с проектом |
+//! | `kept`, `head` | Посчитанное файлом рядом с проектом: лента кусками, суммы и описание |
+//! | `shelf` | Папка с такими файлами: имена, и какой подойдёт миру |
+//! | `likeness` | Те же ли это предметы, если тела собрал другой компьютер |
+//! | `health` | Каким файлам в этом сеансе уже не верят |
+//! | `needs`, `luggage`, `abandoned` | Кому файлы ещё нужны, переезд за проектом и уборка |
+//! | `keeping`, `recording` | Запись такого файла: дело потока расчёта и глаза того, кто о ней попросил |
+//! | `shelved`, `known` | Физика монтажа, какой её знает диск, и что из этого знает окно |
 //! | `works` | Поток расчёта и память готовых миров |
+mod abandoned;
 mod across;
 mod actor;
 mod answers;
@@ -34,15 +41,27 @@ mod failure;
 mod fasten;
 mod films;
 mod gas;
+mod head;
+mod health;
 mod keeping;
 mod kept;
+mod known;
 mod lattice;
+mod likeness;
 mod limp;
+mod luggage;
 mod matter;
+mod needs;
+#[cfg(any(test, feature = "test-support"))]
+mod paper;
 mod pull;
+mod recording;
 mod rig;
 mod script;
+mod shelf;
+mod shelved;
 mod stage;
+mod standing;
 mod track;
 mod waves;
 mod weather;
@@ -52,10 +71,20 @@ mod works;
 pub use failure::on_purpose;
 pub(super) use films::Look;
 pub use films::Stock;
-pub use kept::{KeepPlace, KeepReport, KeptShelf, KeptStanding, folder_beside};
+pub use health::is_spoiling;
+pub use known::ShownWorld;
+pub use luggage::{Copied, Luggage, LuggagePiece, NotRemoved};
+pub use needs::{Needing, Shared, Sorted};
+#[cfg(any(test, feature = "test-support"))]
+pub use paper::PaperPhysics;
+pub use recording::{FinalBodies, KeepFailure, KeptFile, Recording};
+pub use shelf::{KeptShelf, folder_beside};
+pub use shelved::{DocumentPrint, MontagePhysics};
 pub(super) use stage::{Posed, carrier_posture_at, line_posture_at, stage_of};
+pub use standing::{CountedOn, KeptStanding, KeptTrouble};
 pub(super) use weather::{Weather, full::GRAVITY};
 pub use works::SolidsWorks;
+pub(crate) use works::Valve;
 
 use crate::model::{mask::MaskVector, settings::FrameSize};
 
@@ -102,6 +131,8 @@ mod gas_tests;
 #[cfg(test)]
 mod hit_tests;
 #[cfg(test)]
+mod kept_life_tests;
+#[cfg(test)]
 mod kept_tests;
 #[cfg(test)]
 mod lead_tests;
@@ -109,6 +140,8 @@ mod lead_tests;
 mod limp_tests;
 #[cfg(test)]
 mod matter_tests;
+#[cfg(test)]
+mod needs_tests;
 #[cfg(test)]
 mod picture_tests;
 #[cfg(test)]

@@ -76,6 +76,11 @@ impl PhysicsWatch {
         self.0.iter().all(Leaning::is_done)
     }
 
+    /// Дошли ли все эти расчёты до этого времени. Оно у каждого своё, от начала того монтажа, где он идёт.
+    pub(crate) fn is_counted_until(&self, at: MediaTime) -> bool {
+        self.0.iter().all(|leaning| leaning.is_done_until(at))
+    }
+
     /// Номера сбоев, из-за которых предметы стоят в то самое время, которое нужно. Отвечает сразу и сам расчёта не ждёт.
     pub fn breaks(&self) -> impl Iterator<Item = u64> {
         self.0.iter().filter_map(Leaning::broken)

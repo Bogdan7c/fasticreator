@@ -3,7 +3,14 @@ use super::*;
 use crate::app::equivalence_tests::start::id;
 use serde_json::json;
 
-pub(super) const ALL: &[&Intent] = &[&TEMPLATE, &CELL, &ACCEPT, &SCRUB, &EXPORT_NOWHERE, &MARKER];
+checked! {
+    a_saved_template_is_the_same_by_every_way: TEMPLATE,
+    a_written_cell_is_the_same_by_every_way: CELL,
+    an_accepted_branch_is_the_same_by_every_way: ACCEPT,
+    a_changed_setting_is_the_same_by_every_way: SCRUB,
+    a_marker_is_the_same_by_every_way: MARKER,
+    an_export_to_nowhere_is_refused_alike: EXPORT_NOWHERE,
+}
 
 /// Папка, которой нет ни на одной машине.
 const NOWHERE: &str = "/nonexistent-folder/film.mp4";
@@ -184,29 +191,4 @@ const SCRUB: Intent = Intent {
 fn open_variants(window: &mut Window) {
     window.harness.get_by_label_contains("Variant: ").click();
     window.settle();
-}
-
-#[test]
-fn a_saved_template_is_the_same_by_every_way() {
-    all_ways_agree(&TEMPLATE);
-}
-
-#[test]
-fn a_written_cell_is_the_same_by_every_way() {
-    all_ways_agree(&CELL);
-}
-
-#[test]
-fn an_accepted_branch_is_the_same_by_every_way() {
-    all_ways_agree(&ACCEPT);
-}
-
-#[test]
-fn a_changed_setting_is_the_same_by_every_way() {
-    all_ways_agree(&SCRUB);
-}
-
-#[test]
-fn a_marker_is_the_same_by_every_way() {
-    all_ways_agree(&MARKER);
 }

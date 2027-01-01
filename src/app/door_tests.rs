@@ -2,6 +2,9 @@
 //! просьбе человека, а сделанное рядом не пропадает ни при закрытии, ни при открытии другого проекта.
 mod meanwhile;
 mod never_stops;
+mod rights_matrix;
+mod rights_table;
+mod rights_window;
 mod settings;
 mod shelves;
 mod undoing;
@@ -116,13 +119,18 @@ impl Bench {
 
     /// Программа входит через уже заведённый коннектор.
     pub(super) fn enter(&mut self, connector: &str, secret: &str) -> Client {
+        self.enter_as("Helper", connector, secret)
+    }
+
+    /// То же под этим именем: им программа называет себя сама.
+    pub(super) fn enter_as(&mut self, name: &str, connector: &str, secret: &str) -> Client {
         let entrance = Entrance::knock(connector, secret).unwrap();
         let settings = Settings {
             answer_within: PATIENCE,
             reconnect_for: PATIENCE,
             // «Занято» хотят увидеть сразу, а не после повторов.
             retry_for: Duration::ZERO,
-            ..Settings::named("Helper").unwrap()
+            ..Settings::named(name).unwrap()
         };
         Client::connect(Local::at(self.address()), entrance, settings).unwrap()
     }

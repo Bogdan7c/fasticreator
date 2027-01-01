@@ -21,7 +21,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const PATIENCE: Duration = Duration::from_secs(60);
+pub(super) const PATIENCE: Duration = Duration::from_secs(60);
 
 fn program() -> PathBuf {
     let own = std::env::current_exe().unwrap();
@@ -54,7 +54,7 @@ fn command_at(home: &Path) -> Command {
 }
 
 /// Запущенная служба. Упала проверка — процесса после неё не остаётся.
-struct Served(Option<Child>);
+pub(super) struct Served(Option<Child>);
 
 impl Drop for Served {
     fn drop(&mut self) {
@@ -67,7 +67,7 @@ impl Drop for Served {
 
 impl Served {
     /// Открывает проект и отдаёт адрес своего канала.
-    fn start(home: &Path, project: &Path) -> (Self, String) {
+    pub(super) fn start(home: &Path, project: &Path) -> (Self, String) {
         let mut command = command_at(home);
         command.arg("--serve").arg(project);
         command.stdin(Stdio::null());
@@ -99,10 +99,11 @@ impl Served {
     }
 }
 
-/// Подключение с правом править, заведённое так, как это делает человек.
-fn connector(home: &Path) -> (String, String) {
+/// Подключение с правом править, заведённое так, как это делает человек. `more` — ключи с тем, что ему можно сверх правки.
+pub(super) fn connector(home: &Path, more: &[&str]) -> (String, String) {
     let mut command = command_at(home);
     command.args(["--connectors", "add", "Helper", "--level", "edit"]);
+    command.args(more);
     let output = command.output().unwrap();
     assert!(output.status.success(), "{output:?}");
     let said = String::from_utf8(output.stdout).unwrap();
@@ -119,7 +120,7 @@ fn left_by_the_service(intent: &Intent, start: &Start, from: &[u8]) -> Vec<u8> {
     let home = TempDir::new("stand-process");
     let file = home.file("intent.fcreator");
     std::fs::write(&file, from).unwrap();
-    let (name, secret) = connector(home.path());
+    let (name, secret) = connector(home.path(), &[]);
     let (served, address) = Served::start(home.path(), &file);
     let entrance = Entrance::knock(&name, &secret).unwrap();
     let settings = Settings {

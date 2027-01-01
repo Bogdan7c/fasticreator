@@ -4,7 +4,7 @@
 //! лежат на диске и годятся до смены видеокарты или драйвера.
 use super::{
     films::{KnownFilms, Measuring},
-    helper::{self, Pace},
+    helper::{self, Helper, Pace},
     turns::{Drops, Urgent, Waits},
 };
 use crate::{
@@ -173,7 +173,9 @@ impl Craft for Measure {
             let task = CacheTask::Trial { format: *format };
             shown.says(Some(*format), all - place);
             let mut say = |done| underway.report_in_loop((place as f32 + done) / all as f32);
-            match helper::make(underway, &task, Pace::ASKED, &(), &mut say)? {
+            // Один процесс — один кодер: у каждого формата помощник свой.
+            let mut helper = Helper::default();
+            match helper::make(underway, &mut helper, &task, Pace::ASKED, &(), &mut say)? {
                 // Приговор вынес и записал помощник: отказ кодера видел только он.
                 Ok(_) => {
                     trials.refresh(*format);

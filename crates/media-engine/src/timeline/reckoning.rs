@@ -78,7 +78,12 @@ impl Leaning {
 
     /// Дошёл ли расчёт до всего нужного. Сорвавшийся дальше не пойдёт, и ждать от него нечего.
     pub fn is_done(&self) -> bool {
-        self.reckoning.is_done_until(self.whole.end)
+        self.is_done_until(self.whole.end)
+    }
+
+    /// Дошёл ли он до этого времени или до конца нужного. По этому видно, что долгий расчёт идёт, а не завис.
+    pub fn is_done_until(&self, at: MediaTime) -> bool {
+        self.reckoning.is_done_until(at.min(self.whole.end))
     }
 }
 

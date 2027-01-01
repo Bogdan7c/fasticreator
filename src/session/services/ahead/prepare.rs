@@ -5,6 +5,7 @@
 //! [`Choice`]. Сама она берётся за дело, только когда монтаж показывает окно: без него готовое не нужно никому, пока о нём не попросят.
 use super::{
     choice::{Choice, pace_of},
+    helper::Helper,
     making::{Ended, do_everything, do_one},
     measure::HAND,
     pieces::Piece,
@@ -114,14 +115,17 @@ impl Prepare {
                 known.is_over(due.number);
                 return None;
             };
-            Some(Wanted::new(due.key, move || {
+            let number = due.number;
+            let order = move || {
                 let errand = PrepareErrand::Again {
-                    number: due.number,
+                    number,
                     frozen: Box::new(frozen.clone()),
                     waits: self.urgent.waits(Drops::LightWork),
                 };
                 Ordered::ahead(frozen.clone(), errand)
-            }))
+            };
+            // Продолжают по прежней просьбе — значит, и на праве того, кто просил.
+            Some(Wanted::new(due.key, order).on_behalf(due.on_behalf))
         });
         due.collect()
     }
@@ -273,7 +277,8 @@ impl Craft for Prepare {
                 let obstacles = underway.tools().ahead.known.preparing.obstacles();
                 let pace = pace_of(piece, obstacles, underway.settings().calm);
                 let mut say = |share: f32| underway.report(share);
-                match do_one(piece, document, pace, underway, &mut say)? {
+                let mut helper = Helper::default();
+                match do_one((piece, document), pace, &mut helper, underway, &mut say)? {
                     Ended::Lost(refusal) => Err(refusal),
                     // О такой неудаче не помнят: понадобится — возьмутся снова.
                     Ended::Swept => Err(Refusal::new(RefusalCode::Busy)),

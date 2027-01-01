@@ -165,7 +165,6 @@ fn color_of(kind: CacheKind, theme: &AppTheme) -> Color32 {
         CacheKind::Originals => theme.contrast_pressed,
         CacheKind::Proxies => theme.clip_video,
         CacheKind::Transcripts => theme.text_disabled,
-        CacheKind::Physics => theme.clip_shape,
     }
 }
 

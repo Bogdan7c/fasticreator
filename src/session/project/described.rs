@@ -228,6 +228,8 @@ fn saving(action: Capability) -> Capability {
 fn replacing(action: Capability) -> Capability {
     Capability {
         output: output_schema::<ProjectOpened>(),
+        // Расставаясь, работу могут попросить сберечь: тогда нужно и право на сохранение.
+        rights_by_input: vec![Right::SaveProject],
         ..action
     }
 }
@@ -253,6 +255,7 @@ fn action(
         output: json!({ "type": "null" }),
         rights: rights.to_vec(),
         // Файл у веток один, и открывают проект тоже целиком.
+        rights_by_input: Vec::new(),
         acts_on: ActsOn::Whole,
         history: HistoryEffect::None,
         can_cancel: false,

@@ -6,8 +6,9 @@
 //! [`Coder`]: crate::engine::coder::Coder
 use super::nurse::ByTheRow;
 use crate::{
-    cache_making::{CacheTask, Minder, Stop, Wish},
+    cache_making::{self, CacheTask, Minder, Stop, Wish},
     engine::{
+        coder::Coder,
         helper_channel::{HelperFailure, Skipped},
         helpers::Nurse,
     },
@@ -59,9 +60,52 @@ pub(super) enum Done {
     Skipped(Skipped),
 }
 
+/// Помощник одной работы вместе с кодером. Между делами он остаётся, только пока рисует отрезок кусок за куском ([`cache_making::Helper`]).
+#[derive(Default)]
+pub(super) struct Helper {
+    // Порядок важен: сперва не станет процесса, а потом отдадут кодер.
+    process: cache_making::Helper,
+    coder: Option<Coder>,
+    /// Из чего он собрал свой монтаж.
+    made_from: Option<MadeFrom>,
+}
+
+/// Приметы того, что на диске: стёртых плёнок и появившихся масок помощник, который собрал монтаж раньше, не заметил бы.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct MadeFrom {
+    /// Номера полок, с которых читают.
+    pub shelves: Vec<u64>,
+    /// Сколько раз прибавлялось масок и накидок.
+    pub masks: [u64; 2],
+}
+
+impl Helper {
+    /// Прощается с тем, кто ждёт следующего куска: он больше не нужен или кодер нужен видео.
+    pub fn leaves(&mut self, underway: &Underway<'_>) {
+        self.process.leaves(&ByTheRow(underway));
+        self.coder = None;
+    }
+
+    /// На диске другое — монтаж собирают заново, а с ним и падение считают с начала.
+    pub fn works_from(&mut self, made_from: MadeFrom, underway: &Underway<'_>) {
+        if self.made_from.as_ref() != Some(&made_from) {
+            self.leaves(underway);
+            self.made_from = Some(made_from);
+        }
+    }
+
+    /// Начинается видео, а мы как раз ни за что не взялись: кодер отдают сразу.
+    pub fn yields(&mut self, underway: &Underway<'_>) {
+        if self.process.is_resting() && underway.tools().attention.is_exporting() {
+            self.leaves(underway);
+        }
+    }
+}
+
 /// Делает дело от начала до конца. Внутренний ответ — чем кончил сам помощник, внешний отказ — ему и не дали: остановили работу или он не завёлся.
 pub(super) fn make(
     underway: &Underway<'_>,
+    helper: &mut Helper,
     task: &CacheTask,
     pace: Pace,
     watch: &dyn Watch,
@@ -74,18 +118,31 @@ pub(super) fn make(
         watch,
     };
     loop {
-        if !underway.wait_until_free(pace.before) {
-            return Err(left());
+        // Кодер у того, кто остался с прошлого куска. Ждать с ним покоя нельзя: это держало бы видео. Замереть он может и посреди дела.
+        let had_rested = helper.process.is_resting();
+        if !had_rested {
+            if !underway.wait_until_free(pace.before) {
+                return Err(left());
+            }
+            helper.coder = tools.attention.borrow_coder();
+            if helper.coder.is_none() {
+                underway.step();
+                underway.wait_for_news_within(LOOKS_EVERY);
+                continue;
+            }
         }
-        let Some(_coder) = tools.attention.borrow_coder() else {
-            underway.step();
-            underway.wait_for_news_within(LOOKS_EVERY);
-            continue;
-        };
         watch.begins();
-        match (tools.ahead.making)(task, &minder, say) {
+        let made = (tools.ahead.making)(task, &mut helper.process, &minder, say);
+        if !helper.process.is_resting() {
+            helper.coder = None;
+        }
+        match made {
             Ok(()) => return Ok(Ok(Done::Written)),
             Err(Stop::Skipped(why)) => return Ok(Ok(Done::Skipped(why))),
+            // Сломаться у него могло и то, что осталось от прежних кусков. Они уже на полке, а этот начнёт свежий помощник: не выйдет и у него — виноват сам кусок.
+            Err(Stop::Failed(failure)) if had_rested => {
+                eprintln!("Помощник, который остался с прошлого куска, не справился: {failure:?}");
+            }
             Err(Stop::Failed(failure)) => return Ok(Err(failure)),
             Err(Stop::NotStarted(why)) => {
                 let refusal = Refusal::new(RefusalCode::Failed);

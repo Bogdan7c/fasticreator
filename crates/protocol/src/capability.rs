@@ -49,6 +49,10 @@ pub struct Capability {
     pub input: Value,
     pub output: Value,
     pub rights: Vec<Right>,
+    /// Права, которых сверх `rights` потребует то, что названо во входе: файл по пути, свой код, инженерная настройка. Какое из них
+    /// понадобится, решает сам вход, а отказ называет недостающее.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rights_by_input: Vec<Right>,
     /// Называют всегда: умолчания у этого нет, и забыть о нём новая возможность не может.
     pub acts_on: ActsOn,
     pub history: HistoryEffect,

@@ -32,6 +32,8 @@ fn every_event_is_accounted_for() {
         // Состояния, после которых пришли новые. Их не обещали, но в счёт разрыва они могли попасть раньше.
         let mut outdated: BTreeSet<u64> = BTreeSet::new();
         let mut passing = 0;
+        // Право отняли целиком: подписка на эти темы оборвана, и вернувшееся слышат только по новой.
+        let mut is_cut = false;
         let (mut last_heard, mut passing_heard) = (0, 0);
         for step in 0..300 {
             match dice.below(12) {
@@ -55,14 +57,31 @@ fn every_event_is_accounted_for() {
                     }
                 }
                 9 => {
+                    let was_open = !open.is_empty();
                     open = (1..=3).filter(|_| dice.below(2) == 0).collect();
                     let mut grant = allow(Right::ReadProject);
                     grant.scope.variants = open.iter().copied().map(VariantId).collect();
                     let grants = if open.is_empty() { vec![] } else { vec![grant] };
                     hub.set_rights(owner, &connector("reader"), rights(grants), at(0))
                         .unwrap();
+                    // Отозванное уходит из очереди вместе с правом: его больше не обещают, но в счёт разрыва оно могло
+                    // попасть раньше.
+                    promised.retain(|number, variant| {
+                        let is_kept = *variant == 0 || open.contains(variant);
+                        if !is_kept {
+                            outdated.insert(*number);
+                        }
+                        is_kept
+                    });
                     // Перемена прав — тоже важное событие и приходит всегда.
                     promised.insert(hub.last_event().0, 0);
+                    is_cut |= was_open && open.is_empty();
+                    if is_cut && !open.is_empty() {
+                        listen(&mut hub, link, &[Topic::Document, Topic::Playback], at(0));
+                        promised.clear();
+                        outdated.clear();
+                        is_cut = false;
+                    }
                 }
                 _ => {
                     let most = usize::try_from(1 + dice.below(6)).unwrap();

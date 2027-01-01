@@ -366,6 +366,54 @@ fn a_lost_file_is_left_out() {
     studio.until("файл вернулся", |own| own.asked() == (2, 1));
 }
 
+/// Слушать просила программа — значит, и дальше слушают по её праву. Отобрали — новое не слушают, а возвращённое право прежней просьбы не оживляет.
+#[test]
+fn listening_for_a_program_ends_with_its_right() {
+    const RIGHTS: [Right; 3] = [Right::ReadProject, Right::ReadContent, Right::EditDirectly];
+    let studio = Studio::new();
+    let bench = &studio.bench;
+    let program = bench.guest("listener", &RIGHTS);
+    let job = bench.orders(program, TRANSCRIBE, json!({}));
+    studio.until("начали", |own| own.asked() == (1, 1));
+    studio.has_heard(&[("раз два", 1.0)]);
+    assert!(matches!(bench.ended(job), JobState::Done { .. }));
+    assert!(studio.speech().listens());
+
+    bench.gives("listener", &[Right::ReadProject]);
+    assert!(!studio.speech().listens(), "отобранное видно сразу");
+    bench.gives("listener", &RIGHTS);
+    studio.adds_a_clip();
+    // Заказ человека доказывает, что после правки службы уже спросили.
+    let stop = bench.orders(bench.owner, STOP, json!({}));
+    assert!(matches!(bench.ended(stop), JobState::Done { .. }));
+    assert_eq!(studio.asked().0, 1, "новое место слушать было некому");
+}
+
+/// Просьбу человека программа своим уходом или отзывом не снимает.
+#[test]
+fn a_persons_listening_outlives_a_programs_rights() {
+    const RIGHTS: [Right; 3] = [Right::ReadProject, Right::ReadContent, Right::EditDirectly];
+    let studio = Studio::new();
+    let bench = &studio.bench;
+    let job = studio.transcribes();
+    studio.until("начали", |own| own.asked() == (1, 1));
+    studio.has_heard(&[]);
+    assert!(matches!(bench.ended(job), JobState::Done { .. }));
+    let program = bench.guest("listener", &RIGHTS);
+    let job = bench.orders(program, TRANSCRIBE, json!({}));
+    assert!(matches!(bench.ended(job), JobState::Done { .. }));
+    let stop = bench.orders(program, STOP, json!({}));
+    assert!(matches!(bench.ended(stop), JobState::Done { .. }));
+    assert!(studio.speech().listens(), "своё остановила, чужое осталось");
+
+    bench.gives("listener", &[]);
+    assert!(studio.speech().listens());
+    studio.adds_a_clip();
+    studio.until("человеку слушают дальше", |own| {
+        own.asked().1 == 2
+    });
+}
+
 /// Монтаж поправили, а служба до правки ещё не дошла. Молчание нового клипа — не пауза: о нём пока не известно ничего.
 #[test]
 fn gaps_are_never_told_about_a_montage_nobody_has_heard() {

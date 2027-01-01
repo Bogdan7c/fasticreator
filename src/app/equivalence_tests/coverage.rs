@@ -15,7 +15,7 @@ const NOT_YET: &str = "ещё не сделано";
 const SAME_ROAD: &str = "та же дорога, что ";
 
 /// Всё, что меняет проект или делает что-то вне него. Чтения и ресурсы сравнивает сам стенд.
-fn doing_names() -> BTreeSet<String> {
+pub(super) fn doing_names() -> BTreeSet<String> {
     let (host, _bare) = stand::bare_kernel_of_nothing();
     let mut asker = stand::direct(&host, "coverage");
     let list = match asker.ask(Request::Capabilities) {

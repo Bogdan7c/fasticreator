@@ -13,6 +13,7 @@
 //! Причина внутри процесса не найдена. После сброса видеоблока Mesa завершает весь процесс
 //! (`abort`), а вместе с редактором пропали бы несохранённые правки.
 mod audio;
+pub(crate) mod coder;
 #[cfg(target_os = "linux")]
 mod folder;
 #[cfg(any(test, not(target_os = "linux")))]
@@ -36,6 +37,7 @@ use crate::{
     time::{FrameRate, Frames, MediaRange, MediaTime},
     timeline::{PixelSize, Timeline},
 };
+use ffmpeg_next::ffi;
 use muxer::{Muxer, drain};
 pub(crate) use place::UnfinishedFile;
 pub use place::{DraftFile, DraftOfAnother, FileMark, FolderMark, IfTaken, Publishing};
@@ -102,6 +104,19 @@ impl ExportSettings {
 }
 
 impl Container {
+    /// Хранит ли он заголовок кодека отдельно от кадров.
+    pub(crate) fn needs_global_header(self) -> bool {
+        let Ok(name) = std::ffi::CString::new(self.muxer()) else {
+            return false;
+        };
+        // SAFETY: имя кончается нулём; описание контейнера статическое, пустое проверяется.
+        let flags = unsafe {
+            let muxer = ffi::av_guess_format(name.as_ptr(), std::ptr::null(), std::ptr::null());
+            if muxer.is_null() { 0 } else { (*muxer).flags }
+        };
+        flags & ffi::AVFMT_GLOBALHEADER != 0
+    }
+
     /// Имя модуля записи в FFmpeg.
     pub(crate) const fn muxer(self) -> &'static str {
         match self {

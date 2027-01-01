@@ -417,7 +417,7 @@ fn voices_of_every_variant_are_cleaned() {
     );
 }
 
-/// Чистить не велено — просить не о чем, а чужой программе ход очистки виден только с правом на содержимое.
+/// Чистить не велено — просить не о чем. Ход очистки читают те, кому открыт проект.
 #[test]
 fn only_an_ordered_voice_can_be_asked_for() {
     let studio = Studio::new();
@@ -425,9 +425,13 @@ fn only_an_ordered_voice_can_be_asked_for() {
     let clip = json!({ "clip": studio.clips[0].name() });
     let refusal = bench.acts(bench.owner, CLEAN, clip).unwrap_err();
     assert_eq!(reason(&refusal), reasons::VOICE_NOT_CLEANED);
-    let guest = bench.guest("watcher", &[Right::ReadProject]);
-    let refusal = bench.reads(guest, "voice.status", json!({})).unwrap_err();
+    let stranger = bench.guest("stranger", &[Right::ReadContent]);
+    let refusal = bench
+        .reads(stranger, "voice.status", json!({}))
+        .unwrap_err();
     assert_eq!(refusal.code, RefusalCode::Forbidden);
+    let watcher = bench.guest("watcher", &[Right::ReadProject]);
+    bench.reads(watcher, "voice.status", json!({})).unwrap();
     assert!(studio.voices.asked().is_empty());
 }
 

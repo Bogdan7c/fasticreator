@@ -284,7 +284,7 @@ pub(super) fn differences(way: Way, hand: &Seen, seen: &Seen) -> Vec<String> {
 }
 
 /// Места, в которых два документа говорят разное: по ним и ищут, кто из двоих прав.
-fn apart(one: &Value, other: &Value, path: &str) -> Vec<String> {
+pub(super) fn apart(one: &Value, other: &Value, path: &str) -> Vec<String> {
     match (one, other) {
         _ if one == other => Vec::new(),
         (Value::Object(one), Value::Object(other)) => {

@@ -372,6 +372,8 @@ impl<'a> Lab<'a> {
             }],
             remembered: None,
             files: Vec::new(),
+            rights: Vec::new(),
+            permit: None,
             jobs_at_most: usize::MAX,
         };
         let models = self.stage.tools.models.known().catalogue();
@@ -412,11 +414,14 @@ impl<'a> Lab<'a> {
             helpers: &helpers,
             patience: Duration::from_secs(1),
         };
-        let nothing = |_: &Project, _: &Knowledge| InputVersions::new();
+        // Служба, которая ставит файл сама, сверяется с ядром посреди дела: вход у неё прежний.
+        let now = |document: &Project, knowledge: &Knowledge| {
+            Inputs::versions(service.inputs(&parcel.errand, document, knowledge))
+        };
         let inputs = service.inputs(&parcel.errand, document, knowledge);
         let is_free = inputs.are_none();
         let order = parcel.order_of(&run);
-        let underway = Underway::new((&self.host, &run), &desk, (None, order), &nothing);
+        let underway = Underway::new((&self.host, &run), &desk, (None, order), &now);
         let made = service.make(&parcel.errand, &underway);
         assert!(
             !underway.has_entered_late(),

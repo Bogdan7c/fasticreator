@@ -37,8 +37,7 @@ crates/media-engine/src/render/shapes/tests.rs::price_of_a_hundred_shapes | за
 crates/media-engine/src/render/sweep/tests.rs::price_of_the_blur | замер скорости
 crates/media-engine/src/render/tests.rs::bench_two_animated_layers | замер скорости на своём файле
 crates/media-engine/src/smooth/tests.rs::cuts_and_repeats_of_a_real_file | нужно видео
-crates/media-engine/src/stacks/tests.rs::a_made_stack_looks_like_the_live_picture | кодирует на видеокарте: только отдельным процессом
-crates/media-engine/src/stacks/tests.rs::a_stack_with_holes_says_so_and_leaves_nothing_when_stopped | кодирует на видеокарте: только отдельным процессом
+crates/media-engine/src/stacks/tests.rs::one_card_coder_writes_every_part | кодирует на видеокарте: только отдельным процессом
 crates/media-engine/src/steady/hard_tests.rs::table_of_hard_footage | стенд для замеров, не проверка
 crates/media-engine/src/steady/rim_tests.rs::a_tripod_needs_less_zoom_when_edges_come_from_neighbours | кодирует на видеокарте: только отдельным процессом
 crates/media-engine/src/steady/rim_tests.rs::edges_of_a_bright_clip_are_as_bright_as_the_clip | кодирует на видеокарте: только отдельным процессом
@@ -67,6 +66,7 @@ crates/physics/tests/solids.rs::ten_seconds_cost | замер, а не пров�
 crates/physics/tests/ties.rs::ten_seconds_cost | замер, а не проверка
 crates/trace/tests/cost.rs::cost_of_one_record | замер, а не проверка
 src/app/black_box_tests/page.rs::diagnostics_gallery | пишет картинки в FASTICREATOR_GALLERY
+src/app/door_tests/rights_window.rs::rights_gallery | пишет картинки в FASTICREATOR_GALLERY
 src/app/icon_sheet_tests.rs::capture_icon_sheet | Рисует лист значков в target/icon-sheet: его смотрит человек
 src/app/load_tests.rs::selection_cost_of_three_thousand_clips | замер, а не проверка
 src/app/window_cost_tests.rs::window_cost | замер, а не проверка
@@ -99,3 +99,6 @@ tests/export_helper.rs::hevc_mkv_is_written_by_a_separate_process | нужен �
 tests/export_helper.rs::hevc_mov_is_written_by_a_separate_process | нужен кодер видеокарты; запускать отдельно от остальных
 tests/serve_engine.rs::a_program_exports_a_video_without_a_window | нужен кодер видеокарты; запускать отдельно от остальных
 tests/serve_sdk.rs::an_outside_program_exports_a_range | нужен кодер видеокарты; запускать отдельно от остальных
+crates/engine/src/cache_making/fall_cost_tests.rs::fall_cost_of_films | замер: нужен кодер видеокарты, и процесс свой
+crates/engine/src/cache_making/fall_cost_tests.rs::fall_cost_of_physics | замер
+crates/engine/src/solids/likeness_tests.rs::the_same_picture_on_two_cards | замер: нужны две видеокарты

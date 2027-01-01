@@ -58,7 +58,7 @@ mod wire;
 
 pub use actions::{Piece, own_actions};
 pub use actions::{PlacedOrder, Placing};
-pub use ahead::Everywhere;
+pub use ahead::{Everywhere, Requester};
 pub use endings::{InputsNow, JobEnd};
 pub use files::AllowedFile;
 pub use host::{Host, Learned, MayLose, NoEdits, Opened, Parting, ProjectTurn, Settings, WeakHost};
