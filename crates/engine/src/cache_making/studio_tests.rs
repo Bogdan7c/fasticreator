@@ -173,14 +173,17 @@ fn a_fall_lost_in_the_middle_starts_the_part_again() {
     let task = FramesTask::of_part(montage, FramesShelf::Playback, 0, look);
     let orders = Orders::default();
     let mut studio = Some(Studio::plain(&gpu, &task, &orders).unwrap());
+    // Полка у проверок общая, и своё за собой убирают. Но прошлый запуск мог упасть раньше, а найди помощник его ролик, он ничего бы и не рисовал.
+    let clears = |studio: &Studio| {
+        let part = SurveyedPart::alone(&studio.montage.timeline, 0);
+        let name = format!("{:016x}", part.whole().unwrap().number());
+        std::fs::remove_dir_all(FramesShelf::Playback.folder().join(name))
+    };
+    let _ = clears(studio.as_ref().unwrap());
     make(&gpu, &task, &mut studio, &orders, &mut |_| ()).unwrap();
     let studio = studio.unwrap();
     assert_eq!(studio.let_downs, 1, "монтаж собрали снова");
     let whole = MediaRange::new(MediaTime::ZERO, studio.montage.timeline.duration);
     assert!(!studio.montage.physics_over(whole).is_recounted());
-    let part = SurveyedPart::alone(&studio.montage.timeline, 0);
-    let own = FramesShelf::Playback.folder();
-    let own = own.join(format!("{:016x}", part.whole().unwrap().number()));
-    // Ролик готов, несмотря ни на что. Полка у проверок общая, и своё за собой убирают.
-    std::fs::remove_dir_all(own).unwrap();
+    clears(&studio).expect("ролик готов, несмотря ни на что");
 }
