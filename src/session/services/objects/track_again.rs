@@ -79,6 +79,8 @@ impl TrackAgainInput {
 pub struct TrackAgainErrand {
     object: ObjectId,
     sought: Sought,
+    /// Часть файла назвал заказчик. Иначе её берут у прежнего пути и длины видео, и она меняется вместе с ними.
+    is_part_named: bool,
     file: PathBuf,
     profile: Option<color::Profile>,
     network: Option<Called>,
@@ -149,6 +151,7 @@ impl Craft for TrackAgain {
         let known = known_object(&frozen.document, object)?;
         let drawn_at = known.drawn_at();
         let footage = Footage::of(&frozen.document, known.source(), "object")?;
+        let is_part_named = input.within.is_some();
         let span = match input.within {
             Some(part) => footage.part((Some(part), "within"), (drawn_at, "within"), &around)?,
             None => footage.same_part(known).ok_or_else(|| frame_gone(object))?,
@@ -172,6 +175,7 @@ impl Craft for TrackAgain {
         let errand = TrackAgainErrand {
             object,
             sought,
+            is_part_named,
             claim: claim.map_err(repairing)?,
             variant: frozen.variant,
             file: footage.file,
@@ -181,12 +185,15 @@ impl Craft for TrackAgain {
         Ok(Ordered::about(frozen, errand))
     }
 
-    /// Вход — весь прежний путь: поправили рукой хоть один его кадр, и рукой поставленное важнее найденного.
+    /// Вход — что решили искать и весь прежний путь: поправили рукой хоть один его кадр, и рукой поставленное важнее найденного.
     fn inputs(&self, errand: &TrackAgainErrand, document: &Project, _: &Knowledge) -> Inputs {
         let source = errand.sought.source;
         let replaced = document.replaced_whole(errand.object);
         let replaced = replaced.map(|own| ("replaced".to_owned(), print_of(&own)));
-        let own = Footage::input(document, source).into_iter().chain(replaced);
+        let sought = errand.sought_by(document);
+        let sought = sought.map(|own| ("sought".to_owned(), print_of(&own)));
+        let own = Footage::input(document, source).into_iter();
+        let own = own.chain(sought).chain(replaced);
         Inputs::of(own).with_files(document.media_source(source))
     }
 
@@ -213,6 +220,16 @@ fn frame_gone(object: ObjectId) -> Refusal {
 }
 
 impl TrackAgainErrand {
+    /// Что искали бы, попроси об этом же сейчас: первая рамка, её кадр и часть файла. Другое — найденное по прежнему предмету не подходит.
+    fn sought_by(&self, document: &Project) -> Option<String> {
+        let known = document.tracked_objects().get(self.object)?;
+        let part = (!self.is_part_named).then(|| {
+            let footage = Footage::of(document, known.source(), "object").ok()?;
+            footage.same_part(known)
+        });
+        Some(format!("{:?}", (known.drawn_at(), known.outline(), part)))
+    }
+
     /// Что искать в том, что лежит в файле на самом деле. Документ обещает не меньше материала, чем берут клипы, а видео могло стать и короче.
     fn sought_in_file(&self, underway: &Underway<'_>) -> Result<Sought, Refusal> {
         let media = self.sought.source.name();
