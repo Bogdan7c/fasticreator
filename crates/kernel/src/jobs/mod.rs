@@ -10,7 +10,7 @@ mod publishing;
 mod run;
 mod series;
 
-pub use errand::{Errand, Taken};
+pub use errand::{Errand, Over, Taken};
 pub use order::{InSeries, JobOrder, JobSeries, ResultIs, WhenClientLeaves};
 pub use overdue::{Overdue, Unawaited};
 pub use own::{Ending, OwnJob};
@@ -678,6 +678,9 @@ impl Jobs {
             let is_done = matches!(state, JobState::Done { .. });
             if let Some(ending) = Ending::of(&state) {
                 entry.signal.end(ending);
+            }
+            if let Some(over) = &entry.over {
+                over.mark();
             }
             let told = entry.view(state, now);
             self.changes.push(told.clone());
