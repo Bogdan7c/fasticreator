@@ -23,7 +23,7 @@ use crate::{
 };
 use egui::{Key, Modifiers, Vec2, accesskit::Role};
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
-use kernel::{Arrival, DiskFiles, Link, Rights, Session, Standing};
+use kernel::{Arrival, DiskFiles, Link, Rights, Session, Standing, names_a_place};
 use protocol::{
     ClientKind, ClientName, ConnectorId, Decision, Grant, Greeting, MakeVariant, RemoveVariant,
     Right, Scope, VariantId,
@@ -165,7 +165,15 @@ pub(super) fn neighbour_of(app: &mut EditorApp) -> (Session, Link) {
     let grants = Right::ALL.iter().map(|right| Grant {
         right: *right,
         decision: Decision::Allow,
-        scope: Scope::default(),
+        // Права на файлы без папки не дают ничего, а куда пишет сосед, решает каждая проверка.
+        scope: Scope {
+            folders: if names_a_place(*right) {
+                vec!["/".to_owned()]
+            } else {
+                Vec::new()
+            },
+            ..Scope::default()
+        },
     });
     host.set_rights(&connector, Rights::read(&DiskFiles, grants.collect()));
     let arrival = Arrival {
