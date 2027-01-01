@@ -115,7 +115,7 @@ impl Held {
                 None
             }
             Finished::NotNow(run) => Some(Self {
-                run,
+                run: *run,
                 finish,
                 placed,
             }),
