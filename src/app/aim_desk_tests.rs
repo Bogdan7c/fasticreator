@@ -3,7 +3,9 @@ use super::{
     super::{
         editing_tests::{PRIMARY, Window, seconds},
         object_desk::tests::ready,
-        tracking_desk::tests::{FRAMES, answer, objects, opened, order_count, ordered, sightings},
+        tracking_desk::tests::{
+            FRAMES, answer, objects, opened, order_count, ordered, sightings, wait_for_orders,
+        },
     },
     *,
 };
@@ -30,6 +32,8 @@ use projection::Quad;
 pub(in crate::app) const FACE: ([f32; 2], [f32; 2]) = ([0.6, 0.4], [0.1, 0.2]);
 /// Его середина в пикселях проекта 1920×1080 от середины кадра.
 pub(in crate::app) const ON_FACE: [f32; 2] = [0.15 * 1920.0, 0.0];
+/// Что говорят, когда брошенное разрезали раньше, чем для него нашли путь.
+const WAS_CUT: &str = "The clip was cut while its target was being tracked, so nothing follows it now. Select a part and use Track an object.";
 const LABEL: Quad = Quad([[-0.1, -0.06], [0.1, -0.03], [0.1, 0.05], [-0.1, 0.08]]);
 
 /// Клип на экране, в кадре одно лицо, а вокруг середины — предмет и его часть.
@@ -418,7 +422,7 @@ fn a_cut_before_the_window_hears_is_noticed_too() {
     sought_without_frames(&mut window);
     Fate::Cut.befalls(&mut window);
     wait_for_place(&mut window);
-    assert_eq!(order_count(&mut window), 0);
+    wait_for_orders(&mut window, 0);
     assert_eq!(window.app().state.last_notice.as_deref(), Some(WAS_CUT));
     let titles = window.clips(TrackKind::Text);
     assert!(titles.iter().all(|clip| clip.follow().is_none()));
@@ -497,7 +501,7 @@ fn a_cut_clip_gets_no_path_and_the_person_is_told() {
             }
             fate.befalls(&mut window);
             faces_are_seen(&mut window);
-            assert_eq!(order_count(&mut window), usize::from(follows), "{fate:?}");
+            wait_for_orders(&mut window, usize::from(follows));
             if follows {
                 finish(&mut window);
             }

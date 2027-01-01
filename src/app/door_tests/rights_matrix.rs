@@ -45,6 +45,10 @@ const DECLARED: &[(&str, &[Right])] = &[
         "media.source.renew",
         &[Right::EditDirectly, Right::ReadFiles],
     ),
+    (
+        "media.source.check",
+        &[Right::EditDirectly, Right::ReadFiles],
+    ),
     ("settings.set", &[Right::ChangeSettings]),
     ("settings.reset", &[Right::ChangeSettings]),
     ("shelf.put", &[Right::ChangeShelves]),

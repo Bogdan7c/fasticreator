@@ -97,7 +97,6 @@ look.add	ещё не сделано
 look.forget	ещё не сделано
 look.remove	ещё не сделано
 look.rename	ещё не сделано
-marker.delete	ещё не сделано
 marker.move	ещё не сделано
 marker.rename	ещё не сделано
 mask.add	ещё не сделано
@@ -115,6 +114,7 @@ media.recognize	нет пути в окне
 media.relink	ещё не сделано
 media.renew	нет пути в окне
 media.set_color	ещё не сделано
+media.source.check	нет пути в окне
 media.source.renew	нет пути в окне
 models.fetch	ещё не сделано
 motion.add	ещё не сделано

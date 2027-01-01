@@ -73,17 +73,34 @@ fn a_file_on_a_network_disk_is_looked_at_as_often_as_asked() {
 /// Сервер отвалился, и зависли сразу десять его файлов. За местными смотрят как прежде: рук у них своих хватает.
 #[test]
 fn a_dead_server_does_not_take_the_hands_of_local_files() {
+    a_dead_server_is_met_by(|server| server.to_owned());
+}
+
+/// То же, а к серверу ведёт ссылка из местной папки: по имени файла этого не видно.
+#[cfg(unix)]
+#[test]
+fn a_dead_server_behind_a_link_does_not_either() {
+    a_dead_server_is_met_by(|server| {
+        let link = server.with_file_name("films");
+        std::os::unix::fs::symlink(server, &link).unwrap();
+        link
+    });
+}
+
+/// `way` — какой папкой зовут сервер в проекте.
+fn a_dead_server_is_met_by(way: fn(&Path) -> PathBuf) {
     const SOON: Duration = Duration::from_millis(5);
     let folder = TempDir::new("watch-server");
     let server = folder.file("server");
     fs::create_dir(&server).unwrap();
+    let _remote = Deaf::remote(&server);
+    let server = way(&server);
     let far = (0..10).map(|number| server.join(format!("{number}.mov")));
     let mut files: BTreeSet<PathBuf> = far.collect();
     files.iter().for_each(|file| fs::write(file, "1").unwrap());
     let near = folder.file("voice.wav");
     fs::write(&near, "1").unwrap();
     files.insert(near.clone());
-    let _remote = Deaf::remote(&server);
     let (ring, rung) = channel();
     let watch = FileWatch::start(move || {
         let _ = ring.send(());

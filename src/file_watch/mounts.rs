@@ -1,4 +1,4 @@
-//! На каком диске лежит файл: на здешнем или за сетью. Самого диска об этом не спрашивают: мёртвый сервер повесил бы и такой вопрос. Отвечает таблица подключённых дисков, её держит ядро.
+//! На каком диске лежит файл: на здешнем или за сетью. Сам сервер об этом не спрашивают: мёртвый повесил бы и такой вопрос. Отвечает таблица подключённых дисков, её держит ядро.
 use std::{
     ffi::OsString,
     fs,
@@ -41,16 +41,12 @@ impl Mounts {
         Self(mounts.collect())
     }
 
-    /// За сетью ли файл. По ссылкам идут сами и останавливаются, как только дошли до сетевой папки: дальше спрашивать пришлось бы уже её.
-    pub(super) fn is_far(&self, path: &Path) -> bool {
-        #[cfg(test)]
-        if crate::disk_news::deaf::is_remote(path) {
-            return true;
-        }
-        self.leads_far(path, &|own| fs::read_link(own).ok())
+    /// То же вместе со ссылками на пути к файлу. За ними ходят на диск, но останавливаются, как только дошли до сетевой папки: дальше спрашивать пришлось бы уже её.
+    pub(super) fn leads_far(&self, path: &Path) -> bool {
+        self.leads_far_by(path, &|own| fs::read_link(own).ok())
     }
 
-    fn leads_far(&self, path: &Path, link: &dyn Fn(&Path) -> Option<PathBuf>) -> bool {
+    fn leads_far_by(&self, path: &Path, link: &dyn Fn(&Path) -> Option<PathBuf>) -> bool {
         let mut path = path.to_owned();
         for _ in 0..MOST_LINKS {
             let mut so_far = PathBuf::new();
@@ -63,7 +59,7 @@ impl Mounts {
                     continue;
                 }
                 so_far.push(part);
-                if self.stands_far(&so_far) {
+                if self.is_far(&so_far) {
                     return true;
                 }
                 if let (Component::Normal(_), Some(target)) = (part, link(&so_far)) {
@@ -80,8 +76,12 @@ impl Mounts {
         false
     }
 
-    /// На каком диске стоит сама эта папка: на том, чьё место к ней ближе всех. Один поверх другого — на верхнем.
-    fn stands_far(&self, place: &Path) -> bool {
+    /// За сетью ли это, судя по одному имени. Диск — тот, чьё место ближе всех; один поверх другого — верхний.
+    pub(super) fn is_far(&self, place: &Path) -> bool {
+        #[cfg(test)]
+        if crate::disk_news::deaf::is_remote(place) {
+            return true;
+        }
         if is_network_name(place) {
             return true;
         }
@@ -166,7 +166,11 @@ mod tests {
             ("/home/me/near/take.mov", false),
             ("/home/me/loop/take.mov", false),
         ] {
-            assert_eq!(mounts.leads_far(Path::new(path), &link), is_far, "{path}");
+            assert_eq!(
+                mounts.leads_far_by(Path::new(path), &link),
+                is_far,
+                "{path}"
+            );
         }
     }
 
@@ -177,6 +181,7 @@ mod tests {
         let folder = crate::test_support::TempDir::new("mounts");
         let mounts = Mounts::now();
         assert!(!mounts.0.is_empty());
-        assert!(!mounts.is_far(&folder.file("voice.wav")));
+        let own = folder.file("voice.wav");
+        assert!(!mounts.is_far(&own) && !mounts.leads_far(&own));
     }
 }

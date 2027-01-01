@@ -48,6 +48,9 @@ pub const NOTES: &[&str] = &[
 /// Что при монтаже есть, но ничего в нём не меняет.
 pub const BESIDE_THE_FILM: &[&str] = &["markers", "next_number"];
 
+/// Каким файл источника застали впервые: пишут это, только когда его с тех пор подменили.
+pub const SWAPPED_FILE: &[&str] = &["sources/first_content"];
+
 /// Как клипы собраны и что на них надето.
 pub const DRESSED_CLIPS: &[&str] = &[
     "compounds",

@@ -304,6 +304,11 @@ fn files() -> Vec<Act> {
             ..PLAIN
         },
         Act {
+            name: "media.source.check",
+            input: |_, _| json!({}),
+            ..PLAIN
+        },
+        Act {
             name: "media.import",
             input: |_, scene| json!({ "paths": [scene.film.file("voice.wav")] }),
             ..PLAIN

@@ -329,6 +329,13 @@ impl Stage {
         }
     }
 
+    pub(super) fn window_of_hand(&mut self) -> &mut Window {
+        match &mut self.actor {
+            Actor::Hand(window) => window,
+            _ => panic!("окно есть только у руки"),
+        }
+    }
+
     /// Одна отмена тем же способом, каким делали.
     pub(super) fn undo(&mut self, variant: VariantId) {
         match &mut self.actor {

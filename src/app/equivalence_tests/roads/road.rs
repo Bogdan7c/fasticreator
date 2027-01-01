@@ -117,6 +117,15 @@ impl Traces {
     }
 }
 
+/// Сама программа пишет в файл раз в полминуты, и просьба сохранить, пришедшая в этот самый миг, получает `file.busy`. Дорог это не касается: идут они шаг в шаг, а её запись — по
+/// часам.
+fn saves_only_when_asked(home: &Path) {
+    let folder = home.join("config/fasticreator");
+    std::fs::create_dir_all(&folder).unwrap();
+    let text = "version = 2\n[project]\nautosave_seconds = 600\n";
+    std::fs::write(folder.join("workspace.toml"), text).unwrap();
+}
+
 impl Road {
     pub(super) fn open(route: Route, film: &[u8]) -> Self {
         let folder = TempDir::new("road");
@@ -138,6 +147,7 @@ impl Road {
             }
             Route::Process => {
                 let home = folder.path();
+                saves_only_when_asked(home);
                 let (name, secret) = connector(home, &KEYS);
                 let (served, address) = Served::start(home, &file);
                 let client = joined(&address, &name, &secret);

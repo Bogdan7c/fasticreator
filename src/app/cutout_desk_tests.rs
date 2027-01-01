@@ -2,11 +2,12 @@
 //! Помощь проверкам, которым важно, что служба решила о масках, и сама кнопка «Cut out».
 use crate::{
     app::{
+        EditorApp,
         editing_tests::Window,
         object_desk::tests::{click, is_shown, middle, ready, ready_in, start_picking},
     },
     engine::{cache_care::CacheKind, mask_making::fake::MakingProgress},
-    session::services::objects::masks::{cover::COVER, cut_out::CUT_OUT},
+    session::services::objects::masks::{FilmState, cover::COVER, cut_out::CUT_OUT},
     state::{player::PreviewStatus, settings_window::SettingsPage},
     test_support::TempDir,
     ui::editor_request::EditorActionRequest,
@@ -19,6 +20,7 @@ use media_engine::{
     render::LayerIssue,
     timeline::CutoutNeed,
 };
+use std::time::{Duration, Instant};
 
 /// Службы узнали обо всём, что уже случилось, и взялись за то, за что берутся. Спрашивают их кругами: круг, начатый после просьбы, видит всё, что было до неё.
 pub(in crate::app) fn heard(window: &mut Window) {
@@ -126,6 +128,42 @@ fn a_stopped_mask_is_left_until_asked_again() {
         is_shown(window, "Cutting out")
     });
     assert!(cutting(&mut window).is_some());
+}
+
+/// Велённую маску остановила чужая программа, а окно свёрнуто, и кадров у него нет. Служба её отпускает и сама заново не берётся.
+#[test]
+fn a_mask_stopped_elsewhere_is_left_without_frames_too() {
+    let (mut window, _) = ready();
+    start_picking(&mut window);
+    let at = middle(&window);
+    click(&mut window, at, Modifiers::NONE);
+    window.app().fake_masks.state().progress =
+        Some(MakingProgress::Failed(EngineError::NothingToTrack));
+    window.wait_until("неудачи", |window| {
+        is_shown(window, "The object was not found")
+    });
+    window.app().fake_masks.state().progress = Some(MakingProgress::Working(0.3));
+    window.click("Try again");
+    window.wait_until("новой попытки", |window| {
+        is_shown(window, "Cutting out…")
+    });
+    let (of, work) = {
+        let own = &window.app().cutouts.awaited[0];
+        (own.of, own.work.clone())
+    };
+    let job = work.job().unwrap();
+    window.app().controller.cancel_job(job);
+    let state = |app: &EditorApp| app.cutout_state(of);
+    window.wait_while_minimized("остановки", |app| {
+        app.controller.work_state(&work).is_over() && state(app) == Some(FilmState::Waiting)
+    });
+    let until = Instant::now() + Duration::from_millis(300);
+    window.wait_while_minimized("покоя", |app| {
+        assert_eq!(state(app), Some(FilmState::Waiting), "взялась снова");
+        Instant::now() > until
+    });
+    window.settle();
+    assert_eq!(cutting(&mut window), None);
 }
 
 /// Сами за маски не берутся, а готовая испортилась. Готовой её больше не называют: видна кнопка, и вырезает снова человек.

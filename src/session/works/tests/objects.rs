@@ -113,10 +113,25 @@ impl Street {
         }
     }
 
+    /// Ещё одно видео в библиотеке.
+    pub(super) fn adds_video(&self, file: &std::path::Path) -> MediaId {
+        let length = Time::from_ticks(TICKS_PER_SECOND * 8);
+        let spec = MediaSourceSpec::new("alley.mp4", MediaStreams::only(MediaKind::Video), length);
+        let spec = spec.with_video_frame_size(FrameSize::new(1920, 1080).unwrap());
+        self.bench.person(EditorCommand::AddMediaSource {
+            spec: spec.with_path(file.to_str().unwrap()),
+        });
+        self.bench.document().media_sources().last().unwrap().id()
+    }
+
     /// Рамка посередине первого кадра. Клип или титр назвать не нужно: ищут в файле.
     pub(super) fn input(&self) -> Value {
+        self.input_in(self.video)
+    }
+
+    pub(super) fn input_in(&self, video: MediaId) -> Value {
         json!({
-            "source": format!("media:{}", self.video.value()),
+            "source": format!("media:{}", video.value()),
             "drawn_at": "0s",
             "outline": { "center": { "x": 0.0, "y": 0.0 }, "size": { "x": 0.2, "y": 0.1 }, "rotation": 0.0 },
         })

@@ -4,39 +4,35 @@ use crate::{
     model::{project::SequenceId, sound_care::LoudnessTarget},
     session::{
         services::balance::{BALANCE, BalanceInput, LOUDNESS},
-        works::Ticket,
+        works::{Former, Pursuit, Ticket},
     },
     ui::notices,
 };
 use kernel::ProjectTurn;
-use protocol::{JobState, Value, VariantId};
+use protocol::{JobState, Value};
 
 /// Баланс, которого ждёт человек.
 #[derive(Clone, Debug)]
 pub(super) struct AwaitedBalance {
     work: Ticket,
-    target: LoudnessTarget,
     project: ProjectTurn,
-    variant: VariantId,
 }
 
 impl EditorApp {
     pub(super) fn balance_sound(&mut self, target: LoudnessTarget) {
         // Общий выход принадлежит всему монтажу, а не составному клипу.
-        if self.controller.place().sequence == SequenceId::Root {
-            self.order_balance(target, self.controller.variant());
+        if self.controller.place().sequence != SequenceId::Root {
+            return;
         }
-    }
-
-    fn order_balance(&mut self, target: LoudnessTarget, variant: VariantId) {
         self.stop_balance();
-        let project = self.controller.project_turn();
+        let variant = self.controller.variant();
         let input = BalanceInput::of(target.lufs(), variant);
+        // Пока считают, монтаж может зазвучать иначе: человек ждёт баланса нынешнего.
+        let former = Former::Unnamed;
+        let pursuit = Pursuit { variant, former };
         self.balance = Some(AwaitedBalance {
-            work: self.controller.order(BALANCE, &input),
-            target,
-            project,
-            variant,
+            work: self.controller.pursue(BALANCE, &input, pursuit),
+            project: self.controller.project_turn(),
         });
     }
 
@@ -84,12 +80,6 @@ impl EditorApp {
                 let loudness = result.as_ref().and_then(|told| told.get(LOUDNESS));
                 let loudness = loudness.and_then(Value::as_f64).unwrap_or_default();
                 self.state.notify(notices::balanced_text(loudness));
-            }
-            // Пока считали, монтаж зазвучал иначе: человек ждёт баланса нынешнего.
-            JobState::Outdated => {
-                self.order_balance(awaited.target, awaited.variant);
-                // Место отсчёта не пропадает с экрана и на кадр.
-                self.state.balance_progress = Some(0.0);
             }
             JobState::Failed { refusal } => {
                 self.state.notify(self.controller.refusal_text(&refusal));

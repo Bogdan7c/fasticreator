@@ -35,6 +35,7 @@ fn words_of(
         "sound.balance" => ("Balanced the sound", "balance the sound"),
         "media.source.relink" => ("Located a missing file", "locate a missing file"),
         "media.source.renew" => ("Read a changed file again", "read a changed file again"),
+        "media.source.check" => ("Check the project’s files", "check the project’s files"),
         "models.fetch" => ("Downloaded a model", "download a model"),
         "effect.check" => ("Checked an effect", "check an effect"),
         "cache.measure" => ("Measured the video formats", "measure the video formats"),

@@ -21,7 +21,6 @@ use egui::{Key, Modifiers, vec2};
 use egui_kittest::kittest::Queryable as _;
 use media_engine::test_support::gpu;
 use property::KnobValue;
-use std::time::{Duration, Instant};
 
 const WARM: [[u8; 3]; 2] = [[70, 40, 25], [230, 190, 150]];
 const COLD: [[u8; 3]; 2] = [[30, 40, 60], [150, 170, 200]];
@@ -49,12 +48,9 @@ fn measures(window: &mut Window, painted: [[u8; 3]; 2]) {
 }
 
 fn finish_work(window: &mut Window) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while window.app().state.compare.shown.work != CompareWork::Idle {
-        assert!(Instant::now() < deadline, "видеокарта не ответила");
-        window.harness.step();
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    window.wait_until("ответа видеокарты", |window| {
+        window.app().state.compare.shown.work == CompareWork::Idle
+    });
     window.settle();
 }
 
@@ -193,6 +189,29 @@ fn an_edit_meanwhile_makes_it_measure_again() {
     assert_eq!(titles.last().copied(), Some(MATCH_NAME));
     assert_eq!(titles.len(), 2);
     assert_eq!(window.app().fake_shots.state().asked.len(), 2);
+}
+
+/// Окно свернули, и кадров у него нет, а картинку тем временем поправили. Меряют заново, и коррекция ложится сама.
+#[test]
+fn a_minimized_window_still_gets_its_match() {
+    let (mut window, clip) = comparing();
+    take_sample(&mut window);
+    window.click("Match color");
+    window.wait_until("подгонки", |window| {
+        !window.app().fake_shots.state().asked.is_empty()
+    });
+    let blur = EffectKind::from(BuiltInEffect::GaussianBlur);
+    let app = window.app();
+    app.place_effect(clip, blur, EffectPlacement::First)
+        .unwrap();
+    measures(&mut window, COLD);
+    window.wait_while_minimized("подгонки", |app| {
+        let clip = app.controller.stored_document().clip(clip);
+        let effects = clip.unwrap().effects().instances();
+        effects.iter().any(|own| own.title() == MATCH_NAME)
+    });
+    finish_work(&mut window);
+    assert_eq!(effects(&window, clip).len(), 2);
 }
 
 /// То же, что делают и рука, и программа в проверке равенства дорог.

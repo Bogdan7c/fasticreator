@@ -2,9 +2,11 @@
 use super::*;
 use crate::{
     app::voice_recording::StartedBy,
+    disk_news::deaf::Deaf,
     engine::recorder::fake::FakeMicrophone,
-    session::door::{Access, Level},
+    session::door::{Access, DoorAction, Level},
     test_support::TempDir,
+    workspace::SettingsHome,
 };
 use egui::{Key, Modifiers};
 use kernel::{DiskFiles, Rights, reasons};
@@ -30,7 +32,10 @@ struct Studio {
 
 impl Studio {
     fn new() -> Self {
-        let mut desk = Desk::new();
+        Self::at(Desk::new())
+    }
+
+    fn at(mut desk: Desk) -> Self {
         let (client, connector) = desk.bench.helper_with([Right::Microphone]);
         desk.client = client;
         let folder = TempDir::new("asked-voice");
@@ -271,6 +276,35 @@ fn the_microphone_closes_without_a_frame_of_the_window() {
         assert!(Instant::now() < patience, "срок вышел, а микрофон открыт");
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+/// Программу отключили в соседнем окне, а новость об этом потерялась. Пока она пишет голос, права сверяют каждую секунду, и микрофон закрывается почти сразу, а не когда до списка дойдёт редкий
+/// взгляд. Кадров окно всё это время не рисует.
+#[test]
+fn a_program_turned_off_in_another_window_is_not_listened_to() {
+    let home = TempDir::new("voice-elsewhere");
+    let file = home.file("workspace.toml");
+    std::fs::write(&file, "version = 2\n").unwrap();
+    let window = || Window::with_settings(SettingsHome::at(file.clone()));
+    let mut studio = Studio::at(Desk::around(window()));
+    let mut elsewhere = window();
+    let _lost = Deaf::lost(home.path());
+    studio.desk.done("voice.record", json!({}));
+    studio.counts_down();
+    studio.will_give(6.0);
+    assert!(studio.microphone.is_microphone_open());
+    let off = DoorAction::Disconnect(studio.connector.clone());
+    elsewhere.app().door.carry_out(off).unwrap();
+    let began = Instant::now();
+    while studio.microphone.is_microphone_open() {
+        assert!(began.elapsed() < Duration::from_secs(5), "всё ещё слушают");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // Спросить, как идёт запись, программе уже не дадут: смотрят само окно.
+    studio.desk.window().wait_until("конца записи", |window| {
+        window.app().voice.is_none()
+    });
+    assert_eq!(studio.takes(), 0, "дубль встал без права");
 }
 
 /// Диск задумался, окно записи не дождалось, а право отобрали, пока файл дописывался: позже на монтаж он не встаёт.
