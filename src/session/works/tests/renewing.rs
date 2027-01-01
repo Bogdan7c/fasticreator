@@ -131,9 +131,11 @@ fn a_file_may_be_away_for_a_moment() {
     let first = stand.content();
     let aside = stand.file.with_extension("aside");
     std::fs::rename(&stand.file, &aside).unwrap();
-    for _ in 0..3 {
-        stand.bench.rests();
-    }
+    // Не по часам: на занятой машине на файл могли ещё не взглянуть.
+    let files = &stand.bench.engine.works.tools().media.memory.files;
+    let is_missed = || files.misses(&stand.file);
+    stand.bench.until_so("замеченной пропажи", is_missed);
+    stand.bench.rests();
     assert!(stand.bench.jobs_of(RENEW).is_empty());
     assert_eq!(stand.content(), first);
     std::fs::rename(&aside, &stand.file).unwrap();

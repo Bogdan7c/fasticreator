@@ -114,6 +114,12 @@ impl KnownFiles {
         known.lengths.extend(length.map(|length| (content, length)));
     }
 
+    /// Заметили ли, что файла нет на месте.
+    #[cfg(test)]
+    pub fn misses(&self, path: &Path) -> bool {
+        self.known().files.get(path).is_some_and(|own| own.was_away)
+    }
+
     /// Сколько материала нашли в файле. `None` — его не перечитывали, и верно сказанное в документе.
     pub(super) fn length_of(&self, content: MediaContentKey) -> Option<Time> {
         self.known().lengths.get(&content).copied()
