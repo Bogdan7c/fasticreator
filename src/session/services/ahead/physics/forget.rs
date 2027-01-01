@@ -384,7 +384,8 @@ fn tidy((shelf, held): (KeptShelf, Hold), underway: &Underway<'_>) -> Result<Rem
         return Ok(Removed::default());
     }
     let seen = (&held, documents.evidence);
-    let unneeded = shelf.unneeded(documents.all(), &|| underway.should_stop());
+    let replaced = underway.tools().ahead.known.physics.replaced();
+    let unneeded = shelf.unneeded(documents.all(), &replaced, &|| underway.should_stop());
     let unneeded = unneeded.map_err(|error| not_read(&error))?;
     let mut removed = Removed::default();
     // Стало что-нибудь другим — остальное подождёт следующей записи.

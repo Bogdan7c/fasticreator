@@ -13,7 +13,7 @@ use crate::{
     },
     test_support::TempDir,
 };
-use std::{fs, path::PathBuf};
+use std::{collections::HashSet, fs, path::PathBuf};
 
 const NEVER: &dyn Fn() -> bool = &|| false;
 
@@ -56,7 +56,10 @@ impl Yard {
 
     fn unneeded(&self, documents: &[&Project]) -> Vec<PathBuf> {
         let documents = documents.iter().copied().cloned().map(Held);
-        self.shelf().unneeded(documents, NEVER).unwrap().unwrap()
+        self.shelf()
+            .unneeded(documents, &HashSet::new(), NEVER)
+            .unwrap()
+            .unwrap()
     }
 }
 
@@ -89,7 +92,9 @@ fn a_file_is_needed_while_anyone_refers_to_it() {
     let empty = Project::new(Default::default());
     assert_eq!(yard.unneeded(&[&empty]).len(), 3);
     assert_eq!(
-        yard.shelf().unneeded([Held(empty)], &|| true).unwrap(),
+        yard.shelf()
+            .unneeded([Held(empty)], &HashSet::new(), &|| true)
+            .unwrap(),
         None
     );
 }

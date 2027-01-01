@@ -20,11 +20,13 @@ pub mod cut_out;
 pub mod cutting;
 mod giving_way;
 mod known_films;
+pub mod outlook;
 pub mod pick;
 mod progress;
 pub mod showing;
 mod survey;
 
+pub(in crate::session) use cut_out::cutting_models_absent;
 pub use known_films::{FilmOf, FilmState, KnownFilms};
 
 use super::Served;

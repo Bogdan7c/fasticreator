@@ -1,7 +1,8 @@
 //! Обход всего монтажа: отпечатки каждого куска. На длинном монтаже он занимает заметное время, поэтому в кадре
 //! окна его не делают, а посреди дела спрашивают, нужен ли он ещё.
-use super::{Printer, StackGrid, StackPrint, StackShelf, needs_solid_ground};
+use super::{Absent, Printer, StackGrid, StackPrint, StackShelf, needs_solid_ground};
 use crate::{time::MediaRange, timeline::Timeline};
+use std::collections::BTreeSet;
 
 /// Кусок монтажа и всё, что надо о нём знать, чтобы решить, считать ли его впрок.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -12,8 +13,8 @@ pub struct SurveyedPart {
     prints: Vec<StackPrint>,
     /// Высоты, над которыми лежит то, чему нужна закрытая целиком склейка.
     needs_solid: Vec<bool>,
-    /// Не всё, что должно быть в кадре, посчитано: готовить его впрок рано.
-    pub is_waiting: bool,
+    /// Чего в кадре ещё нет.
+    absent: BTreeSet<Absent>,
 }
 
 impl SurveyedPart {
@@ -24,7 +25,7 @@ impl SurveyedPart {
 
     pub(crate) fn of(printer: &mut Printer, timeline: &Timeline, number: i64) -> Self {
         let range = StackGrid::of(timeline).range(number, timeline.duration);
-        printer.takes_wait();
+        printer.takes_absent();
         let prints = printer.part(timeline, number);
         let heights = 0..prints.len();
         let needs_solid = heights
@@ -35,8 +36,13 @@ impl SurveyedPart {
             range,
             prints,
             needs_solid,
-            is_waiting: printer.takes_wait(),
+            absent: printer.takes_absent(),
         }
+    }
+
+    /// Не всё, что должно быть в кадре, посчитано: готовить его впрок рано.
+    pub fn is_waiting(&self) -> bool {
+        !self.absent.is_empty()
     }
 
     /// Весь кадр целиком. `None` — в куске ничего не нарисовано.
@@ -101,7 +107,7 @@ impl Survey {
         let mut printer = Printer::default();
         let mut is_changed = false;
         let parts = self.parts.iter().map(|part| {
-            if !part.is_waiting {
+            if !part.is_waiting() {
                 return part.clone();
             }
             let fresh = SurveyedPart::of(&mut printer, timeline, part.number);
@@ -110,6 +116,12 @@ impl Survey {
         });
         let parts = parts.collect();
         is_changed.then_some(Self { parts })
+    }
+
+    /// Чего не хватает хоть одному куску.
+    pub fn absent(&self) -> BTreeSet<Absent> {
+        let parts = self.parts.iter();
+        parts.flat_map(|part| part.absent.iter().copied()).collect()
     }
 
     /// Отпечатки всех кусков на всех высотах.

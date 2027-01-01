@@ -9,7 +9,7 @@ use crate::effect_permits::EffectPermits;
 use crate::effect_trial::{HelperJudge, permits_now};
 use crate::helper_channel::{HelperFailure, HelperMessage, Spoken, leave_anyway, to_line};
 use crate::helpers::Alone;
-use crate::mask_making::{FilmPart, refusal_in};
+use crate::mask_making::{FilmPart, absent_error, refusal_in};
 use crate::model::ids::MediaId;
 use crate::model::knowledge::Knowledge;
 use crate::model::project::Project;
@@ -468,6 +468,11 @@ impl<'a> Backstage<'a> {
                     PhysicsWatch::of_film(&timeline, &settings.frames(), settings.range)
                 }
             };
+            // Всё, что можно было, уже сделано: расчёт, которому и теперь чего-то не хватает, в ролике был бы не тем.
+            if let Some(absent) = physics.absent().first() {
+                let refusal = refusal_in(self.project, &absent_error(*absent));
+                return Err(Stop::Failed(refusal.into()));
+            }
             if physics.has_whole_sources(go_on) {
                 return Ok((timeline, physics));
             }
@@ -560,7 +565,9 @@ fn fill(
     report: &mut dyn FnMut(f32),
 ) -> Result<(), cache_making::Stop> {
     make(task, control, report)?;
-    let told = task.fills().map(|own| send(&HelperMessage::Shelved(Box::new(own))));
+    let told = task
+        .fills()
+        .map(|own| send(&HelperMessage::Shelved(Box::new(own))));
     if told.is_some_and(|told| told.is_err()) {
         // Редактора больше нет: дописывать файл не для кого.
         control.cancel.store(true, Ordering::Relaxed);
