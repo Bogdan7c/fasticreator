@@ -283,7 +283,7 @@ const CUT_OFF: Intent = Intent {
     covers: &["voice.find_unfinished", "voice.restore"],
     start: Start::plain,
     hand: |window, _| {
-        let home = cut_off_again();
+        let home = cut_off_again(TO_RESTORE);
         window.app().data_folder = Some(home);
         wait_until(window, "вопроса", |window| {
             window.app().modal_blocks_editor_input()
@@ -294,7 +294,7 @@ const CUT_OFF: Intent = Intent {
         window.wait_for_files();
     },
     program: |speaker, _| {
-        let folder = cut_off_again().join(VOICES);
+        let folder = cut_off_again(TO_RESTORE).join(VOICES);
         let found = speaker.work("voice.find_unfinished", json!({ "folders": [folder] }))?;
         let cut_off = found[0]["found"][0]["file"].clone();
         let restored = speaker.work("voice.restore", json!({ "file": cut_off }))?;
@@ -310,7 +310,7 @@ const UNWANTED: Intent = Intent {
     covers: &["voice.find_unfinished", "voice.discard"],
     start: Start::plain,
     hand: |window, _| {
-        let home = cut_off_again();
+        let home = cut_off_again(TO_DISCARD);
         window.app().data_folder = Some(home);
         wait_until(window, "вопроса", |window| {
             window.app().modal_blocks_editor_input()
@@ -323,7 +323,7 @@ const UNWANTED: Intent = Intent {
         take_thrown();
     },
     program: |speaker, _| {
-        let folder = cut_off_again().join(VOICES);
+        let folder = cut_off_again(TO_DISCARD).join(VOICES);
         let found = speaker.work("voice.find_unfinished", json!({ "folders": [folder] }))?;
         let cut_off = found[0]["found"][0]["file"].clone();
         speaker.work("voice.discard", json!({ "file": cut_off }))?;
@@ -335,17 +335,20 @@ const UNWANTED: Intent = Intent {
 
 /// Запись лежит в корзине проверок, а на прежнем месте её нет.
 fn take_thrown() {
-    let folder = file("cut off").join(VOICES);
+    let folder = file(TO_DISCARD).join(VOICES);
     let names = std::fs::read_dir(folder).unwrap();
     let names: Vec<_> = names.map(|own| own.unwrap().file_name()).collect();
     assert_eq!(names, ["Voice 1 (unfinished).wav.thrown"]);
 }
 
 const VOICES: &str = "Voice recordings";
+/// Папка у каждого намерения своя: проверяют их разом.
+const TO_RESTORE: &str = "cut off";
+const TO_DISCARD: &str = "not wanted";
 
 /// Кладёт запись заново: каждый исполнитель возвращает её сам, и ложится она под одним и тем же именем.
-fn cut_off_again() -> PathBuf {
-    let home = file("cut off");
+fn cut_off_again(home: &str) -> PathBuf {
+    let home = file(home);
     let _ = std::fs::remove_dir_all(&home);
     media_engine::recording::leave_unfinished(&home.join(VOICES), 1);
     home
