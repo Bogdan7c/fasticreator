@@ -207,6 +207,7 @@ impl KnownAhead {
     pub(in crate::session) fn file_is_replaced(&self, file: &Path) {
         // Раньше планов: дело, которое попросят по ним, обязано называться уже по-новому.
         *self.replaced().entry(file.to_owned()).or_default() += 1;
+        self.edges.file_is_replaced(file);
         self.proxies.file_is_replaced(file);
         self.footage.file_is_replaced(file);
     }

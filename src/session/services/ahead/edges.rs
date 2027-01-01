@@ -3,7 +3,10 @@
 //! Чего не хватает прямо сейчас, знает стабилизация ([`KnownSteady`](crate::session::services::objects::steady::KnownSteady)): пока путь не придуман, неизвестно и это. Она же считает путь заново, когда
 //! пришло всё недостающее: с краями картинку приближают меньше.
 use media_engine::{films::FilmFormat, steady::EdgePart};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::{
+    path::Path,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+};
 
 /// Копия — та же самая память.
 #[derive(Clone, Default)]
@@ -47,6 +50,11 @@ impl KnownEdges {
     /// Кеш очистили или сменился проект: неудачи забываются.
     pub(super) fn forget(&self) {
         self.edges().failed.clear();
+    }
+
+    /// Файл переписали: не вышло у прежнего, а с новым ещё не пробовали.
+    pub(super) fn file_is_replaced(&self, file: &Path) {
+        self.edges().failed.retain(|(part, _)| part.source != file);
     }
 
     /// Как дела у кусков `wanted`, если не хватает `lacking`.
@@ -102,5 +110,21 @@ mod tests {
         known.writes_with(FilmFormat::Hevc);
         known.forget();
         assert_eq!(waiting(), lacking);
+    }
+
+    /// Переписанному файлу прежняя неудача не помеха, а остальным она остаётся.
+    #[test]
+    fn a_rewritten_file_is_tried_again() {
+        let known = KnownEdges::default();
+        let other = EdgePart {
+            source: "/yard.mp4".into(),
+            ..part(0)
+        };
+        let all = [part(0), other.clone()];
+        known.writes_with(FilmFormat::Hevc);
+        all.iter().for_each(|own| known.lost(own, FilmFormat::Hevc));
+        known.file_is_replaced(&part(0).source);
+        let told = known.tally(&all, &all);
+        assert_eq!((told.waiting, told.failed), (vec![part(0)], 1));
     }
 }
