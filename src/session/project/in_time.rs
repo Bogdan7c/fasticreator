@@ -1,7 +1,7 @@
 //! Дела, которые могут зависнуть вместе с диском. Делает их отдельный поток, и ждут его не дольше срока.
 use crate::terminal::say;
 use std::{
-    sync::mpsc::{RecvTimeoutError, sync_channel},
+    sync::mpsc::{RecvTimeoutError, SendError, sync_channel},
     time::{Duration, Instant},
 };
 
@@ -13,11 +13,24 @@ pub fn in_time<Done: Send + 'static>(
     is_over: &dyn Fn() -> bool,
     work: impl FnOnce() -> Done + Send + 'static,
 ) -> Option<Done> {
-    let (tell, told) = sync_channel(1);
+    in_time_or(is_over, work, drop)
+}
+
+/// То же, а сделанное, которого не дождались, достаётся `late`: зовут его в том же потоке, когда диск наконец ответит.
+pub fn in_time_or<Done: Send + 'static>(
+    is_over: &dyn Fn() -> bool,
+    work: impl FnOnce() -> Done + Send + 'static,
+    late: impl FnOnce(Done) + Send + 'static,
+) -> Option<Done> {
+    // Отдают из рук в руки. В очереди на одно место сделанное могло бы остаться навсегда: тот, кто ждал, уже ушёл, а тот, кто делал, об этом не узнал.
+    let (tell, told) = sync_channel(0);
     let working = std::thread::Builder::new()
         .name("disk-in-time".to_owned())
-        // Не дождались — и рассказывать некому.
-        .spawn(move || drop(tell.send(work())));
+        .spawn(move || {
+            if let Err(SendError(done)) = tell.send(work()) {
+                late(done);
+            }
+        });
     if let Err(error) = working {
         say(format_args!("The disk was not asked: {error}"));
     }
@@ -36,6 +49,45 @@ pub fn within<Done: Send + 'static>(
     patience: &dyn Fn() -> Duration,
     work: impl FnOnce() -> Done + Send + 'static,
 ) -> Option<Done> {
+    within_or(patience, work, drop)
+}
+
+/// То же, а опоздавшее достаётся `late`.
+pub fn within_or<Done: Send + 'static>(
+    patience: &dyn Fn() -> Duration,
+    work: impl FnOnce() -> Done + Send + 'static,
+    late: impl FnOnce(Done) + Send + 'static,
+) -> Option<Done> {
     let began = Instant::now();
-    in_time(&|| began.elapsed() >= patience(), work)
+    in_time_or(&|| began.elapsed() >= patience(), work, late)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc::channel;
+
+    const PATIENCE: Duration = Duration::from_secs(60);
+
+    /// Сделанное достаётся ровно одному: тому, кто дождался, или тому, кто разбирает опоздавшее. Ни разу не обоим и не никому.
+    #[test]
+    fn what_is_done_goes_to_exactly_one() {
+        for moment in 0..200 {
+            let (tell, told) = channel();
+            let (tell_late, late) = (tell.clone(), tell);
+            let began = Instant::now();
+            let waits = Duration::from_micros(moment * 50);
+            let done = in_time_or(
+                &|| began.elapsed() >= waits,
+                move || std::thread::sleep(Duration::from_millis(5)),
+                move |()| tell_late.send(()).unwrap(),
+            );
+            drop(late);
+            assert_eq!(
+                done.is_none(),
+                told.recv_timeout(PATIENCE).is_ok(),
+                "{moment}"
+            );
+        }
+    }
 }

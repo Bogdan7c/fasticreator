@@ -228,6 +228,9 @@ impl EditorApp {
         if now.autosaving() != before.autosaving() {
             self.save.save_itself(now.autosaving());
         }
+        if now.unsaved_work != before.unsaved_work {
+            self.save.keep_copies(now.unsaved_work.copies());
+        }
         if now.tracking != before.tracking {
             self.tracking_network
                 .follow_settings(&now.tracking, &self.controller);
@@ -282,6 +285,9 @@ impl EditorApp {
             }
             SettingsAction::ToggleAutosave => {
                 self.apply_file_choice(crate::ui::file_menu::FileMenuChoice::ToggleAutosave);
+            }
+            SettingsAction::SetUnsavedWork(wanted) => {
+                self.change_section(wanted, |own| &mut own.unsaved_work);
             }
             SettingsAction::TogglePicturePicking => self.toggle_picture_picking(),
             SettingsAction::ToggleHoverPreviews => {

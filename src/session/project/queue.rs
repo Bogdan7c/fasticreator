@@ -108,8 +108,13 @@ impl Drop for Turn<'_> {
 pub(super) struct NewestSafe(Arc<AtomicU64>);
 
 impl NewestSafe {
-    pub fn reach(&self, number: SnapshotNumber) {
-        self.0.fetch_max(number.0, Ordering::AcqRel);
+    /// Снимок лежит в надёжном месте. Ответ — первый ли он там такой: лежал уже он сам или более новый — `false`.
+    pub fn reach(&self, number: SnapshotNumber) -> bool {
+        self.0.fetch_max(number.0, Ordering::AcqRel) < number.0
+    }
+
+    pub fn is_at(&self, number: SnapshotNumber) -> bool {
+        self.0.load(Ordering::Acquire) >= number.0
     }
 
     pub fn is_past(&self, number: SnapshotNumber) -> bool {
