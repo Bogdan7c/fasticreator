@@ -41,6 +41,7 @@ use crate::model::{
     time::Time,
     tracking::Follow,
 };
+use std::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MaskShape {
@@ -299,7 +300,7 @@ pub struct MaskLook {
     pub presence: f32,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Mask {
     id: MaskId,
     shape: MaskShape,
@@ -317,6 +318,37 @@ pub struct Mask {
     object: Option<MaskObject>,
     /// На каком содержимом файла этот предмет показали.
     made_from: Option<ContentMark>,
+}
+
+/// По этому виду зовут файлы посчитанной физики, которые лежат рядом с проектами: лишнее слово здесь — и у всех людей она посчитается заново.
+impl fmt::Debug for Mask {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            id,
+            shape,
+            settings,
+            values,
+            contour,
+            keyframes,
+            poses,
+            follow,
+            object,
+            // Картинку не меняет: это память о том, по какому видео посчитано.
+            made_from: _,
+        } = self;
+        formatter
+            .debug_struct("Mask")
+            .field("id", id)
+            .field("shape", shape)
+            .field("settings", settings)
+            .field("values", values)
+            .field("contour", contour)
+            .field("keyframes", keyframes)
+            .field("poses", poses)
+            .field("follow", follow)
+            .field("object", object)
+            .finish()
+    }
 }
 
 compares!(Mask { shape, settings, values, contour, keyframes, poses, follow, object, made_from; id });
