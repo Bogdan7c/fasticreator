@@ -86,6 +86,7 @@ impl Piece {
     /// Из какого одного файла его делают. `None` — из монтажа: в имя такого дела приметы файлов входят сами.
     pub fn file(&self) -> Option<&Path> {
         match self {
+            Self::Edges(part, _) => Some(&part.source),
             Self::Footage(job, _) => Some(job.source()),
             Self::Proxy(ProxyJob::Weigh { source, .. }) => Some(source),
             Self::Proxy(ProxyJob::Make { part, .. }) => Some(&part.source),
