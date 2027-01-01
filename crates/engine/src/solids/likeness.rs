@@ -78,4 +78,4 @@ impl Shapes {
 
 #[cfg(test)]
 #[path = "likeness_tests.rs"]
-mod tests;
+pub(super) mod tests;
