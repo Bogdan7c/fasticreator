@@ -3,6 +3,8 @@
 //! | Модуль | Что в нём |
 //! | --- | --- |
 //! | [`cut_out`] | `masks.cut_out`: вырезает предмет на всём, что показывает монтаж |
+//! | [`pick`] | `masks.pick`: вырезает предмет, на который показали точками или рамкой |
+//! | [`showing`] | Каким показанный предмет ложится в документ: одно для руки и для программы |
 //! | [`cover`] | `tracking.surface.cover`: что проходит перед поверхностью, на которой лежит клип |
 //! | [`survey`] | Какие маски и накидки есть в документе и какие из них показывают |
 //! | [`asks`] | О каких плёнках просят: просьба и собственный почин — одно дело |
@@ -18,7 +20,9 @@ pub mod cut_out;
 pub mod cutting;
 mod giving_way;
 mod known_films;
+pub mod pick;
 mod progress;
+pub mod showing;
 mod survey;
 
 pub use known_films::{FilmOf, FilmState, KnownFilms};
@@ -46,6 +50,7 @@ pub(super) fn all() -> Vec<Served> {
     vec![
         Served::by(cut_out::CutOut::new(Arc::clone(&surveys))),
         Served::by(cover::Cover::new(surveys)),
+        Served::by(pick::Pick),
     ]
 }
 

@@ -25,6 +25,7 @@ mod ff;
 pub mod films;
 mod fingerprint;
 pub mod journal;
+pub mod looking;
 pub mod playback;
 pub mod proxies;
 pub mod recording;

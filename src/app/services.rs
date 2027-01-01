@@ -258,6 +258,10 @@ impl EngineServices {
         let surfaces = crate::engine::surface_finding::fake::FakeSurfaceFinding::default();
         let masks = crate::engine::mask_making::fake::FakeMaskMaking::default();
         let objects = crate::engine::object_finding::fake::FakeObjectFinding::default();
+        // Что под рукой и что под точкой броска, говорят одни и те же.
+        let sight = crate::session::services::objects::aim::fake::FakeSight::of(
+            &faces, &objects, &surfaces,
+        );
         let steady = crate::engine::steady_making::fake::FakeSteadyMaking::default();
         let shots = crate::session::works::fake::FakeShots::default();
         let speech = crate::engine::speech::fake::FakeSpeech::default();
@@ -305,7 +309,8 @@ impl EngineServices {
             object_means: crate::session::works::fake::object_means(&tracker)
                 .masked_by(crate::session::works::fake::masks(&masks))
                 .steadied_by(crate::session::works::fake::steady(&steady))
-                .measured_by(crate::session::works::fake::shots(&shots)),
+                .measured_by(crate::session::works::fake::shots(&shots))
+                .seen_by(sight.means()),
             mask_frames: masks.frames(),
             cache_care,
             surfaces: Box::new(surfaces.clone()),

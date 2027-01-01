@@ -47,7 +47,7 @@ pub(crate) use moves::{MOST as LONGEST_MOVE, table as moves_table};
 pub use neural::Urgency;
 pub use neural::follow::{Clue, Hint, MOST_CLUES, Reading, Side, Silhouette};
 pub use outline::{Coverage, Loops, outline_of, outline_of_coverage};
-pub use scout::{Answer, Candidate, ObjectScout, ObjectView, SceneOrder};
+pub use scout::{Answer, Candidate, ObjectScout, ObjectView, SceneOrder, things_at};
 pub use seen::{SeenShape, edge_at, is_cut_out, pack_shape, shape_at, unpack_shape};
 pub use tidy::tidied;
 
