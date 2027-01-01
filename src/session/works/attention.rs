@@ -18,6 +18,7 @@
 use crate::{
     engine::coder::Coder,
     export::ExportDesk,
+    media::Reading,
     model::{ear::SoundKey, ids::MaskId, media::MediaContentKey, time::Time},
 };
 use kernel::Waker;
@@ -81,6 +82,9 @@ struct Watched {
     seen: Mutex<Option<Seen>>,
     sounds: Mutex<Arc<SoundsSought>>,
     sounding: OnceLock<Sounding>,
+    reading: OnceLock<Reading>,
+    /// Когда спросить службы снова, даже если никто не позовёт.
+    next_look: Mutex<Option<Instant>>,
     /// Кто ждёт видеокарту прямо сейчас.
     waiting: Mutex<Waiting>,
 }
@@ -148,6 +152,8 @@ impl Attention {
             seen: Mutex::default(),
             sounds: Mutex::default(),
             sounding: OnceLock::new(),
+            reading: OnceLock::new(),
+            next_look: Mutex::default(),
             waiting: Mutex::default(),
         });
         // Очередь держит внимание, а не владеет им: иначе они держали бы друг друга.
@@ -169,6 +175,48 @@ impl Attention {
     pub fn listens_to(&self, sounding: Sounding) {
         let is_first = self.0.sounding.set(sounding).is_ok();
         debug_assert!(is_first, "показ у программы один");
+    }
+
+    /// Кто читает файлы ради миниатюр и лент: дочитывает он их и тогда, когда окно свёрнуто.
+    pub fn knows_reading(&self, reading: Reading) {
+        let is_first = self.0.reading.set(reading).is_ok();
+        debug_assert!(is_first, "читает файлы для окна кто-то один");
+    }
+
+    /// Читают ли их сейчас. `None` — спросить некого.
+    pub fn is_reading(&self) -> Option<bool> {
+        self.0.reading.get().map(Reading::is_going_on)
+    }
+
+    /// Сколько ещё верить тому, что рассказало окно. `None` — оно молчит: его свернули, или рисовать ему нечего.
+    pub(in crate::session) fn heard_for(&self) -> Option<Duration> {
+        let seen = self.seen();
+        seen.as_ref()?.trusted_for(self.0.trusted_for)
+    }
+
+    /// Сколько верят сказанному.
+    pub(in crate::session) fn trust(&self) -> Duration {
+        self.0.trusted_for
+    }
+
+    /// Службе есть что решать и без новостей, но не раньше чем через столько. Зовут это, пока её спрашивают.
+    pub(in crate::session) fn looks_again_in(&self, pause: Duration) {
+        let at = Instant::now() + pause;
+        let mut next = self.next_look();
+        *next = Some(next.map_or(at, |next| next.min(at)));
+    }
+
+    /// Сколько можно спать, если никто не позовёт. Просьбу при этом забывают: понадобится — попросят снова.
+    pub(super) fn sleeps_for(&self, at_most: Duration) -> Duration {
+        let next = self.next_look().take();
+        next.map_or(at_most, |next| {
+            at_most.min(next.saturating_duration_since(Instant::now()))
+        })
+    }
+
+    fn next_look(&self) -> MutexGuard<'_, Option<Instant>> {
+        let next = self.0.next_look.lock();
+        next.unwrap_or_else(PoisonError::into_inner)
     }
 
     fn waiting(&self) -> MutexGuard<'_, Waiting> {

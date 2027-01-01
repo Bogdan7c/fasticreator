@@ -13,6 +13,9 @@ use crate::{
     test_support::DirectEdits as _,
 };
 
+/// За это время опоздавшие новости уже пришли.
+const SILENCE: Duration = Duration::from_millis(100);
+
 /// Монтаж из стольких клипов подряд: «clip-0», «clip-1»…
 pub(super) fn film_of(clips: u32) -> Project {
     let (mut project, media, _) = spoken_film();
@@ -168,6 +171,30 @@ fn a_call_to_look_brings_only_what_is_new() {
         bench.until("вопроса", |_| asked() > before);
     }
     assert_eq!(bench.begun(), named(&["clip-0", "clip-1"]));
+}
+
+/// Служба ждёт того, о чём никто не позвонит, и просит спросить её снова через столько. Спрашивают без единой новости и один раз: попросит ещё — спросят ещё.
+#[test]
+fn a_service_is_asked_again_when_it_wanted() {
+    let bench = Bench::stocking(0);
+    bench.opens_stock();
+    bench.is_asked_about_now();
+    bench.quiet(STOCK);
+    let asked = || bench.stock().asked.load(Ordering::SeqCst);
+    // Запоздавшие новости о самом открытии.
+    std::thread::sleep(SILENCE);
+    let before = asked();
+    *bench.stock().looks_again_in.lock().unwrap() = Some(SILENCE);
+    std::thread::sleep(SILENCE * 3);
+    assert_eq!(
+        asked(),
+        before,
+        "её ещё не спрашивали, и просить она не могла"
+    );
+    bench.engine.works.tools().afresh.ask_again();
+    bench.until("второго вопроса", |_| asked() == before + 2);
+    std::thread::sleep(SILENCE * 3);
+    assert_eq!(asked(), before + 2, "просьба на один раз");
 }
 
 /// Одно не вышло, и тут важнее стало другое: называют только его. Вернулись к прежнему — неудачу помнят. А сделанное, о котором перестали говорить, забыто: понадобилось
