@@ -232,3 +232,22 @@ fn a_subscription_older_than_a_temporary_right_is_cut_when_it_ends() {
     ann.listen(&[Topic::Document]);
     assert!(edits_heard("fourth", 43.0) > 0);
 }
+
+/// Пока о чтении ещё надо спрашивать, снимок состояния о ветке молчит так же, как при запрете.
+#[test]
+fn the_situation_says_nothing_of_a_branch_that_is_still_to_be_asked_about() {
+    let desk = Desk::new();
+    let ann = desk.join("ann", vec![grant(Right::ReadProject, Decision::Ask)]);
+    let owner = desk.owner();
+    let clips = clips(&desk.document());
+    owner.send("edit", vec![fade(&clips[0], 40.0)]).unwrap();
+    assert_eq!(ann.situation().revision, Revision(0));
+    let asked = ann.read("project.get", json!(null)).unwrap_err();
+    assert_eq!(asked.code, RefusalCode::NeedsConfirmation);
+    let questions = desk.session.questions(desk.window).unwrap();
+    let minute = Answer::For(std::time::Duration::from_secs(60));
+    desk.session
+        .answer(desk.window, questions[0].id, minute)
+        .unwrap();
+    assert_eq!(ann.situation().revision, desk.revision());
+}

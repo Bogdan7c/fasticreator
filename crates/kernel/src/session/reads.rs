@@ -294,7 +294,8 @@ impl Inside {
     fn readable_choice(&mut self, link: Link, now: Now) -> Result<Option<VariantId>, Refusal> {
         for variant in [self.chosen_by(link), VariantId::MAIN] {
             let need = Need::new(Right::ReadProject).in_variant(variant);
-            if self.hub.lacks(link, [need], now)?.is_none() {
+            // Открыто — значит без вопроса: пока о чтении ещё надо спрашивать, о ветке молчат так же, как при запрете.
+            if self.hub.is_open(link, &need, now)? {
                 return Ok(Some(variant));
             }
         }
