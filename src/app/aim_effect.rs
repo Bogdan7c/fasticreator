@@ -50,10 +50,20 @@ impl EditorApp {
         let DroppedTable { clip, hand, moment } = dropped;
         // Ручки брошенного — сразу в инспекторе, и Delete о нём. Пока таблицу читали, могли выбрать другое.
         if !self.answers_late() {
-            self.state.select_clip(clip);
-            self.state.reveal_effect(clip, effect);
+            self.reveal_placed(clip, effect);
         }
         self.attach(Dropped::Effect { clip, effect }, hand, moment);
+    }
+
+    /// Открывает ручки эффекта, который встал на клип. Клип выбирает, только когда выбран не он: вместе с картинкой бывает выбран её
+    /// звук, и терять его незачем.
+    pub(super) fn reveal_placed(&mut self, clip: ClipId, effect: EffectId) {
+        let document = self.controller.document();
+        let subject = document.sole_subject(self.state.selection().clips());
+        if subject.is_none_or(|subject| subject.id() != clip) {
+            self.state.select_clip(clip);
+        }
+        self.state.reveal_effect(clip, effect);
     }
 }
 

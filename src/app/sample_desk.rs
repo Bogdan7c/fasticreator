@@ -341,8 +341,7 @@ impl EditorApp {
         self.answering(own.asked, |app| {
             // Пока считали, могли выбрать другое: тогда коррекция ложится молча.
             if !app.answers_late() {
-                app.state.select_clip(clip);
-                app.state.reveal_effect(clip, effect);
+                app.reveal_placed(clip, effect);
             }
         });
     }
