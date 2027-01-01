@@ -129,10 +129,6 @@ fn neither_a_bad_nor_a_slow_file_holds_the_others() {
     bench.person(EditorCommand::ConnectClip {
         spec: ClipSpec::media("a", ready.id(), span, Time::ZERO, Speed::NORMAL),
     });
-    // Запись о легшем файле служба снимает чуть позже, чем кончается его работа.
-    bench.until_so("ухода готовых из списка", || {
-        bench.under_import().len() <= 2
-    });
     assert_eq!(
         bench.under_import(),
         [
@@ -169,7 +165,7 @@ fn a_failure_is_remembered_until_the_file_is_asked_for_again() {
     });
     bench.host.session().cancel_job(bench.owner, job).unwrap();
     assert_eq!(bench.ended(job), JobState::Cancelled);
-    bench.until_so("тишины", || bench.under_import().is_empty());
+    assert!(bench.under_import().is_empty());
 }
 
 /// Файл уже в проекте: второй раз он не ложится, номер назван, а в истории ничего.

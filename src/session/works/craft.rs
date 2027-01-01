@@ -15,7 +15,7 @@ use crate::model::{
     project::{Place, Project},
 };
 use document::editor::{Batch, CommandOutcome};
-use kernel::{Asked, Frozen, NotMade, Reading, ReadingAsked, WhileInHand, reasons};
+use kernel::{Asked, Frozen, NotMade, Over, Reading, ReadingAsked, WhileInHand, reasons};
 use model_store::Catalogue;
 use protocol::{
     ActsOn, HistoryEffect, InputVersions, Priority, Refusal, RefusalCode, Revision, Right, Value,
@@ -448,6 +448,11 @@ pub trait Craft: Send + Sync + 'static {
     /// Ветка, которую называет вход. `None` — та, которую показывает клиент.
     fn variant_of(&self, input: &Self::Input) -> Option<VariantId> {
         let _ = input;
+        None
+    }
+
+    /// Где службе отметить, что работа об этом поручении кончилась. Отметку ставит ядро в один миг с концом работы; само поручение живёт дольше, и по нему о конце не судят.
+    fn marked_when_over(&self, _: &Self::Errand) -> Option<Over> {
         None
     }
 

@@ -778,3 +778,25 @@ fn jobs_and_leases_are_numbered_from_the_given_one() {
         ResourceId(501)
     );
 }
+
+/// Поручение живёт дольше работы, поэтому о конце заказчику говорит отметка: и о сданной, и об отменённой раньше, чем за неё взялись.
+#[test]
+fn an_errand_is_marked_the_moment_its_work_is_over() {
+    let mut hub = hub();
+    let owner = join_owner(&mut hub, at(0));
+    let marked = |over: &Over| JobOrder {
+        errand: Some(Errand::new(()).marking(over.clone())),
+        ..order(PROBE, Priority::Interactive)
+    };
+    let (carried, waiting) = (Over::default(), Over::default());
+    own(&mut hub, marked(&carried));
+    let queued = own(&mut hub, marked(&waiting));
+    let mut run = next(&mut hub, at(1));
+    // Поручение у исполнителя и переживёт работу.
+    let _errand = run.take_errand().unwrap();
+    assert!(!carried.is_so() && !waiting.is_so());
+    done(&mut hub, run, at(1));
+    assert!(carried.is_so() && !waiting.is_so());
+    hub.cancel_job(owner, queued, at(2)).unwrap();
+    assert!(waiting.is_so());
+}
