@@ -9,7 +9,7 @@
 use super::{StackGrid, StackPrint};
 use crate::{
     cutouts::{Films, OpenFilm},
-    fingerprint::Fingerprint,
+    fingerprint::{Fingerprint, SeenFile},
     render::{active_transition, wanted_by},
     steady::{CameraPath, SteadyFrame},
     time::{MediaRange, MediaTime},
@@ -36,7 +36,8 @@ const VERSION: u32 = 1;
 /// Опрашивает слои. Помнит то, что дорого узнавать дважды: живёт не дольше одной версии монтажа.
 #[derive(Default)]
 pub(crate) struct Printer {
-    files: HashMap<PathBuf, u64>,
+    /// Каким каждый файл увидели. `None` — его нет на месте.
+    files: HashMap<PathBuf, Option<SeenFile>>,
     veils: HashMap<*const Veil, String>,
     /// Плёнки с масками предметов: те, что покажут, когда всё готово.
     cutouts: HashMap<*const Cutout, Option<OpenFilm>>,
@@ -411,12 +412,14 @@ impl Printer {
 
     /// Отпечаток файла. Пропавший файл — тоже ответ: слоя в кадре тогда нет.
     fn file(&mut self, path: &Path) -> u64 {
-        if let Some(known) = self.files.get(path) {
-            return *known;
-        }
-        let number = Fingerprint::of_file(path).map_or(0, |mark| mark.number());
-        self.files.insert(path.to_owned(), number);
-        number
+        let seen = self.files.entry(path.to_owned());
+        let seen = seen.or_insert_with(|| SeenFile::of(path).ok());
+        seen.as_ref().map_or(0, SeenFile::number)
+    }
+
+    /// Те же ли ещё файлы, по которым считали отпечаток. Ходит на диск.
+    pub(crate) fn check_files(&self) -> crate::error::Result<()> {
+        self.files.values().flatten().try_for_each(SeenFile::check)
     }
 
     /// Готовы ли на этом кадре вырезанные предметы: без них клип виден целиком.

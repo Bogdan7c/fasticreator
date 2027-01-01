@@ -146,7 +146,7 @@ impl PlainSound for CleanedSound {
             let run = left.min(same_kind_until(from) - from);
             let (part, later) = rest.split_at_mut(run as usize * channels);
             let clean = self.pieces.read(from, part.len())?;
-            self.blend(part, clean.as_deref());
+            self.blend(part, clean.as_ref());
             rest = later;
             from += run;
         }
@@ -160,9 +160,10 @@ impl PlainSound for CleanedSound {
 }
 
 impl CleanedSound {
-    /// Подмешивает чистый звук. Без него доля плавно уходит к исходному.
-    fn blend(&mut self, target: &mut [f32], clean: Option<&[f32]>) {
-        let wanted = clean.map_or(0.0, |_| self.strength.get());
+    /// Подмешивает чистый звук. Кончается он — доля плавно уходит к исходному.
+    fn blend(&mut self, target: &mut [f32], clean: Option<&CleanPart>) {
+        let goes_on = clean.is_some_and(|clean| clean.goes_on);
+        let wanted = if goes_on { self.strength.get() } else { 0.0 };
         let mut share = self.share.unwrap_or(wanted);
         let channels = self.pieces.channels;
         for (index, moment) in target.chunks_exact_mut(channels).enumerate() {
@@ -171,7 +172,7 @@ impl CleanedSound {
             // пропал посреди звучания. Тогда вместо него исходный.
             let Some(clean) = clean else { continue };
             for (channel, sample) in moment.iter_mut().enumerate() {
-                *sample += (clean[index * channels + channel] - *sample) * share;
+                *sample += (clean.samples[index * channels + channel] - *sample) * share;
             }
         }
         self.share = Some(share);
@@ -188,6 +189,13 @@ fn same_kind_until(at: i64) -> i64 {
     }
 }
 
+/// Чистый звук участка.
+struct CleanPart {
+    samples: Vec<f32>,
+    /// Продолжится ли он дальше. Нет — это хвост последней готовой минуты, и к его концу от чистого звука не должно остаться ничего: иначе на границе был бы щелчок.
+    goes_on: bool,
+}
+
 /// Готовые куски одного файла.
 struct Pieces {
     folder: VoiceFolder,
@@ -197,14 +205,21 @@ struct Pieces {
 
 impl Pieces {
     /// Чистый звук участка внутри одного куска. `None`: кусок ещё не посчитан.
-    fn read(&mut self, at: i64, length: usize) -> Result<Option<Vec<f32>>> {
+    fn read(&mut self, at: i64, length: usize) -> Result<Option<CleanPart>> {
         let piece = Piece::of_sample(at);
         let inside = at - piece.start();
         // Нужны текущий кусок и хвост прошлого; остальные файлы держать незачем.
         self.open
             .retain(|open, _| *open == piece || Some(*open) == piece.previous());
         let Some(mut clean) = self.part(piece, inside, length)? else {
-            return Ok(None);
+            // Этой минуты ещё нет, а начало её есть: им кончается прошлая.
+            let previous = piece.previous().filter(|_| inside < SEAM);
+            let tail = previous.map(|previous| self.part(previous, PIECE + inside, length));
+            let tail = tail.transpose()?.flatten();
+            return Ok(tail.map(|samples| CleanPart {
+                samples,
+                goes_on: false,
+            }));
         };
         if inside < SEAM
             && let Some(previous) = piece.previous()
@@ -219,7 +234,10 @@ impl Pieces {
                 }
             }
         }
-        Ok(Some(clean))
+        Ok(Some(CleanPart {
+            samples: clean,
+            goes_on: true,
+        }))
     }
 
     fn part(&mut self, piece: Piece, inside: i64, length: usize) -> Result<Option<Vec<f32>>> {

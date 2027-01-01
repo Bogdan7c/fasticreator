@@ -121,6 +121,8 @@ pub(crate) enum Unsettled {
 struct Known {
     /// Каким он стоял, когда перестал меняться.
     settled: Option<Standing>,
+    /// Где он тогда лежал на самом деле: имя могло быть и ссылкой.
+    real: Option<PathBuf>,
     /// Каким его видели в прошлый обход: он сменился, но, может быть, его ещё пишут.
     seen: Option<Standing>,
     /// Сколько обходов подряд он другой.
@@ -129,6 +131,13 @@ struct Known {
 }
 
 impl Known {
+    fn restless() -> Self {
+        Self {
+            settled: Some(Standing::Gone),
+            ..Self::default()
+        }
+    }
+
     /// Запоминает взгляд. Ответ — есть ли что рассказать. Программы пишут файл не мигом, и половина таблицы выглядела бы как исчезнувшие строки, поэтому перемене верят
     /// со второго взгляда. Первому верят сразу: пока проект был закрыт, файл мог измениться.
     fn look(&mut self, now: Standing) -> bool {
@@ -143,6 +152,15 @@ impl Known {
             self.changes = self.changes.saturating_add(1);
         }
         before != (self.settled, self.unsettled())
+    }
+
+    /// Запоминает, куда ведёт имя. Пока не верят самому файлу, не верят и этому. Ответ — есть ли что рассказать.
+    fn leads_to(&mut self, now: Standing, real: Option<PathBuf>) -> bool {
+        if self.settled != Some(now) || self.real == real {
+            return false;
+        }
+        self.real = real;
+        true
     }
 
     fn unsettled(&self) -> Option<Unsettled> {
@@ -219,6 +237,16 @@ impl FileWatch {
 
     /// Следит ровно за этими файлами и смотрит на каждый раз в `every`. На новый — сразу. Диска здесь нет: зовут откуда угодно.
     pub(crate) fn keep(&self, paths: &BTreeSet<PathBuf>, every: Duration) {
+        self.keep_as(paths, every, Known::default);
+    }
+
+    /// То же о файлах, которые только что менялись: первому взгляду не верят и на новых. Пока два взгляда подряд не застанут такой файл одинаковым, он стоит как
+    /// [`Standing::Gone`].
+    pub(crate) fn keep_restless(&self, paths: &BTreeSet<PathBuf>, every: Duration) {
+        self.keep_as(paths, every, Known::restless);
+    }
+
+    fn keep_as(&self, paths: &BTreeSet<PathBuf>, every: Duration, fresh: fn() -> Known) {
         let mut state = self.0.state();
         let is_same = state.every == every && state.files.keys().eq(paths);
         if is_same {
@@ -228,7 +256,7 @@ impl FileWatch {
         state.files.retain(|path, _| paths.contains(path));
         for path in paths {
             if !state.files.contains_key(path) {
-                state.files.insert(path.clone(), Known::default());
+                state.files.insert(path.clone(), fresh());
             }
         }
         drop(state);
@@ -240,6 +268,13 @@ impl FileWatch {
         self.0.state().files.get(path)?.settled
     }
 
+    /// Каким он стоит и под каким настоящим путём. `None` — на него ещё не смотрели.
+    pub(crate) fn place(&self, path: &Path) -> Option<(Standing, Option<PathBuf>)> {
+        let state = self.0.state();
+        let known = state.files.get(path)?;
+        Some((known.settled?, known.real.clone()))
+    }
+
     pub(crate) fn unsettled(&self, path: &Path) -> Option<Unsettled> {
         self.0.state().files.get(path)?.unsettled()
     }
@@ -249,9 +284,10 @@ impl FileWatch {
     pub(crate) fn look_now(&self) {
         let paths: Vec<PathBuf> = self.0.state().files.keys().cloned().collect();
         for path in paths {
-            let now = Standing::at(&path);
+            let (now, real) = (Standing::at(&path), fs::canonicalize(&path).ok());
             if let Some(known) = self.0.state().files.get_mut(&path) {
                 known.look(now);
+                known.leads_to(now, real);
             }
         }
     }
@@ -299,6 +335,7 @@ fn look_around(shared: &Shared, mut number: u64) {
                 state.at = Some((path.clone(), Instant::now()));
             }
             let now = shared.look_at(&path);
+            let real = fs::canonicalize(&path).ok();
             let mut state = shared.state();
             let mut is_replaced = state.looker != number;
             if is_replaced {
@@ -310,7 +347,11 @@ fn look_around(shared: &Shared, mut number: u64) {
             } else {
                 state.at = None;
             }
-            let has_news = state.files.get_mut(&path).is_some_and(|own| own.look(now));
+            let known = state.files.get_mut(&path);
+            let has_news = known.is_some_and(|own| {
+                let is_changed = own.look(now);
+                own.leads_to(now, real) || is_changed
+            });
             drop(state);
             if has_news {
                 (shared.ring)();

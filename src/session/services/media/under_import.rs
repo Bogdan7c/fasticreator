@@ -20,6 +20,8 @@ struct Files {
 struct Entry {
     number: u64,
     path: String,
+    /// Клип, которому файл нужен картинкой.
+    wanted_by: Option<String>,
     variant: VariantId,
     project: ProjectTurn,
     state: State,
@@ -44,11 +46,12 @@ impl UnderImport {
     }
 
     /// О файле попросили. Прежняя неудача с ним больше ни о чём не говорит.
-    pub fn track(&self, path: &str, asked: &Frozen) -> Track {
+    pub fn track(&self, path: &str, wanted_by: Option<String>, asked: &Frozen) -> Track {
         let mut files = self.files();
         files.all.retain(|own| {
             let is_failed = matches!(own.state, State::Failed(_));
-            let is_about_it = own.path == path && own.variant == asked.variant;
+            let is_about_it =
+                own.path == path && own.variant == asked.variant && own.wanted_by == wanted_by;
             !is_failed || (own.project == asked.project && !is_about_it)
         });
         files.last += 1;
@@ -56,6 +59,7 @@ impl UnderImport {
         files.all.push(Entry {
             number,
             path: path.to_owned(),
+            wanted_by,
             variant: asked.variant,
             project: asked.project,
             state: State::Waiting,
@@ -80,6 +84,9 @@ impl UnderImport {
             let mut told = json!({ "path": file.path, "state": state });
             if let Some(refusal) = refusal {
                 told["refusal"] = json!(refusal);
+            }
+            if let Some(clip) = &file.wanted_by {
+                told["for"] = json!(clip);
             }
             told
         });

@@ -306,9 +306,19 @@ pub(crate) const RECORDING_STUTTERED: &str =
 pub(crate) const OLDER_TAKE_SOUNDS: &str =
     " An older take still sounds here: it is on a locked track or inside a compound clip.";
 
+/// Микрофон включила программа: человек узнаёт, какая, и чем её остановить.
+pub(crate) fn recording_started_by(name: &str) -> String {
+    format!("{name} started a voice recording. Press Escape to stop it.")
+}
+
+/// Дубля на монтаже нет, а записанное цело: человек знает, где его искать.
+pub(crate) fn voice_kept_aside(name: &str, why: &str) -> String {
+    format!("{why} {name} is kept in the Voice recordings folder.")
+}
+
 /// Почему записи негде появиться.
-pub(crate) fn no_place_for_voice(error: &std::io::Error) -> String {
-    format!("Cannot create a file for the recording: {error}")
+pub(crate) fn no_place_for_voice(why: &str) -> String {
+    format!("Cannot create a file for the recording: {why}")
 }
 
 /// Дубль стоит на монтаже. `interrupted` — почему он кончился раньше, чем просили.

@@ -7,7 +7,7 @@ use crate::{
     engine::{
         automation::SoundAutomation,
         ports::input,
-        speech::{SpeechMaterial, SpokenMontage},
+        speech::{SpeechMaterial, SpokenMontage, speech_print},
     },
     model::{
         project::Project,
@@ -183,18 +183,17 @@ pub(super) fn read(asked: &ReadingAsked<'_>, memory: &Memory) -> Result<Reading,
             let range = own.range.map(|range| input::field(range, &around, "range"));
             let range = range.transpose()?;
             speech.is_needed();
-            let lines = spoken(asked, memory)?.lines.into_iter();
+            let lines = spoken(asked, memory)?.0.lines.into_iter();
             let lines = lines.filter(|line| range.is_none_or(|range| touches(line, range)));
             paged(asked, lines.map(|line| json!(phrase(&line))))
         }
         GAPS => {
             speech.is_needed();
-            if !is_heard(speech) {
-                let refusal = Refusal::new(RefusalCode::NotAllowedHere);
-                return Err(refusal.because(reasons::SPEECH_NOT_HEARD));
-            }
             let rules = rules(input::read(asked.input)?, asked, speech)?;
-            let SpokenText { lines, seams } = spoken(asked, memory)?;
+            let (SpokenText { lines, seams }, is_whole) = spoken(asked, memory)?;
+            if !is_whole {
+                return Err(not_heard());
+            }
             let rate = asked.frozen.document.settings().frame_rate();
             let found = FoundGaps::find(&lines, &seams, &rules, rate)
                 .open
@@ -218,21 +217,24 @@ pub(super) fn read(asked: &ReadingAsked<'_>, memory: &Memory) -> Result<Reading,
     }
 }
 
-fn is_heard(speech: &Speech) -> bool {
-    matches!(speech.progress(), Some(SpeechProgress::Ready))
+fn not_heard() -> Refusal {
+    Refusal::new(RefusalCode::NotAllowedHere).because(reasons::SPEECH_NOT_HEARD)
 }
 
-/// Речь той ветки, о которой спросили, для её нынешней версии. Собирается план: недёшево, зато текст всегда стоит там, где его клип.
-fn spoken(asked: &ReadingAsked<'_>, memory: &Memory) -> Result<SpokenText, Refusal> {
+/// Речь той ветки, о которой спросили, для её нынешней версии, и вся ли она расслышана. Собирается план: недёшево, зато текст всегда стоит там, где его клип.
+///
+/// Текст и ответ «это всё» берут разом: последнюю реплику дослушивают и между двумя вопросами, и тогда её место приняли бы за паузу.
+fn spoken(asked: &ReadingAsked<'_>, memory: &Memory) -> Result<(SpokenText, bool), Refusal> {
     let frozen = &asked.frozen;
     let document: Project = frozen.knowledge.hear(&frozen.document);
     let plan = super::plan_of(&document)?;
     let hearing = memory.heard.in_project(frozen.project);
     let automation = SoundAutomation::of(&plan, &hearing);
+    let place = (frozen.variant, speech_print(&frozen.document));
     let speech = &memory.media.speech;
-    let lost = speech.lost();
-    let montage = SpokenMontage::new(&plan, &automation, &lost, document.speech_fixes());
-    Ok(montage.text(&speech.transcripts()))
+    let look = speech.look(frozen.project, place, hearing.version());
+    let montage = SpokenMontage::new(&plan, &automation, &look.lost, document.speech_fixes());
+    Ok((montage.text(&look.transcripts), look.is_whole))
 }
 
 fn touches(line: &TranscriptLine, range: TimeRange) -> bool {
@@ -264,9 +266,7 @@ fn rules(own: GapsInput, asked: &ReadingAsked<'_>, speech: &Speech) -> Result<Ga
         None => Ok(usual),
     };
     // Служба ещё ни разу не смотрела на настройки — значит, и слушать было некогда.
-    let usual = speech.rules().ok_or_else(|| {
-        Refusal::new(RefusalCode::NotAllowedHere).because(reasons::SPEECH_NOT_HEARD)
-    })?;
+    let usual = speech.rules().ok_or_else(not_heard)?;
     Ok(GapRules {
         shortens_pauses: own.pauses.unwrap_or(usual.shortens_pauses),
         cuts_hums: own.hums.unwrap_or(usual.cuts_hums),

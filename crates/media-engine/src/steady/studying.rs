@@ -4,11 +4,12 @@ use super::{
     edges::{EdgePart, Rims, edges_of},
     grid::{COLUMNS, ROWS},
     path::solve_with_edges,
-    record::{Record, path_of},
+    record::{Record, path_by},
     watch::{Pose, Watcher},
 };
 use crate::{
     error::{EngineError, Result},
+    fingerprint::SeenFile,
     render::study::{StudyDirection, StudyFit, StudyReader},
     tracking::motion::Motion,
     veils::tidy,
@@ -40,7 +41,7 @@ pub struct SteadyShelf {
 impl SteadyShelf {
     /// Где лежит или ляжет замер этого отрезка.
     pub fn record_of(&self, filmed: &Filmed) -> Result<PathBuf> {
-        path_of(&self.folder, filmed)
+        Ok(SeenFilmed::of(filmed)?.path(self))
     }
 }
 
@@ -102,10 +103,13 @@ pub fn steady_known(shelf: &SteadyShelf, needs: &[SteadyNeed]) -> (Vec<KnownPath
     let records = Records::default();
     let known = needs.iter().map(|need| {
         let measured = match &need.by {
-            SteadyBy::Camera(filmed) => match records.find(shelf, filmed) {
-                Ok(Some(measured)) => Some(measured),
-                Ok(None) | Err(_) => return KnownPath::Missing,
-            },
+            SteadyBy::Camera(filmed) => {
+                let seen = SeenFilmed::of(filmed).ok();
+                let Some(measured) = seen.and_then(|seen| records.find(shelf, &seen)) else {
+                    return KnownPath::Missing;
+                };
+                Some(measured)
+            }
             SteadyBy::Object { .. } => None,
         };
         match solve_measured(shelf, need, measured.as_ref(), &mut || true) {
@@ -199,10 +203,41 @@ struct Remembered {
 }
 
 struct Known {
-    filmed: Filmed,
+    seen: SeenFilmed,
     /// Имя на диске зависит от самого файла: заменили его — старый замер по этому имени уже не найти.
     path: PathBuf,
     measured: Measured,
+}
+
+/// Отрезок ролика, каким его застали: приметы файла снимают раньше, чем его открывают, и по ним же называют замер ([`SeenFile`]).
+#[derive(Clone, Debug)]
+pub struct SeenFilmed {
+    filmed: Filmed,
+    file: SeenFile,
+}
+
+impl SeenFilmed {
+    /// Ходит на диск.
+    pub fn of(filmed: &Filmed) -> Result<Self> {
+        Ok(Self {
+            filmed: filmed.clone(),
+            file: SeenFile::of(&filmed.source)?,
+        })
+    }
+
+    /// Где лежит или ляжет его замер.
+    fn path(&self, shelf: &SteadyShelf) -> PathBuf {
+        path_by(&self.file, &shelf.folder, &self.filmed)
+    }
+
+    /// Лежит ли `inner` внутри этого отрезка того же самого файла.
+    fn covers(&self, inner: &Self) -> bool {
+        let (own, inner_filmed) = (&self.filmed, &inner.filmed);
+        self.file == inner.file
+            && own.profile == inner_filmed.profile
+            && own.span.start <= inner_filmed.span.start
+            && inner_filmed.span.end <= own.span.end
+    }
 }
 
 impl Records {
@@ -222,60 +257,66 @@ impl Records {
         }
     }
 
-    /// Готовый замер: из памяти, с диска или часть более длинного. Видео не открывает.
-    pub fn find(&self, shelf: &SteadyShelf, filmed: &Filmed) -> Result<Option<Measured>> {
-        let path = path_of(&shelf.folder, filmed)?;
-        {
-            let known = &mut self.remembered().known;
-            if let Some(place) = known.iter().position(|own| own.path == path) {
-                let own = known.remove(place);
-                let measured = own.measured.clone();
-                known.push(own);
-                return Ok(Some(measured));
-            }
+    /// Готовый замер: из памяти, с диска или часть более длинного. Видео не открывает, а на диск ходит без замка.
+    pub fn find(&self, shelf: &SteadyShelf, seen: &SeenFilmed) -> Option<Measured> {
+        let path = seen.path(shelf);
+        if let Some(measured) = self.recall(&path) {
+            return Some(measured);
         }
         if let Some(record) = Record::read(&path) {
             let measured = Measured(Arc::new(record));
-            self.remember(filmed, path, &measured);
-            return Ok(Some(measured));
+            self.remember(seen, path, &measured);
+            return Some(measured);
         }
         // Клип укоротили: замер длинного отрезка уже знает о нём всё, смотреть файл снова незачем. А на диск кладут и часть: искать её будет другой процесс, и длинного у него под
         // рукой нет.
-        let part = {
-            let remembered = self.remembered();
-            let mut known = remembered.known.iter().rev();
-            known.find_map(|own| own.part(&shelf.folder, filmed))
-        };
-        let part = part.map(|record| Measured(Arc::new(record)));
-        if let Some(measured) = &part {
-            self.keep(shelf, filmed, measured);
-        }
-        Ok(part)
+        let longer = self.recall_longer(seen)?;
+        let part = longer.0.within(seen.filmed.span)?;
+        let measured = Measured(Arc::new(part));
+        self.keep(shelf, seen, &measured);
+        Some(measured)
     }
 
     /// Кладёт замер на полку и под руку. Не лёг на диск — всё равно годится: его повторят в следующий раз.
-    pub fn keep(&self, shelf: &SteadyShelf, filmed: &Filmed, measured: &Measured) {
-        let kept = path_of(&shelf.folder, filmed).and_then(|path| {
-            measured.0.write(&path)?;
-            self.remember(filmed, path, measured);
+    pub fn keep(&self, shelf: &SteadyShelf, seen: &SeenFilmed, measured: &Measured) {
+        let path = seen.path(shelf);
+        let kept = measured.0.write(&path).and_then(|()| {
             tidy(&shelf.folder, shelf.limit).map_err(|error| EngineError::Output {
                 path: shelf.folder.clone(),
                 reason: error.to_string(),
             })
         });
+        self.remember(seen, path, measured);
         if let Err(error) = kept {
             eprintln!("Замер тряски не сохранён: {error}");
         }
     }
 
-    fn remember(&self, filmed: &Filmed, path: PathBuf, measured: &Measured) {
+    fn recall(&self, path: &Path) -> Option<Measured> {
+        let known = &mut self.remembered().known;
+        let place = known.iter().position(|own| own.path == path)?;
+        let own = known.remove(place);
+        let measured = own.measured.clone();
+        known.push(own);
+        Some(measured)
+    }
+
+    /// Недавний замер, внутри которого лежит этот отрезок.
+    fn recall_longer(&self, seen: &SeenFilmed) -> Option<Measured> {
+        let remembered = self.remembered();
+        let mut known = remembered.known.iter().rev();
+        let longer = known.find(|own| own.seen.covers(seen))?;
+        Some(longer.measured.clone())
+    }
+
+    fn remember(&self, seen: &SeenFilmed, path: PathBuf, measured: &Measured) {
         let known = &mut self.remembered().known;
         known.retain(|own| own.path != path);
         if known.len() >= REMEMBERED {
             known.remove(0);
         }
         known.push(Known {
-            filmed: filmed.clone(),
+            seen: seen.clone(),
             path,
             measured: measured.clone(),
         });
@@ -310,31 +351,23 @@ impl Records {
         filmed: &Filmed,
         watch: &mut SteadyWatch<'_>,
     ) -> Result<Measured> {
-        if let Some(measured) = self.find(shelf, filmed)? {
+        let seen = SeenFilmed::of(filmed)?;
+        if let Some(measured) = self.find(shelf, &seen) {
             return Ok(measured);
         }
-        let measured = watch_camera(gpu, filmed, watch)?;
-        self.keep(shelf, filmed, &measured);
+        let measured = watch_camera(gpu, &seen, watch)?;
+        self.keep(shelf, &seen, &measured);
         Ok(measured)
     }
 }
 
-impl Known {
-    /// Замер отрезка `wanted`, если он лежит внутри этого и файл всё тот же.
-    fn part(&self, folder: &Path, wanted: &Filmed) -> Option<Record> {
-        let known = &self.filmed;
-        let is_inside = known.source == wanted.source
-            && known.profile == wanted.profile
-            && known.span.start <= wanted.span.start
-            && wanted.span.end <= known.span.end;
-        let is_same_file = || path_of(folder, known).is_ok_and(|now| now == self.path);
-        (is_inside && is_same_file()).then(|| self.measured.0.within(wanted.span))?
-    }
-}
-
 /// Смотрит, как шла камера, кадр за кадром. Это и есть долгое, и ни полки, ни памяти замеров оно не занимает. `watch` получает готовую долю и отвечает, продолжать ли.
-pub fn watch_camera(gpu: &Gpu, filmed: &Filmed, watch: &mut SteadyWatch<'_>) -> Result<Measured> {
-    measure(gpu, filmed, watch).map(|record| Measured(Arc::new(record)))
+///
+/// Файл заменили посреди замера — отказ: движение наполовину о прежнем, и отдавать его новому нельзя.
+pub fn watch_camera(gpu: &Gpu, seen: &SeenFilmed, watch: &mut SteadyWatch<'_>) -> Result<Measured> {
+    let record = measure(gpu, &seen.filmed, watch)?;
+    seen.file.check()?;
+    Ok(Measured(Arc::new(record)))
 }
 
 /// Путь предмета как путь камеры: если вернуть его на место, предмет встанет.

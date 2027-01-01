@@ -22,8 +22,8 @@ pub(super) struct CacheDesk {
     failed: Vec<(EdgePart, FilmFormat)>,
     /// Что известно о форматах видеокарты.
     films: KnownFilms,
-    /// Номер полок кеша, с которым стол помнит готовое.
-    eras: u64,
+    /// Сколько раз кеш очищали, когда стол вспоминал готовое.
+    clearings: u64,
 }
 
 struct Running {
@@ -40,7 +40,7 @@ impl CacheDesk {
             running: None,
             failed: Vec::new(),
             films,
-            eras: 0,
+            clearings: 0,
         }
     }
 
@@ -49,9 +49,9 @@ impl CacheDesk {
         self.running = None;
     }
 
-    /// Стирали ли готовое с прошлого раза. `eras` — нынешний номер полок.
-    pub(super) fn notices_clearing(&mut self, eras: u64) -> bool {
-        std::mem::replace(&mut self.eras, eras) != eras
+    /// Очищали ли кеш с прошлого раза. `clearings` — сколько раз это делали всего.
+    pub(super) fn notices_clearing(&mut self, clearings: u64) -> bool {
+        std::mem::replace(&mut self.clearings, clearings) != clearings
     }
 
     /// Кеш очистили или сменился проект: неудачи тоже забываются.

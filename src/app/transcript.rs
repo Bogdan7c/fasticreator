@@ -8,9 +8,13 @@ use super::{
     EditorApp,
     needed_models::{Fetched, Fetching},
     playback_bridge::PlayedMontage,
-    window_controller::WindowController,
+    window_controller::{SeenVersion, WindowController},
 };
-use crate::engine::{automation::SoundAutomation, plan::PlaybackPlan, speech::SpokenMontage};
+use crate::engine::{
+    automation::SoundAutomation,
+    plan::PlaybackPlan,
+    speech::{SpokenMontage, speech_print},
+};
 use crate::library::LibraryTab;
 use crate::model::ids::MediaId;
 use crate::model::speech_fixes::SpeechFixes;
@@ -61,6 +65,10 @@ pub(super) struct TranscriptDesk {
     transcripts: Transcripts,
     lines: Arc<[TranscriptLine]>,
     seams: Arc<[Seam]>,
+    /// Примета речи монтажа: ею спрашивают, расслышан ли он весь. Считают её раз на версию документа.
+    print: Option<(SeenVersion, u64)>,
+    /// Для какой версии документа строки — это вся речь. `None` — её ещё слушают.
+    whole_for: Option<SeenVersion>,
 }
 
 impl TranscriptDesk {
@@ -85,6 +93,8 @@ impl TranscriptDesk {
             transcripts: Transcripts::default(),
             lines: Arc::default(),
             seams: Arc::default(),
+            print: None,
+            whole_for: None,
         };
         desk.follow_models();
         desk
@@ -123,6 +133,8 @@ impl TranscriptDesk {
         self.transcripts = Transcripts::default();
         self.lines = Arc::default();
         self.seams = Arc::default();
+        self.print = None;
+        self.whole_for = None;
     }
 
     fn start(&mut self, window: &WindowController) {
@@ -207,12 +219,12 @@ impl TranscriptDesk {
     }
 
     /// Держит строки вровень с монтажом. Пока на вкладку не смотрят и ни о чём не просили, диск не
-    /// трогается.
+    /// трогается. `heard` — сколько известно о громкости файлов.
     fn follow(
         &mut self,
         window: &WindowController,
         montage: Option<PlayedMontage<'_>>,
-        is_watched: bool,
+        (is_watched, heard): (bool, u64),
     ) {
         self.follow_models();
         self.follow_orders(window);
@@ -239,7 +251,11 @@ impl TranscriptDesk {
                 && known.offline == *montage.offline
                 && known.fixes.is_same(fixes)
         });
-        let transcripts = self.speech.transcripts();
+        let place = (window.variant(), self.print_of(window));
+        // Строки и ответ «это всё» — из одного взгляда: последнюю реплику дослушивают и посреди кадра.
+        let look = self.speech.look(window.project_turn(), place, heard);
+        self.whole_for = look.is_whole.then(|| window.seen_version());
+        let transcripts = look.transcripts;
         if is_known && transcripts.is_same(&self.transcripts) {
             return;
         }
@@ -302,6 +318,19 @@ impl TranscriptDesk {
         }
     }
 
+    fn print_of(&mut self, window: &WindowController) -> u64 {
+        let version = window.seen_version();
+        let known = self.print.filter(|(known, _)| *known == version);
+        let (_, print) = known.unwrap_or_else(|| (version, speech_print(window.stored_document())));
+        self.print = Some((version, print));
+        print
+    }
+
+    /// Вся ли речь нынешнего монтажа в тех строках, что здесь лежат. Правку служба замечает не в тот же миг, а готовое для прежнего монтажа о нынешнем не говорит.
+    pub(super) fn has_heard(&self, window: &WindowController) -> bool {
+        self.whole_for == Some(window.seen_version())
+    }
+
     /// Места, откуда из речи что-то вырезано.
     pub(super) const fn seams(&self) -> &Arc<[Seam]> {
         &self.seams
@@ -325,8 +354,9 @@ impl EditorApp {
         let is_watched = self.workspace.memory().library_visible
             && self.state.library.tab == LibraryTab::Subtitles;
         let montage = self.playback.montage(self.sound.automation());
-        self.transcript
-            .follow(&self.controller, montage, is_watched);
+        let heard = self.heard_version();
+        let look = (is_watched, heard);
+        self.transcript.follow(&self.controller, montage, look);
         self.state.transcript = self.transcript.view(&self.controller);
         if is_watched {
             self.state.transcript.subtitles = self.subtitles_view();
@@ -339,8 +369,15 @@ impl EditorApp {
     /// берёт с диска.
     pub(super) fn read_transcript(&mut self) {
         let montage = self.playback.montage(self.sound.automation());
-        self.transcript.follow(&self.controller, montage, true);
+        let look = (true, self.heard_version());
+        self.transcript.follow(&self.controller, montage, look);
         self.state.transcript = self.transcript.view(&self.controller);
+    }
+
+    /// Сколько уже известно о громкости файлов этого проекта.
+    fn heard_version(&self) -> u64 {
+        let heard = self.engine_ports.heard();
+        heard.in_project(self.controller.project_turn()).version()
     }
 
     pub(super) fn apply_transcript_action(&mut self, action: TranscriptAction) {

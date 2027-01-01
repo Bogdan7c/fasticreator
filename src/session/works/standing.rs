@@ -13,6 +13,7 @@ use super::{
     row::{AtOnce, Silence, Staff},
     service::{Service, WantedOrder, limit},
     tools::{Choices, Chosen, Memory},
+    underway::left,
 };
 use kernel::{Ear, Ending, Everywhere, Host, OwnJob, ProjectTurn, Waker, WeakHost, reasons};
 use protocol::{Refusal, RefusalCode};
@@ -253,7 +254,7 @@ impl Follower {
                 self.forget();
             }
         }
-        self.note_ends();
+        self.note_ends(now.memory);
         let afresh = now.memory.afresh.told_to(&self.kind);
         if std::mem::replace(&mut self.afresh, afresh) != afresh {
             self.has_crashed = false;
@@ -336,8 +337,8 @@ impl Follower {
     }
 
     /// Чем кончилось начатое.
-    fn note_ends(&mut self) {
-        let (done, failures) = (&mut self.done, &mut self.failures);
+    fn note_ends(&mut self, memory: &Memory) {
+        let (done, failures, service) = (&mut self.done, &mut self.failures, &self.service);
         self.begun.retain(|key, job| {
             let Some(ending) = job.ending() else {
                 return true;
@@ -352,7 +353,14 @@ impl Follower {
                 Ending::Done => {
                     done.insert(key.clone());
                 }
-                Ending::Failed(_) | Ending::Cancelled => failures.note(key),
+                Ending::Failed(refusal) => {
+                    failures.note(key);
+                    service.will_not_retry(key, memory, refusal);
+                }
+                Ending::Cancelled => {
+                    failures.note(key);
+                    service.will_not_retry(key, memory, &left());
+                }
             }
             false
         });

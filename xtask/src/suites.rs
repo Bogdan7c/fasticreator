@@ -21,6 +21,10 @@ use std::{
 /// После приложения больше всего проверок у движка: раньше они были его частью.
 const ENGINE: &str = "engine";
 
+/// Так проверка говорит, что проверить ей было нечем (нет шрифта, устройства): строка идёт прямо в поток ошибок, мимо
+/// захвата libtest, и попадает в список «НЕ ПРОВЕРЕНО», даже когда сама проверка зелёная.
+pub const UNVERIFIED_MARK: &str = "НЕ ПРОВЕРЕНО: ";
+
 #[derive(Clone, Copy)]
 pub enum VideoBlock {
     /// Настоящая машина: любое падение — ошибка.
@@ -35,11 +39,13 @@ pub struct Parallel {
     pub video_block: VideoBlock,
 }
 
-struct Program {
-    package: String,
-    target: String,
-    executable: PathBuf,
-    folder: PathBuf,
+pub struct Program {
+    pub package: String,
+    pub target: String,
+    pub executable: PathBuf,
+    pub folder: PathBuf,
+    /// Проверки внутри программы или библиотеки, а не из `tests/`.
+    pub is_unit_test: bool,
     /// Одна из самых больших: делится на части.
     is_large: bool,
 }
@@ -60,6 +66,8 @@ struct Outcome<'a> {
     retries: Vec<(&'a Program, String)>,
     /// Какая-то программа не дошла до итога: судить по ней, что прошло, нельзя.
     is_cut_short: bool,
+    /// Что проверки сами назвали непроверенным: строка после [`UNVERIFIED_MARK`].
+    said: BTreeSet<String>,
 }
 
 pub fn run(root: &Path, parallel: &Parallel) -> Result<()> {
@@ -148,6 +156,15 @@ fn execute_all(programs: &[Program], parallel: &Parallel, unverified: &Unverifie
             println!("  [{kind}] {test}");
         }
     }
+    if !outcome.said.is_empty() {
+        println!(
+            "\nНЕ ПРОВЕРЕНО: проверкам было нечем проверить ({}):",
+            outcome.said.len()
+        );
+        for why in &outcome.said {
+            println!("  {why}");
+        }
+    }
     if !outcome.complaints.is_empty() {
         bail!("тесты не прошли:\n{}", outcome.complaints.join("\n"));
     }
@@ -155,7 +172,7 @@ fn execute_all(programs: &[Program], parallel: &Parallel, unverified: &Unverifie
 }
 
 /// Собирает все тестовые программы и читает из сообщений cargo, где они лежат.
-fn build(root: &Path) -> Result<Vec<Program>> {
+pub fn build(root: &Path) -> Result<Vec<Program>> {
     // Проверки запускают примеры как чужие программы, а `test --all-targets` собирает их только в тестовом виде.
     cargo(
         root,
@@ -200,7 +217,6 @@ fn build(root: &Path) -> Result<Vec<Program>> {
             .find(|member| member.folder == folder)
             .with_context(|| format!("{} не из этого репозитория", folder.display()))?;
         let target = &message["target"];
-        // Проверки внутри программы или библиотеки, а не из `tests/`.
         let is_unit_test = target["kind"]
             .as_array()
             .is_some_and(|kinds| kinds.iter().any(|kind| kind == "bin" || kind == "lib"));
@@ -209,6 +225,7 @@ fn build(root: &Path) -> Result<Vec<Program>> {
             target: target["name"].as_str().unwrap_or("?").to_owned(),
             executable: executable.into(),
             is_large: (folder == root || package.name == ENGINE) && is_unit_test,
+            is_unit_test,
             folder: folder.to_path_buf(),
         });
     }
@@ -286,6 +303,9 @@ fn execute<'a>(job: &Job<'a>, unverified: &Unverified, outcome: &Mutex<Outcome<'
     let printed = String::from_utf8_lossy(&output.stdout);
     let summary = summary(&printed);
     println!("{}: {summary}", job.name);
+    outcome
+        .said
+        .extend(said_unverified(&String::from_utf8_lossy(&output.stderr)));
     if output.status.success() {
         return;
     }
@@ -344,6 +364,15 @@ fn retry_alone(program: &Program, test: &str, complaints: &mut Vec<String>) {
     }
 }
 
+/// Что проверки назвали непроверенным. Строка могла прийти посреди чужого вывода, поэтому метку ищут везде.
+fn said_unverified(printed: &str) -> impl Iterator<Item = String> + '_ {
+    let after = |line: &str| {
+        line.split_once(UNVERIFIED_MARK)
+            .map(|(_, why)| why.to_owned())
+    };
+    printed.lines().filter_map(after)
+}
+
 fn summary(printed: &str) -> &str {
     printed
         .lines()
@@ -382,6 +411,13 @@ mod tests {
         wanted.sort();
         assert_eq!(together, wanted);
         assert!(parts.iter().any(|part| part.len() == 3), "{parts:?}");
+    }
+
+    #[test]
+    fn a_test_with_nothing_to_check_with_is_heard() {
+        let printed = "warning: x\nlibfoo НЕ ПРОВЕРЕНО: лигатуры — нет шрифта\ntest ok";
+        let said: Vec<String> = said_unverified(printed).collect();
+        assert_eq!(said, ["лигатуры — нет шрифта"]);
     }
 
     #[test]
@@ -474,6 +510,7 @@ mod running_tests {
             target: "fake".to_owned(),
             executable,
             folder: folder.clone(),
+            is_unit_test: false,
             is_large: false,
         }];
         let parallel = Parallel {

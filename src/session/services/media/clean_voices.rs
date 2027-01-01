@@ -5,11 +5,12 @@ use crate::{
         cache_care::CacheKind,
         voice_cleaning::{Voice, VoiceToClean},
     },
+    model::ids::ClipId,
     session::works::underway::Underway,
 };
 use kernel::ProjectTurn;
 use media_engine::{error::EngineError, timeline::VoiceFile};
-use protocol::Refusal;
+use protocol::{Refusal, VariantId};
 use std::{
     collections::{HashMap, HashSet},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -45,6 +46,16 @@ pub enum CleaningProgress {
 /// Минута файла.
 type Place = (Voice, u64);
 
+/// Голоса и клипы, каждый в своей ветке, которым велено их чистить.
+pub(super) type Asked = HashMap<Voice, HashSet<(VariantId, ClipId)>>;
+
+/// Почему не вышло и какие клипы с тех пор об этом голосе больше не просят. Вернулся такой — человек выключил очистку и включил снова: это новая попытка, даже если тот же файл
+/// всё это время нужен и другому клипу.
+struct Failure {
+    why: Refusal,
+    left: HashSet<(VariantId, ClipId)>,
+}
+
 #[derive(Default)]
 struct Known {
     /// В каком проекте это узнали. Пока его не меняли, файл на полке считают прежним и на диск за ним не ходят.
@@ -52,8 +63,10 @@ struct Known {
     /// Номер полки, на которой это готовое лежит. У полки он стал другим — её очистили.
     era: u64,
     ready: HashSet<Place>,
-    /// Голоса, с которыми не вышло. Пока клип просит то же самое, повторять незачем.
-    failed: HashMap<Voice, Refusal>,
+    /// Каким клипам нужен каждый голос.
+    asked: Asked,
+    /// Голоса, с которыми не вышло. Пока клипы просят то же самое, повторять незачем.
+    failed: HashMap<Voice, Failure>,
     /// Который раз за них берутся: выключили очистку и включили снова — попробуют ещё.
     attempts: HashMap<Voice, u64>,
     /// Что чистят прямо сейчас и какая доля готова.
@@ -90,8 +103,13 @@ impl CleanVoices {
     /// Как дела у клипа, которому нужно вот это. На диск не ходит: чего ещё не смотрели, то пока не готово.
     pub fn progress(&self, need: &VoiceToClean) -> CleaningProgress {
         let known = self.known();
-        if let Some(refusal) = known.failed.get(&need.voice) {
-            return CleaningProgress::Failed(refusal.clone());
+        // Попросили снова прямо сейчас — прежняя неудача уже не ответ.
+        let is_in_work = known
+            .current
+            .as_ref()
+            .is_some_and(|((voice, _), _)| *voice == need.voice);
+        if let Some(failure) = known.failed.get(&need.voice).filter(|_| !is_in_work) {
+            return CleaningProgress::Failed(failure.why.clone());
         }
         let done = need.minutes.iter().map(|minute| {
             let place = (need.voice.clone(), *minute);
@@ -115,8 +133,14 @@ impl CleanVoices {
         self.known().failed.len()
     }
 
-    /// Начинает разговор о проекте, где чистить велено эти голоса. Неудачи с остальными забывают.
-    pub(super) fn turn_to(&self, project: ProjectTurn, asked: &HashSet<Voice>) {
+    /// Сколько клипов просят чистый голос, насколько это видела служба. Правку она замечает не сразу, а две подряд может увидеть как одну.
+    #[cfg(test)]
+    pub fn clips_seen(&self) -> usize {
+        self.known().asked.values().map(HashSet::len).sum()
+    }
+
+    /// Начинает разговор о проекте, где чистить велено эти голоса. Неудачи с остальными забывают, а с этими — когда очистку у какого-нибудь клипа включили заново.
+    pub(super) fn turn_to(&self, project: ProjectTurn, asked: Asked) {
         let mut known = self.known();
         if known.project != Some(project) {
             *known = Known {
@@ -125,7 +149,23 @@ impl CleanVoices {
                 ..Known::default()
             };
         }
-        known.give_another_chance(|voice| !asked.contains(voice));
+        let Known {
+            asked: former,
+            failed,
+            ..
+        } = &mut *known;
+        let nobody = HashSet::new();
+        let mut asked_again = HashSet::new();
+        for (voice, failure) in failed {
+            let now = asked.get(voice).unwrap_or(&nobody);
+            let before = former.get(voice).unwrap_or(&nobody);
+            failure.left.extend(before.difference(now));
+            if now.is_empty() || !failure.left.is_disjoint(now) {
+                asked_again.insert(voice.clone());
+            }
+        }
+        known.give_another_chance(|voice| asked_again.contains(voice));
+        known.asked = asked;
     }
 
     /// Который раз за этот голос берутся. `None` — уже не вышло.
@@ -162,8 +202,24 @@ impl CleanVoices {
 
     pub(super) fn has_failed(&self, voice: &Voice, refusal: &Refusal) {
         let mut known = self.known();
-        known.current = None;
-        known.failed.insert(voice.clone(), refusal.clone());
+        known.current.take_if(|((own, _), _)| own == voice);
+        let failure = Failure {
+            why: refusal.clone(),
+            left: HashSet::new(),
+        };
+        known.failed.insert(voice.clone(), failure);
+    }
+
+    /// За такой голос сами больше не возьмутся. О какой неудаче сказала сама работа, то и остаётся: она знает больше.
+    pub(super) fn is_given_up(&self, is_own: impl Fn(&Voice) -> bool, why: &Refusal) {
+        let lost: Vec<_> = {
+            let known = self.known();
+            let all = known.asked.keys().filter(|voice| is_own(voice));
+            all.filter(|voice| !known.failed.contains_key(voice))
+                .cloned()
+                .collect()
+        };
+        lost.iter().for_each(|voice| self.has_failed(voice, why));
     }
 }
 

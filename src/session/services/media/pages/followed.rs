@@ -21,6 +21,16 @@ use std::{
 /// Под этим именем за файлами следит окно, а не служба.
 const ROW_PICTURES: &str = "row pictures";
 
+/// Что известно о месте файла.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Whereabouts {
+    /// На него ещё не смотрели, и скоро ответят.
+    Unknown,
+    Nowhere,
+    /// Настоящий путь: человек мог назвать файл через ссылку, а проект знает его под настоящим. Ссылку переведут — станет другим и он.
+    At(PathBuf),
+}
+
 /// Копия — та же самая память.
 #[derive(Clone)]
 pub struct Followed(Arc<Memory>);
@@ -126,18 +136,25 @@ impl Followed {
         }
     }
 
-    /// На месте ли файл, судя по последнему взгляду. `None` — на него ещё не смотрели, и скоро ответят. О молчащем диске не ждут: для него файла нет.
-    pub fn is_there(&self, path: &Path) -> Option<bool> {
-        let watch = self.0.watch.get()?;
+    /// Где файл лежит, судя по последнему взгляду. О молчащем диске не ждут: для него файла нет.
+    pub fn whereabouts(&self, path: &Path) -> Whereabouts {
+        let Some(watch) = self.0.watch.get() else {
+            return Whereabouts::Unknown;
+        };
         let Some(watch) = watch else {
             // Смотреть некому, и ответа не будет.
-            return Some(false);
+            return Whereabouts::Nowhere;
         };
         if watch.unsettled(path) == Some(Unsettled::DiskIsSilent) {
-            return Some(false);
+            return Whereabouts::Nowhere;
         }
-        let standing = watch.settled(path)?;
-        Some(matches!(standing, Standing::Here(_)))
+        match watch.place(path) {
+            None => Whereabouts::Unknown,
+            Some((Standing::Here(_), real)) => {
+                Whereabouts::At(real.unwrap_or_else(|| path.to_owned()))
+            }
+            Some(_) => Whereabouts::Nowhere,
+        }
     }
 
     /// Стало другим — о каком-то файле известно новое.

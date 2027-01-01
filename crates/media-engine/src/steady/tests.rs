@@ -225,8 +225,7 @@ fn a_piece_of_a_longer_shot_is_found_on_the_disk_too() {
         aspect: ASPECT,
         poses: filmed(120, 0.0),
     };
-    let place = super::record::path_of(&shelf.folder, whole).unwrap();
-    record.write(&place).unwrap();
+    record.write(&shelf.record_of(whole).unwrap()).unwrap();
     let needs = [long, short];
     // Сам по себе он не известен: имя замера — его отрезок.
     let alone = || steady_known(&shelf, &needs[1..]).0.remove(0);

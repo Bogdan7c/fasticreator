@@ -15,11 +15,11 @@ mod told;
 pub use told::{Walk, WindowTold, in_passing, moment};
 
 use super::project::{Asker, Errands};
-use described::{PAUSE, PLAY, POINT, SEEK, STATE};
+use described::{PAUSE, PLAY, POINT, RECORD, SEEK, STATE, STOP_RECORDING, VOICE};
 use kernel::{Acted, Actions, Asked, Reading, ReadingAsked, Readings, reasons};
 use protocol::{
     Capability, NoInput, Place, Refusal, RefusalCode, Value,
-    window::{PlayerPlay, PlayerSeek, PointAt, WindowBusy},
+    window::{PlayerPlay, PlayerSeek, PointAt, RecordVoice, VoiceRecordingState, WindowBusy},
 };
 use serde::de::DeserializeOwned;
 use std::{
@@ -34,6 +34,8 @@ pub enum WindowWish {
     Play(PlayerPlay),
     Pause,
     Seek(PlayerSeek),
+    Record(RecordVoice),
+    StopRecording,
 }
 
 impl WindowWish {
@@ -43,6 +45,8 @@ impl WindowWish {
             PLAY => Self::Play(parsed(input)?),
             PAUSE => parsed::<NoInput>(input).map(|_| Self::Pause)?,
             SEEK => Self::Seek(parsed(input)?),
+            RECORD => Self::Record(parsed(input)?),
+            STOP_RECORDING => parsed::<NoInput>(input).map(|_| Self::StopRecording)?,
             _ => {
                 let unknown = Refusal::new(RefusalCode::UnknownOperation);
                 return Err(unknown.because(reasons::ACTION_UNKNOWN));
@@ -57,7 +61,8 @@ impl WindowWish {
             Self::Point(point) => point.version,
             Self::Play(play) => play.version,
             Self::Seek(seek) => seek.version,
-            Self::Pause => None,
+            Self::Record(record) => record.version,
+            Self::Pause | Self::StopRecording => None,
         }
     }
 }
@@ -86,20 +91,33 @@ pub struct WindowPace {
 
 /// Стол, на который окно кладёт свой снимок.
 #[derive(Default)]
-pub struct WindowDesk(Mutex<Option<Arc<WindowTold>>>);
+pub struct WindowDesk {
+    told: Mutex<Option<Arc<WindowTold>>>,
+    /// Запись голоса — отдельно: громкость меняется каждый кадр, а снимок окна от этого не стареет.
+    voice: Mutex<VoiceRecordingState>,
+}
 
 impl WindowDesk {
     pub fn tell(&self, told: WindowTold) {
         let told = Some(Arc::new(told));
-        let mut place = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut place = self.told.lock().unwrap_or_else(PoisonError::into_inner);
         let former = std::mem::replace(&mut *place, told);
         // Прежний снимок бывает велик, и освобождают его уже без замка.
         drop(place);
         drop(former);
     }
 
+    pub fn tell_voice(&self, told: VoiceRecordingState) {
+        *self.voice.lock().unwrap_or_else(PoisonError::into_inner) = told;
+    }
+
+    fn voice(&self) -> VoiceRecordingState {
+        let told = self.voice.lock().unwrap_or_else(PoisonError::into_inner);
+        told.clone()
+    }
+
     fn told(&self) -> Result<Arc<WindowTold>, Refusal> {
-        let told = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
         let not_ready = || Refusal::new(RefusalCode::NotReady).because(reasons::WINDOW_NOT_READY);
         told.clone().ok_or_else(not_ready)
     }
@@ -125,6 +143,8 @@ impl Actions for WindowPort {
     /// Судят по последнему снимку: будить окно ради вопроса «можно ли» незачем. Последнее слово — у него самого.
     fn ready(&self, action: &str) -> Result<(), Refusal> {
         match self.desk.told()?.state.busy {
+            // Чья это запись, знает само окно: свою программа остановить вправе.
+            Some(WindowBusy::VoiceRecording) if action == STOP_RECORDING => Ok(()),
             Some(busy) if described::waits_for_the_hand(action) => Err(busy_with(busy)),
             _ => Ok(()),
         }
@@ -154,8 +174,11 @@ impl Readings for WindowPort {
 
     fn read(&self, asked: &ReadingAsked<'_>) -> Result<Reading, Refusal> {
         parsed::<NoInput>(asked.input)?;
-        let state = self.desk.told()?.seen_by(asked.content, Instant::now());
-        let items = serde_json::to_value(state);
+        let items = if asked.query == VOICE {
+            serde_json::to_value(self.desk.voice())
+        } else {
+            serde_json::to_value(self.desk.told()?.seen_by(asked.content, Instant::now()))
+        };
         Ok(Reading {
             items: items.map_err(|_| Refusal::new(RefusalCode::Failed))?,
             next: None,
@@ -190,7 +213,7 @@ impl Readings for NoWindow {
     }
 
     fn why_absent(&self, query: &str) -> Option<Refusal> {
-        (query == STATE).then(absent)
+        [STATE, VOICE].contains(&query).then(absent)
     }
 
     fn read(&self, _: &ReadingAsked<'_>) -> Result<Reading, Refusal> {

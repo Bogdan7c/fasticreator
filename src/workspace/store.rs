@@ -136,6 +136,14 @@ impl WorkspaceStore {
         }
     }
 
+    /// Без файла вовсе: настройки исходные, читать и писать нечего. Так заводят сессию для описания программы.
+    pub fn nowhere() -> Self {
+        Self {
+            place: Place::Nowhere,
+            legacy_path: None,
+        }
+    }
+
     /// Названный файл: так проверки и `--workspace` не трогают настроек человека.
     pub fn at(path: PathBuf) -> Self {
         Self {

@@ -12,7 +12,7 @@ pub use shelf::CopyShelf;
 pub(crate) use shelf::{About, CopyFrame, FILM};
 
 use crate::{
-    fingerprint::Fingerprint,
+    fingerprint::SeenFile,
     time::{MediaRange, MediaTime},
 };
 use serde::{Deserialize, Serialize};
@@ -35,7 +35,7 @@ pub trait CopyLook: Copy + Eq + Hash + std::fmt::Debug {
 
 /// Число, которое меняется вместе с файлом. `None` — файла нет на месте.
 pub fn file_mark(file: &Path) -> Option<u64> {
-    Fingerprint::of_file(file).ok().map(|mark| mark.number())
+    SeenFile::of(file).ok().map(|seen| seen.number())
 }
 
 /// Какой кусок какого файла.

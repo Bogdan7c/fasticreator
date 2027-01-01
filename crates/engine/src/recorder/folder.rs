@@ -10,7 +10,7 @@ const EXTENSION: &str = "wav";
 
 /// Папка записей проекта из файла `project`, а без него — внутри `program`. `None` — хранить
 /// негде.
-pub(super) fn folder_for(project: Option<&Path>, program: Option<&Path>) -> Option<PathBuf> {
+pub fn folder_for(project: Option<&Path>, program: Option<&Path>) -> Option<PathBuf> {
     let beside = project.and_then(Path::parent);
     Some(beside.or(program)?.join(FOLDER))
 }
@@ -30,7 +30,7 @@ pub(super) fn new_take_in(folder: &Path) -> std::io::Result<PathBuf> {
 }
 
 /// Записан ли этот файл здесь, а не принесён со стороны.
-pub(in crate::app) fn is_take(path: &str) -> bool {
+pub fn is_take(path: &str) -> bool {
     let folder = Path::new(path).parent().and_then(Path::file_name);
     folder.is_some_and(|name| name == FOLDER)
 }
