@@ -72,6 +72,7 @@ fn a_fallen_thread_leaves_nobody_waiting() {
     let mut provider = EngineMediaProvider {
         thumbnails: mpsc::channel().0,
         results: mpsc::channel().1,
+        reading: Reading::default(),
         active: HashMap::from([(awaited, Arc::default())]),
         immediate: Vec::new(),
     };
