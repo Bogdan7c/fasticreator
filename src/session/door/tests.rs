@@ -478,6 +478,43 @@ fn a_connector_added_elsewhere_is_let_in_at_once() {
     }
 }
 
+/// Права сменили или отключили программу в другом редакторе, а здесь сторож списка ещё не смотрел: вошедший и тут получает уже
+/// новое. Иначе он успевал бы войти с прежними правами, а отключённый — вовсе войти.
+#[test]
+fn a_newcomer_never_gets_the_former_rights() {
+    let folder = TempDir::new("door-former");
+    // Сторож двери встаёт, пока проверка держит этот замок: так окно заведомо не перечитывало список.
+    let stall = Arc::new(Mutex::new(()));
+    let (said, stalled) = mpsc::channel();
+    let held = Arc::clone(&stall);
+    let wake = move || {
+        if held.try_lock().is_err() {
+            let _ = said.send(());
+            drop(held.lock());
+        }
+    };
+    let mut window = Program::with(&folder, OwnerIs::AtTheWindow(Arc::new(wake)));
+    window.open(&folder);
+    let elsewhere = Program::over(&folder);
+    let helper = elsewhere.add("Helper", Level::Watch);
+    window.connect(&helper).unwrap();
+    let stopped = stall.lock().unwrap();
+    // Любая перемена в списке ведёт сторожа будить окно, а там он и встаёт.
+    elsewhere.add("Bystander", Level::Watch);
+    stalled
+        .recv_timeout(PATIENCE)
+        .expect("сторож не заметил перемену");
+
+    elsewhere.let_do(&helper.0, Access::usual(Level::Edit));
+    let client = window.connect(&helper).unwrap();
+    mark(&client, "1s").expect("права остались прежними");
+
+    let off = DoorAction::Disconnect(helper.0.clone());
+    elsewhere.desk.carry_out(off).unwrap();
+    assert!(window.connect(&helper).is_err(), "отключённый вошёл");
+    drop(stopped);
+}
+
 /// В файле лежит отпечаток, а не секрет; прочитать файл может только владелец.
 #[test]
 fn the_secret_is_shown_once_and_never_kept() {
