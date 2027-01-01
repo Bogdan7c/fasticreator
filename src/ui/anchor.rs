@@ -84,7 +84,8 @@ pub(in crate::ui) fn hold_pressed(ui: &Ui, scroll: Id, content: Rect, shown: Rec
     let pointer = pointer.filter(|place| is_pressed_here && shown.contains(*place));
     let pointer = pointer.map(|place| place.y);
     let moved = shift_since_last(context, scroll, content.top(), pointer);
-    follow(context, scroll, Drawing { content, shown }, moved);
+    let drawing = Drawing { content, shown };
+    follow(context, scroll, drawing, moved, PastEnd::Cut);
 }
 
 /// Прокручиваемое содержимое, строки в которое приходят сами.
@@ -112,7 +113,7 @@ pub(in crate::ui) fn hold_watched(ui: &Ui, watched: &Watched) {
     let watched = pointer.map_or(shown.top(), |place| place.y);
     let moved = shift_since_last(context, scroll, content.top(), Some(watched));
     let drawing = Drawing { content, shown };
-    let offset = follow(context, scroll, drawing, moved);
+    let offset = follow(context, scroll, drawing, moved, PastEnd::Filled);
     // Короткой странице прокручиваться некуда: место под последней строкой оставляют ровно на столько, сколько не хватило.
     let room = room(context, room_id);
     let lacking = offset + shown.height() - (content.height() - room);
@@ -192,8 +193,18 @@ fn shift_since_last(context: &Context, scroll: Id, content_top: f32, watched: Op
     })
 }
 
+/// Что делать с прокруткой дальше конца содержимого.
+#[derive(Clone, Copy)]
+enum PastEnd {
+    /// Не пускать. egui подрезает прокрутку уже после того, как нарисовал: кадр со слишком большой вышел бы сдвинутым вверх, а следующий вернул
+    /// бы всё на место.
+    Cut,
+    /// Пустить: под содержимым оставят запас.
+    Filled,
+}
+
 /// Двигает прокрутку вместе с содержимым и отвечает, какой она стала.
-fn follow(context: &Context, scroll: Id, drawing: Drawing, moved: f32) -> f32 {
+fn follow(context: &Context, scroll: Id, drawing: Drawing, moved: f32, past_end: PastEnd) -> f32 {
     let wheel = wheel_taken(context);
     let Some(mut state) = State::load(context, scroll) else {
         return 0.0;
@@ -202,7 +213,11 @@ fn follow(context: &Context, scroll: Id, drawing: Drawing, moved: f32) -> f32 {
         // К тому, куда прокрутил человек, а не к тому, что помнит egui: подрезав прокрутку короткого содержимого, он уже учёл пропавшую строку, и
         // её вычли бы дважды.
         let wanted = drawing.wanted_by_person(state.offset.y, wheel);
-        state.offset.y = (wanted + moved).max(0.0);
+        let held = (wanted + moved).max(0.0);
+        state.offset.y = match past_end {
+            PastEnd::Cut => held.min(drawing.end()),
+            PastEnd::Filled => held,
+        };
         state.store(context, scroll);
         // Кадр, где всё съехало, человек не видит: он рисуется заново с новой прокруткой. Если egui уже
         // перерисовывал его по другой причине, новая прокрутка видна со следующего кадра.
@@ -277,7 +292,11 @@ mod tests {
 
     impl Panel {
         fn scrolled(points: f32, held: &'static str) -> Self {
-            let rows = (0..40).map(|number| format!("row {number}")).collect();
+            Self::of_rows(40, points, held)
+        }
+
+        fn of_rows(count: usize, points: f32, held: &'static str) -> Self {
+            let rows = (0..count).map(|number| format!("row {number}")).collect();
             let harness = Harness::builder()
                 .with_size(Vec2::new(200.0, 200.0))
                 .build_ui_state(Self::draw, rows);
@@ -322,6 +341,12 @@ mod tests {
             self.harness.get_by_label(self.held).rect()
         }
 
+        /// На сколько строки стоят одна ниже другой.
+        fn row_step(&self) -> f32 {
+            let top = |row| self.harness.get_by_label(row).rect().top();
+            top("row 1") - top("row 0")
+        }
+
         /// Крутит колесо: вниз — больше нуля. Меньше восьми точек egui отдаёт сразу, в одном кадре.
         fn turn_wheel(&mut self, points: f32) {
             self.harness.event(Event::MouseWheel {
@@ -354,6 +379,16 @@ mod tests {
         panel.harness.state_mut().remove(2);
         panel.harness.step();
         panel.assert_moved_by(0.0);
+    }
+
+    /// Странице прокручиваться некуда: выше курсора появилась строка, и всё под ней просто съезжает на строку — в том же кадре, без рывка вверх.
+    #[test]
+    fn a_page_that_fits_is_not_scrolled_past_its_end() {
+        let mut panel = Panel::of_rows(5, 0.0, "row 3");
+        let step = panel.row_step();
+        panel.harness.state_mut().insert(2, "came".to_owned());
+        panel.harness.step();
+        panel.assert_moved_by(step);
     }
 
     /// Колесо крутят в тот самый кадр, когда выше курсора появилась или пропала строка. Строка под курсором едет ровно на столько, на сколько
