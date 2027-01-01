@@ -59,6 +59,12 @@ impl Profile {
         }
     }
 
+    /// Такая же форма, но середина у неё на предмете вот здесь.
+    #[must_use]
+    pub const fn standing_at(self, middle: [f32; 2]) -> Self {
+        Self { middle, ..self }
+    }
+
     pub fn numbers(&self) -> [f32; Self::LENGTH] {
         let mut numbers = [0.0; Self::LENGTH];
         let own = self.reach.iter().chain(&self.spread).chain(&self.middle);

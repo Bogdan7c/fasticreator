@@ -17,7 +17,6 @@ use crate::{
     },
     plan::track::PlaybackClip,
 };
-use essence::Mark;
 use physics::{Banks, Drops, Pond, Ripples, STEPS_PER_SECOND};
 use std::{ops::Range, sync::Arc};
 
@@ -207,10 +206,6 @@ impl Cast {
         waters
             .filter_map(|water| water.ripples(self, number))
             .collect()
-    }
-
-    pub(super) fn note_waves(&self, mark: &mut Mark) {
-        mark.tell(&self.pond);
     }
 }
 
