@@ -67,7 +67,7 @@ pub enum RunEvent {
 
 impl RunEvent {
     /// Кончилась ли на этом работа исполнителя.
-    const fn is_last(&self) -> bool {
+    pub(super) const fn is_last(&self) -> bool {
         match self {
             Self::Progress(_) | Self::Unimproved(_) | Self::ReadyToPlace => false,
             Self::Finished | Self::Cancelled | Self::Failed(_) => true,

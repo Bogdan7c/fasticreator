@@ -270,6 +270,66 @@ fn crashed_helper_is_a_failure_and_leaves_no_debris() {
     std::fs::remove_dir_all(folder).unwrap();
 }
 
+/// Следящий поток умер посреди записи и итога не скажет никогда. Работа кончается названной причиной, а не тишиной, помощник не остаётся жить, и очередь идёт дальше.
+#[test]
+fn a_lost_watcher_ends_the_export_with_a_reason_and_the_queue_goes_on() {
+    let folder = folder("export-lost-watcher");
+    let script = "read -r task\necho '{\"progress\":0.5}'\nexec sleep 60";
+    let mut queue = ExportQueue::alone(
+        Box::new(HelperProcess {
+            program: "sh".into(),
+            arguments: vec!["-c".into(), script.into()],
+            // Так следящий поток и падает: внутри чужого звонка окну.
+            wake: Arc::new(|| panic!("будить некого")),
+            cancel_patience: Duration::from_millis(200),
+        }),
+        100,
+    );
+    submit(&mut queue, &folder.join("first.mp4"));
+    submit(&mut queue, &folder.join("second.mp4"));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut news = Vec::new();
+    let is_over = |phase: &ExportPhase| matches!(phase, ExportPhase::Failed(_));
+    while !queue.jobs().iter().all(|job| is_over(job.phase())) {
+        let phases: Vec<_> = queue.jobs().iter().map(|job| job.phase().clone()).collect();
+        assert!(Instant::now() < deadline, "очередь встала: {phases:?}");
+        news.extend(queue.poll());
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let reasons = news.iter().filter_map(|news| match news {
+        ExportNews::Failed { reason, .. } => Some(format!("{reason:?}")),
+        _ => None,
+    });
+    let reasons: Vec<String> = reasons.collect();
+    assert_eq!(reasons.len(), 2, "{news:?}");
+    assert!(
+        reasons.iter().all(|reason| reason.contains("lost contact")),
+        "{reasons:?}"
+    );
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// Тот же мёртвый следящий поток после просьбы остановиться: это отмена, а не ошибка.
+#[test]
+fn a_lost_watcher_of_a_cancelled_export_ends_as_cancelled() {
+    let folder = folder("export-lost-cancelled");
+    let script = "read -r task\necho '{\"progress\":0.5}'\nexec sleep 60";
+    let mut queue = ExportQueue::alone(
+        Box::new(HelperProcess {
+            program: "sh".into(),
+            arguments: vec!["-c".into(), script.into()],
+            wake: Arc::new(|| panic!("будить некого")),
+            cancel_patience: Duration::from_millis(200),
+        }),
+        100,
+    );
+    submit(&mut queue, &folder.join("movie.mp4"));
+    let id = queue.jobs()[0].id();
+    queue.cancel(id);
+    wait(&mut queue, |phase| *phase == ExportPhase::Cancelled);
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
 #[test]
 fn cancel_closes_the_channel_and_waits_for_the_answer() {
     let folder = folder("export-cancel");
