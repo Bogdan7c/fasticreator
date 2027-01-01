@@ -25,7 +25,7 @@ use crate::{
         models::{ModelLibrary, StoredModels},
         object_finding::{GpuObjectFinding, ObjectFinding},
         playback::{EnginePlayback, PlaybackDevice},
-        provider::{EngineMediaProvider, ProviderSettings},
+        provider::EngineMediaProvider,
         recorder::{SystemMicrophone, VoiceInput},
         shelves::{FootageLooks, Shelves},
         solids::SolidsWorks,
@@ -138,8 +138,7 @@ impl EngineServices {
         sound: SoundChoices,
     ) -> Result<Self> {
         let still_duration = config.media.still_time()?;
-        let settings = ProviderSettings { still_duration };
-        let media = EngineMediaProvider::new(gpu.gpu.clone(), gpu.wake.clone(), settings)
+        let media = EngineMediaProvider::new(gpu.gpu.clone(), gpu.wake.clone())
             .context("Не удалось запустить потоки разбора файлов")?;
         let exports = HelperProcess::new(gpu.wake.clone());
         let microphone = SystemMicrophone::new(gpu.wake.clone());

@@ -169,15 +169,6 @@ impl ResolvedMediaSource {
 // Что просят у медиасервиса: только намерение, без служебных полей.
 #[derive(Debug, Clone, PartialEq)]
 pub enum MediaIntent {
-    // Разобрать файл материала: длительность, потоки и пригодность.
-    //
-    // Разбор идёт по **пути**, а не по идентификатору источника: до разбора источника в документе
-    // ещё нет. Так расширение файла не выдаётся за подтверждённый кодек — вид содержимого
-    // и длительность называет исполнитель после настоящей (сегодня — синтетической) проверки.
-    AnalyzeSource {
-        // Путь к файлу материала, выбранному пользователем.
-        path: MediaPath,
-    },
     // Отдать миниатюру разрешённого source на заданном времени.
     Thumbnail {
         // Owned snapshot даёт provider-у путь и intrinsic geometry без доступа к Project.
@@ -195,8 +186,6 @@ impl MediaIntent {
     pub const fn feature(&self) -> MediaFeature {
         // Разбираем намерение по видам: каждое относится к своему разделу.
         match self {
-            // Разбор источника.
-            Self::AnalyzeSource { .. } => MediaFeature::SourceAnalysis,
             // Миниатюры.
             Self::Thumbnail { .. } => MediaFeature::Thumbnails,
         }

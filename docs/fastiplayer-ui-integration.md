@@ -39,9 +39,10 @@ continuous playback, actual PTS, session lifecycle и GPU ownership. Верси�
 Все три рабочих вызова обязаны возвращаться без ожидания декодирования/I/O/GPU. Сам trait
 сейчас не требует `Send`/`Sync`; перенос worker-а между потоками не является обещанием API.
 
+Разбор файлов — не намерение этой границы: их читает служба `media.import`.
+
 | Intent | Ответ | Входные данные |
 | --- | --- | --- |
-| `AnalyzeSource` | `SourceAnalyzed` / `Failed` | Непустой `MediaPath`; до ответа source в документе отсутствует |
 | `Thumbnail` | `FrameReady` | `ResolvedMediaSource`: ID, optional checked path, intrinsic video size, время и target size |
 | `Waveform` | `WaveformReady` | Разрешённый источник и source range |
 | `PreviewFrame` | `FrameReady` | Timeline time, размер/качество проекта, owned `PreviewComposition` |
@@ -123,7 +124,7 @@ fastiplayer GPU frame потребуется отдельный явный ко�
 
 1. `EditorApp::build` создаёт `MediaService(Box<MockMediaProvider>)`. Подставляется адаптер
    `MediaProvider`; UI/provider-route tests уже используют подставного executor-а без доступа к Project.
-2. `MediaCapabilities` объявляет SourceAnalysis, Thumbnails, Waveform, PreviewFrames, Transport,
+2. `MediaCapabilities` объявляет Thumbnails, Waveform, PreviewFrames, Transport,
    LongTasks отдельно; неподдерживаемые controls показывают причину. Поддержка mock не доказывает
    hardware/backend capability. После замены real provider должен объявлять только проверенные пути.
 3. `PreviewComposition` передаёт ordered visual layers, resolved media/text content, source time и

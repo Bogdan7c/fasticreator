@@ -4,7 +4,10 @@ use crate::{media::MediaService, model::ids::MediaId};
 use media_engine::test_support::{
     SlowFile, assert_color, counter, gpu, media, quadrants, read_texture,
 };
-use std::time::Instant;
+use std::{
+    sync::atomic::{AtomicBool, Ordering},
+    time::Instant,
+};
 
 fn seconds(value: f64) -> Time {
     Time::try_from_secs_f64(value).unwrap()
@@ -13,10 +16,7 @@ fn seconds(value: f64) -> Time {
 const PATIENCE: Duration = Duration::from_secs(20);
 
 fn service() -> MediaService {
-    let settings = ProviderSettings {
-        still_duration: seconds(5.0),
-    };
-    let provider = EngineMediaProvider::new(gpu(), Arc::new(|| {}), settings).unwrap();
+    let provider = EngineMediaProvider::new(gpu(), Arc::new(|| {})).unwrap();
     MediaService::new(Box::new(provider))
 }
 
@@ -44,13 +44,7 @@ fn source(path: &Path) -> ResolvedMediaSource {
 }
 
 fn report(path: &Path) -> SourceReport {
-    let intent = MediaIntent::AnalyzeSource {
-        path: media_path(path),
-    };
-    match ask(&mut service(), intent) {
-        MediaEvent::SourceAnalyzed { report, .. } => report,
-        other => panic!("{other:?}"),
-    }
+    examine(&media_path(path), seconds(5.0)).unwrap()
 }
 
 #[test]
@@ -61,24 +55,27 @@ fn silent_video_is_reported_without_sound() {
     assert!((report.duration().as_secs_f64() - 6.0).abs() < 0.05);
 }
 
-/// Разбор файла с медленного диска отменили: следующий файл его не ждёт.
+/// Чтение файла с медленного диска бросили: следующий файл его не ждёт.
 #[cfg(unix)]
 #[test]
 fn a_cancelled_analysis_does_not_hold_the_next_one() {
-    let mut service = service();
     let slow = SlowFile::new("provider");
-    let analyze = |path: &Path| MediaIntent::AnalyzeSource {
-        path: media_path(path),
-    };
-    let dropped = service.submit(analyze(&slow.path()), MediaClock::ZERO);
-    std::thread::sleep(Duration::from_millis(50));
-    service.cancel(dropped.unwrap(), MediaClock::ZERO).unwrap();
+    let is_dropped = Arc::new(AtomicBool::new(false));
+    let dropping = Arc::clone(&is_dropped);
+    let cancel = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(50));
+        dropping.store(true, Ordering::Relaxed);
+    });
     let began = Instant::now();
-    let next = ask(&mut service, analyze(&counter()));
+    let dropped = examine_until(&media_path(&slow.path()), seconds(5.0), move || {
+        is_dropped.load(Ordering::Relaxed)
+    });
+    cancel.join().unwrap();
     assert!(
-        matches!(next, MediaEvent::SourceAnalyzed { .. }),
-        "{next:?}"
+        matches!(dropped, Err(EngineError::Cancelled)),
+        "{dropped:?}"
     );
+    assert!(report(&counter()).has_video());
     assert!(began.elapsed() < PATIENCE / 4);
 }
 
@@ -175,28 +172,36 @@ fn a_profile_named_by_the_camera_comes_with_the_file() {
 
 #[test]
 fn missing_and_broken_files_name_the_reason() {
+    let absent = MediaPath::new("/no/such/file.mp4").unwrap();
+    let not_media = media_path(Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/Cargo.toml"
+    )));
+    let missing = examine(&absent, seconds(5.0));
+    assert!(
+        matches!(missing, Err(EngineError::SourceMissing(_))),
+        "{missing:?}"
+    );
+    let broken = examine(&not_media, seconds(5.0));
+    assert!(
+        matches!(&broken, Err(error) if !matches!(error, EngineError::SourceMissing(_))),
+        "{broken:?}"
+    );
+    // Та же причина доходит из очереди миниатюр до интерфейса.
     let mut service = service();
-    let missing = MediaIntent::AnalyzeSource {
-        path: MediaPath::new("/no/such/file.mp4").unwrap(),
-    };
-    assert!(matches!(
-        ask(&mut service, missing),
-        MediaEvent::Failed {
-            error: MediaFailure::SourceMissing,
-            ..
+    let mut failure = |source: ResolvedMediaSource| {
+        let intent = MediaIntent::Thumbnail {
+            source,
+            at: Time::ZERO,
+            size: FrameSize::new(64, 36).unwrap(),
+        };
+        match ask(&mut service, intent) {
+            MediaEvent::Failed { error, .. } => error,
+            other => panic!("{other:?}"),
         }
-    ));
-    let broken = MediaIntent::AnalyzeSource {
-        path: media_path(Path::new(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/Cargo.toml"
-        ))),
     };
-    assert!(matches!(
-        ask(&mut service, broken),
-        MediaEvent::Failed {
-            error: MediaFailure::DecodeFailed,
-            ..
-        }
-    ));
+    let without_file = ResolvedMediaSource::new(MediaId::from_value(1));
+    assert_eq!(failure(without_file), MediaFailure::SourceMissing);
+    let broken = ResolvedMediaSource::new(MediaId::from_value(2)).with_asset_path(not_media);
+    assert_eq!(failure(broken), MediaFailure::DecodeFailed);
 }

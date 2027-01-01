@@ -6,8 +6,6 @@
 // Таблицы вида «раздел → значение» адресуются номером раздела, а не строкой имени.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MediaFeature {
-    // Разбор источника: длительность, потоки, пригодность материала.
-    SourceAnalysis,
     // Миниатюры источника на заданном времени.
     Thumbnails,
 }
@@ -16,13 +14,12 @@ pub enum MediaFeature {
 #[cfg(any(test, feature = "test-support"))]
 impl MediaFeature {
     // Число разделов: размер таблиц.
-    pub const COUNT: usize = 2;
+    pub const COUNT: usize = 1;
 
     // Номер раздела совпадает с порядком в перечислении.
     pub const fn index(self) -> usize {
         match self {
-            Self::SourceAnalysis => 0,
-            Self::Thumbnails => 1,
+            Self::Thumbnails => 0,
         }
     }
 }
@@ -59,8 +56,6 @@ impl Capability {
 // Объявленные возможности не украшение: служба отказывает в запросе недоступного раздела.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MediaCapabilities {
-    // Разбор источника.
-    source_analysis: Capability,
     // Миниатюры.
     thumbnails: Capability,
 }
@@ -71,8 +66,6 @@ impl MediaCapabilities {
     pub const fn all_supported() -> Self {
         // Каждый раздел получает доступную возможность.
         Self {
-            // Разбор источника.
-            source_analysis: Capability::Supported,
             // Миниатюры.
             thumbnails: Capability::Supported,
         }
@@ -82,8 +75,6 @@ impl MediaCapabilities {
     pub const fn of(&self, feature: MediaFeature) -> Capability {
         // Разбираем раздел по видам: каждый смотрит на своё поле.
         match feature {
-            // Разбор источника.
-            MediaFeature::SourceAnalysis => self.source_analysis,
             // Миниатюры.
             MediaFeature::Thumbnails => self.thumbnails,
         }
@@ -95,15 +86,9 @@ impl MediaCapabilities {
     pub fn with(self, feature: MediaFeature, capability: Capability) -> Self {
         // Копируем таблицу и подменяем одно поле: остальные возможности остаются прежними.
         match feature {
-            // Разбор источника.
-            MediaFeature::SourceAnalysis => Self {
-                source_analysis: capability,
-                ..self
-            },
             // Миниатюры.
             MediaFeature::Thumbnails => Self {
                 thumbnails: capability,
-                ..self
             },
         }
     }
