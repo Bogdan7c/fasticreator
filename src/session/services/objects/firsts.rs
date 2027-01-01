@@ -72,17 +72,18 @@ impl First {
     }
 }
 
-type Key = (ClientId, OperationId);
+/// Просьба, чья она, и первая в её цепочке.
+type Known = ((ClientId, OperationId), Arc<First>);
 
 /// Последние просьбы. Копия — та же память.
 #[derive(Clone, Default)]
-pub(super) struct Firsts(Arc<Mutex<VecDeque<(Key, Arc<First>)>>>);
+pub(super) struct Firsts(Arc<Mutex<VecDeque<Known>>>);
 
 impl Firsts {
     /// Не настройка: повторяют просьбу сразу за прежней, а строка здесь стоит сотню байт.
     const REMEMBERED: usize = 64;
 
-    fn list(&self) -> MutexGuard<'_, VecDeque<(Key, Arc<First>)>> {
+    fn list(&self) -> MutexGuard<'_, VecDeque<Known>> {
         // Под замком только список: паника соседа его не портит.
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
