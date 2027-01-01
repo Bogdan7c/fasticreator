@@ -30,6 +30,8 @@ use projection::Quad;
 pub(in crate::app) const FACE: ([f32; 2], [f32; 2]) = ([0.6, 0.4], [0.1, 0.2]);
 /// Его середина в пикселях проекта 1920×1080 от середины кадра.
 pub(in crate::app) const ON_FACE: [f32; 2] = [0.15 * 1920.0, 0.0];
+/// Что говорят, когда брошенное разрезали раньше, чем для него нашли путь.
+const WAS_CUT: &str = "The clip was cut while its target was being tracked, so nothing follows it now. Select a part and use Track an object.";
 const LABEL: Quad = Quad([[-0.1, -0.06], [0.1, -0.03], [0.1, 0.05], [-0.1, 0.08]]);
 
 /// Клип на экране, в кадре одно лицо, а вокруг середины — предмет и его часть.

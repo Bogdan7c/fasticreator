@@ -50,7 +50,9 @@ fn the_same_is_asked_again_about_the_present_montage() {
     let first = pursued.job().unwrap();
     louder(&bench, -3.0);
     bench.draws.open();
-    until("конца первой", || bench.job(first).state.is_over());
+    until("конца первой", || {
+        bench.job(first).state.is_over()
+    });
     assert_eq!(bench.job(first).state, JobState::Outdated);
     let end = customer.end_without_a_slip(&pursued);
     assert!(matches!(end, JobState::Done { .. }), "{end:?}");
@@ -123,7 +125,9 @@ fn nothing_is_repeated_when_there_is_no_more_need() {
         let first = pursued.job().unwrap();
         louder(&bench, -3.0);
         bench.draws.open();
-        until("конца первой", || bench.job(first).state.is_over());
+        until("конца первой", || {
+            bench.job(first).state.is_over()
+        });
         match what {
             "stop" => customer.recalls(&pursued),
             _ => drop(bench.host.open(Opened::new(spoken_film().0)).unwrap()),
@@ -180,5 +184,56 @@ fn it_is_repeated_about_its_own_variant_and_ends_with_it() {
             assert_ne!(there.confirmed.settings().audio(), main.settings().audio());
         }
         assert!(bench.document() == main, "правили не ту ветку");
+    }
+}
+
+/// Просьба вслед за другой тоже остаётся в силе: вход ей дала первая, а монтаж поменяли уже потом.
+#[test]
+fn what_follows_another_is_asked_again_too() {
+    let bench = Bench::new();
+    let customer = Customer::of(&bench);
+    let first = customer.action(balance::BALANCE, "first", podcast());
+    let first = customer.clerk.ask(first);
+    let second = customer.action(DRAW, "second", Value::Null);
+    let next = move |_: &Value| {
+        let input = json!({});
+        Some(Action { input, ..second })
+    };
+    let pursued = (customer.clerk).pursue_with_result_of(&first, next, IN_MAIN);
+    bench.draws.wait_for_work();
+    louder(&bench, -3.0);
+    bench.draws.open();
+    let end = customer.end_without_a_slip(&pursued);
+    assert!(matches!(end, JobState::Done { .. }), "{end:?}");
+    assert_eq!(bench.drawn.load(Ordering::SeqCst), 2);
+    until("ухода", || !customer.clerk.waiting_threads().1);
+}
+
+/// Кончилась работа — зовут того, кто этого ждал, чем бы она ни кончилась. А открыли другой проект — не зовут.
+#[test]
+fn whoever_waits_for_the_end_is_called_once() {
+    for is_replaced in [false, true] {
+        let bench = Bench::new();
+        let customer = Customer::of(&bench);
+        let ticket = customer.clerk.ask(customer.action(DRAW, "own", json!({})));
+        bench.draws.wait_for_work();
+        let (told, heard) = std::sync::mpsc::channel();
+        let tell = move |state: &JobState| told.send(state.clone()).unwrap();
+        customer.clerk.when_over(&ticket, tell);
+        assert!(heard.try_recv().is_err(), "ещё не кончилась");
+        if is_replaced {
+            drop(bench.host.open(Opened::new(spoken_film().0)).unwrap());
+        } else {
+            customer.recalls(&ticket);
+        }
+        bench.draws.open();
+        until("ухода", || !customer.clerk.waiting_threads().1);
+        let calls: Vec<_> = heard.iter().collect();
+        let expected: &[JobState] = if is_replaced {
+            &[]
+        } else {
+            &[JobState::Cancelled]
+        };
+        assert_eq!(calls, expected);
     }
 }

@@ -15,8 +15,8 @@ mod lasting;
 use super::service::crashed;
 use early::{Early, Ripeness, UNTIL_A_RING, WaitingRoom};
 use kernel::{Link, PlacedOrder, Placing, Session, StopFlag, Waker, reasons};
+use lasting::{Asked, Lasting, Verdict};
 pub use lasting::{Former, Pursuit};
-use lasting::{Lasting, Verdict};
 use protocol::{Action, JobId, JobState, Refusal, RefusalCode, Value};
 use std::sync::{
     Arc, Condvar, Mutex, MutexGuard, PoisonError,
@@ -447,10 +447,54 @@ impl Clerk {
         ticket
     }
 
+    /// Зовёт `act`, когда просьба кончится: окно к тому мигу может быть и свёрнуто. Зовут в потоке ожидания, за ним стоят и остальные: ни диска, ни долгого счёта здесь быть не
+    /// должно. Открыли другой проект — не зовут: то, о чём просили, кончилось вместе с прежним.
+    pub fn when_over(&self, ticket: &Ticket, act: impl FnOnce(&JobState) + Send + 'static) {
+        let scribe = &self.scribe;
+        // Сессия закрывается: звать уже некому и незачем.
+        let Ok(view) = scribe.session.view(scribe.link) else {
+            return;
+        };
+        let (ticket, mut act) = (ticket.clone(), Some(act));
+        let when = move |scribe: &Scribe| {
+            let state = ticket.state(&scribe.session, scribe.link);
+            if !state.is_over() {
+                return Ripeness::NotYet(UNTIL_A_RING);
+            }
+            if let Some(act) = act.take() {
+                act(&state);
+            }
+            Ripeness::NotNeeded
+        };
+        self.early
+            .take(Early::new(scribe.take_up(), view.project, Box::new(when)));
+    }
+
     /// Просит о деле, а не об одной работе: устарела она — просят снова, уже о нынешнем монтаже той же ветки. Кадров окна для этого не нужно. Кто просит так, `outdated` не увидит.
     pub fn pursue(&self, action: Action, pursuit: Pursuit) -> Ticket {
         let now = self.ask(action.clone());
-        match lasting::begin(&self.scribe, (action, now.clone()), pursuit) {
+        self.stand_on((Arc::new(action.into()), now), pursuit)
+    }
+
+    /// То же, когда вход известен только по итогу `first`: [`Self::ask_with_result_of`].
+    pub fn pursue_with_result_of(
+        &self,
+        first: &Ticket,
+        next: impl FnOnce(&Value) -> Option<Action> + Send + 'static,
+        pursuit: Pursuit,
+    ) -> Ticket {
+        let asked = Asked::default();
+        let known = Arc::clone(&asked);
+        let now = self.ask_with_result_of(first, move |told| {
+            let action = next(told)?;
+            Some(known.get_or_init(|| action).clone())
+        });
+        self.stand_on((asked, now), pursuit)
+    }
+
+    /// Дальше за просьбой смотрит тот, кто её повторит.
+    fn stand_on(&self, (asked, now): (Asked, Ticket), pursuit: Pursuit) -> Ticket {
+        match lasting::begin(&self.scribe, (asked, now.clone()), pursuit) {
             Ok((ticket, early)) => {
                 self.early.take(early);
                 ticket

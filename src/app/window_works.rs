@@ -38,6 +38,21 @@ pub(super) fn new_operation() -> Result<OperationId, String> {
     name.map_err(|error| format!("{error:?}"))
 }
 
+/// Просьба, вход которой станет известен по чужому итогу.
+fn by_result<Input: Serialize>(
+    asked: Action,
+    next: impl FnOnce(&Value) -> Option<Input> + Send + 'static,
+) -> impl FnOnce(&Value) -> Option<Action> + Send + 'static {
+    move |told| {
+        let input = serde_json::to_value(next(told)?);
+        let input = input.inspect_err(|error| eprintln!("Вход {}: {error}", asked.action));
+        Some(Action {
+            input: input.ok()?,
+            ..asked
+        })
+    }
+}
+
 impl WindowController {
     /// Просит службу взяться за дело. Просьба относится к проекту, который сейчас на экране: пока её составят, могут открыть другой, и тогда
     /// её не примут.
@@ -57,7 +72,7 @@ impl WindowController {
         self.order_with(action, input, |clerk, action| clerk.pursue(action, pursuit))
     }
 
-    /// То же, когда вход второй известен только по итогу первой: `next` читает его. Ответил `None` — просить не о чем. Окно может быть и свёрнуто.
+    /// Просит вслед за `first`, по её итогу: `next` читает его. Ответил `None` — просить не о чем. Окно к тому мигу может быть и свёрнуто.
     pub fn order_with_result_of<Input: Serialize>(
         &self,
         first: &Ticket,
@@ -65,15 +80,26 @@ impl WindowController {
         next: impl FnOnce(&Value) -> Option<Input> + Send + 'static,
     ) -> Ticket {
         self.order_with(action, &Value::Null, |clerk, asked| {
-            clerk.ask_with_result_of(first, move |told| {
-                let input = serde_json::to_value(next(told)?);
-                let input = input.inspect_err(|error| eprintln!("Вход {action}: {error}"));
-                Some(Action {
-                    input: input.ok()?,
-                    ..asked
-                })
-            })
+            clerk.ask_with_result_of(first, by_result(asked, next))
         })
+    }
+
+    /// То же, но о деле, а не об одной работе.
+    pub fn pursue_with_result_of<Input: Serialize>(
+        &self,
+        first: &Ticket,
+        action: &'static str,
+        next: impl FnOnce(&Value) -> Option<Input> + Send + 'static,
+        pursuit: Pursuit,
+    ) -> Ticket {
+        self.order_with(action, &Value::Null, |clerk, asked| {
+            clerk.pursue_with_result_of(first, by_result(asked, next), pursuit)
+        })
+    }
+
+    /// Зовёт `act`, когда эта работа кончится, даже если кадров у окна нет. Зовут не в потоке окна.
+    pub fn when_over(&self, work: &Ticket, act: impl FnOnce(&JobState) + Send + 'static) {
+        self.clerk.when_over(work, act);
     }
 
     fn order_with(

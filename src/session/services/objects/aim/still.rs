@@ -21,7 +21,7 @@ use media_engine::{
 use model_store::{Model, Presence};
 use operations::wire::ids::Numbered as _;
 use protocol::Refusal;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Где этот кадр лежит и каким цветом снят.
 pub(in super::super) struct Still {
@@ -50,6 +50,10 @@ impl Still {
 
     pub const fn source(&self) -> MediaId {
         self.source
+    }
+
+    pub fn file(&self) -> &Path {
+        &self.file
     }
 
     /// Каким файл был до того, как на него посмотрели.

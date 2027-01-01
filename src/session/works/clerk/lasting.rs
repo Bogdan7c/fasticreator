@@ -11,7 +11,10 @@ use crate::{
 };
 use kernel::View;
 use protocol::{Action, JobState, OperationId, Refusal, RefusalCode, Value, VariantId};
-use std::time::{Duration, Instant};
+use std::{
+    sync::{Arc, OnceLock},
+    time::{Duration, Instant},
+};
 
 /// Столько монтаж ветки стоит нетронутым, прежде чем просят снова. Не настройка: рука, которая тянет ползунок, меняет его чаще, и работа на каждый его шаг была бы брошена на полпути, а
 /// человек этой паузы не замечает.
@@ -29,7 +32,7 @@ pub struct Pursuit {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Former {
     Unnamed,
-    /// Её номер кладут в это поле входа: служба сверяет по ней, о том ли просят.
+    /// Ключ самой первой просьбы кладут в это поле входа: служба сверяет с нею, о том ли просят.
     NamedIn(&'static str),
 }
 
@@ -104,12 +107,16 @@ impl Calm {
     }
 }
 
+/// Просьба, о которой, может быть, ещё не просили.
+pub(super) type Asked = Arc<OnceLock<Action>>;
+
 /// То, что повторяет поток ожидания.
 struct Repeats {
     /// Билет, который у заказчика.
     ticket: Ticket,
     now: Ticket,
-    action: Action,
+    /// О чём просили. Просьба вслед за другой узнаёт это по её итогу, а до тех пор здесь пусто.
+    action: Asked,
     pursuit: Pursuit,
     calm: Calm,
 }
@@ -151,16 +158,17 @@ impl Repeats {
 
     /// Та же просьба, но о монтаже, каким он стал. `None` — назвать её нечем.
     fn again(&self, view: &View) -> Option<Action> {
+        let first = self.action.get()?;
         let mut action = Action {
             operation: OperationId::new(format!("again:{}", SystemIdentities.fresh())).ok()?,
             seen: Some(view.event),
-            ..self.action.clone()
+            ..first.clone()
         };
-        if let (Former::NamedIn(field), Some(job)) = (self.pursuit.former, self.now.job()) {
-            action
-                .input
-                .as_object_mut()?
-                .insert(field.to_owned(), Value::from(job.0));
+        if let Former::NamedIn(field) = self.pursuit.former {
+            let input = action.input.as_object_mut()?;
+            // Просьба и сама могла продолжать другую: спрос тогда с той.
+            let named = input.entry(field);
+            named.or_insert_with(|| Value::from(first.operation.as_str()));
         }
         Some(action)
     }
@@ -176,10 +184,10 @@ impl Ticket {
     }
 }
 
-/// Просьба, за которой уже стоит работа `now`, и тот, кто её повторит.
+/// Просьба, за которой уже стоит билет `now`, и тот, кто её повторит.
 pub(super) fn begin(
     scribe: &Scribe,
-    (action, now): (Action, Ticket),
+    (action, now): (Asked, Ticket),
     pursuit: Pursuit,
 ) -> Result<(Ticket, Early), Refusal> {
     let view = scribe.session.view_in(scribe.link, pursuit.variant)?;

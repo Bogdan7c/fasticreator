@@ -10,9 +10,12 @@ use crate::{
     library::{CardKey, ImportId, ImportJob, ImportPurpose},
     media::{MediaFailure, MediaPath},
     model::ids::ClipId,
-    session::services::media::{
-        import::{IMPORT, MediaImportInput, media_in},
-        pages::{CHANGED, drawings::GRAPHIC},
+    session::{
+        services::media::{
+            import::{IMPORT, MediaImportInput, media_in},
+            pages::{CHANGED, drawings::GRAPHIC},
+        },
+        works::Ticket,
     },
     ui::notices,
 };
@@ -172,6 +175,28 @@ impl EditorApp {
             self.state.notify(notices::IMPORT_ALREADY_KNOWN);
         }
         added
+    }
+
+    /// Этот файл уже просили ввезти: `import`. Карточка ждёт его, как и всякого другого, а лёг он раньше, чем окно об этом узнало, — ждать нечего.
+    pub(super) fn await_import(&mut self, file: &Path, import: Ticket) {
+        self.follow_others();
+        if self.is_in_library(file) {
+            return;
+        }
+        let asked = self.asked_here(super::file_requests::UseOf::AnotherThing);
+        let path = MediaPath::new(&written(file)).ok();
+        let card = path.and_then(|path| self.add_import_cards(&[path], None).pop());
+        let path = file.to_owned();
+        let files = AskedFiles {
+            asked,
+            files: vec![Some(AskedFile { path, card })],
+        };
+        self.await_work(import, AskedFor::Files(files));
+    }
+
+    fn is_in_library(&self, file: &Path) -> bool {
+        let mut sources = self.controller.document().media_sources().iter();
+        sources.any(|own| own.asset_path().is_some_and(|own| Path::new(own) == file))
     }
 
     /// Человек выбрал файл, который станет картинкой частиц клипа.

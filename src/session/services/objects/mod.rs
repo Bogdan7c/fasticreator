@@ -13,6 +13,7 @@
 //! | [`matching`] | `color.match`: подгоняет цвет клипа под образец |
 //! | [`aim`] | `tracking.attach`: ставит брошенное возле того, что видно в точке кадра |
 //! | [`uncut`] | Разрезали ли клип, пока ради него искали |
+//! | [`firsts`] | Что было верно, когда о предмете попросили впервые: с этим сверяют повтор |
 //! | [`footage`] | Файл, в котором ищут, и какую его часть смотреть |
 //! | [`known_paths`] | Память о том, что нашли идущие поиски |
 //! | [`seeking`] | Кто ищет и чем он связан с работой |
@@ -22,6 +23,7 @@
 pub mod aim;
 mod card;
 mod claims;
+mod firsts;
 mod footage;
 mod known_paths;
 pub mod masks;
@@ -44,6 +46,7 @@ pub(in crate::session) use seeking::{Seek, Seeking};
 use super::Served;
 use crate::engine::cache_gate::CacheGates;
 use aim::{Aiming, eye::EyeMeans};
+use firsts::Firsts;
 use kernel::Waker;
 use masks::{MaskMemory, MaskTools, cutting::Cutting};
 use matching::ShotMeans;
@@ -53,11 +56,13 @@ use steady::{KnownSteady, SteadyMeans};
 
 /// Службы этой папки.
 pub(super) fn all() -> Vec<Served> {
+    // Поиск продолжает и то, что начала привязка: память о просьбах у них одна.
+    let firsts = Firsts::default();
     let mut all = vec![
-        Served::by(search::Search),
+        Served::by(search::Search(firsts.clone())),
         Served::by(repair::Repair::default()),
         Served::by(matching::Match),
-        Served::by(aim::attach::AttachDropped),
+        Served::by(aim::attach::AttachDropped(firsts)),
     ];
     all.extend(masks::all());
     all.extend(steady::all());
@@ -87,7 +92,6 @@ pub struct Objects {
 #[derive(Clone)]
 pub struct ObjectMemory {
     paths: KnownPaths,
-    footage: footage::SeenFootage,
     masks: MaskMemory,
     steady: KnownSteady,
 }
@@ -152,7 +156,6 @@ impl Objects {
             means,
             memory: ObjectMemory {
                 paths: KnownPaths::default(),
-                footage: footage::SeenFootage::default(),
                 masks: MaskMemory::beside(gates),
                 steady: KnownSteady::beside(gates),
             },

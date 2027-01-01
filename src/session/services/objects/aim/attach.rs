@@ -7,6 +7,7 @@
 //! больше не смотрят.
 use super::{
     super::{
+        firsts::{First, Firsts},
         footage::{Footage, Witnessed, print_of},
         masks::showing::{clue_at, shown},
         search::{Followed, SearchInput, Subject},
@@ -51,7 +52,7 @@ use operations::{
         tracking as wire,
     },
 };
-use protocol::{ActsOn, HistoryEffect, Refusal, RefusalCode, Right, Value, VariantId};
+use protocol::{ActsOn, HistoryEffect, OperationId, Refusal, RefusalCode, Right, Value, VariantId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, json};
@@ -122,6 +123,10 @@ pub struct AttachInput {
     /// Правка, которой клип или эффект поставили: отменятся они вместе.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     completes: Option<PriorEdit>,
+    /// Ключ прежней просьбы, operation, которую эта повторяет: пока смотрели на кадр, картинку под точкой подвинули. Ставят по нынешнему монтажу, но клип целиком: разрезали
+    /// его — ответ `tracking.clip_cut`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    repeats: Option<OperationId>,
 }
 
 /// Что поставили.
@@ -216,6 +221,7 @@ impl AttachInput {
             }),
             stance: aimed.stance,
             completes: aimed.completes,
+            repeats: None,
         }
     }
 }
@@ -261,8 +267,9 @@ struct Networks {
 
 pub struct AttachErrand {
     dropped: Dropped,
-    /// Каким был клип, который поставили: разрежут — ставить возле цели нечего.
-    uncut: Option<Uncut>,
+    first: Arc<First>,
+    /// Ключ этой просьбы: поиск пути её продолжает.
+    operation: OperationId,
     place: Place,
     variant: VariantId,
     at: Time,
@@ -276,7 +283,7 @@ pub struct AttachErrand {
     networks: Networks,
 }
 
-pub(in super::super) struct AttachDropped;
+pub(in super::super) struct AttachDropped(pub Firsts);
 
 /// Под точкой ничего нет.
 fn nothing_here(to: Wished) -> Refusal {
@@ -307,6 +314,7 @@ impl Craft for AttachDropped {
                 EFFECT_NOT_FOUND,
                 VALUE_OUT_OF_RANGE,
                 TRACK_LOCKED,
+                reasons::TRACKING_CLIP_CUT,
                 operations::reasons::MEDIA_HAS_NO_PICTURE,
                 reasons::TRACKING_NOTHING_HERE,
                 reasons::TRACKING_SURFACES_ABSENT,
@@ -368,11 +376,23 @@ impl Craft for AttachDropped {
         let spot = dropped.spot_under(&document, (at, point), &frozen.knowledge);
         let spot = spot.ok_or_else(|| nothing_here(input.to).in_field("at"))?;
         let still = Still::of(&frozen.document, (spot.source, spot.moment), "at")?;
+        let asked = asking.asked;
+        let former = input.repeats.as_ref();
+        // О такой просьбе забыли — эта начинает сначала: сверять ей почти нечего, смотрят здесь на один кадр.
+        let first = former.and_then(|former| self.0.of(asked, former));
+        let first = first.unwrap_or_else(|| {
+            let uncut = Uncut::of(&document, clip);
+            Arc::new(First::about(still.file().to_owned(), uncut))
+        });
+        // Разрежут — ставить возле цели нечего.
+        first.check_uncut(&frozen.document)?;
+        self.0.remember(asked, &first);
         let choices = &asking.settings.objects;
         let catalogue = asking.models;
         let errand = AttachErrand {
             dropped,
-            uncut: Uncut::of(&document, clip),
+            first,
+            operation: asked.operation.clone(),
             place,
             variant: frozen.variant,
             at,
@@ -395,7 +415,8 @@ impl Craft for AttachDropped {
     /// Картинка под точкой и то, что поставили. Вид самого клипа не вход: куда он встанет, считают по документу, в который правка выйдет.
     fn inputs(&self, errand: &AttachErrand, document: &Project, knowledge: &Knowledge) -> Inputs {
         let seen = document.seen_from(errand.place, knowledge).ok();
-        let is_cut = errand.uncut.is_some_and(|own| own.is_cut(document));
+        let uncut = errand.first.uncut();
+        let is_cut = uncut.is_some_and(|own| own.is_cut(document));
         let here = seen.filter(|seen| !is_cut && errand.dropped.is_here(seen));
         let spot = here.and_then(|seen| {
             let under = (errand.at, errand.point);
@@ -518,6 +539,7 @@ impl AttachErrand {
             to: self.to,
             stance: self.stance,
             completes: self.completes,
+            operation: self.operation.clone(),
             target,
             aiming,
         };
@@ -552,6 +574,7 @@ struct Attaching {
     to: Wished,
     stance: Option<Stance>,
     completes: Option<PriorEdit>,
+    operation: OperationId,
     target: Target,
     aiming: Aiming,
 }
@@ -667,6 +690,7 @@ impl Attaching {
         };
         let (at, _) = self.under;
         let input = SearchInput::of(self.whose, &Sought::from(&place), self.target.subject);
+        let input = input.repeating(self.operation.clone());
         Some(input.on_surface(surface).leading(Some(Followed {
             who: follower,
             at,

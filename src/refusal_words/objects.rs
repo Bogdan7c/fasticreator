@@ -26,6 +26,9 @@ pub(super) fn words_for(reason: &str) -> Option<&'static str> {
         reasons::TRACKING_NOTHING_HERE => {
             "There is nothing to follow at this point of the picture."
         }
+        reasons::TRACKING_CLIP_CUT => {
+            "The clip was cut while its target was being tracked, so nothing follows it now. Select a part and use Track an object."
+        }
         reasons::MASKS_NOTHING_HERE => "There is nothing to cut out at this place of the picture.",
         reasons::MASKS_OTHER_FRAME => {
             "The object was picked on another frame. Show the change there."
@@ -63,6 +66,7 @@ mod tests {
             reasons::MASKS_NOT_SHOWN,
             reasons::CLIP_NOT_STEADIED,
             reasons::TRACKING_NOTHING_HERE,
+            reasons::TRACKING_CLIP_CUT,
             reasons::MASKS_NOTHING_HERE,
             reasons::MASKS_OTHER_FRAME,
             reasons::MASKS_FIXED_BY_HAND,
