@@ -69,7 +69,7 @@ impl Halt {
 }
 
 /// Ставит службу к воротам.
-pub(in crate::session::works) type Halting = Box<dyn Fn(&Halt) -> Arc<dyn Service>>;
+pub(in crate::session::works) type Halting = Box<dyn Fn(&Halt) -> Arc<dyn Service> + Send + Sync>;
 
 pub(in crate::session::works) fn halting<Own: Craft>(own: &Arc<Of<Own>>) -> Halting {
     let own = Arc::clone(own);

@@ -136,37 +136,55 @@ impl Change {
 /// Проверяет одну перемену у всех служб. Упавшие не мешают остальным: в сообщении все сразу.
 fn survives(change: Change) {
     let mut wrong = Vec::new();
-    let mut tried = 0;
+    let (mut services_tried, mut tried) = (0, 0);
     for served in services::all() {
         let own = Subject::of(served);
-        let id = own.capability.id.clone();
+        let id = own.capability.id.as_str();
         let trial = own.service.trial();
         if let Some(why) = change.spares(&own, &trial) {
             println!("{change:?}: {id} — не относится: {why}");
             continue;
         }
-        let moments = [Moment::Begun, Moment::Ready];
-        let cases = (0..change.cases(&trial)).flat_map(|case| moments.map(|moment| (case, moment)));
-        let askers = change.askers(&own);
-        for ((case, moment), asker) in
-            cases.flat_map(|own| askers.iter().map(move |asker| (own, *asker)))
-        {
-            tried += 1;
-            let run = || World::of(&own, moment, asker).meets(change, case);
-            if let Err(why) = catch_unwind(AssertUnwindSafe(run)) {
-                let why = why.downcast_ref::<String>().cloned();
-                let why = why.unwrap_or_else(|| "упало без слов".to_owned());
-                wrong.push(format!("{id}, {asker:?}, {moment:?}, случай {case}: {why}"));
+        let mut cases = Vec::new();
+        for case in 0..change.cases(&trial) {
+            for asker in change.askers(&own) {
+                cases.extend([Moment::Begun, Moment::Ready].map(|moment| (case, asker, moment)));
             }
         }
+        services_tried += 1;
+        tried += cases.len();
+        // Мир у каждого случая свой, и ждать друг друга им незачем.
+        let failed = std::thread::scope(|scope| {
+            let own = &own;
+            let running = cases.into_iter().map(|(case, asker, moment)| {
+                let run = move || World::of(own, moment, asker).meets(change, case);
+                let name = format!("{id}, {asker:?}, {moment:?}, случай {case}");
+                (name, scope.spawn(run))
+            });
+            let running: Vec<_> = running.collect();
+            let ended = running.into_iter();
+            let ended = ended.map(|(name, run)| (name, run.join()));
+            let failed = ended.filter_map(|(name, end)| Some((name, end.err()?)));
+            failed.collect::<Vec<_>>()
+        });
+        wrong.extend(
+            failed
+                .iter()
+                .map(|(name, why)| format!("{name}: {}", words(&**why))),
+        );
     }
+    println!("{change:?}: служб {services_tried}, случаев {tried}");
     assert!(tried > 0, "{change:?}: проверять не на ком");
     let all = wrong.len();
-    assert!(
-        wrong.is_empty(),
-        "{change:?}: {all} из {tried}\n\n{}",
-        wrong.join("\n\n")
-    );
+    let wrong = wrong.join("\n\n");
+    assert!(all == 0, "{change:?}: {all} из {tried}\n\n{wrong}");
+}
+
+/// Что сказала упавшая проверка.
+fn words(why: &(dyn std::any::Any + Send)) -> String {
+    let fixed = why.downcast_ref::<&str>().map(|own| (*own).to_owned());
+    let own = why.downcast_ref::<String>().cloned().or(fixed);
+    own.unwrap_or_else(|| "упало без слов".to_owned())
 }
 
 /// Что о службах говорит их же монтаж: на всё ли, что переписывает итог, в проверке есть решение рукой, и правду ли службы сказали о себе.
@@ -185,7 +203,7 @@ fn every_service_names_all_it_rewrites() {
                     "не нужен"
                 }
             ),
-            Err(why) => wrong.push(why.downcast_ref::<String>().cloned().unwrap_or_default()),
+            Err(why) => wrong.push(words(&*why)),
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
