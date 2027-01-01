@@ -39,6 +39,7 @@ pub fn raise_counter(
     let (decoded, print) = read_record(path).map_err(CounterError::Unreadable)?;
     let Decoded {
         document,
+        untied: _,
         variants,
         identity,
         view,

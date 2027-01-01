@@ -25,7 +25,7 @@ use crate::{
         },
         sound_nodes,
     },
-    project_file::{decode, decode_fragment, encode, encode_fragment},
+    project_file::{decode, decode_fragment, encode, encode_fragment, schema::FORMAT_VERSION},
 };
 use effect_catalog::Settings;
 use property::{Id, KnobValue};
@@ -533,7 +533,7 @@ fn unknown_things_survive_the_file() {
 fn an_older_project_gets_the_usual_music() {
     let document = scene().document;
     let mut file: serde_json::Value = serde_json::from_slice(&encode(&document).unwrap()).unwrap();
-    assert_eq!(file["version"], 54);
+    assert_eq!(file["version"], FORMAT_VERSION);
     file["version"] = 51.into();
     file["project"].as_object_mut().unwrap().remove("music");
     let older = decode(&serde_json::to_vec(&file).unwrap()).unwrap();

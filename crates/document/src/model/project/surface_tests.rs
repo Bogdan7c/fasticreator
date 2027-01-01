@@ -1,5 +1,6 @@
 //! Титр на поверхности предмета: ложится по углам, не прыгает и снимается обратно.
 use super::*;
+use crate::model::knowledge::Knowledge;
 use crate::model::{
     keyframe::StyleParameter,
     mask::MaskVector,

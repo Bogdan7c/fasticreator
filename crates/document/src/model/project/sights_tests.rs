@@ -8,6 +8,7 @@ use crate::model::{
     speed_curve::{SpeedPoint, SpeedRamp},
     tracking::scene::{HIDDEN, Scene, WIDTH, pose, seconds},
 };
+use crate::model::{knowledge::Knowledge, project::Project};
 
 /// Где должен стоять титр, который в момент `from` стоял посреди кадра.
 fn beside(from: f64, now: f64) -> MaskVector {

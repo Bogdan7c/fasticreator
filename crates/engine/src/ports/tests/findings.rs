@@ -399,3 +399,46 @@ fn what_was_made_for_the_former_video_is_named_with_its_clip() {
     let listed = read(accepted, "tracked_object.list", json!({})).unwrap();
     assert_eq!(listed[0]["made_from"], "current_video");
 }
+
+/// Верёвка держится за плашку, а плашка стоит рядом с верёвкой: сказано о каждой, и круг назван целиком. Одной из связей нет — говорить не о чем.
+#[test]
+fn clips_that_wait_for_each_other_are_named() {
+    let shape = |key: &str, kind: &str| {
+        json!({"op": "clip.connect", "as": key, "input": {"new": {
+            "name": key, "content": {"shape": {"kind": kind}},
+            "timeline": {"start": "0s", "end": "3s"}}}})
+    };
+    let film = |ties: &[&Value]| {
+        let mut commands = vec![
+            shape("rope", "line"),
+            shape("plate", "rectangle"),
+            json!({"op": "physics.add", "input": {
+                "clip": {"$created": "rope"}, "physics": {"values": {"acts": "rope"}}}}),
+        ];
+        commands.extend(ties.iter().map(|tie| (*tie).clone()));
+        opened(Value::Array(commands))
+    };
+    let grip = json!({"op": "physics.grip", "input": {
+        "clip": {"$created": "rope"}, "end": "start", "seen_at": "0s",
+        "held": {"clip": {"$created": "plate"}, "place": {"x": 0.0, "y": 0.0}}}});
+    let row = json!({"op": "clip.stand_beside", "input": {
+        "clip": {"$created": "plate"}, "at": "0s",
+        "beside": {"pieces": [{"$created": "rope"}], "side": "below", "gap": 20.0}}});
+    for alone in [&grip, &row] {
+        assert_eq!(problems(&film(&[alone])), Vec::<Value>::new());
+    }
+    let tied = film(&[&grip, &row]);
+    let found = problems(&tied);
+    let named = ["rope", "plate"].map(|name| wire(clip_named(&tied, name)));
+    assert_eq!(found.len(), named.len(), "{found:?}");
+    for clip in &named {
+        let told = found.iter().find(|told| told["about"] == *clip).unwrap();
+        assert_eq!(told["problem"], "waits_in_circle");
+        let circle = told["circle"].as_array().unwrap();
+        assert_eq!(circle.len(), named.len());
+        assert!(
+            named.iter().all(|clip| circle.contains(&json!(clip))),
+            "{told}"
+        );
+    }
+}

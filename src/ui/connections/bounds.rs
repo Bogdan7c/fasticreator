@@ -68,6 +68,11 @@ pub(super) fn files(
     if let Some(number) = dropped {
         folders.remove(number);
     }
+    if !view.connector.folders.is_empty() {
+        for told in view.rulings.iter().filter_map(words::folder_unused) {
+            hint(ui, config, told);
+        }
+    }
     for problem in &view.problems {
         hint(
             ui,

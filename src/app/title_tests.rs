@@ -298,6 +298,7 @@ fn an_absent_font_does_not_hide_absent_files() {
             seen: None,
             marks: Default::default(),
             is_older_than_its_file: false,
+            untied: vec![clip],
             physics_left_at: Vec::new(),
         }),
         leaving: parting.into(),
@@ -305,6 +306,11 @@ fn an_absent_font_does_not_hide_absent_files() {
     let notice = app.state.last_notice.clone().unwrap();
     assert!(
         notice.contains("1 source file is unavailable") && notice.contains("Нет такого"),
+        "{notice}"
+    );
+    // Связь по кругу файл не сохранит, и об этом сказано там же.
+    assert!(
+        notice.contains("was tied to itself through other clips"),
         "{notice}"
     );
 }

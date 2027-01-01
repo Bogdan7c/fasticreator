@@ -145,6 +145,7 @@ mod sound_circles;
 mod speech_edit;
 mod speech_fix;
 mod split;
+pub(crate) mod standing;
 mod steady;
 mod ties;
 mod titles;
