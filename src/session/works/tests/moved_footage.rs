@@ -90,6 +90,7 @@ fn a_search_that_stands_remembers_the_film_through_all_its_tries() {
             |file: &std::path::Path| street.orders().iter().any(|order| order.file == file);
         let wait = |what: &str, is_so: &dyn Fn() -> bool| super::early::until(what, is_so);
         wait("поиска", &|| !street.orders().is_empty());
+        wait("билета с работой", &|| pursued.is_placed());
         let first = pursued.job().unwrap();
 
         // Чужой поиск, в другом ролике, займёт руку раньше, чем повторят этот.
