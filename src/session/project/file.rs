@@ -122,6 +122,7 @@ impl ProjectFile {
             document: self.document.document,
             origin,
             variants: self.document.variants,
+            untied: self.untied,
         };
         let at = At {
             lives,

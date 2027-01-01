@@ -252,6 +252,7 @@ fn a_save_writes_what_was_confirmed() {
             identity: begin.identity,
         },
         variants: begin.variants.clone(),
+        untied: Vec::new(),
     };
     let project = ann.situation().project;
     assert_eq!(

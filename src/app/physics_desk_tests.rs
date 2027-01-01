@@ -85,9 +85,10 @@ impl Bench {
     fn looks_beside(&mut self) {
         // Кадр, который заметил перемену, мог ещё не переспросить о ней.
         self.window.settle();
-        self.window.wait_until("взгляда на файлы рядом с проектом", |window| {
-            window.app().state.kept_physics.files != KeptPhysicsFiles::Checking
-        });
+        self.window.wait_until(
+            "взгляда на файлы рядом с проектом",
+            |window| window.app().state.kept_physics.files != KeptPhysicsFiles::Checking,
+        );
     }
 
     fn letter(&self) -> ClipId {

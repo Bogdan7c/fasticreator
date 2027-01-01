@@ -191,7 +191,6 @@ impl Bench {
                 let told = chosen.lock().unwrap().clone();
                 let gate = read.lock().unwrap().take();
                 gate.into_iter().for_each(|gate| gate.pass());
-                std::thread::sleep(Duration::from_millis(20)); // ПРОБА
                 told
             })
         };

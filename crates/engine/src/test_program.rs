@@ -1,6 +1,10 @@
 //! Программа, которую проверки запускают отдельным процессом: годится ли файл, лежащий в каталоге сборки. Пересобирают его не все
 //! команды: `cargo test --bin` оставляет прежний, а `cargo build` и `cargo run` (им `xtask language` печатает язык) кладут на его место
 //! программу без подставных сбоев. На такой проверка падает непонятно, поэтому сначала сверяют и то и другое.
+//!
+//! Список исходников cargo пишет рядом с программой, только когда о ней просили саму: `cargo build` и `cargo run`. `cargo test` строит
+//! её как часть своей сборки, и на чистом каталоге списка нет. Тогда сверяют с исходниками дерева: строже, чем нужно, зато ложный отказ
+//! лечится командой из него же — она и кладёт список.
 use crate::solids::on_purpose;
 use std::{
     fs::File,
@@ -16,7 +20,7 @@ pub fn editor(program: PathBuf, tree: &Path) -> PathBuf {
     // Программа у прогона одна, а читать её целиком долго.
     static VERDICT: OnceLock<Result<(), String>> = OnceLock::new();
     if let Err(why) = VERDICT.get_or_init(|| is_fit(&program, tree)) {
-        panic!("пересоберите программу: cargo test -p fasticreator --no-run ({why})");
+        panic!("пересоберите программу: cargo build -p fasticreator --all-targets ({why})");
     }
     program
 }
@@ -42,9 +46,41 @@ pub fn is_fresh(program: &Path, own_source: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Откуда собирают программу, когда списка исходников нет: всё, что в этих папках, и все они для неё свои.
+const OWN_FOLDERS: [&str; 3] = ["src", "crates", "docs/core"];
+
+/// Не менялось ли в дереве что-нибудь после сборки `program`. Ответ на случай без списка: какие файлы из дерева вошли в программу,
+/// неизвестно, поэтому сверяют все.
+fn is_newer_than_tree(program: &Path, tree: &Path) -> Result<(), String> {
+    let built = modified(program).ok_or("она не собрана")?;
+    let mut folders: Vec<PathBuf> = OWN_FOLDERS.iter().map(|name| tree.join(name)).collect();
+    while let Some(folder) = folders.pop() {
+        let unread = |error| format!("не читается {}: {error}", folder.display());
+        let entries = match std::fs::read_dir(&folder) {
+            Ok(entries) => entries,
+            // Такой папки в дереве может и не быть.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(unread(error)),
+        };
+        for entry in entries {
+            let entry = entry.map_err(unread)?;
+            if entry.file_type().map_err(unread)?.is_dir() {
+                folders.push(entry.path());
+            } else if modified(&entry.path()).is_some_and(|changed| changed > built) {
+                return Err(format!("{} изменён после сборки", entry.path().display()));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Свежая и с подставными сбоями.
 fn is_fit(program: &Path, tree: &Path) -> Result<(), String> {
-    is_fresh(program, &tree.join("src/main.rs"))?;
+    if program.with_extension("d").exists() {
+        is_fresh(program, &tree.join("src/main.rs"))?;
+    } else {
+        is_newer_than_tree(program, tree)?;
+    }
     let has_faults =
         holds(program, on_purpose::MARK).map_err(|error| format!("она не читается: {error}"))?;
     has_faults
@@ -158,11 +194,30 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_program_or_list_is_refused() {
+    fn a_missing_program_is_refused() {
         let (tree, program) = built();
-        std::fs::remove_file(tree.file("fasticreator.d")).unwrap();
-        assert!(refusal(&tree, &program).starts_with("рядом нет списка"));
         std::fs::remove_file(&program).unwrap();
         assert_eq!(refusal(&tree, &program), "она не собрана");
+        std::fs::remove_file(tree.file("fasticreator.d")).unwrap();
+        assert_eq!(refusal(&tree, &program), "она не собрана");
+    }
+
+    /// Так лежит программа после `cargo test` на чистом каталоге: списка рядом нет.
+    #[test]
+    fn a_program_without_a_list_is_taken_while_the_tree_is_older() {
+        let (tree, program) = built();
+        std::fs::remove_file(tree.file("fasticreator.d")).unwrap();
+        assert_eq!(is_fit(&program, tree.path()), Ok(()));
+        age(&tree.file("src/two words.rs"), 0);
+        assert!(refusal(&tree, &program).ends_with("two words.rs изменён после сборки"));
+    }
+
+    /// Список требуют там, где без него не понять, что собрано именно это: например, у примера.
+    #[test]
+    fn a_missing_list_is_refused_where_it_is_asked_for() {
+        let (tree, program) = built();
+        std::fs::remove_file(tree.file("fasticreator.d")).unwrap();
+        let refused = is_fresh(&program, &tree.file("src/main.rs")).unwrap_err();
+        assert!(refused.starts_with("рядом нет списка"));
     }
 }

@@ -256,7 +256,6 @@ fn the_shape_of_a_spoken_word_is_chosen() {
     let before = shape(&window);
     let other = SpokenShape::ALL.into_iter().find(|own| *own != before);
     let other = other.expect("видов выделения больше одного");
-    press(&mut window, Role::ComboBox, "Highlight");
     click(&mut window, other.label());
     assert_eq!(shape(&window), other);
 }

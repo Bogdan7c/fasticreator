@@ -257,6 +257,7 @@ pub fn prove_keys<Own: Craft>(service: &Own, stage: &Stage) {
             variant: VariantId::MAIN,
             revision: Revision(revision),
             project: ProjectTurn::FIRST,
+            untied: Arc::default(),
         }],
         awaited: Vec::new(),
     };
@@ -369,6 +370,7 @@ impl<'a> Lab<'a> {
                 variant: VariantId::MAIN,
                 revision: self.host.revision(),
                 project,
+                untied: Arc::default(),
             }],
             remembered: None,
             files: Vec::new(),

@@ -124,13 +124,15 @@ fn allowing(grants: &[Grant]) -> impl Iterator<Item = &Grant> {
 /// записи так и остаются разными. Разрешения, которому больше негде действовать, не остаётся: пустой список открыл бы весь диск.
 ///
 /// Сужение никогда не расширяет. У программы с ролью за исчезнувшим своим разрешением встало бы слово роли — в папках, где сама
-/// программа этого права не имела. Поэтому на его месте остаётся запрет: снимает его слово о том же праве.
+/// программа этого права не имела. Поэтому на его месте остаётся запрет. Такие строки запоминают: новая папка возвращает их, и
+/// только в неё.
 pub fn move_to(connector: &mut Connector, folders: Vec<String>) {
-    let added: Vec<_> = folders
+    let added: Vec<String> = folders
         .iter()
         .filter(|folder| !connector.folders.contains(folder))
+        .cloned()
         .collect();
-    let mut left_without_place = BTreeSet::new();
+    let mut emptied = Vec::new();
     connector.grants.retain_mut(|grant| {
         let is_placed = grant.decision != Decision::Deny
             && needs_folders(grant.right)
@@ -142,27 +144,67 @@ pub fn move_to(connector: &mut Connector, folders: Vec<String>) {
         own.retain(|folder| folders.contains(folder));
         for folder in &added {
             if !own.contains(folder) {
-                own.push((*folder).clone());
+                own.push(folder.clone());
             }
         }
-        if own.is_empty() {
-            left_without_place.insert(grant.right);
+        let is_left = !own.is_empty();
+        if !is_left {
+            emptied.push(grant.clone());
         }
-        !own.is_empty()
+        is_left
     });
-    if connector.role.is_some() {
-        for right in left_without_place {
-            // Осталась другая своя строка об этом праве — слово роли и так не придёт.
-            if !connector.grants.iter().any(|own| own.right == right) {
-                connector.grants.push(Grant {
-                    right,
-                    decision: Decision::Deny,
-                    scope: Scope::default(),
-                });
-            }
-        }
-    }
+    remember_lost(connector, emptied);
+    give_back(connector, &added);
     connector.folders = folders;
+}
+
+/// Запрет, который встаёт на место разрешения без папок.
+fn off(right: Right) -> Grant {
+    Grant {
+        right,
+        decision: Decision::Deny,
+        scope: Scope::default(),
+    }
+}
+
+/// Запоминает ответы о правах, от которых после удаления папки не осталось ни одной строки. Осталась другая своя строка об
+/// этом праве — право решает она, и возвращать нечего.
+fn remember_lost(connector: &mut Connector, emptied: Vec<Grant>) {
+    let gone: BTreeSet<Right> = emptied
+        .iter()
+        .map(|grant| grant.right)
+        .filter(|right| !connector.grants.iter().any(|own| own.right == *right))
+        .collect();
+    connector
+        .lost_with_folder
+        .retain(|lost| !gone.contains(&lost.right));
+    let lost = emptied.into_iter();
+    connector
+        .lost_with_folder
+        .extend(lost.filter(|grant| gone.contains(&grant.right)));
+    if connector.role.is_some() {
+        connector.grants.extend(gone.into_iter().map(off));
+    }
+}
+
+/// Человек добавил папку: то, что выключило удаление последней, возвращается с прежним ответом и пределами, но только в
+/// добавленное. Сказанное о праве после удаления сильнее памяти: где стоит уже не тот запрет, ничего не возвращают.
+fn give_back(connector: &mut Connector, added: &[String]) {
+    if added.is_empty() {
+        return;
+    }
+    let mut lost = std::mem::take(&mut connector.lost_with_folder);
+    lost.retain(|lost| {
+        let mut own = connector.grants.iter();
+        own.all(|own| own.right != lost.right || *own == off(lost.right))
+    });
+    connector
+        .grants
+        .retain(|own| !lost.iter().any(|back| back.right == own.right));
+    for mut grant in lost {
+        grant.scope.folders = added.to_vec();
+        connector.grants.push(grant);
+    }
 }
 
 /// Где открыть файлы тому, кому их разрешают.

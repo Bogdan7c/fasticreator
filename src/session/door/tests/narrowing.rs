@@ -143,6 +143,98 @@ fn removing_the_folder_of_writing_does_not_open_another_through_the_role() {
     assert_eq!(widened(&before, &after, &places), []);
 }
 
+/// Программа с ролью «пиши в моих папках», у которой своя строка о записи и единственная папка.
+fn writer_of(program: &Program, folder: &String, decision: Decision) -> ConnectorId {
+    let (model, _) = program.add("Model", Level::Edit);
+    let access = Access {
+        folders: vec![folder.clone()],
+        ..Access::usual(Level::Edit)
+    };
+    program.let_do(&model, access);
+    let name = "Writer".to_owned();
+    done(program, DoorAction::MakeRole { name, from: model });
+    let (own, _) = program.add("Own", Level::Watch);
+    let connector = own.clone();
+    let role = Some(role_of(program, "Writer"));
+    done(program, DoorAction::Wear { connector, role });
+    let connector = own.clone();
+    let grants = vec![Grant {
+        decision,
+        ..file_grant(Right::WriteFiles, &[folder])
+    }];
+    done(program, DoorAction::SetGrants { connector, grants });
+    own
+}
+
+fn set_folders(program: &Program, connector: &ConnectorId, folders: &[&String]) {
+    let connector = connector.clone();
+    let folders = folders.iter().map(|own| (*own).clone()).collect();
+    done(program, DoorAction::SetFolders { connector, folders });
+}
+
+/// Насколько открыта запись в первой и во второй из названных папок.
+fn writing(program: &Program, connector: &ConnectorId, places: &Places) -> [u8; 2] {
+    let rights = program.rights_in_the_core(connector);
+    places
+        .named
+        .each_ref()
+        .map(|place| openness(&rights, Right::WriteFiles, Some(place)))
+}
+
+/// Запрет, взявшийся из убранной последней папки, снимает новая папка: с прежним ответом и ровно в неё. Память об этом лежит в
+/// файле и переживает перезапуск.
+#[test]
+fn a_folder_added_back_returns_what_its_removal_took() {
+    for (decision, level) in [(Decision::Allow, 2), (Decision::Ask, 1)] {
+        let places = Places::new(TempDir::new("door-back-files"));
+        let storage = TempDir::new("door-back");
+        let [first, second] = &places.named;
+        let program = Program::over(&storage);
+        let own = writer_of(&program, first, decision);
+        set_folders(&program, &own, &[]);
+        assert_eq!(writing(&program, &own, &places), [0, 0]);
+        drop(program);
+
+        let program = Program::over(&storage);
+        set_folders(&program, &own, &[second]);
+        assert_eq!(writing(&program, &own, &places), [0, level], "{decision:?}");
+    }
+}
+
+/// Слово человека о праве сильнее памяти о папке: сказал «No» переключателем — новая папка права не включает.
+#[test]
+fn a_folder_does_not_lift_the_no_a_person_has_said() {
+    let places = Places::new(TempDir::new("door-said-files"));
+    let storage = TempDir::new("door-said");
+    let [first, second] = &places.named;
+    let program = Program::over(&storage);
+    let own = writer_of(&program, first, Decision::Allow);
+    set_folders(&program, &own, &[]);
+    let (connector, right, choice) = (own.clone(), Right::WriteFiles, RightChoice::Deny);
+    done(
+        &program,
+        DoorAction::SetRight {
+            connector,
+            right,
+            choice,
+        },
+    );
+    set_folders(&program, &own, &[second]);
+    assert_eq!(writing(&program, &own, &places), [0, 0]);
+    // Окно говорит об этом рядом с папкой.
+    let view = program.desk.view();
+    let known = view.connectors.iter().find(|one| one.connector.id == own);
+    let rulings = &known.expect("коннектор на месте").rulings;
+    let told: Vec<&str> = rulings
+        .iter()
+        .filter_map(crate::ui::connections::words::folder_unused)
+        .collect();
+    assert_eq!(
+        told,
+        ["Writing files is off. Turn it on to use this folder."]
+    );
+}
+
 /// Простой повторяемый генератор: цепочку с бедой можно повторить по её номеру.
 struct Dice(u64);
 

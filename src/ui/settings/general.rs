@@ -60,7 +60,9 @@ pub(super) fn show(
         });
     }
     hint(ui, config, "Starts after the project is saved once.");
-    unsaved_work(ui, config, settings.unsaved_work, actions);
+    deed::leading(ui, deed::OWNER_ONLY, |ui| {
+        unsaved_work(ui, config, settings.unsaved_work, actions)
+    });
     if switch(ui, config, "Keep music whole", settings.keep_music) {
         actions.push(SettingsAction::ToggleKeepMusic);
     }
