@@ -94,7 +94,8 @@ const REQUIRED: &[Required] = &[
     meddling("fn a_file_the_project_has_taken_is_not_touched()"),
     meddling("fn a_right_taken_back_ends_the_work()"),
     meddling("fn a_stopped_work_leaves_nothing()"),
-    meddling("fn edits_without_a_pause_do_not_hold_the_work_for_ever()"),
+    meddling("fn edits_without_a_pause_only_put_the_work_off()"),
+    meddling("fn a_repeated_work_can_be_stopped_at_any_moment()"),
 ];
 
 pub fn check(root: &Path, problems: &mut Vec<Problem>) -> Result<()> {

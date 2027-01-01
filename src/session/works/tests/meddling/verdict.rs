@@ -88,6 +88,11 @@ impl World<'_> {
             | Change::Removed
             | Change::Held
             | Change::Restless => {}
+            // Сделать её могли и раньше, чем сняли.
+            Change::RestlessGivenUp => {
+                let is_stopped = *state == JobState::Cancelled;
+                assert!(is_stopped || is_done, "просьбу сняли, а она {state:?}");
+            }
         }
         if self.asker == Asker::Window && *change != Change::Project {
             // Монтаж тот же — просьба в силе, и окну говорят, чем она кончилась, а не что вход устарел.
@@ -108,7 +113,7 @@ impl World<'_> {
         let allowed = u64::from(is_done);
         let state = &ended.state;
         assert!(edits <= allowed, "правок вышло {edits}, а исход {state:?}");
-        if ended.change == Change::Restless {
+        if ended.change.is_restless() {
             // Правил здесь и сам человек: чужое от своего отличает счёт.
             return;
         }
@@ -191,10 +196,8 @@ impl World<'_> {
     fn is_undone_at_once(&self, told: &Told, ended: &Ended) {
         let is_step = self.own.capability.history == HistoryEffect::OneStep;
         let is_edited = self.revision() > told.revision;
-        let is_here = !matches!(
-            ended.change,
-            Change::Restless | Change::Project | Change::Variant
-        );
+        let is_elsewhere = matches!(ended.change, Change::Project | Change::Variant);
+        let is_here = !is_elsewhere && !ended.change.is_restless();
         if !(is_step && is_edited && ended.is_done() && is_here) {
             return;
         }
@@ -211,10 +214,8 @@ impl World<'_> {
         let distinct: BTreeSet<u64> = made.iter().map(|job| job.0).collect();
         let is_once = distinct.len() == made.len();
         assert!(is_once, "работу исполнили дважды: {made:?}");
-        let is_about_it = matches!(
-            ended.change,
-            Change::ByHand | Change::Undone | Change::Restless
-        );
+        let is_about_it = matches!(ended.change, Change::ByHand | Change::Undone);
+        let is_about_it = is_about_it || ended.change.is_restless();
         let may_repeat = self.asker == Asker::Window && is_about_it;
         let (count, state) = (made.len(), &ended.state);
         assert!(

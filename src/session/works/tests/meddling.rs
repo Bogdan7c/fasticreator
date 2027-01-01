@@ -17,7 +17,7 @@ mod world;
 use super::*;
 use crate::session::works::proof::{
     Trial,
-    halted::{Halting, Moment},
+    halted::Moment,
     midst::{Facts, Files, is_same_place},
 };
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -46,8 +46,10 @@ enum Change {
     Right,
     /// Передумали.
     Stopped,
-    /// Правят чаще, чем успевает повтор, и не останавливаются.
+    /// Правят чаще, чем успевает повтор. Просьба окна при этом в силе и кончается, когда править перестали, а просьба программы — сразу.
     Restless,
+    /// То же, и посреди правок просьбу снимают.
+    RestlessGivenUp,
 }
 
 /// Кто просит.
@@ -61,26 +63,29 @@ enum Asker {
 
 /// Служба и всё, что о ней уже выяснили.
 struct Subject {
-    service: Arc<dyn Service>,
-    /// Ставит её к воротам.
-    halted: Halting,
     capability: protocol::Capability,
+    about: About,
     facts: Facts,
 }
 
 impl Subject {
-    fn of(served: Served) -> Self {
-        let Served { own, halted } = served;
+    fn of(service: &dyn Service) -> Self {
         Self {
-            capability: own.capability(),
-            facts: own.facts(),
-            service: own,
-            halted,
+            capability: service.capability(),
+            about: service.about(),
+            facts: service.facts(),
         }
     }
 
+    /// Ещё одна такая же служба. У каждого случая своя: занятое одной работой помнит сама служба, и два мира делили бы его.
+    fn served(&self) -> Served {
+        let mut all = services::all().into_iter();
+        let own = all.find(|served| served.own.capability().id == self.capability.id);
+        own.expect("служба только что была в реестре")
+    }
+
     fn is_about_project(&self) -> bool {
-        self.service.about() == About::Project
+        self.about == About::Project
     }
 }
 
@@ -101,8 +106,12 @@ impl Change {
                 _ => None,
             },
             Self::Held => {
-                let is_asked = own.service.about() == About::BesideOpen;
+                let is_asked = own.about == About::BesideOpen;
                 (!is_asked).then(|| "чьи файлы держит проект, ей не показывают".to_owned())
+            }
+            Self::RestlessGivenUp => {
+                let is_repeated = own.is_about_project();
+                (!is_repeated).then(|| "она не о проекте, и повторять её не из-за чего".to_owned())
             }
             Self::Right => {
                 let is_free = own.capability.rights.is_empty();
@@ -120,12 +129,19 @@ impl Change {
         }
     }
 
+    /// Правят ли ещё и после того, как работу отпустили.
+    fn is_restless(self) -> bool {
+        matches!(self, Self::Restless | Self::RestlessGivenUp)
+    }
+
     /// Кому такое случается увидеть.
     fn askers(self, own: &Subject) -> Vec<Asker> {
         let both = vec![Asker::Program, Asker::Window];
         match self {
             // Права отзывают у программы: у окна их не отнять.
             Self::Right => vec![Asker::Program],
+            // Остаётся в силе и повторяется только просьба окна.
+            Self::RestlessGivenUp => vec![Asker::Window],
             // Повторять нечего, пока вход не сменить: такая просьба для окна та же самая.
             _ if !own.is_about_project() => vec![Asker::Program],
             _ => both,
@@ -138,9 +154,9 @@ fn survives(change: Change) {
     let mut wrong = Vec::new();
     let (mut services_tried, mut tried) = (0, 0);
     for served in services::all() {
-        let own = Subject::of(served);
+        let own = Subject::of(&*served.own);
         let id = own.capability.id.as_str();
-        let trial = own.service.trial();
+        let trial = served.own.trial();
         if let Some(why) = change.spares(&own, &trial) {
             println!("{change:?}: {id} — не относится: {why}");
             continue;
@@ -260,6 +276,11 @@ fn a_stopped_work_leaves_nothing() {
 }
 
 #[test]
-fn edits_without_a_pause_do_not_hold_the_work_for_ever() {
+fn edits_without_a_pause_only_put_the_work_off() {
     survives(Change::Restless);
+}
+
+#[test]
+fn a_repeated_work_can_be_stopped_at_any_moment() {
+    survives(Change::RestlessGivenUp);
 }

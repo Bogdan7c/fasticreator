@@ -23,10 +23,12 @@ const IN_MAIN: Pursuit = Pursuit {
     former: Former::Unnamed,
 };
 
-/// Столько правят без остановки, прежде чем сочтут, что работа не кончится никогда. Дольше любого срока, который назван в самой программе.
-const RESTLESS_AT_MOST: Duration = Duration::from_secs(40);
+/// Столько правят без остановки: дольше срока, который повтор ждёт покоя.
+const RESTLESS_FOR: Duration = Duration::from_secs(4);
 /// Пауза между такими правками: меньше покоя, которого ждёт повтор.
 const RESTLESS_EVERY: Duration = Duration::from_millis(20);
+/// Столько ждут, не попросят ли снятое ещё раз: дольше покоя, после которого повторяют.
+const NOT_ASKED_AGAIN: Duration = Duration::from_millis(400);
 /// Имя программы, которая просит.
 const PROGRAM: &str = "meddled";
 
@@ -57,7 +59,8 @@ enum Awaited<'a> {
 
 impl<'a> World<'a> {
     pub fn of(own: &'a Subject, moment: Moment, asker: Asker) -> Self {
-        let (Trial::On(stage) | Trial::Beside(stage)) = own.service.trial() else {
+        let served = own.served();
+        let (Trial::On(stage) | Trial::Beside(stage)) = served.own.trial() else {
             unreachable!("подставы в реестре нет");
         };
         let mut stage = *stage;
@@ -70,7 +73,7 @@ impl<'a> World<'a> {
         };
         let halt = Halt::at(moment);
         let input = stage.input.clone();
-        let service = (own.halted)(&halt);
+        let service = (served.halted)(&halt);
         let (_, media, track) = spoken_film();
         let ground = Ground {
             limits: ClientSettings::default(),
@@ -106,9 +109,12 @@ impl<'a> World<'a> {
         let told = self.looks(&before, files_before);
         self.halt.open();
         let edits = match change {
-            Change::Restless => self.edits_until_over(&awaited),
+            Change::Restless | Change::RestlessGivenUp => self.edits_without_a_pause(&awaited),
             _ => 0,
         };
+        if change == Change::RestlessGivenUp {
+            self.gives_up_for_good(&awaited);
+        }
         let state = self.end(&awaited);
         let (id, asker) = (&self.own.capability.id, self.asker);
         println!("{change:?} {case}: {id}, {asker:?}: {state:?}");
@@ -273,7 +279,7 @@ impl<'a> World<'a> {
                 Awaited::Job(job) => bench.host.session().cancel_job(link, *job).unwrap(),
                 Awaited::Ticket { ticket, .. } => ticket.give_up(&bench.host.session(), link),
             },
-            Change::Restless => self.nudges(0),
+            Change::Restless | Change::RestlessGivenUp => self.nudges(0),
         }
         None
     }
@@ -288,20 +294,36 @@ impl<'a> World<'a> {
         }
     }
 
-    /// Правит без остановки, пока работа не кончится. Ответ — сколько раз.
-    fn edits_until_over(&self, awaited: &Awaited<'_>) -> u64 {
-        let deadline = Instant::now() + RESTLESS_AT_MOST;
+    /// Правит без остановки, пока работа не кончится. Просьбе окна кончиться не обязательно, пока правят: она в силе. Ответ — сколько раз.
+    fn edits_without_a_pause(&self, awaited: &Awaited<'_>) -> u64 {
+        let at_most = match self.asker {
+            Asker::Program => PATIENCE,
+            Asker::Window => RESTLESS_FOR,
+        };
+        let began = Instant::now();
         let mut number = 0;
-        while !self.state(awaited).is_over() {
-            assert!(
-                Instant::now() < deadline,
-                "пока человек правит, работа не кончается никогда"
-            );
+        while !self.state(awaited).is_over() && began.elapsed() < at_most {
             number += 1;
             self.nudges(number);
             std::thread::sleep(RESTLESS_EVERY);
         }
         u64::from(number)
+    }
+
+    /// Снимает просьбу, пока она ждёт покоя или повторяется. Кончается она в тот же миг и больше не повторяется.
+    fn gives_up_for_good(&self, awaited: &Awaited<'_>) {
+        let Awaited::Ticket { ticket, .. } = awaited else {
+            unreachable!("так снимает только окно");
+        };
+        ticket.give_up(&self.bench.host.session(), self.bench.owner);
+        let state = self.state(awaited);
+        assert!(
+            state.is_over() || matches!(state, JobState::Stopping),
+            "сняли, а она {state:?}"
+        );
+        let made = self.halt.made().len();
+        std::thread::sleep(NOT_ASKED_AGAIN);
+        assert_eq!(self.halt.made().len(), made, "снятое попросили снова");
     }
 
     /// Запоминает мир таким, каким его оставил человек.

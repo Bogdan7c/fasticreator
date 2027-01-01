@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     black_box::{
-        ReportDraft, ReportRefusal, SettingFact,
+        ReportDraft, ReportNews, ReportRefusal, SettingFact,
         checking::{check_report, told},
         words,
     },

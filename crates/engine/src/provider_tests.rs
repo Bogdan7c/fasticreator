@@ -68,7 +68,7 @@ fn silent_video_is_reported_without_sound() {
 /// Поток миниатюр упал, пока ответа ждали. Ждущему отказывают один раз: закрытый канал — не «ещё не готово».
 #[test]
 fn a_fallen_thread_leaves_nobody_waiting() {
-    let awaited = RequestId::from_value(7);
+    let awaited = RequestId::of_test(7);
     let mut provider = EngineMediaProvider {
         thumbnails: mpsc::channel().0,
         results: mpsc::channel().1,
