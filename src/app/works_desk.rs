@@ -72,7 +72,7 @@ impl EditorApp {
             number: AwaitedNumber::Range(own.number),
             doing,
             stage: match own.stage {
-                Stage::Waits(Lack::Room) => WorkStage::LacksRoom,
+                Stage::Waits(Lack::Room(_)) => WorkStage::LacksRoom,
                 Stage::Waits(Lack::Masks(_)) => WorkStage::LacksMasks,
                 Stage::Underway(share) => WorkStage::Underway { share },
             },

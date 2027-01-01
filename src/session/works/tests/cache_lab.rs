@@ -19,6 +19,7 @@ use crate::{
         steady_making::fake::FakeSteadyMaking,
     },
     export::ExportJobId,
+    model::per_row::Whereabouts,
     session::services::{
         ahead::{Ahead, KnownAhead, Makers, Making, physics::place::NoHome, turns::Obstacles},
         media::cache::CacheShelf,
@@ -28,6 +29,7 @@ use crate::{
 };
 use media_engine::{proxies::ProxyShelf, stacks::StackShelf};
 use protocol::Place;
+use std::path::Path;
 
 const CARD: &str = "test card";
 
@@ -271,6 +273,23 @@ impl Lab {
             },
             other => panic!("ждали страницу: {other:?}"),
         }
+    }
+
+    /// Файл переписывают мимо программы. Ждут, пока об этом узнает документ.
+    pub fn rewrites(&self, file: &Path) {
+        let revisions = || {
+            let document = self.bench.document();
+            let sources = document.media_sources().iter();
+            let revisions = sources.map(|source| source.content_key().revision());
+            revisions.collect::<Vec<_>>()
+        };
+        let before = revisions();
+        let pages = self.bench.engine.pages();
+        until("первого взгляда", || {
+            matches!(pages.whereabouts(file), Whereabouts::At(_))
+        });
+        std::fs::write(file, "another film").unwrap();
+        until("новости о файле", || revisions() != before);
     }
 
     pub fn orders_a_video(&self) -> ExportJobId {

@@ -2,6 +2,7 @@
 use crate::{
     ahead::frames::FramesShelf,
     cutouts::CutoutRecipe,
+    helper_channel::Shelved,
     mask_making::FilmPart,
     shelves::{FootageLooks, Shelves},
     smooth_frames::SmoothRecipe,
@@ -14,7 +15,6 @@ use crate::{
     },
     project_file::{self, ProjectRecord},
 };
-use color::Profile;
 use media_engine::{
     denoise::{CleanPart, NoiseLook},
     detail::{DetailLook, DetailPart},
@@ -32,7 +32,7 @@ use std::path::PathBuf;
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CacheTask {
     /// Края кадров одного куска файла.
-    Edges(EdgesTask),
+    Edges { part: EdgePart, style: FilmStyle },
     /// Кусок файла без шума.
     Clean { part: CleanPart, style: FilmStyle },
     /// Кусок файла с прибавленными деталями.
@@ -58,14 +58,6 @@ pub enum CacheTask {
     WeighFile { source: PathBuf, from: i64 },
     /// Лёгкая копия одного куска файла.
     Proxy { part: ProxyPart, recipe: FilmRecipe },
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct EdgesTask {
-    source: PathBuf,
-    profile: Option<String>,
-    number: u32,
-    style: FilmStyle,
 }
 
 /// Монтаж, который сейчас открыт в окне.
@@ -219,6 +211,23 @@ impl FramesTask {
 }
 
 impl CacheTask {
+    /// Что ляжет на общую полку, когда это дело сделают. `None` — ничего, от чего меняется кадр.
+    pub(crate) fn fills(&self) -> Option<Shelved> {
+        Some(match self {
+            Self::Edges { part, .. } => Shelved::Edges(part.clone()),
+            Self::Clean { part, .. } => Shelved::Clean(part.clone()),
+            Self::Detail { part, .. } => Shelved::Detail(part.clone()),
+            Self::Smooth { part, .. } => Shelved::Smooth(part.clone()),
+            Self::Montage { .. } => Shelved::Objects,
+            Self::Frames(_)
+            | Self::Weigh(_)
+            | Self::Trial { .. }
+            | Self::Check { .. }
+            | Self::WeighFile { .. }
+            | Self::Proxy { .. } => return None,
+        })
+    }
+
     /// Кадры, которые рисуют. `None` — дело не о них.
     pub(super) const fn frames(&self) -> Option<&FramesTask> {
         match self {
@@ -228,35 +237,15 @@ impl CacheTask {
     }
 
     pub fn edges(part: &EdgePart, style: FilmStyle) -> Self {
-        Self::Edges(EdgesTask {
-            source: part.source.clone(),
-            profile: part.profile.map(|profile| profile.key().to_owned()),
-            number: part.number,
-            style,
-        })
-    }
-}
-
-impl EdgesTask {
-    pub(super) fn part(&self) -> Result<EdgePart, String> {
-        let profile = self.profile.as_deref().map(|key| {
-            Profile::from_key(key).ok_or_else(|| format!("Unknown color profile {key}"))
-        });
-        Ok(EdgePart {
-            source: self.source.clone(),
-            profile: profile.transpose()?,
-            number: self.number,
-        })
-    }
-
-    pub(super) const fn style(&self) -> FilmStyle {
-        self.style
+        let part = part.clone();
+        Self::Edges { part, style }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use color::Profile;
     use media_engine::films::FilmQuality;
 
     #[test]
@@ -270,11 +259,8 @@ mod tests {
             format: FilmFormat::Av1,
             quality: FilmQuality::High,
         };
-        let text = serde_json::to_string(&CacheTask::edges(&part, style)).unwrap();
-        let CacheTask::Edges(task) = serde_json::from_str(&text).unwrap() else {
-            panic!("{text}");
-        };
-        assert_eq!(task.part(), Ok(part));
-        assert_eq!(task.style(), style);
+        let task = CacheTask::edges(&part, style);
+        let text = serde_json::to_string(&task).unwrap();
+        assert_eq!(serde_json::from_str::<CacheTask>(&text).unwrap(), task);
     }
 }

@@ -94,6 +94,11 @@ impl Piece {
         }
     }
 
+    /// Откладывают ли его, пока кеш полон. Края — нет: весят они мало, а без них крупнее и картинка в окне, и готовые кадры.
+    pub const fn waits_for_room(&self) -> bool {
+        !matches!(self, Self::Edges(..))
+    }
+
     /// Задание помощнику. Кадрам нужен весь монтаж, и отказ — о нём: его не записать.
     pub fn task(&self, from: &Materials<'_>) -> Result<CacheTask, String> {
         Ok(match self {

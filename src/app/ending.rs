@@ -208,12 +208,10 @@ impl LastWork {
         // Очередь двигают и дальше: зависшего помощника останавливает она.
         let until = Instant::now() + HELPER_LEAVES_WITHIN + Duration::from_millis(500);
         while Instant::now() < until && !self.signs.is_hurried() {
-            let mut queue = self.exports.queue();
-            queue.advance();
-            if !queue.has_work() {
+            self.exports.advance();
+            if !self.exports.queue().has_work() {
                 return;
             }
-            drop(queue);
             std::thread::sleep(LOOKS_EVERY);
         }
     }
@@ -252,7 +250,7 @@ impl LastWork {
         self.shelves.finish(&|| signs.is_hurried());
         // Помощник остановится сам, когда вместе с нами закроется его канал. Зависшего добить некому, кроме нас.
         self.exports.queue().stop_all(Duration::ZERO);
-        self.exports.queue().advance();
+        self.exports.advance();
         self.home.let_go();
         self.home.finish_chores(match signs.is_hurried() {
             true => HURRIED_PLACE_ANSWERS_WITHIN,

@@ -415,7 +415,6 @@ impl KnownFilms {
     }
 
     /// На диске прибавилось готового.
-    #[cfg(test)]
     pub fn has_grown(&self) {
         self.grow();
         self.wake();

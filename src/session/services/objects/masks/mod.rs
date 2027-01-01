@@ -85,6 +85,12 @@ impl MaskMemory {
         [self.cutouts.grown(), self.covers.grown()]
     }
 
+    /// Экспорт дописал плёнки сам. Какие, видно на полке: картинку собирают заново по ней.
+    pub(in crate::session) fn has_more(&self) {
+        self.cutouts.has_grown();
+        self.covers.has_grown();
+    }
+
     /// Делают ли сейчас что-нибудь для этой ветки, или вот-вот возьмутся.
     pub fn is_any_coming(&self, project: ProjectTurn, variant: VariantId) -> bool {
         self.cutouts.is_any_coming(project, variant) || self.covers.is_any_coming(project, variant)

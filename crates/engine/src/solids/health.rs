@@ -196,7 +196,10 @@ mod tests {
 
         fs::write(&path, "third, and it is as good as it can be").unwrap();
         health.is_whole_now(&path);
-        assert!(health.is_rejected(&path, first), "играющему из прежнего не поверят");
+        assert!(
+            health.is_rejected(&path, first),
+            "играющему из прежнего не поверят"
+        );
         health.is_rejected_now(&path, first);
         assert!(health.is_whole(&path));
     }

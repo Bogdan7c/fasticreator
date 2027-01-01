@@ -6,7 +6,10 @@ use crate::{
     cache_kind::CacheKind,
     refusal::{EngineRefusal, FILE_MISSING},
 };
-use media_engine::{error::EngineError, export::DraftFile};
+use media_engine::{
+    denoise::CleanPart, detail::DetailPart, error::EngineError, export::DraftFile,
+    smooth::SmoothPart, steady::EdgePart,
+};
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 
@@ -34,6 +37,22 @@ pub(crate) fn end_now() -> ! {
     std::process::abort()
 }
 
+/// Чем пополнили общую полку. Кто бы это ни сделал, рисуют по ней и окно, и экспорт, и кадр от этого меняется: в окне он обязан быть таким же, каким уйдёт в файл.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Shelved {
+    /// Края кадров одного куска файла.
+    Edges(EdgePart),
+    /// Кусок файла без шума.
+    Clean(CleanPart),
+    /// Кусок файла с прибавленными деталями.
+    Detail(DetailPart),
+    /// Плавные кадры.
+    Smooth(SmoothPart),
+    /// Вырезанные предметы и накидки. Какие именно, видно на самой полке. Замеры движения служба тоже ищет там, прежде чем мерить.
+    Objects,
+}
+
 /// Что помощник сообщает в stdout. Кончается рассказ итогом: `Finished`, `Skipped`, `Rests`, `Cancelled` или `Failed`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -46,6 +65,8 @@ pub(crate) enum HelperMessage {
     ReadyToPlace,
     /// Эти клипы улучшить не вышло, и в файл они пойдут какими сняты. Говорит только экспорт, до того как начнёт писать.
     Unimproved(Vec<Unimproved>),
+    /// Это дело сделано по дороге, и плоды его лежат на общей полке: по ней рисует и окно. Говорит только экспорт.
+    Shelved(Box<Shelved>),
     Finished,
     /// Дело кончилось, но ничего не записано: что писать нечего или рано, помощник увидел, только собрав монтаж. Говорит только тот, кто рисует кадры впрок.
     Skipped(Skipped),

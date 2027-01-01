@@ -23,6 +23,7 @@ use crate::{
 };
 use color::Profile;
 use gpu::{Gpu, Size, Texture};
+use serde::{Deserialize, Serialize};
 use std::{
     collections::VecDeque,
     fs,
@@ -60,12 +61,32 @@ const HEAD: usize = 4 + 4 + 16;
 const ENTRY: usize = 8 + RAYS * 4;
 
 /// Какой кусок краёв нужен.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct EdgePart {
     pub source: PathBuf,
+    #[serde(with = "profile_by_key")]
     pub profile: Option<Profile>,
     /// Номер десятисекундного куска файла.
     pub number: u32,
+}
+
+/// Профиль между процессами называют ключом, как и в файле проекта.
+mod profile_by_key {
+    use color::Profile;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
+
+    pub fn serialize<S: Serializer>(profile: &Option<Profile>, to: S) -> Result<S::Ok, S::Error> {
+        profile.map(Profile::key).serialize(to)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Profile>, D::Error> {
+        let key = Option::<String>::deserialize(from)?;
+        let known = key.map(|key| {
+            let unknown = || D::Error::custom(format!("Unknown color profile {key}"));
+            Profile::from_key(&key).ok_or_else(unknown)
+        });
+        known.transpose()
+    }
 }
 
 impl EdgePart {
