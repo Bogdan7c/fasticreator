@@ -184,14 +184,14 @@ fn name_group(ui: &Ui, name: &str) {
 
 /// Что говорит о праве верхняя строка, когда своих строк под ней несколько.
 #[derive(Debug, PartialEq, Eq)]
-enum Across<T> {
+pub(super) enum Across<T> {
     Nothing,
     Same(T),
     /// Строки говорят разное: ни один ответ за всех не годится.
     Mixed,
 }
 
-fn across<T: PartialEq>(mut values: impl Iterator<Item = T>) -> Across<T> {
+pub(super) fn across<T: PartialEq>(mut values: impl Iterator<Item = T>) -> Across<T> {
     let Some(first) = values.next() else {
         return Across::Nothing;
     };

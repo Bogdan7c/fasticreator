@@ -5,7 +5,7 @@ use crate::{
     events::{Cause, News},
     operations::Fingerprint,
     reasons,
-    rights::Permit,
+    rights::{Permit, Warrant},
     time::Now,
 };
 use document::{
@@ -32,6 +32,8 @@ pub(super) struct Hand {
     pub told: Told,
     /// Имена, которыми клиент назвал созданное в последней пробе.
     pub names: Arc<Account>,
+    /// Права сверх самой правки, на которые опирается эта проба: отобранные после неё в документ не пускают, даже вернувшись.
+    pub used: Vec<Warrant>,
 }
 
 /// Жест, который предстоит открыть.
@@ -146,6 +148,7 @@ impl Inside {
             shown: None,
             told: Told::of(&draft),
             names: Arc::default(),
+            used: Vec::new(),
         };
         self.fallen.remove(&hand.client);
         self.hands.insert(author, hand);

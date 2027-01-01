@@ -9,6 +9,7 @@ mod tests;
 pub(super) use crate::engine::recorder::is_take;
 pub(super) use placement::Heard;
 
+use super::voice_takes::TakeTurn;
 use crate::engine::recorder::VoiceRun;
 use crate::model::project::TakePlace;
 use crate::model::settings::FrameRate;
@@ -114,6 +115,8 @@ pub(super) enum LastWord {
 
 /// С чего запись начинается. Адрес берут сразу: пока человек говорит, открыть могут и другое.
 pub(super) struct VoiceStart {
+    /// Которая это запись по счёту.
+    pub turn: TakeTurn,
     pub project: ProjectTurn,
     /// Ветка и монтаж, под который говорят.
     pub seat: Seat,
@@ -128,6 +131,7 @@ pub(super) struct VoiceStart {
 pub(super) struct VoiceRecording {
     run: Box<dyn VoiceRun>,
     stage: Stage,
+    turn: TakeTurn,
     project: ProjectTurn,
     seat: Seat,
     start: Time,
@@ -150,6 +154,7 @@ impl VoiceRecording {
     pub(super) fn new(run: Box<dyn VoiceRun>, begun: VoiceStart) -> Self {
         Self {
             run,
+            turn: begun.turn,
             project: begun.project,
             seat: begun.seat,
             started_by: begun.started_by,
@@ -175,6 +180,10 @@ impl VoiceRecording {
             track: None,
             lost: LostSound::default(),
         }
+    }
+
+    pub(super) const fn turn(&self) -> TakeTurn {
+        self.turn
     }
 
     pub(super) const fn project(&self) -> ProjectTurn {

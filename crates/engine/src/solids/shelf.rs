@@ -68,7 +68,7 @@ pub(super) fn is_first_name(name: &str) -> bool {
 }
 
 /// Так называются только файлы с посчитанной физикой.
-fn is_name(name: &str) -> bool {
+pub(super) fn is_name(name: &str) -> bool {
     let (first, rest) = name.split_once('-').unwrap_or((name, ""));
     is_first_name(first) && (rest.is_empty() && !name.contains('-') || is_first_name(rest))
 }

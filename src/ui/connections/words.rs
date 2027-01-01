@@ -218,11 +218,14 @@ pub fn reach(ruling: &Ruling, now: u64) -> Option<String> {
         return None;
     }
     let mut parts = Vec::new();
-    let deciding = ruling
-        .grants
-        .iter()
-        .find(|own| own.decision == ruling.decision);
-    parts.extend(deciding.and_then(|grant| limits(grant, now)));
+    // Строк одного ответа бывает несколько: говорить надо обо всех вместе, а не о первой.
+    let deciding = together(
+        ruling
+            .grants
+            .iter()
+            .filter(|own| own.decision == ruling.decision),
+    );
+    parts.extend(deciding.as_ref().and_then(|grant| limits(grant, now)));
     for (decision, told) in [
         (Decision::Deny, "No in some variants"),
         (Decision::Ask, "asks in some variants"),
@@ -240,6 +243,39 @@ pub fn reach(ruling: &Ruling, now: u64) -> Option<String> {
         parts.push(format!("{} left", about_size(left)));
     }
     (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+/// Что открывают несколько строк вместе. Предел есть, только когда он есть у каждой: строка без него открывает всё. `None` —
+/// строк нет.
+fn together<'a>(mut rows: impl Iterator<Item = &'a Grant>) -> Option<Grant> {
+    let mut all = rows.next()?.clone();
+    for row in rows {
+        let scope = &mut all.scope;
+        widen(&mut scope.folders, &row.scope.folders);
+        widen(&mut scope.variants, &row.scope.variants);
+        scope.most_bytes = scope
+            .most_bytes
+            .zip(row.scope.most_bytes)
+            .map(|(one, other)| one.max(other));
+        scope.until = scope
+            .until
+            .zip(row.scope.until)
+            .map(|(one, other)| one.max(other));
+    }
+    Some(all)
+}
+
+/// Пустой список мест значит «везде»: вместе с ним ограниченный ничего не добавляет.
+fn widen<T: Clone + PartialEq>(places: &mut Vec<T>, more: &[T]) {
+    if places.is_empty() || more.is_empty() {
+        places.clear();
+        return;
+    }
+    for place in more {
+        if !places.contains(place) {
+            places.push(place.clone());
+        }
+    }
 }
 
 /// Остаток не обязан быть круглым: мелкое отбрасывают, обещать лишнего нельзя.
@@ -636,6 +672,26 @@ mod tests {
         assert_eq!(reach(&said, 0).as_deref(), Some("No in some variants"));
         said.grants = vec![grant(Decision::Allow, &[2])];
         assert_eq!(reach(&said, 0).as_deref(), Some("only in some variants"));
+    }
+
+    /// Подпись говорит обо всех строках, а не о первой: из второй папки тоже можно, и про первую «только» сказать нельзя.
+    #[test]
+    fn two_rows_of_one_right_are_told_together() {
+        let grant = |folders: &[&str]| Grant {
+            right: Right::WriteFiles,
+            decision: Decision::Allow,
+            scope: protocol::Scope {
+                folders: folders.iter().map(|own| (*own).to_owned()).collect(),
+                ..protocol::Scope::default()
+            },
+        };
+        let mut said = ruling(Decision::Allow, Because::Granted, Some(Origin::Own));
+        said.grants = vec![grant(&["/a"]), grant(&["/b"])];
+        assert_eq!(reach(&said, 0).as_deref(), Some("only in 2 folders"));
+        said.grants = vec![grant(&["/a"]), grant(&["/a"])];
+        assert_eq!(reach(&said, 0).as_deref(), Some("only in /a"));
+        said.grants = vec![grant(&["/a"]), grant(&[])];
+        assert_eq!(reach(&said, 0), None);
     }
 
     #[test]

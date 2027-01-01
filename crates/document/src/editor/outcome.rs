@@ -338,6 +338,10 @@ pub enum DocumentChange {
     MediaSourceRenewed {
         media: MediaId,
     },
+    /// Узнали, какое содержимое у файла, который никто не менял.
+    MediaSourceRecognized {
+        media: MediaId,
+    },
     /// Файлам назначен профиль цвета.
     SourceColorSet {
         sources: Vec<MediaId>,

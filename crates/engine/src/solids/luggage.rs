@@ -1,7 +1,7 @@
 //! Файлы посчитанной физики в руках: убрать лишние и забрать с собой, когда проект переехал. Чьи они и пора ли, решает служба, а полка здесь своя.
 use super::{
-    abandoned::sweep,
-    health::Health,
+    abandoned::{aside_of, settle_aside, sweep},
+    health::{Health, is_spoiling},
     kept::KeptTape,
     shelf::{KeptShelf, files_in, folder_beside},
 };
@@ -93,7 +93,7 @@ fn forget_if_empty(folder: &Path) {
     }
 }
 
-/// Посчитанная физика, которой на новом месте ещё нет.
+/// Посчитанная физика, которая должна оказаться на новом месте.
 pub struct Luggage {
     pieces: Vec<LuggagePiece>,
     into: PathBuf,
@@ -103,8 +103,6 @@ pub struct LuggagePiece {
     file: PathBuf,
     /// Где она должна оказаться.
     pub target: PathBuf,
-    /// Под этим именем там уже лежит обрывок прежней копии: он никому не служит, а место занимает.
-    pub is_broken_there: bool,
     bytes: u64,
 }
 
@@ -118,7 +116,7 @@ impl Luggage {
         Self::between(&from, into)
     }
 
-    /// Что лежит в одной папке и чего нет в другой. Целое на новом месте не заменяют: под тем же именем там то же самое падение. Папку не прочесть — это беда: сказать «всё довезли» нельзя.
+    /// Что надо привезти из одной папки в другую. Лежит ли оно там уже, узнают, прочитав файл до конца: [`KeptShelf::looks_through`]. Папку не прочесть — это беда: сказать «всё довезли» нельзя.
     pub fn between(from: &Path, into: &Path) -> io::Result<Self> {
         let mut pieces = Vec::new();
         for file in files_in(from)? {
@@ -135,20 +133,11 @@ impl Luggage {
                 continue;
             };
             let target = into.join(name);
-            let there = match fs::metadata(&target) {
-                Ok(about) => Some(about.len()),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-                Err(error) => return Err(error),
-            };
-            let is_whole = there == Some(bytes) && KeptTape::read_head(&target).is_ok();
-            if !is_whole {
-                pieces.push(LuggagePiece {
-                    is_broken_there: there.is_some(),
-                    file,
-                    target,
-                    bytes,
-                });
-            }
+            pieces.push(LuggagePiece {
+                file,
+                target,
+                bytes,
+            });
         }
         Ok(Self {
             pieces,
@@ -178,7 +167,67 @@ pub enum Copied {
     SpoiledBefore,
 }
 
+/// Что лежит на месте, куда везут файл.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum There {
+    Nothing,
+    /// Прочли до конца, и все суммы сошлись. Под одним именем падение одно, так что это оно и есть.
+    Whole,
+    /// Внутри не то, что туда писали.
+    Spoiled,
+    /// Велели остановиться, и чем бы кончилось, неизвестно.
+    Stopped,
+}
+
+impl KeptShelf {
+    /// Читает файл на этом месте до конца. Не прочёлся по другой причине, чем порча, — это беда, и говорить «его нет» нельзя.
+    pub fn looks_through(&self, place: &Path, should_stop: &dyn Fn() -> bool) -> io::Result<There> {
+        let whole = self.open(place).and_then(|tape| tape.is_whole(should_stop));
+        match whole {
+            Ok(true) => Ok(There::Whole),
+            Ok(false) => Ok(There::Stopped),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(There::Nothing),
+            Err(error) if is_spoiling(&error) => {
+                eprintln!("{} испорчен: {error}", place.display());
+                self.health.is_spoiled_now(place);
+                Ok(There::Spoiled)
+            }
+            Err(error) => Err(error),
+        }
+    }
+}
+
+/// Испорченный файл, который уступил место новому. Пока оно живо, он лежит рядом. Дальше решает само место: новый встал — прежний удаляют, не встал — он возвращается.
+pub struct Aside {
+    place: PathBuf,
+    kept_at: PathBuf,
+}
+
+impl Aside {
+    pub fn of(place: &Path) -> io::Result<Self> {
+        let kept_at = aside_of(place);
+        fs::rename(place, &kept_at)?;
+        Ok(Self {
+            place: place.to_owned(),
+            kept_at,
+        })
+    }
+}
+
+impl Drop for Aside {
+    fn drop(&mut self) {
+        // Папка всё это время за нами, и занять место было некому.
+        if let Err(error) = settle_aside(&self.kept_at, &self.place) {
+            eprintln!("{} так и лежит в стороне: {error}", self.kept_at.display());
+        }
+    }
+}
+
 impl LuggagePiece {
+    pub const fn bytes(&self) -> u64 {
+        self.bytes
+    }
+
     /// Копирует файл в черновик порциями и сверяет суммы уже на новом месте. Файловая система, которая умеет, гигабайты при этом не переписывает, а делит.
     /// [`Interrupted`](io::ErrorKind::Interrupted) — велели остановиться.
     pub fn copy_into(
@@ -268,27 +317,38 @@ mod tests {
         assert!(!folder.path().join("film Physics").exists());
     }
 
-    /// Берут с собой только недостающее, и копия та же до байта. Обрывок прежней копии целым не считают, а испорченное не везут.
+    /// Копия та же до байта, а испорченное не везут. Что уже лежит на новом месте, узнают, прочитав до конца: и обрывок, и подменённый байт целым не считают.
     #[test]
-    fn only_what_is_missing_is_brought_along() {
+    fn everything_whole_is_brought_along() {
         let folder = TempDir::new("luggage-bring");
         let [one, two] = ["one Physics", "two Physics"].map(|name| folder.path().join(name));
         let files = [-100.0, -200.0, -300.0].map(|height| keep(&one, height));
         put(&folder, "one Physics/notes.txt");
         put(&folder, "one Physics/00000000000000aa.physics");
         keep(&two, -100.0);
-        // Второй файл доехал наполовину: программу закрыли.
-        let torn = two.join(files[1].file_name().unwrap());
+        // Второй файл доехал наполовину: программу закрыли. А у третьего подменён один байт.
+        let [whole, torn, spoiled] =
+            [0, 1, 2].map(|own: usize| two.join(files[own].file_name().unwrap()));
         fs::write(&torn, &fs::read(&files[1]).unwrap()[..40]).unwrap();
+        let mut bytes = fs::read(&files[2]).unwrap();
+        bytes[16] ^= 0x40;
+        fs::write(&spoiled, bytes).unwrap();
         let luggage = Luggage::between(&one, &two).unwrap();
         let mut left: Vec<_> = luggage.pieces().iter().map(|own| &own.file).collect();
         left.sort();
-        let mut expected = vec![&files[1], &files[2]];
+        let mut expected: Vec<_> = files.iter().collect();
         expected.sort();
         assert_eq!(left, expected);
-        for piece in luggage.pieces() {
-            assert_eq!(piece.is_broken_there, piece.target == torn);
-        }
+        let shelf = KeptShelf::beside(Some(two.clone()));
+        let there = |path: &Path| shelf.looks_through(path, &|| false).unwrap();
+        assert_eq!(
+            [there(&whole), there(&torn), there(&spoiled)],
+            [There::Whole, There::Spoiled, There::Spoiled]
+        );
+        assert_eq!(there(&two.join("00000000000000bb.physics")), There::Nothing);
+        let folder_instead = two.join("00000000000000cc.physics");
+        fs::create_dir(&folder_instead).unwrap();
+        assert!(shelf.looks_through(&folder_instead, &|| false).is_err());
 
         let piece = &luggage.pieces()[0];
         let draft = put(&folder, "draft");
@@ -303,11 +363,26 @@ mod tests {
 
         // Описание цело, а лента испорчена: видно это, только когда её прочли.
         let mut spoiled = fs::read(&piece.file).unwrap();
-        *spoiled.last_mut().unwrap() ^= 0x40;
+        spoiled[16] ^= 0x40;
         fs::write(&piece.file, spoiled).unwrap();
         fs::write(&draft, "").unwrap();
         let spoiled = piece.copy_into(&draft, &|| false, &mut |_| ());
         assert_eq!(spoiled.unwrap(), Copied::SpoiledBefore);
+    }
+
+    /// Испорченный файл уступает место новому. Новый не встал — прежний на месте, как и был.
+    #[test]
+    fn a_spoiled_file_goes_only_when_the_new_one_stands() {
+        let folder = TempDir::new("luggage-aside");
+        let place = put(&folder, "film Physics/00000000000000aa.physics");
+        drop(Aside::of(&place).unwrap());
+        assert!(place.is_file(), "вернулся");
+        let aside = Aside::of(&place).unwrap();
+        assert!(!place.exists());
+        fs::write(&place, "новый").unwrap();
+        drop(aside);
+        assert_eq!(fs::read_to_string(&place).unwrap(), "новый");
+        assert_eq!(fs::read_dir(place.parent().unwrap()).unwrap().count(), 1);
     }
 
     /// Нет папки — везти нечего. А папку, которую не прочесть, за пустую не выдают.

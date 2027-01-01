@@ -220,6 +220,11 @@ impl UnfinishedFile {
     /// Ставит готовое на место. Передумать можно до самого переезда: право отозвали или человек нажал «Отмена», пока дописывался
     /// хвост и сверялась папка. Дальше файл есть, и просьба о нём уже ничего не меняет.
     pub(crate) fn publish_unless(self, cancel: &AtomicBool) -> Result<()> {
+        self.publish_when(|| !cancel.load(Ordering::Acquire))
+    }
+
+    /// То же, но о переезде спрашивают `may_place`: зовут его один раз, после всех обращений к диску.
+    pub(crate) fn publish_when(self, may_place: impl FnOnce() -> bool) -> Result<()> {
         check(&self.folder, &self.target, &self.terms)?;
         if !self.folder.holds(self.draft.name(), self.draft.file) {
             let gone = io::Error::other("the unfinished file was moved or replaced");
@@ -231,7 +236,7 @@ impl UnfinishedFile {
         let landing = landing.ok_or_else(taken)?;
         // Вплотную к переезду: между ними нет ни одного обращения к диску. Чужую замену ровно в этот миг не заметить: переезда «только поверх того самого»
         // система не умеет.
-        if cancel.load(Ordering::Acquire) {
+        if !may_place() {
             return Err(EngineError::Cancelled);
         }
         let moved = self.folder.move_within(self.draft.name(), place, landing);

@@ -12,7 +12,8 @@ use crate::{
         services::media::{
             import::{IMPORT, MediaImportInput},
             unfinished::{
-                DISCARD, FIND, FindInput, FoundVoice, RESTORE, VoiceFile, found_in, restored_in,
+                DISCARD, FIND, FindInput, FoundVoice, RESTORE, UnwantedVoice, VoiceFile, found_in,
+                look_again_in, restored_in,
             },
         },
         works::Ticket,
@@ -22,10 +23,13 @@ use crate::{
         notices,
     },
 };
+use egui::Context;
+use kernel::reasons;
 use protocol::{JobState, Value};
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
+    time::Instant,
 };
 
 /// Какой вопрос на экране.
@@ -45,6 +49,8 @@ pub(super) struct UnfinishedVoices {
     asking: Asking,
     /// Где уже искали: вопрос о папке задают один раз за запуск.
     looked_in: Vec<PathBuf>,
+    /// Когда поискать ещё раз: о свежем файле тогда было не понять, пишут ли его.
+    look_again_at: Option<Instant>,
     /// О чём ответили «потом»: до следующего запуска не переспрашивают.
     put_off: BTreeSet<String>,
 }
@@ -58,7 +64,16 @@ impl UnfinishedVoices {
 
 impl EditorApp {
     /// Раз в кадр. Диска здесь нет: в папку ходит служба, и только в ту, где ещё не была.
-    pub(super) fn look_for_unfinished_voices(&mut self) {
+    pub(super) fn look_for_unfinished_voices(&mut self, context: &Context) {
+        if let Some(at) = self.unfinished_voices.look_again_at {
+            let left = at.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                self.unfinished_voices.look_again_at = None;
+                self.unfinished_voices.looked_in.clear();
+            } else {
+                context.request_repaint_after(left);
+            }
+        }
         // Упасть могло окно, чей проект ещё ни разу не сохраняли: его записи лежат у программы, и рядом с открытым проектом их нет.
         let unsaved = folders_for(None, self.data_folder.as_deref());
         let folders = self.voice_folders().into_iter().chain(unsaved);
@@ -91,7 +106,14 @@ impl EditorApp {
         let JobState::Done { result } = ending.state else {
             return eprintln!("Незаконченных записей голоса не искали: {:?}", ending.state);
         };
-        let UnfinishedVoices { found, put_off, .. } = &mut self.unfinished_voices;
+        let wait = look_again_in(result.as_ref());
+        let UnfinishedVoices {
+            found,
+            put_off,
+            look_again_at,
+            ..
+        } = &mut self.unfinished_voices;
+        *look_again_at = wait.map(|wait| Instant::now() + wait).or(*look_again_at);
         let new = found_in(result.as_ref()).into_iter();
         let new = new.filter(|own| !put_off.contains(&own.file));
         for own in new {
@@ -159,7 +181,7 @@ impl EditorApp {
             UnwantedAnswer::Keep => self.unfinished_voices.asking = Asking::WhatToDo,
             UnwantedAnswer::ToTrash => {
                 for own in self.take_unfinished_voices() {
-                    let input = VoiceFile::of(own.file);
+                    let input = UnwantedVoice::of(own);
                     self.ask_work(DISCARD, &input, AskedFor::DiscardedVoice);
                 }
             }
@@ -193,8 +215,14 @@ impl EditorApp {
     }
 
     pub(super) fn end_voice_discarding(&mut self, ending: &Ending) {
+        let another = reasons::VOICE_ANOTHER_RECORDING;
         self.state.notify(match &ending.state {
             JobState::Done { .. } => notices::VOICE_IN_TRASH,
+            JobState::Failed { refusal } if refusal.reason.as_deref() == Some(another) => {
+                // Этой записи человек не видел: о ней спросят, как о любой другой.
+                self.unfinished_voices.looked_in.clear();
+                notices::ANOTHER_VOICE_IN_PLACE
+            }
             _ => notices::VOICE_NOT_IN_TRASH,
         });
     }

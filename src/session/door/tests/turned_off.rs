@@ -59,3 +59,20 @@ fn a_connector_turned_off_on_a_network_disk_is_out_soon() {
     let waited = until_out(&program, &helper);
     assert!(waited < SOON, "отзыв ждал {waited:?}");
 }
+
+/// Новость о перемене потерялась, а ждать редкого взгляда нельзя: пока держат спешку, отзыв доходит за секунду.
+#[test]
+fn a_lost_news_costs_a_second_while_the_door_is_watched_closely() {
+    let folder = TempDir::new("door-hurry");
+    let elsewhere = Program::over(&folder);
+    let (helper, _) = elsewhere.add("Helper", Level::Edit);
+    let _lost = Deaf::lost(&settings_in(&folder));
+    let mut program = Program::over(&folder);
+    program.open(&folder);
+    // Первый взгляд сторожа уже позади, следующий — через редкий срок.
+    std::thread::sleep(Duration::from_millis(1500));
+    let _hurry = program.desk.watch_closely();
+    turn_off(&folder, &helper);
+    let waited = until_out(&program, &helper);
+    assert!(waited < Duration::from_secs(3), "отзыв ждал {waited:?}");
+}

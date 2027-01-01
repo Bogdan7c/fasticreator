@@ -4,13 +4,13 @@
 //!
 //! [`KnownPhysics::has_moved`]: super::known::KnownPhysics::has_moved
 use super::{
-    HAND, confirmed,
-    keep::RIGHTS,
+    HAND,
+    keep::{RIGHTS, beside, entered, put},
     known::{Start, Trip},
     place::Hold,
 };
 use crate::{
-    engine::solids::{Copied, KeptShelf, Luggage},
+    engine::solids::{Copied, KeptShelf, Luggage, There},
     model::{knowledge::Knowledge, project::Project},
     session::{
         services::ahead::measure::beside_projects,
@@ -66,6 +66,7 @@ impl Craft for Travel {
                 reasons::RESULT_NOT_STORED,
                 reasons::PHYSICS_NOT_BROUGHT,
                 reasons::PROJECT_NOT_NAMED,
+                reasons::PHYSICS_FOLDER_BUSY,
                 reasons::FILE_OPEN_ELSEWHERE,
                 reasons::FILE_NOT_READ,
             ],
@@ -166,24 +167,40 @@ fn bring(trip: &Trip, underway: &Underway<'_>) -> Result<Option<usize>, Refusal>
         return Ok(Some(0));
     }
     // Папка наша, только пока проект живёт рядом с ней.
-    let holds = || -> Result<Option<Hold>, Refusal> {
-        let held = underway.tools().ahead.place.hold()?;
-        Ok(Some(held).filter(|held| held.folder == trip.to))
+    let holds = || -> Result<Option<(KeptShelf, Hold)>, Refusal> {
+        let own = beside(underway)?;
+        Ok(Some(own).filter(|(_, held)| held.folder == trip.to))
     };
-    {
-        let Some(_held) = holds()? else {
-            return Ok(None);
-        };
-        let room = luggage.make_room();
-        room.map_err(|error| not_written(&trip.to, &error))?;
-    }
+    let Some((shelf, _)) = holds()? else {
+        return Ok(None);
+    };
     let all = luggage.bytes().max(1) as f32;
     let (mut done, mut copied) = (0, 0);
     for piece in luggage.pieces() {
-        let draft = underway.draft(Spot::Exactly(piece.target.clone()))?;
         let mut did = |bytes: u64| {
             done += bytes;
             underway.report_in_loop(done as f32 / all);
+        };
+        // Приехавшим файл называют, только когда прочли его до конца: описание и длина бывают целы и у испорченного.
+        let there = shelf.looks_through(&piece.target, &|| underway.should_stop());
+        match there.map_err(|error| not_written(&piece.target, &error))? {
+            There::Whole => {
+                did(piece.bytes());
+                continue;
+            }
+            There::Stopped => return Err(left()),
+            There::Nothing | There::Spoiled => {}
+        }
+        let (place, draft) = {
+            // Папку заводят и занимают черновиком под замком: сосед, уходя, пустую убирает.
+            let Some(_held) = holds()? else {
+                return Ok(None);
+            };
+            let place = entered(underway, &piece.target)?;
+            let room = luggage.make_room();
+            room.map_err(|error| not_written(&trip.to, &error))?;
+            let draft = underway.draft(Spot::Exactly(place.clone()))?;
+            (place, draft)
         };
         let written = piece.copy_into(draft.path(), &|| underway.should_stop(), &mut did);
         let copied_it = written.map_err(|error| match error.kind() {
@@ -195,20 +212,24 @@ fn bring(trip: &Trip, underway: &Underway<'_>) -> Result<Option<usize>, Refusal>
             continue;
         }
         let ready = draft.seal()?;
-        let Some(_held) = holds()? else {
+        let Some((shelf, _held)) = holds()? else {
             return Ok(None);
         };
-        if piece.is_broken_there {
-            confirmed(underway)?;
-            let removed = KeptShelf::remove(std::slice::from_ref(&piece.target));
-            removed.map_err(|lost| not_written(&piece.target, &lost.why))?;
+        if entered(underway, &piece.target)? != place {
+            return Ok(None);
         }
-        match underway.publish(vec![ready]) {
+        match put(ready, (&shelf, &piece.target), &place, underway) {
             Ok(()) => copied += 1,
             // Его только что положил сюда кто-то ещё.
             Err(refusal) if refusal.reason.as_deref() == Some(reasons::PLACE_TAKEN) => {}
             Err(refusal) => return Err(refusal),
         }
+    }
+    // Всё оказалось испорчено, и класть было нечего.
+    if copied == 0
+        && let Some((shelf, _held)) = holds()?
+    {
+        shelf.forget_empty_place();
     }
     Ok(Some(copied))
 }

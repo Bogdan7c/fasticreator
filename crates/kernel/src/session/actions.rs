@@ -18,7 +18,7 @@ use crate::{
     leases::Reserved,
     operations::{Fingerprint, Kept},
     reasons, record,
-    rights::{Deed, Need, Permit},
+    rights::{Deed, Need, Permit, Warrant},
     time::Now,
 };
 use operations::Access;
@@ -77,6 +77,9 @@ pub struct Piece {
 /// Действию разрешили начаться.
 struct Admission {
     permits: Vec<Permit>,
+    /// То же разрешением, которое гаснет от отзыва. Заводят его при приёме просьбы: пока службу составляют, работы в очереди ещё
+    /// нет и остановить нечего, а отобранное и возвращённое право прежнюю просьбу не оживляет.
+    warrant: Option<Warrant>,
     /// При каком проекте.
     world: u64,
     /// Сколько работ возьмут из одной просьбы.
@@ -141,9 +144,13 @@ impl Inside {
             return Err(Halt::Told(underway));
         }
         let permits = self.permit(link, demands, Purpose::of(case), EditMode::Apply, now)?;
+        let warrant = Permit::of_all(permits.clone())
+            .map(|permit| self.hub.warrant_on(permit, now))
+            .transpose()?;
         self.underway.insert(key);
         Ok(Admission {
             permits,
+            warrant,
             world: self.world.number,
             jobs_at_most: self.hub.jobs_in_series(),
         })
@@ -161,7 +168,12 @@ impl Inside {
         let link = case.link;
         self.underway
             .remove(&(link.client(), case.operation.clone()));
-        let Admission { permits, world, .. } = admission;
+        let Admission {
+            permits,
+            warrant,
+            world,
+            ..
+        } = admission;
         let needs = permits.iter().flat_map(Permit::needs).collect();
         let (ended, job) = match ended {
             Ended::Ordered(mut order, stop) => {
@@ -171,7 +183,10 @@ impl Inside {
                 // Отказали — поручение освобождают уже вне замка: внутри бывает целый проект.
                 self.spent.leave(order.errand.clone());
                 let mut answer = std::mem::take(&mut order.answer);
-                let checked = belongs.and_then(|()| self.check_input_of(&order));
+                let checked = self
+                    .check_still_allowed(warrant.as_ref(), now)
+                    .and(belongs)
+                    .and_then(|()| self.check_input_of(&order));
                 let ordered = checked.and_then(|()| {
                     let ordered = (*order, stop);
                     self.hub.order_permitted_job(link, permits, ordered, now)
@@ -187,7 +202,8 @@ impl Inside {
                 }
             }
             Ended::OrderedAll(series, stop) => {
-                let ended = self.end_series(case, (permits, world), (*series, stop), now);
+                let allowed = (permits, warrant, world);
+                let ended = self.end_series(case, allowed, (*series, stop), now);
                 // Работ несколько, и названы они в ответе и в событиях самих работ: просьба у всех одна.
                 (ended, None)
             }
@@ -225,7 +241,7 @@ impl Inside {
     fn end_series(
         &mut self,
         case: &Case,
-        (permits, world): (Vec<Permit>, u64),
+        (permits, warrant, world): (Vec<Permit>, Option<Warrant>, u64),
         (mut series, stop): (JobSeries, StopFlag),
         now: Now,
     ) -> Ended {
@@ -236,10 +252,14 @@ impl Inside {
         }
         let mut answer = std::mem::take(&mut series.answer);
         let mut orders = series.jobs.iter_mut().map(|own| &mut own.order);
-        let checked = orders.try_for_each(|order| {
-            order.belong_to(ProjectTurn(world))?;
-            self.check_input_of(order)
-        });
+        let checked = self
+            .check_still_allowed(warrant.as_ref(), now)
+            .and_then(|()| {
+                orders.try_for_each(|order| {
+                    order.belong_to(ProjectTurn(world))?;
+                    self.check_input_of(order)
+                })
+            });
         let ordered = checked.and_then(|()| {
             let ordered = (series, stop);
             self.hub
@@ -254,6 +274,12 @@ impl Inside {
             }
             Err(refusal) => Ended::refused(refusal),
         }
+    }
+
+    /// Право под заказом то же, что было при приёме просьбы: его не отбирали, пока заказ составляли.
+    fn check_still_allowed(&mut self, warrant: Option<&Warrant>, now: Now) -> Result<(), Refusal> {
+        let lapsed = warrant.and_then(|warrant| self.hub.lapse_of(warrant, now));
+        lapsed.map_or(Ok(()), Err)
     }
 
     /// Пока действие шло, могли открыть другой проект или убрать ветку, для которой заказали работу. Считать такую было бы зря, а остановить уже
@@ -605,7 +631,7 @@ impl Session {
             remembered,
             files: demands.files,
             rights: admission.rights(),
-            permit: Permit::of_all(admission.permits.clone()),
+            warrant: admission.warrant.clone(),
             jobs_at_most: admission.jobs_at_most,
         };
         let acted = shielded(|| port.perform(&asked, id, &action.input));

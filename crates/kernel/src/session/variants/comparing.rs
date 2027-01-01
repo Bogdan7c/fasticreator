@@ -48,7 +48,8 @@ impl Inside {
         (with, with_at): (Option<VariantId>, Option<Revision>),
         now: Now,
     ) -> Result<Compared, Refusal> {
-        let deed = Deed::new("variant.compare", &(theirs.0, at.map(|own| own.0)));
+        let against = (with.map(|own| own.0), with_at.map(|own| own.0));
+        let deed = Deed::new("variant.compare", &(theirs.0, at.map(|own| own.0), against));
         let read = |variant| {
             let need = Need::new(Right::ReadProject).in_variant(variant);
             need.for_deed(&deed)

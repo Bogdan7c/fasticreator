@@ -16,6 +16,15 @@ fn is_take(path: &str) -> bool {
 }
 
 fn record(project: &mut Project, from: f64, to: f64) -> Clip {
+    let older = project.voice_takes(is_take);
+    let takes = OtherTakes {
+        older,
+        ..OtherTakes::default()
+    };
+    record_among(project, from, to, &takes)
+}
+
+fn record_among(project: &mut Project, from: f64, to: f64, takes: &OtherTakes) -> Clip {
     let count = project.voice_takes(is_take).len();
     let name = format!("Voice {count}");
     let streams = MediaStreams::only(MediaKind::Audio);
@@ -26,14 +35,13 @@ fn record(project: &mut Project, from: f64, to: f64) -> Clip {
         timeline: range(from, to),
         source_start: seconds(3.0),
     };
-    let older = project.voice_takes(is_take);
-    let placed = project.insert_voice_take(media, place, &older).unwrap();
+    let placed = project.insert_voice_take(media, place, takes).unwrap();
     let track = project.track(placed.main.track).unwrap();
     track.clip(placed.main.clip).unwrap().clone()
 }
 
 /// Дубли как `(начало, конец, включён)` по дорожкам.
-fn takes(project: &Project) -> Vec<Vec<(f64, f64, bool)>> {
+fn takes_by_track(project: &Project) -> Vec<Vec<(f64, f64, bool)>> {
     let row = |track: &Track| {
         let clips = track.clips().iter();
         clips
@@ -56,7 +64,10 @@ fn a_take_gets_its_own_voice_track_and_keeps_the_hidden_beginning() {
     assert_eq!(track.mix().role, RoleChoice::Chosen(SoundRole::Voice));
     // Следующая реплика встаёт рядом, а не на новую дорожку.
     record(&mut project, 8.0, 9.0);
-    assert_eq!(takes(&project), [[(2.0, 6.0, true), (8.0, 9.0, true)]]);
+    assert_eq!(
+        takes_by_track(&project),
+        [[(2.0, 6.0, true), (8.0, 9.0, true)]]
+    );
 }
 
 #[test]
@@ -65,14 +76,46 @@ fn a_retake_silences_only_what_it_covers() {
     record(&mut project, 0.0, 10.0);
     record(&mut project, 4.0, 6.0);
     let old = vec![(0.0, 4.0, true), (4.0, 6.0, false), (6.0, 10.0, true)];
-    assert_eq!(takes(&project), [old.clone(), vec![(4.0, 6.0, true)]]);
+    assert_eq!(
+        takes_by_track(&project),
+        [old.clone(), vec![(4.0, 6.0, true)]]
+    );
     // Третий дубль накрывает край второго: оба прежних молчат под ним.
     record(&mut project, 5.0, 8.0);
-    let row = |index: usize| takes(&project)[index].clone();
+    let row = |index: usize| takes_by_track(&project)[index].clone();
     assert_eq!(row(1), [(4.0, 5.0, true), (5.0, 6.0, false)]);
     assert_eq!(row(2), [(5.0, 8.0, true)]);
     let silent: f64 = row(0).iter().filter(|c| !c.2).map(|c| c.1 - c.0).sum();
     assert_eq!(silent, 4.0, "первый дубль молчит с четвёртой по восьмую");
+}
+
+/// Дубли встали не по порядку. Молчат они так же, как если бы встали по порядку: сказанный позже слышен весь, а прежний — вокруг него.
+#[test]
+fn a_take_that_comes_late_is_silent_under_the_newer_ones() {
+    let mut project = Project::new(Default::default());
+    record(&mut project, 2.0, 3.0);
+    record(&mut project, 5.0, 6.0);
+    record(&mut project, 7.0, 8.0);
+    let newer = project.voice_takes(is_take);
+    // Последний человек выключил сам: под ним прежний слышен.
+    let off = [newer[2]];
+    project
+        .set_clips_enabled(&off, false, LinkPolicy::IgnoreLinks)
+        .unwrap();
+    let takes = OtherTakes {
+        older: Vec::new(),
+        newer,
+    };
+    record_among(&mut project, 1.0, 9.0, &takes);
+    let late = [
+        (1.0, 2.0, true),
+        (2.0, 3.0, false),
+        (3.0, 5.0, true),
+        (5.0, 6.0, false),
+        (6.0, 9.0, true),
+    ];
+    let known = [(2.0, 3.0, true), (5.0, 6.0, true), (7.0, 8.0, false)];
+    assert_eq!(takes_by_track(&project), [known.to_vec(), late.to_vec()]);
 }
 
 #[test]
@@ -89,7 +132,7 @@ fn a_track_shared_with_music_is_not_a_voice_track() {
         .insert_media(spec, MediaPlace::Track(shared))
         .unwrap();
     record(&mut project, 4.0, 6.0);
-    assert_eq!(takes(&project)[1], [(4.0, 6.0, true)]);
+    assert_eq!(takes_by_track(&project)[1], [(4.0, 6.0, true)]);
 }
 
 #[test]
@@ -137,7 +180,10 @@ fn a_muted_track_does_not_swallow_the_take() {
         .set_track_state(voice, TrackState::Muted(true))
         .unwrap();
     record(&mut project, 3.0, 4.0);
-    assert_eq!(takes(&project), [[(0.0, 2.0, true)], [(3.0, 4.0, true)]]);
+    assert_eq!(
+        takes_by_track(&project),
+        [[(0.0, 2.0, true)], [(3.0, 4.0, true)]]
+    );
 }
 
 #[test]
@@ -151,7 +197,10 @@ fn voice_never_lands_on_a_music_track_and_locked_takes_stay() {
     let bottom = MediaPlace::NewTrack(NewTrackPlace::Bottom);
     project.insert_media(spec, bottom).unwrap();
     record(&mut project, 5.0, 8.0);
-    assert_eq!(takes(&project), [[(0.0, 3.0, true)], [(5.0, 8.0, true)]]);
+    assert_eq!(
+        takes_by_track(&project),
+        [[(0.0, 3.0, true)], [(5.0, 8.0, true)]]
+    );
 
     let voice = project.tracks()[1].id();
     project
@@ -159,5 +208,5 @@ fn voice_never_lands_on_a_music_track_and_locked_takes_stay() {
         .unwrap();
     record(&mut project, 5.0, 8.0);
     let expected = [[(0.0, 3.0, true)], [(5.0, 8.0, true)], [(5.0, 8.0, true)]];
-    assert_eq!(takes(&project), expected);
+    assert_eq!(takes_by_track(&project), expected);
 }
