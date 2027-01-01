@@ -30,6 +30,8 @@ const COPIED_FOLDERS: &[&str] = &[
     "docs/core/protocol.json",
     "docs/core/program.json",
     "docs/core/pump.md",
+    // Проверки самого приложения сверяют с ним свои слова.
+    "docs/core/clients.md",
 ];
 const EXCEPTIONS: &str = architecture::ratchet::EXCEPTIONS;
 const IGNORED: &str = architecture::ignored::LIST;
