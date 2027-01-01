@@ -111,6 +111,15 @@ impl Bench {
         (client, ConnectorId::new(connector).unwrap())
     }
 
+    /// Такая же программа, но трогать файлы ей можно в этой папке.
+    pub(super) fn helper_in(&mut self, folder: &Path) -> Client {
+        let access = Access {
+            folders: vec![folder.display().to_string()],
+            ..Access::usual(Level::Edit)
+        };
+        self.guest("Helper", access.grants_with([]))
+    }
+
     /// Программа с этим именем и этими правами.
     pub(super) fn guest(&mut self, name: &str, grants: Vec<Grant>) -> Client {
         let (connector, secret) = self.connector(name, grants);
