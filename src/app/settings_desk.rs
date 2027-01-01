@@ -299,6 +299,7 @@ impl EditorApp {
             SettingsAction::SetMotionSeconds(seconds) => {
                 self.change_settings(|own| own.motion_seconds = seconds);
             }
+            SettingsAction::SetVoice(voice) => self.change_section(voice, |own| &mut own.voice),
             SettingsAction::SetTracking(tracking) => {
                 self.change_section(tracking, |own| &mut own.tracking);
             }

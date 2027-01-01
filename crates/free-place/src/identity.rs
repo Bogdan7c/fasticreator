@@ -1,6 +1,6 @@
 //! Который это файл, что бы в него ни писали и сколько бы ни прошло времени.
 //!
-//! Имя для этого не годится: по нему к чужому дню может лежать уже другой файл. Приметы ([`FileStamp`](crate::file_stamp::FileStamp)) тоже: они меняются с каждой записью.
+//! Имя для этого не годится: по нему к чужому дню может лежать уже другой файл. Приметы (размер и время) тоже: они меняются с каждой записью.
 //! А спрашивает об этом тот, кто собирается свой файл убрать, и ошибка здесь стоит человеку его работы.
 use serde::{Deserialize, Serialize};
 use std::{
@@ -65,15 +65,16 @@ impl FileIdentity {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
-    use crate::test_support::TempDir;
+    use crate::tests::Folder;
 
     /// Дописали — тот же файл, переименовали — тоже. А другой под тем же именем — уже не он, хотя бы внутри лежало то же самое.
     #[test]
     fn a_file_is_known_by_itself_and_not_by_its_name() {
-        let folder = TempDir::new("identity");
-        let (path, moved) = (folder.file("draft"), folder.file("moved"));
+        let folder = Folder::new();
+        let (path, moved) = (folder.at("draft"), folder.at("moved"));
         let file = File::create_new(&path).unwrap();
         let own = FileIdentity::of(&file).unwrap();
         assert_eq!(FileIdentity::at(&path), Some(own));
@@ -90,8 +91,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_link_to_a_file_is_not_that_file() {
-        let folder = TempDir::new("identity-link");
-        let (path, link) = (folder.file("draft"), folder.file("link"));
+        let folder = Folder::new();
+        let (path, link) = (folder.at("draft"), folder.at("link"));
         let file = File::create_new(&path).unwrap();
         std::os::unix::fs::symlink(&path, &link).unwrap();
         assert_ne!(FileIdentity::at(&link), FileIdentity::of(&file));

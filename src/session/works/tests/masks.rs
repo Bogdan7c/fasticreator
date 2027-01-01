@@ -499,6 +499,8 @@ fn a_failure_is_remembered_while_the_clip_is_off() {
     let studio = Studio::new();
     studio.makes(MakingProgress::Failed(EngineError::NothingToTrack));
     studio.is("failed");
+    // О неудаче говорят чуть раньше, чем кончается работа. Правка, вышедшая в этот миг, сделала бы её устаревшей, а за устаревшее берутся снова.
+    studio.bench.quiet(CUT_OUT);
     let begun = studio.begun();
     let turn = |enabled| {
         studio.bench.person(EditorCommand::SetClipsEnabled {
@@ -860,5 +862,51 @@ fn a_card_that_comes_in_the_middle_of_a_refusal_is_not_missed() {
             );
             std::thread::sleep(Duration::from_millis(1));
         }
+    }
+}
+
+/// Ролик заменили, пока по нему считали. Это не неудача маски или накидки: ролик успокоится, и служба возьмётся за него сама.
+#[test]
+fn a_film_replaced_meanwhile_is_begun_anew_by_itself() {
+    let folder = TempDir::new("masks-replaced");
+    for service in [CUT_OUT, COVER] {
+        let film = folder.file(&format!("{service}.mp4"));
+        std::fs::write(&film, "video").unwrap();
+        let studio = Studio::choosing(|chosen| chosen.objects.cutting.starts_at_once = false);
+        let media = studio.bench.document().media_sources()[0].id();
+        studio.bench.person(EditorCommand::RelinkMediaSource {
+            media,
+            path: film.to_str().unwrap().to_owned(),
+        });
+        let answers = |progress: MakingProgress| {
+            let mut state = studio.making.state();
+            state.progress = Some(progress.clone());
+            state.veil_progress = Some(progress);
+        };
+        answers(MakingProgress::Working(0.5));
+        studio
+            .bench
+            .chosen
+            .lock()
+            .unwrap()
+            .objects
+            .cutting
+            .starts_at_once = true;
+        studio.bench.engine.afresh().all();
+        let (query, clip) = if service == CUT_OUT {
+            ("masks.progress", studio.clip)
+        } else {
+            ("tracking.surface.progress", studio.title)
+        };
+        let state = || studio.progress(query, clip)[0]["state"].clone();
+        studio.until("начала", || state() == "working");
+        answers(MakingProgress::Failed(EngineError::SourceChanged(
+            film.clone(),
+        )));
+        studio.until("замены", || state() != "working");
+        assert_ne!(state(), "failed", "замену приняли за неудачу");
+        answers(MakingProgress::Ready);
+        std::fs::write(&film, "another video").unwrap();
+        studio.until("готового", || state() == "ready");
     }
 }

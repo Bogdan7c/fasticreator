@@ -6978,6 +6978,59 @@
       ],
       "rights": ["edit_directly"],
       "summary": "Чистит от шума голос клипа, у которого включена очистка. Редактор делает это сам, минуту за минутой от плейхеда: просить нужно, только чтобы дождаться одного клипа или попробовать снова после неудачи. Монтажа готовое не меняет: до него звучит исходный звук."
+    },
+    {
+      "acts_on": "whole",
+      "can_cancel": true,
+      "history": "none",
+      "id": "voice.find_unfinished",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "folders": {
+            "description": "Полные пути папок. Записи проекта лежат в «Voice recordings» рядом с его файлом.",
+            "items": {"type":"string"},
+            "type": "array"
+          }
+        },
+        "required": ["folders"],
+        "type": "object"
+      },
+      "kind": "job",
+      "output": {"properties":{"job":{"type":"integer"}},"required":["job"],"type":"object"},
+      "refusals": ["engine.failed","kernel.crashed","project.replaced","works.stuck","session.closing","job.silent"],
+      "rights": ["microphone","read_files"],
+      "summary": "Ищет в этих папках записи голоса, которые никто не дописал: программа упала или погас свет. Идущую прямо сейчас не называет, папки нет — нет и записей. Итог — `found`, последние первыми: `file`, сколько в нём `seconds` звука и `written_at`. Файлов не меняет: обычной запись делает `voice.restore`."
+    },
+    {
+      "acts_on": "whole",
+      "can_cancel": true,
+      "history": "none",
+      "id": "voice.restore",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "description": "Полный путь незаконченной записи, как его назвал `voice.find_unfinished`.",
+            "type": "string"
+          }
+        },
+        "required": ["file"],
+        "type": "object"
+      },
+      "kind": "job",
+      "output": {"properties":{"job":{"type":"integer"}},"required":["job"],"type":"object"},
+      "refusals": [
+        "engine.failed",
+        "media.file_missing",
+        "kernel.crashed",
+        "project.replaced",
+        "works.stuck",
+        "session.closing",
+        "job.silent"
+      ],
+      "rights": ["microphone","write_files"],
+      "summary": "Делает незаконченную запись голоса обычным файлом: чинит заголовок по тому звуку, который в ней есть, и даёт постоянное имя. Чужого файла не заменяет. Итог — `file`, новый путь; в проект его кладёт `media.import`."
     }
   ],
   "readings": [
@@ -12589,6 +12642,11 @@
         "description": "Запись голоса: идёт ли она, слышно ли микрофон и чем кончилась прошлая.",
         "properties": {
           "from": {"description":"Место монтажа, с которого пойдёт дубль.","type":["string","null"]},
+          "is_microphone_open": {
+            "default": false,
+            "description": "Открыт ли микрофон на самом деле. Бывает и после записи: устройство закрывается, когда может.",
+            "type": "boolean"
+          },
           "is_silent": {"description":"Давно полная тишина: микрофон выключен или выбран не тот.","type":"boolean"},
           "last": {
             "anyOf": [{"$ref":"#/$defs/VoiceRecordingEnd"},{"type":"null"}],
@@ -12600,6 +12658,10 @@
             "format": "float",
             "type": ["number","null"]
           },
+          "lost": {
+            "description": "Сколько сказанного пропало: диск не поспевал или звуковая карта пропустила. На этих местах тишина той же длины. Нет записи — о последней.",
+            "type": ["string","null"]
+          },
           "stage": {"$ref":"#/$defs/VoiceRecordingStage"},
           "starts_in": {
             "description": "Сколько секунд осталось до начала.",
@@ -12608,7 +12670,7 @@
             "type": ["integer","null"]
           }
         },
-        "required": ["stage","is_silent"],
+        "required": ["stage","is_silent","is_microphone_open"],
         "title": "VoiceRecordingState",
         "type": "object"
       },

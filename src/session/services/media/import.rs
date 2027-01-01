@@ -16,6 +16,7 @@ use crate::{
         ids::{ClipId, MediaId},
         knowledge::Knowledge,
         project::{Place, Project, SequenceId},
+        simulation::ParticlePicture,
     },
     session::{
         services::relink::examined,
@@ -382,6 +383,7 @@ fn source_from(
             {
                 let (clip, edit) = (wish.clip, ParticlesEdit::Media(media));
                 batch.take(EditorCommand::EditParticles { clip, edit })?;
+                wish.gives(ParticlePicture::Media(media));
                 shown_by = Some(clip);
             }
             *last.lock().unwrap_or_else(PoisonError::into_inner) = Laid {

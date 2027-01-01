@@ -52,6 +52,11 @@ const DECLARED: &[(&str, &[Right])] = &[
     ("voice.record", &[Right::Microphone, Right::EditDirectly]),
     ("voice.stop", &[]),
     ("voice.recording", &[Right::ReadProject]),
+    (
+        "voice.find_unfinished",
+        &[Right::Microphone, Right::ReadFiles],
+    ),
+    ("voice.restore", &[Right::Microphone, Right::WriteFiles]),
     ("player.play", &[Right::ControlPlayback]),
     ("player.pause", &[Right::ControlPlayback]),
     ("player.seek", &[Right::ControlPlayback]),

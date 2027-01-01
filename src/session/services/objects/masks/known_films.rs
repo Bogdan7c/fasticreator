@@ -4,7 +4,10 @@
 //! каждом кадре, программа — чтением, и ни диска, ни замка ядра за этим нет.
 //!
 //! Одну и ту же маску показывают разные клипы и разные ветки, а считают её один раз. Поэтому ход помнят у плёнки, а маски на неё ссылаются.
-use super::super::card::{Card, CardVisit};
+use super::super::{
+    card::{Card, CardVisit},
+    replaced::Replaced,
+};
 use super::giving_way::Shelf;
 use crate::{
     engine::cache_gate::Writing,
@@ -93,6 +96,7 @@ struct Memory {
     is_seen_early: bool,
     /// Кого будить. Окно у программы одно.
     window: OnceLock<Waker>,
+    replaced: Replaced,
 }
 
 #[derive(Default)]
@@ -150,7 +154,13 @@ impl KnownFilms {
             grown: AtomicU64::new(0),
             is_seen_early,
             window: OnceLock::new(),
+            replaced: Replaced::default(),
         }))
+    }
+
+    /// Ролики, которые заменили посреди счёта.
+    pub(super) fn replaced(&self) -> &Replaced {
+        &self.0.replaced
     }
 
     /// Всё, что сейчас верно. Готовое с очищенной полки забывают здесь же: чей бы вопрос ни был, «готово» о стёртом не услышит никто.
@@ -287,7 +297,8 @@ impl KnownFilms {
         let is_told = {
             let mut films = self.films();
             let is_same = films.project == Some(project) && films.named == named;
-            if films.project != Some(project) {
+            // Самая первая просьба могла и кончиться раньше, чем службу впервые спросили: она об этом же проекте.
+            if films.project.is_some_and(|former| former != project) {
                 films.asked.clear();
                 films.stopped.clear();
                 films.turns.clear();
@@ -419,10 +430,18 @@ impl KnownFilms {
 
 impl Films {
     fn forget_cleared(&mut self, era: u64) {
-        if std::mem::replace(&mut self.era, era) != era {
-            self.states
-                .retain(|_, own| own.state != FilmState::Ready || own.era == era);
+        if std::mem::replace(&mut self.era, era) == era {
+            return;
         }
+        let turns = &mut self.turns;
+        self.states.retain(|film, own| {
+            let stays = own.state != FilmState::Ready || own.era == era;
+            if !stays {
+                // «Сделано» мог услышать после очистки и тот, кто службу спрашивает: под прежним ключом он за плёнку больше не взялся бы.
+                *turns.entry(*film).or_default() += 1;
+            }
+            stays
+        });
     }
 
     fn suspect(&mut self, variant: VariantId, clips: &HashSet<ClipId>) -> bool {
@@ -523,6 +542,11 @@ impl OwnFilm {
         }
     }
 
+    /// Ролик заменили посреди дела: о плёнке теперь не известно ничего, даже если прежняя была готова. Это не неудача, и возьмутся за неё снова сами.
+    pub fn leaves(self) {
+        self.known.films().states.remove(&self.film);
+    }
+
     /// Кончили. Готовое — вместе с занятой полкой: пока о нём говорят, его не сотрут.
     pub fn end(self, outcome: Result<&Writing, &EngineError>) {
         let state = match outcome {
@@ -614,6 +638,35 @@ mod tests {
             film,
             is_next,
         }
+    }
+
+    /// Готовое стёрли. О том, что дело сделано, тот, кто службу спрашивает, мог услышать уже после очистки, и под прежним именем за него не взялись бы никогда. Поэтому это уже другая
+    /// попытка.
+    #[test]
+    fn a_cleared_film_is_another_attempt() {
+        let gates = CacheGates::default();
+        let known = KnownFilms::new(Shelf::of(&gates, CacheKind::Cutouts), true);
+        known.names(PROJECT, vec![named(1, Some(7), true)]);
+        known.begin(7, Cause::Ahead).end(Ok(&written(&known)));
+        let before = known.turn_of(7);
+        gates.clears(&[CacheKind::Cutouts], || ());
+        assert_eq!(known.state_of(PROJECT, of(1)), Some(FilmState::Queued));
+        assert_ne!(known.turn_of(7), before);
+    }
+
+    /// Просьба кончилась раньше, чем службу впервые спросили о проекте: чем кончилась, помнят и после.
+    #[test]
+    fn what_ended_before_the_first_question_is_not_forgotten() {
+        let known = known(true);
+        let failure = EngineError::NothingToTrack;
+        known.begin(7, Cause::Asked).end(Err(&failure));
+        known.ask_for(of(1));
+        known.names(PROJECT, vec![named(1, Some(7), true)]);
+        assert_eq!(
+            known.state_of(PROJECT, of(1)),
+            Some(FilmState::Failed(failure))
+        );
+        assert!(known.is_left_to_ask(7) && known.is_asked(of(1)));
     }
 
     /// Две маски одной плёнки идут вместе. Кончилось — помнят, пока её называют; бросили на полпути — она снова ждёт своей очереди.

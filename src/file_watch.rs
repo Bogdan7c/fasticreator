@@ -131,6 +131,13 @@ struct Known {
 }
 
 impl Known {
+    fn restless() -> Self {
+        Self {
+            settled: Some(Standing::Gone),
+            ..Self::default()
+        }
+    }
+
     /// Запоминает взгляд. Ответ — есть ли что рассказать. Программы пишут файл не мигом, и половина таблицы выглядела бы как исчезнувшие строки, поэтому перемене верят
     /// со второго взгляда. Первому верят сразу: пока проект был закрыт, файл мог измениться.
     fn look(&mut self, now: Standing) -> bool {
@@ -230,6 +237,16 @@ impl FileWatch {
 
     /// Следит ровно за этими файлами и смотрит на каждый раз в `every`. На новый — сразу. Диска здесь нет: зовут откуда угодно.
     pub(crate) fn keep(&self, paths: &BTreeSet<PathBuf>, every: Duration) {
+        self.keep_as(paths, every, Known::default);
+    }
+
+    /// То же о файлах, которые только что менялись: первому взгляду не верят и на новых. Пока два взгляда подряд не застанут такой файл одинаковым, он стоит как
+    /// [`Standing::Gone`].
+    pub(crate) fn keep_restless(&self, paths: &BTreeSet<PathBuf>, every: Duration) {
+        self.keep_as(paths, every, Known::restless);
+    }
+
+    fn keep_as(&self, paths: &BTreeSet<PathBuf>, every: Duration, fresh: fn() -> Known) {
         let mut state = self.0.state();
         let is_same = state.every == every && state.files.keys().eq(paths);
         if is_same {
@@ -239,7 +256,7 @@ impl FileWatch {
         state.files.retain(|path, _| paths.contains(path));
         for path in paths {
             if !state.files.contains_key(path) {
-                state.files.insert(path.clone(), Known::default());
+                state.files.insert(path.clone(), fresh());
             }
         }
         drop(state);

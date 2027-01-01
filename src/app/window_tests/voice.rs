@@ -85,12 +85,7 @@ impl Studio {
     /// Что отдаст микрофон, когда его остановят: столько секунд от этого мига.
     fn will_give(&mut self, length: f64) {
         let path = self.microphone.state().started.last().unwrap().clone();
-        let take = Take {
-            path,
-            length: MediaTime::from_secs_f64(length),
-            captured_at: Instant::now(),
-            interrupted: None,
-        };
+        let take = Take::whole(path, MediaTime::from_secs_f64(length), Instant::now());
         self.microphone.state().on_finish = Some(RecordingPhase::Finished(take));
     }
 
@@ -126,6 +121,12 @@ fn a_program_records_a_take_in_plain_sight() {
     studio.step();
     let told = studio.desk.client.voice_recording().unwrap();
     assert_eq!((told.level, told.from.as_deref()), (Some(0.6), Some("0s")));
+    assert_eq!((told.is_microphone_open, told.lost), (true, None));
+    // Пропажу программа видит тогда же, когда и человек.
+    studio.microphone.state().lost.by_card = MediaTime::from_secs_f64(0.5);
+    studio.step();
+    let told = studio.desk.client.voice_recording().unwrap();
+    assert_eq!(told.lost.as_deref(), Some("0.5s"));
 
     studio.will_give(6.0);
     studio.desk.done("voice.stop", Value::Null);

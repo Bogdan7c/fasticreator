@@ -424,6 +424,9 @@ struct FakeStudent(FakeSteadyMaking);
 impl Student for FakeStudent {
     fn measure(&mut self, filmed: &Filmed, watch: &mut SteadyWatch<'_>) -> Result<(), EngineError> {
         self.0.state().measured.push(filmed.clone());
+        if let Some(why) = self.0.state().unmeasurable.clone() {
+            return Err(why);
+        }
         loop {
             // Спрашивают без замка: проверка в это время меняет ответ.
             let measuring = self.0.state().measuring;
@@ -628,6 +631,7 @@ pub fn settings() -> Choices {
                 fix_blend: 0.3,
             },
             shelf_limit: u64::MAX,
+            files_checked_every: Duration::from_millis(5),
         },
     })
 }

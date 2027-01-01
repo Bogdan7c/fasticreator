@@ -167,6 +167,8 @@ pub struct UiState {
     pub compare: CompareView,
     /// Идущая запись голоса.
     pub voice: Option<VoiceView>,
+    /// Открыт ли микрофон на самом деле. Бывает и после записи: устройство закрывается, когда может.
+    pub microphone_is_open: bool,
     /// Время кадра, в котором сообщение появилось на экране.
     notice_since: Option<f64>,
     /// Только что добавленный эффект: инспектор открывает его вкладку и прокручивает к нему.
@@ -293,6 +295,8 @@ impl UiState {
             cutouts: _,
             balance_progress: _,
             voice_cleaning: _,
+            // Устройство закрывается само по себе, какой бы проект ни открыли.
+            microphone_is_open: _,
             steady: _,
             steady_edges: _,
             enhance: _,

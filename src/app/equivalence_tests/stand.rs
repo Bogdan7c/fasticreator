@@ -60,13 +60,15 @@ const FRAME_HEIGHT: u32 = 180;
 pub(super) const SOUND_FRAMES: u32 = 5 * 48_000;
 
 /// Права сверх правки монтажа: часть намерений меняет настройки и полки, часть читает и пишет файлы, одно выводит видео, и одно пробует кодеры. Папка не названа: человеку в окне открыта любая.
-pub(super) const SETS_UP: [Right; 6] = [
+pub(super) const SETS_UP: [Right; 7] = [
     Right::ChangeSettings,
     Right::ChangeShelves,
     Right::Export,
     Right::ReadFiles,
     Right::WriteFiles,
     Right::Engineering,
+    // Недописанную запись голоса возвращает тот, кому доверили микрофон.
+    Right::Microphone,
 ];
 
 /// Как выглядит окно у исполнителя.

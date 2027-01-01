@@ -1,0 +1,472 @@
+//! Запись от звука карты до файла, который читает сам движок.
+mod killed;
+mod losses;
+
+use super::{
+    draft::DiskFile,
+    feed::{Feed, Gap, Heard},
+    *,
+};
+use crate::{analysis, test_support};
+use std::{io, path::Path, sync::atomic::AtomicU32, thread::sleep};
+
+const RATE: u32 = 48_000;
+
+/// Своя пустая папка.
+pub(super) fn scratch(name: &str) -> PathBuf {
+    static NUMBER: AtomicU32 = AtomicU32::new(0);
+    let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+    let name = format!("fasticreator-take-{}-{number}-{name}", std::process::id());
+    let folder = std::env::temp_dir().join(name);
+    std::fs::create_dir_all(&folder).unwrap();
+    folder
+}
+
+fn folders(home: &Path) -> TakeFolders {
+    TakeFolders {
+        usual: home.join("usual"),
+        rescued: Some(home.join("rescued")),
+    }
+}
+
+const RULES: RecordingRules = RecordingRules {
+    stock: Duration::from_secs(60),
+    confirm_every: Duration::from_millis(100),
+};
+
+fn started<Source>(
+    home: &Path,
+    open: impl FnOnce(FeedMaker) -> Result<(Source, u32)> + Send + 'static,
+) -> Recorder {
+    Recorder::start_with(
+        (folders(home), Arc::new(RealDisk)),
+        RULES,
+        silent_wake(),
+        open,
+    )
+}
+
+fn take_of(recorder: &Recorder) -> Take {
+    match wait_for(recorder, is_over) {
+        RecordingPhase::Finished(take) => take,
+        phase => panic!("дубль должен получиться: {phase:?}"),
+    }
+}
+
+/// Рабочее имя первой записи.
+fn working(home: &Path) -> PathBuf {
+    home.join("usual").join("Voice 1 (unfinished).wav")
+}
+
+fn is_empty(folder: &Path) -> bool {
+    std::fs::read_dir(folder).is_ok_and(|mut entries| entries.next().is_none())
+}
+
+fn silent_wake() -> Wake {
+    Arc::new(|| {})
+}
+
+fn wait_for(recorder: &Recorder, wanted: impl Fn(&RecordingPhase) -> bool) -> RecordingPhase {
+    let patience = Instant::now() + Duration::from_secs(10);
+    loop {
+        let phase = recorder.phase();
+        if wanted(&phase) {
+            return phase;
+        }
+        assert!(Instant::now() < patience, "{phase:?}");
+        sleep(Duration::from_millis(2));
+    }
+}
+
+fn is_over(phase: &RecordingPhase) -> bool {
+    matches!(
+        phase,
+        RecordingPhase::Finished(_) | RecordingPhase::Failed(_)
+    )
+}
+
+/// Включённый источник, который уже отдал весь звук.
+type Played = Feed;
+
+/// Источник отдаёт `seconds` звука ровного уровня, первый отсчёт прозвучал в `captured`.
+fn steady(
+    seconds: f64,
+    captured: Instant,
+) -> impl FnOnce(FeedMaker) -> Result<(Played, u32)> + Send + 'static {
+    move |maker| {
+        let mut feed = maker.feed(RATE, 2);
+        let block = vec![0.5f32; 960 * 2];
+        for index in 0..(seconds * 50.0) as u32 {
+            feed.accept(&block, captured + Duration::from_millis(20) * index);
+        }
+        Ok((feed, RATE))
+    }
+}
+
+fn read_back(path: &Path) -> analysis::HeardFile {
+    analysis::listen(path, 10, |_| false).unwrap()
+}
+
+#[test]
+fn a_take_is_a_file_the_engine_plays() {
+    let home = scratch("whole");
+    let captured = Instant::now();
+    let recorder = started(&home, steady(2.0, captured));
+    wait_for(&recorder, |_| recorder.peaks_after(0).len() == 100);
+    assert!(recorder.peaks_after(0).iter().all(|peak| *peak == 0.5));
+    assert_eq!(recorder.peaks_after(98).len(), 2);
+    assert_eq!(recorder.peaks_after(1000), Vec::<f32>::new());
+    recorder.finish();
+    let take = take_of(&recorder);
+    let path = home.join("usual").join("Voice 1.wav");
+    let [part] = &take.parts[..] else {
+        panic!("файл один: {:?}", take.parts);
+    };
+    assert_eq!((&part.path, part.is_rescued), (&path, false));
+    assert_eq!((part.start, part.length), (MediaTime::ZERO, take.length));
+    assert_eq!(take.length, test_support::seconds(2.0));
+    assert_eq!(take.captured_at, captured);
+    assert_eq!((take.interrupted, take.lost), (None, LostSound::default()));
+    assert!(read_back(&path).loudness.loudness().is_some());
+    assert!(!working(&home).exists());
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn a_file_is_readable_while_it_is_still_being_written() {
+    let home = scratch("crash");
+    let recorder = started(&home, steady(3.5, Instant::now()));
+    wait_for(&recorder, |_| recorder.peaks_after(0).len() == 175);
+    let promised = || {
+        let written = std::fs::read(working(&home)).unwrap();
+        u32::from_le_bytes(written[52..56].try_into().unwrap())
+    };
+    let patience = Instant::now() + Duration::from_secs(10);
+    // Громкость меряют кусками по четыре десятых секунды: короче секунды её могло бы и не быть.
+    while promised() < RATE * 4 {
+        assert!(
+            Instant::now() < patience,
+            "заголовок так и не обещает звука"
+        );
+        sleep(Duration::from_millis(5));
+    }
+    // Так файл выглядел бы, если бы редактор исчез прямо сейчас.
+    let copy = home.join("copy.wav");
+    std::fs::copy(working(&home), &copy).unwrap();
+    assert!(read_back(&copy).loudness.loudness().is_some());
+    drop(recorder);
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn an_abandoned_recording_cleans_up_without_making_anyone_wait() {
+    // Микрофон включается целую секунду, а запись уже отменили.
+    let slow = |maker: FeedMaker| {
+        sleep(Duration::from_secs(1));
+        steady(1.0, Instant::now())(maker)
+    };
+    let home = scratch("abandoned");
+    for drop_silently in [false, true] {
+        let recorder = started(&home, slow);
+        let asked = Instant::now();
+        if drop_silently {
+            drop(recorder);
+        } else {
+            recorder.abandon();
+        }
+        assert!(asked.elapsed() < Duration::from_millis(500));
+        sleep(Duration::from_millis(1300));
+        assert!(is_empty(&home.join("usual")));
+    }
+    // Уже пошла запись: файл исчезает вместе с ней. Дописан — тоже.
+    for is_finished in [false, true] {
+        let recorder = started(&home, steady(1.0, Instant::now()));
+        wait_for(&recorder, |phase| *phase == RecordingPhase::Recording);
+        assert!(working(&home).exists());
+        if is_finished {
+            recorder.finish();
+            assert!(take_of(&recorder).parts[0].path.exists());
+        }
+        recorder.abandon();
+        let patience = Instant::now() + Duration::from_secs(5);
+        while !is_empty(&home.join("usual")) {
+            assert!(Instant::now() < patience, "файл остался");
+            sleep(Duration::from_millis(5));
+        }
+    }
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+/// Отменили, а под именем записи лежит уже чужой файл. Его не трогают.
+#[test]
+fn cancelling_removes_only_the_file_that_was_recorded() {
+    let home = scratch("foreign");
+    let recorder = started(&home, steady(1.0, Instant::now()));
+    wait_for(&recorder, |phase| *phase == RecordingPhase::Recording);
+    recorder.finish();
+    let path = take_of(&recorder).parts[0].path.clone();
+    std::fs::remove_file(&path).unwrap();
+    std::fs::write(&path, b"someone").unwrap();
+    recorder.abandon();
+    sleep(Duration::from_millis(300));
+    assert_eq!(std::fs::read(&path).unwrap(), b"someone");
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+/// Карта не отпускает микрофон. Индикатор верит только ей: горит, пока устройство открыто. А ждать её никого не заставляют, и сказанное дописано до конца.
+#[test]
+fn the_light_is_on_until_the_card_lets_go() {
+    struct Slow(#[expect(dead_code, reason = "держит источник включённым")] Feed);
+    impl Drop for Slow {
+        fn drop(&mut self) {
+            sleep(Duration::from_secs(1));
+        }
+    }
+    let home = scratch("left");
+    let recorder = started(&home, |maker: FeedMaker| {
+        let (feed, rate) = steady(1.0, Instant::now())(maker)?;
+        Ok((Slow(feed), rate))
+    });
+    wait_for(&recorder, |phase| *phase == RecordingPhase::Recording);
+    assert!(recorder.is_microphone_open());
+    let shared = recorder.shared.clone();
+    let asked = Instant::now();
+    recorder.finish();
+    assert!(
+        recorder.is_microphone_open(),
+        "велели закрыть — ещё не закрыли"
+    );
+    drop(recorder);
+    assert!(asked.elapsed() < Duration::from_millis(500), "её ждали");
+    let patience = Instant::now() + Duration::from_secs(10);
+    let take = loop {
+        let phase = shared.lock().phase.clone();
+        match phase {
+            RecordingPhase::Finished(take) => break take,
+            RecordingPhase::Failed(error) => panic!("запись пропала: {error}"),
+            _ => assert!(Instant::now() < patience, "файл не дописан"),
+        }
+        sleep(Duration::from_millis(5));
+    };
+    assert!(!shared.is_microphone_open.load(Ordering::Acquire));
+    assert_eq!(take.length, test_support::seconds(1.0));
+    assert!(take.parts[0].path.exists());
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+/// Папку ищет поток записи: сколько бы диск ни думал, просивший свободен. Негде писать — микрофон и не включали.
+#[test]
+fn nothing_is_heard_while_there_is_nowhere_to_write() {
+    struct Closed(mpsc::Receiver<()>);
+    impl Disk for Mutex<Closed> {
+        fn create(&self, _: &Path) -> io::Result<Box<dyn DiskFile>> {
+            let _ = self.lock().unwrap().0.recv();
+            Err(io::ErrorKind::ReadOnlyFilesystem.into())
+        }
+    }
+    let home = scratch("nowhere");
+    let (tell, told) = mpsc::channel();
+    let opened = Arc::new(AtomicBool::new(false));
+    let own = Arc::clone(&opened);
+    let open = move |maker: FeedMaker| {
+        own.store(true, Ordering::Release);
+        steady(1.0, Instant::now())(maker)
+    };
+    let disk = Arc::new(Mutex::new(Closed(told)));
+    let recorder = Recorder::start_with((folders(&home), disk), RULES, silent_wake(), open);
+    assert_eq!(recorder.phase(), RecordingPhase::Opening);
+    drop(tell);
+    let phase = wait_for(&recorder, is_over);
+    assert!(
+        matches!(&phase, RecordingPhase::Failed(EngineError::Output { path, .. }) if *path == home.join("usual")),
+        "{phase:?}"
+    );
+    assert!(!opened.load(Ordering::Acquire), "микрофон включали зря");
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn failures_leave_no_empty_files_and_keep_what_was_said() {
+    let home = scratch("failures");
+    let refused =
+        |_: FeedMaker| -> Result<(Feed, u32)> { Err(EngineError::Microphone("занят".into())) };
+    let recorder = started(&home, refused);
+    let failed = RecordingPhase::Failed(EngineError::Microphone("занят".into()));
+    assert_eq!(wait_for(&recorder, is_over), failed);
+    assert!(is_empty(&home.join("usual")) && !recorder.is_microphone_open());
+
+    let silent = |maker: FeedMaker| Ok((maker.feed(RATE, 1), RATE));
+    let recorder = started(&home, silent);
+    wait_for(&recorder, |phase| *phase == RecordingPhase::Recording);
+    recorder.finish();
+    assert!(matches!(
+        wait_for(&recorder, is_over),
+        RecordingPhase::Failed(EngineError::Microphone(_))
+    ));
+    assert!(is_empty(&home.join("usual")));
+
+    // Микрофон выдернули на второй секунде: сказанное до этого цело, а сам он уже не горит.
+    let unplugged = |maker: FeedMaker| {
+        let gauge = maker.gauge.clone();
+        let opened = steady(1.0, Instant::now())(maker);
+        gauge.note_failure(EngineError::Microphone("отключён".into()));
+        opened
+    };
+    let recorder = started(&home, unplugged);
+    let take = take_of(&recorder);
+    assert_eq!(take.length, test_support::seconds(1.0));
+    assert!(take.interrupted.is_some() && !recorder.is_microphone_open());
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+/// Карта сказала о пропуске раньше, чем отдала первый звук. Терять было ещё нечего, и запись идёт как обычно.
+#[test]
+fn a_skip_before_the_first_sound_does_not_cost_the_take() {
+    let home = scratch("early-skip");
+    let captured = Instant::now();
+    let recorder = started(&home, move |maker: FeedMaker| {
+        maker.gauge.note_skip();
+        steady(2.0, captured)(maker)
+    });
+    wait_for(&recorder, |_| recorder.peaks_after(0).len() == 100);
+    recorder.finish();
+    let take = take_of(&recorder);
+    assert_eq!(
+        (take.length, take.lost),
+        (test_support::seconds(2.0), LostSound::default())
+    );
+    assert_eq!(take.captured_at, captured);
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+fn feed(room: usize, channels: u16) -> (Feed, Heard, Arc<Gauge>) {
+    let gauge = Arc::new(Gauge::default());
+    let (feed, heard) = Feed::with_room(room, gauge.clone(), 1000, channels);
+    (feed, heard, gauge)
+}
+
+fn received(heard: &mut Heard) -> Vec<f32> {
+    std::iter::from_fn(|| heard.sound.pop().ok()).collect()
+}
+
+fn gaps(heard: &mut Heard) -> Vec<(u64, u64)> {
+    let gaps = std::iter::from_fn(|| heard.gaps.pop().ok());
+    gaps.map(|Gap { at, length }| (at, length)).collect()
+}
+
+#[test]
+fn a_late_first_answer_does_not_shift_the_take() {
+    let (mut feed, _heard, gauge) = feed(4000, 1);
+    let start = Instant::now() + Duration::from_secs(10);
+    let block = [0.0f32; 100];
+    // Карта отвечает раз в 100 мс и опаздывает: сначала на 9 мс, потом на 3 и на 5.
+    for (index, late) in [9, 3, 5].into_iter().enumerate() {
+        let at = Duration::from_millis(index as u64 * 100 + late);
+        feed.accept(&block, start + at);
+    }
+    let true_start = start + Duration::from_millis(3);
+    assert_eq!(gauge.started(), Some(true_start));
+    // Через секунду начало уже не меняется, даже если часы разошлись.
+    for index in 3..12 {
+        feed.accept(&block, start + Duration::from_millis(index * 100 + 3));
+    }
+    feed.accept(&block, start);
+    assert_eq!(gauge.started(), Some(true_start));
+}
+
+/// О потерянном картой и не поместившемся в очередь сказано точно: где и сколько. Дальнейшее не съезжает.
+#[test]
+fn a_gap_is_told_with_its_exact_place_and_length() {
+    let start = Instant::now();
+    let at = |milliseconds| start + Duration::from_millis(milliseconds);
+    let (mut feed, mut heard, gauge) = feed(8, 1);
+    feed.accept(&[0.1f32; 2], at(0));
+    gauge.note_skip();
+    feed.accept(&[0.2f32; 2], at(5));
+    assert_eq!(received(&mut heard), [0.1, 0.1, 0.2, 0.2]);
+    assert_eq!((gaps(&mut heard), gauge.lost()), (vec![(2, 3)], 3));
+    assert_eq!(gauge.started(), Some(start));
+
+    feed.accept(&[0.3f32; 10], at(7));
+    assert_eq!(
+        (received(&mut heard), gaps(&mut heard)),
+        (vec![0.3; 8], vec![])
+    );
+    feed.accept(&[0.4f32; 2], at(17));
+    assert_eq!(received(&mut heard), [0.4, 0.4]);
+    assert_eq!((gaps(&mut heard), gauge.lost()), (vec![(12, 2)], 5));
+
+    // Звука после последней дыры не было: о ней говорят отдельно.
+    feed.accept(&[0.5f32; 9], at(19));
+    assert_eq!((gauge.lost(), gauge.tail()), (6, 0));
+    drop(feed);
+    assert_eq!((gauge.lost(), gauge.tail()), (6, 1));
+}
+
+#[test]
+fn any_card_gives_one_channel() {
+    let (mut feed, mut heard, _) = feed(8, 4);
+    feed.accept(
+        &[0.2f32, 0.6, 9.0, 9.0, f32::NAN, 0.0, 0.0, 0.0],
+        Instant::now(),
+    );
+    assert_eq!(received(&mut heard), [0.4, 0.0]);
+    let (mut feed, mut heard, _) = self::feed(8, 1);
+    feed.accept(&[i16::MIN, 0, 16_384], Instant::now());
+    assert_eq!(received(&mut heard), [-1.0, 0.0, 0.5]);
+}
+
+/// Монтаж играет щелчок в динамики, петля отдаёт его в микрофон, и записанный щелчок встаёт на
+/// то же место монтажа. Настоящий микрофон не нужен: проверку запускает `docs/voice-loop.sh`.
+#[test]
+#[ignore = "нужна звуковая петля: bash docs/voice-loop.sh"]
+fn a_recorded_click_lands_on_the_click_that_was_heard() {
+    use crate::{playback::*, test_support::*};
+    const CLICK_AT: f64 = 2.0;
+    let click = media(
+        "click.wav",
+        "-f lavfi -i aevalsrc=0.8*between(t\\,2\\,2.01):s=48000:d=4 -c:a pcm_f32le",
+    );
+    let mut montage = timeline(Vec::new());
+    montage.duration = seconds(4.0);
+    montage.audio_clips = vec![audio_clip(1, click, 0.0, 4.0, 0.0)];
+    let output = montage.canvas;
+    let player = Player::new(gpu(), Arc::new(montage), output, silent_wake()).unwrap();
+
+    let home = scratch("loop");
+    let recorder = Recorder::start(folders(&home), RULES, silent_wake());
+    wait_for(&recorder, |phase| *phase == RecordingPhase::Recording);
+    player.play(1.0);
+    let mut heard = None;
+    let patience = Instant::now() + Duration::from_secs(10);
+    loop {
+        let status = player.poll();
+        // Так же привязывает дубль приложение: первая секунда проигрывания.
+        if status.phase == PlaybackPhase::Playing && status.position < seconds(1.0) {
+            heard = Some((status.position.as_secs_f64(), status.measured_at));
+        }
+        if status.phase == PlaybackPhase::Ended {
+            break;
+        }
+        assert!(Instant::now() < patience, "{status:?}");
+        sleep(Duration::from_millis(10));
+    }
+    recorder.finish();
+    let take = take_of(&recorder);
+    let columns = analysis::listen(&take.parts[0].path, 1000, |_| false).unwrap();
+    std::fs::remove_dir_all(home).unwrap();
+    let peaks = &columns.peaks;
+    let click = peaks
+        .iter()
+        .position(|peak| *peak > 0.1)
+        .expect("щелчок не записан");
+    let (position, at) = heard.unwrap();
+    let click_at = take.captured_at + Duration::from_millis(click as u64);
+    let landed = if click_at >= at {
+        position + (click_at - at).as_secs_f64()
+    } else {
+        position - (at - click_at).as_secs_f64()
+    };
+    println!("щелчок встал на {landed:.4} с вместо {CLICK_AT}");
+    assert!((landed - CLICK_AT).abs() < 0.005, "{landed}");
+}

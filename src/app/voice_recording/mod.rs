@@ -9,29 +9,28 @@ mod tests;
 pub(super) use crate::engine::recorder::is_take;
 pub(super) use placement::Heard;
 
-use crate::engine::{recorder::VoiceRun, to_project_time};
+use crate::engine::recorder::VoiceRun;
 use crate::model::project::TakePlace;
 use crate::model::settings::FrameRate;
 use crate::model::time::Time;
+use crate::state::client_view::Seat;
 use crate::state::last_choice::ChoiceTurn;
 use crate::state::voice::{MicrophoneSound, PEAKS_PER_SECOND, VoiceStage, VoiceView};
+use kernel::ProjectTurn;
 use kernel::Warrant;
 use media_engine::{
     error::EngineError,
-    recording::{RecordingPhase, Take},
+    recording::{LostSound, RecordingPhase, Take, TakePart},
 };
 use protocol::ConnectorId;
 use std::time::{Duration, Instant};
 
-const COUNTDOWN_SECONDS: f64 = 3.0;
 /// Сколько монтаж должен проиграть, чтобы часы карты успокоились. Привязка дальше не меняется.
 const SETTLING: Duration = Duration::from_secs(1);
 /// Тише этого у включённого микрофона не бывает: он всегда слышит хотя бы комнату.
 const DEAD_SILENCE: f32 = 0.000_3;
 /// Сколько секунд такой тишины считать неисправностью.
 const DEAD_SILENCE_SECONDS: usize = 2;
-/// Сколько ждать, пока допишется файл, если окно закрывается прямо сейчас.
-const LAST_WAIT: Duration = Duration::from_secs(10);
 /// На столько секунд звук монтажа может разойтись с привязкой, пока это незаметно на слух.
 const STUTTER_SECONDS: f64 = 0.06;
 
@@ -101,11 +100,28 @@ pub(super) enum LastWord {
     StillSaving,
 }
 
+/// С чего запись начинается. Адрес берут сразу: пока человек говорит, открыть могут и другое.
+pub(super) struct VoiceStart {
+    pub project: ProjectTurn,
+    /// Ветка и монтаж, под который говорят.
+    pub seat: Seat,
+    /// Место на нём.
+    pub at: Time,
+    pub started_by: StartedBy,
+    /// На каком ходу выбора просили.
+    pub asked: ChoiceTurn,
+    pub countdown: Duration,
+}
+
 pub(super) struct VoiceRecording {
     run: Box<dyn VoiceRun>,
     stage: Stage,
+    project: ProjectTurn,
+    seat: Seat,
     start: Time,
     started_by: StartedBy,
+    /// Сколько секунд отсчитывать.
+    countdown: f64,
     /// На каком ходу выбора просили дубль: сперва это начало записи, а потом нажатие «стоп».
     asked: ChoiceTurn,
     /// Привязка места монтажа к часам.
@@ -118,18 +134,16 @@ pub(super) struct VoiceRecording {
 }
 
 impl VoiceRecording {
-    pub(super) fn new(
-        run: Box<dyn VoiceRun>,
-        start: Time,
-        started_by: StartedBy,
-        asked: ChoiceTurn,
-    ) -> Self {
+    pub(super) fn new(run: Box<dyn VoiceRun>, begun: VoiceStart) -> Self {
         Self {
             run,
-            started_by,
-            asked,
+            project: begun.project,
+            seat: begun.seat,
+            started_by: begun.started_by,
+            asked: begun.asked,
+            countdown: begun.countdown.as_secs_f64(),
             stage: Stage::Opening,
-            start,
+            start: begun.at,
             heard: None,
             heard_since: None,
             has_stuttered: false,
@@ -145,7 +159,28 @@ impl VoiceRecording {
             peaks: Vec::new(),
             hidden_peaks: 0,
             track: None,
+            lost: LostSound::default(),
         }
+    }
+
+    pub(super) const fn project(&self) -> ProjectTurn {
+        self.project
+    }
+
+    pub(super) const fn seat(&self) -> Seat {
+        self.seat
+    }
+
+    pub(super) fn is_microphone_open(&self) -> bool {
+        self.run.is_microphone_open()
+    }
+
+    pub(super) fn phase(&self) -> RecordingPhase {
+        self.run.phase()
+    }
+
+    pub(super) fn lost(&self) -> LostSound {
+        self.run.lost()
     }
 
     pub(super) const fn started_by(&self) -> &StartedBy {
@@ -214,14 +249,9 @@ impl VoiceRecording {
         self.asked
     }
 
-    /// Бросает запись вместе с файлом.
+    /// Человек отменил запись: она уходит вместе с файлом.
     pub(super) fn abandon(self) {
         self.run.abandon();
-    }
-
-    /// Больше не ждёт файл: он допишется сам и останется в папке записей.
-    pub(super) fn leave(self) {
-        self.run.leave();
     }
 
     /// Монтаж доиграл: дальше говорят в тишине, и остановка проигрывателя уже ничего не значит.
@@ -243,12 +273,18 @@ impl VoiceRecording {
             self.fresh_at = now;
         }
         view.peaks.extend(fresh);
+        view.lost = self.run.lost();
+        // Запись могла кончиться и сама. Дубль порой ждёт, пока рука отпустит ползунок, но «идёт запись» при закрытом микрофоне было бы неправдой.
+        if !self.run.is_microphone_open() && (self.is_rolling() || self.is_finishing()) {
+            view.stage = VoiceStage::Saving;
+        }
         match self.run.phase() {
             RecordingPhase::Finished(take) => return Some(VoiceStep::Done(take)),
             RecordingPhase::Failed(error) => return Some(VoiceStep::Failed(error)),
+            _ if !self.run.is_microphone_open() => return None,
             RecordingPhase::Recording if self.stage == Stage::Opening => {
                 self.stage = Stage::Counting {
-                    ends_at: now + COUNTDOWN_SECONDS,
+                    ends_at: now + self.countdown,
                 };
             }
             RecordingPhase::Opening | RecordingPhase::Recording => {}
@@ -262,7 +298,7 @@ impl VoiceRecording {
                 VoiceStage::Recording(MicrophoneSound::Heard)
             }
             Stage::Counting { ends_at } => {
-                let left = (ends_at - now).min(COUNTDOWN_SECONDS);
+                let left = (ends_at - now).min(self.countdown);
                 VoiceStage::Counting(left.ceil() as u32)
             }
             Stage::Rolling { since, .. } => {
@@ -279,22 +315,21 @@ impl VoiceRecording {
         step
     }
 
-    /// Место дубля. `None` — после начала ничего не сказано.
-    pub(super) fn place(&self, take: &Take, rate: FrameRate) -> Option<TakePlace> {
-        let heard = self.heard?;
-        let length = to_project_time(take.length);
-        placement::place(self.start, heard, (take.captured_at, length), rate)
+    /// Места файлов дубля, по порядку. Пусто — после начала ничего не сказано.
+    pub(super) fn places(&self, take: &Take, rate: FrameRate) -> Vec<(TakePart, TakePlace)> {
+        self.heard.map_or_else(Vec::new, |heard| {
+            placement::places(self.start, heard, take, rate)
+        })
     }
 
-    /// Останавливает запись и ждёт её файл. Нужно там, где следующего кадра уже не будет.
-    pub(super) fn finish_now(&mut self, asked: ChoiceTurn) -> LastWord {
+    /// Останавливает запись и ждёт её файл до срока. Нужно там, где следующего кадра уже не будет.
+    pub(super) fn finish_now(&mut self, asked: ChoiceTurn, until: Instant) -> LastWord {
         self.finish(asked);
-        let patience = Instant::now() + LAST_WAIT;
         loop {
             match self.run.phase() {
                 RecordingPhase::Finished(take) => return LastWord::Take(take),
                 RecordingPhase::Failed(error) => return LastWord::Failed(error),
-                _ if Instant::now() > patience => return LastWord::StillSaving,
+                _ if Instant::now() > until => return LastWord::StillSaving,
                 _ => std::thread::sleep(Duration::from_millis(2)),
             }
         }

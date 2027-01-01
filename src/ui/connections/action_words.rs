@@ -54,6 +54,11 @@ fn words_of(
         "voice.clean" => ("Cleaned a voice", "clean a voice"),
         "voice.record" => ("Started a voice recording", "start a voice recording"),
         "voice.stop" => ("Stopped the voice recording", "stop the voice recording"),
+        "voice.find_unfinished" => (
+            "Looked for unfinished recordings",
+            "look for unfinished recordings",
+        ),
+        "voice.restore" => ("Restored a voice recording", "restore a voice recording"),
         "media.import" => ("Added files", "add files"),
         "drawing.import" => ("Added a drawing", "add a drawing"),
         "drawing.refresh" => (

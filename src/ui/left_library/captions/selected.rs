@@ -20,7 +20,7 @@ const ROW_GAP: f32 = 6.0;
 const BUTTON_GAP: f32 = 8.0;
 const BOTTOM_GAP: f32 = 8.0;
 
-/// Сколько места снизу занимает полоса.
+/// Сколько места снизу занимает полоса, пока её строки не переносятся.
 pub(super) const HEIGHT: f32 = BUTTON_HEIGHT + SWITCH_SIZE.y + ROW_GAP * 3.0 + BOTTOM_GAP;
 
 pub(super) fn show(
@@ -32,14 +32,15 @@ pub(super) fn show(
 ) {
     ui.spacing_mut().item_spacing.y = ROW_GAP;
     ui.add_space(ROW_GAP);
-    ui.horizontal(|row| {
+    let music = state.transcript.music;
+    music::line_with_keep(ui, music, config, actions, |row| {
         let count = words.iter().count();
         let text = notices::selected_words(count, words.length());
         row.colored_label(config.theme.text_secondary, text);
-        music::keep_switch(row, state.transcript.music, config, actions);
     });
     let mut ask = |action| actions.push(LibraryAction::Transcript(action));
-    ui.horizontal(|row| {
+    // В узкой панели кнопки переходят на новую строку.
+    ui.horizontal_wrapped(|row| {
         row.spacing_mut().item_spacing.x = BUTTON_GAP;
         let mut button = |label, look, availability, hint| {
             let button = labelled_button(row, None, label, look, availability, config);
