@@ -45,7 +45,8 @@ impl Shapes {
                     let frames = living.forms.iter();
                     profiles.extend(frames.map(|own| own.map_or_else(Profile::default, form)));
                 }
-                None => profiles.push(form(body.form)),
+                // Одну форму делят предметы, которые стоят на своих картинках по-разному: место у каждого своё.
+                None => profiles.push(form(body.form).standing_at(cast.middle_of(body))),
             }
         }
         for strip in &cast.strips {
