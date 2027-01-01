@@ -275,6 +275,13 @@ impl Hub {
     }
 
     /// Доля и занятая память. Вышла за предел — работе велено остановиться.
+    /// Не велено ли этой работе остановиться к нынешнему мигу: сроки прав сперва доводят до него.
+    pub(crate) fn is_still_wanted(&mut self, run: &JobRun, now: Now) -> bool {
+        self.advance(now);
+        self.settle_up();
+        !run.should_stop()
+    }
+
     pub fn report_job(&mut self, run: &JobRun, report: Report, now: Now) {
         let now = self.advance(now);
         self.jobs

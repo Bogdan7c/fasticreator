@@ -1,5 +1,5 @@
 //! Сторона редактора: запускает помощника, пересказывает его сообщения и убирает за ним.
-use super::protocol::{ExportTask, HELPER_FLAG};
+use super::protocol::{ExportTask, HELPER_FLAG, PLACE_WORD};
 use super::queue::{ExportRun, ExportRunner, ExportSnapshot, RunEvent};
 use crate::{
     cache_folder::share_cache_home,
@@ -131,6 +131,19 @@ impl Link {
         }
     }
 
+    /// Говорит помощнику поставить файл. Канал уже закрыт — дело отменили, и говорить незачем.
+    fn place(&self) {
+        let mut talk = lock(&self.talk);
+        let Some(input) = talk.input.as_mut() else {
+            return;
+        };
+        let said = writeln!(input, "{PLACE_WORD}").and_then(|()| input.flush());
+        if let Err(error) = said {
+            // Помощника уже нет: чем он кончил, расскажет его выход.
+            eprintln!("export: слово о переезде не передано: {error}");
+        }
+    }
+
     /// Ждёт выхода, отпуская замок между проверками: зависшего помощника ещё могут добить.
     fn wait(&self) -> std::io::Result<ExitStatus> {
         loop {
@@ -179,6 +192,10 @@ impl ExportRun for HelperRun {
         let at = Instant::now() + patience;
         self.kill_at = Some(self.kill_at.map_or(at, |planned| planned.min(at)));
     }
+
+    fn place(&mut self) {
+        self.link.place();
+    }
 }
 
 impl Drop for HelperRun {
@@ -214,6 +231,7 @@ impl Watch {
                 Ok(HelperMessage::Progress(done)) => self.report(RunEvent::Progress(done as f32)),
                 Ok(HelperMessage::Draft(told)) => draft = self.find(told),
                 Ok(HelperMessage::Unimproved(clips)) => self.report(RunEvent::Unimproved(clips)),
+                Ok(HelperMessage::ReadyToPlace) => self.report(RunEvent::ReadyToPlace),
                 Ok(message) => {
                     last = Some(message);
                     break;
@@ -233,6 +251,7 @@ impl Watch {
                 HelperMessage::Progress(_)
                 | HelperMessage::Draft(_)
                 | HelperMessage::Unimproved(_)
+                | HelperMessage::ReadyToPlace
                 | HelperMessage::Skipped(_)
                 | HelperMessage::Rests(_),
             )

@@ -362,7 +362,11 @@ impl Talk {
                     continue;
                 }
                 // Так говорит только экспорт.
-                Ok(HelperMessage::Draft(_) | HelperMessage::Unimproved(_)) => continue,
+                Ok(
+                    HelperMessage::Draft(_)
+                    | HelperMessage::Unimproved(_)
+                    | HelperMessage::ReadyToPlace,
+                ) => continue,
                 Ok(HelperMessage::Rests(why)) => {
                     let made = why.map_or(Ok(()), |why| Err(Stop::Skipped(why)));
                     return if is_asked_to_leave {
