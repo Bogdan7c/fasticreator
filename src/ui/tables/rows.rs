@@ -276,6 +276,7 @@ fn words_of(trouble: &Trouble) -> Option<String> {
         Trouble::BeyondFrame { knob } => format!("“{knob}” goes beyond the frame"),
         Trouble::Empty { knob } => format!("“{knob}” is empty"),
         Trouble::PictureMissing { file } => format!("{file} is missing"),
+        Trouble::PictureUnseen { file } => format!("Looking for {file}\u{2026}"),
         Trouble::PictureOutside { .. } => return None,
         Trouble::TwoWays { cell, .. } => format!("{cell} can mean two numbers, choose above"),
         Trouble::SpreadsheetError { cell, .. } => format!("{cell} is an error of the spreadsheet"),

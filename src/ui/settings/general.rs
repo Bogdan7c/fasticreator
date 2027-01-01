@@ -14,7 +14,7 @@ use crate::{
         number_field::{NumberEdit, NumberField, NumberSpec, NumberValue},
         segmented::segmented,
     },
-    workspace::{UiScale, VoiceSettings, WorkspaceAction, WorkspaceSettings},
+    workspace::{UiScale, UnsavedWorkSettings, VoiceSettings, WorkspaceAction, WorkspaceSettings},
 };
 use egui::{ComboBox, Ui};
 use std::time::Duration;
@@ -60,6 +60,7 @@ pub(super) fn show(
         });
     }
     hint(ui, config, "Starts after the project is saved once.");
+    unsaved_work(ui, config, settings.unsaved_work, actions);
     if switch(ui, config, "Keep music whole", settings.keep_music) {
         actions.push(SettingsAction::ToggleKeepMusic);
     }
@@ -111,6 +112,46 @@ fn autosave_period(
             actions.push(SettingsAction::SetAutosavePeriod(every));
         }
     });
+}
+
+/// Работа, которой нет в файле: сколько её пропадёт при вылете и сколько лежит то, от чего отказались.
+fn unsaved_work(
+    ui: &mut Ui,
+    config: &AppConfig,
+    current: UnsavedWorkSettings,
+    actions: &mut Vec<SettingsAction>,
+) {
+    const EVERY: &str = "Copy every";
+    const DISCARDED: &str = "Keep discarded work";
+    let mut wanted = current;
+    if switch(ui, config, "Safety copies", current.safety_copies) {
+        wanted.safety_copies = !current.safety_copies;
+    }
+    if current.safety_copies {
+        row(ui, config, EVERY, |knob| {
+            let limits = UnsavedWorkSettings::EVERY_SECONDS;
+            number(knob, config, EVERY, " s", limits, &mut wanted.every_seconds);
+        });
+    }
+    hint(
+        ui,
+        config,
+        "Work that is not in its file yet is copied aside, so a crash cannot take more than this. Your own files are \
+         not touched.",
+    );
+    row(ui, config, DISCARDED, |knob| {
+        let limits = UnsavedWorkSettings::DISCARDED_DAYS;
+        let days = &mut wanted.discarded_days;
+        number(knob, config, DISCARDED, " days", limits, days);
+    });
+    hint(
+        ui,
+        config,
+        "After \u{201c}Don\u{2019}t save\u{201d} the last copy waits in the Unsaved projects folder, in case you change your \
+         mind.",
+    );
+    let touched = Touched::between(current, wanted);
+    actions.extend(touched.map(SettingsAction::SetUnsavedWork));
 }
 
 fn voice_countdown(

@@ -1,4 +1,5 @@
-//! Свежий ли у двери список пропусков. Владелец мог поменять его в другой программе, и отказывать по старому списку нельзя.
+//! Свежий ли у двери список пропусков. Владелец мог поменять его в другой программе, и ни отказывать, ни впускать по старому
+//! списку нельзя.
 use std::{
     sync::{Mutex, OnceLock, PoisonError},
     thread,
@@ -22,6 +23,13 @@ impl Renewal {
     /// Кто принесёт свежий список. Владелец у двери один, и второй раз его не назначают.
     pub fn by(&self, renew: Renew) {
         let _ = self.how.set(renew);
+    }
+
+    /// Приносит список сразу, без паузы. Так ходят только за того, кто уже назвал верный секрет: чужаку стуком диск не занять.
+    pub fn renew_now(&self) {
+        if let Some(how) = self.how.get() {
+            how();
+        }
     }
 
     /// Приносит список не старше этого вызова. `false` — принести некому. Стучащие разом ждут одного чтения.
@@ -53,6 +61,24 @@ mod tests {
         Arc,
         atomic::{AtomicU32, Ordering},
     };
+
+    /// Своему список приносят каждый раз и без паузы. Принести некому — и не пробуют.
+    #[test]
+    fn the_admitted_do_not_wait_for_the_pause() {
+        let renewal = Renewal::default();
+        renewal.renew_now();
+        let read = Arc::<AtomicU32>::default();
+        let counted = Arc::clone(&read);
+        renewal.by(Box::new(move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+        }));
+        assert!(renewal.renew());
+        let began = Instant::now();
+        renewal.renew_now();
+        renewal.renew_now();
+        assert!(began.elapsed() < ASKS_AT_MOST_EVERY, "ждали паузы");
+        assert_eq!(read.load(Ordering::SeqCst), 3);
+    }
 
     /// Толпа стучит разом и подряд, а за списком ходят редко. Каждому при этом достаётся чтение, начатое после его стука.
     #[test]

@@ -22,9 +22,9 @@ use std::{
 };
 
 /// Диалог сохранения, который помнит, что ему предложили.
-struct Suggested {
-    offered: Arc<Mutex<Vec<PathBuf>>>,
-    answer: Option<PathBuf>,
+pub(super) struct Suggested {
+    pub(super) offered: Arc<Mutex<Vec<PathBuf>>>,
+    pub(super) answer: Option<PathBuf>,
 }
 
 impl FilePicker for Suggested {
@@ -344,7 +344,8 @@ fn a_late_save_does_not_remove_a_newer_copy() {
 }
 
 /// Копию унесли проводником, а скрытая записка осталась. Под прежним именем теперь другой проект. Он обычный: открывается со своим
-/// файлом, и под другим именем его сохраняют, не трогая прежнего. Испорченная записка тоже ничего не значит.
+/// файлом, и под другим именем его сохраняют, не трогая прежнего. Испорченная записка тоже ничего не значит. Но лежит он среди копий, и спросить о
+/// нём стоит: вдруг человек о нём и не знает.
 #[test]
 fn an_ordinary_project_is_never_taken_for_a_copy() {
     for is_note_broken in [false, true] {
@@ -362,7 +363,7 @@ fn an_ordinary_project_is_never_taken_for_a_copy() {
             assert!(note.exists());
             fs::write(note, "{").unwrap();
         }
-        assert!(places.untold(&[]).is_empty(), "предлагать нечего");
+        assert_eq!(places.untold(&[]), std::slice::from_ref(&copy));
         let elsewhere = own.file("elsewhere.fcreator");
         let mut next = app_with_files(Some(copy.clone()), Some(elsewhere.clone()), writer());
         next.apply_file_choice(FileMenuChoice::Open);

@@ -82,6 +82,32 @@ impl Hub {
         Ok(matches!(found, Found::AllowedForNow(_)))
     }
 
+    /// Разрешение на открытое право, ничего не тратя и не спрашивая. `None` — оно не открыто.
+    pub(super) fn open_permit(
+        &mut self,
+        link: Link,
+        need: &Need,
+        now: Now,
+    ) -> Result<Option<Permit>, Refusal> {
+        let verdict = self.explain(link, need, now)?;
+        let client = self.clients.here(link)?;
+        let basis = match (verdict.because, verdict.decision) {
+            (Because::OwnerAnswered, _) => match client.questions.look(need, self.now.running) {
+                Found::AllowedForNow(id) => Basis::Lasting(id),
+                _ => return Ok(None),
+            },
+            (_, Decision::Allow) => Basis::Grant,
+            _ => return Ok(None),
+        };
+        Ok(Some(Permit {
+            client: link.client,
+            need: need.clone(),
+            basis,
+            given_in: self.accounts.here().clone(),
+            also: Vec::new(),
+        }))
+    }
+
     /// Что ядро ответило бы и почему. Прав не тратит и владельца не спрашивает: «можно» здесь — это и согласие «один раз»,
     /// которого ещё не потратили. Поэтому право, без которого дело не сделать, спрашивают после этого всё равно.
     pub fn explain(&mut self, link: Link, need: &Need, now: Now) -> Result<Verdict, Refusal> {
@@ -293,6 +319,7 @@ impl Hub {
             Answer::No => Decision::Deny,
         };
         record::answered(client, question, decision == Decision::Allow);
+        self.notice_opened_topics(client);
         let body = EventBody::Answered {
             question,
             to: client,
@@ -301,6 +328,18 @@ impl Hub {
         };
         self.post(News::new(Cause::client(by.client), body));
         Ok(())
+    }
+
+    /// Ответ на срок мог открыть тему подписки: без этой отметки конец срока её не отозвал бы.
+    fn notice_opened_topics(&mut self, id: ClientId) {
+        let now = self.now;
+        let Some(client) = self.clients.get_mut(id) else {
+            return;
+        };
+        if let Some(mut mailbox) = client.mailbox.take() {
+            mailbox.notice_opened(&client.eyes(self.accounts.effective(client), now));
+            client.mailbox = Some(mailbox);
+        }
     }
 
     /// Вопросы, на которые ещё ждут ответа: для порта [`OwnerDecisions`](crate::OwnerDecisions).

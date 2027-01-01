@@ -107,12 +107,25 @@ impl WindowController {
 
     /// Как дела у просьбы и у работы, которая из неё вышла.
     pub fn work_state(&self, work: &Ticket) -> JobState {
-        work.state(&self.session, self.link)
+        self.as_seen(work.state(&self.session, self.link))
     }
 
     /// Как дела у работы заказа с этим местом.
     pub fn look_at_nth_work(&self, work: &Ticket, at: usize) -> JobState {
-        work.look_at_nth(&self.session, self.link, at)
+        self.as_seen(work.look_at_nth(&self.session, self.link, at))
+    }
+
+    /// Готовой окно зовёт работу, только когда её итог уже мог увидеть. Работа кончается на потоке служб, и кончиться она может после того,
+    /// как окно в этом кадре прочитало новости: тогда «готово» было бы сказано над прежним документом. Непрочитанная новость значит, что
+    /// итог встанет на место со следующим чтением. Ядро меняет состояние работы и звонит окну под одним замком, поэтому проверять после
+    /// чтения состояния довольно.
+    fn as_seen(&self, state: JobState) -> JobState {
+        match state {
+            JobState::Done { .. } if self.ear.has_unheard() => {
+                JobState::Publishing { progress: None }
+            }
+            state => state,
+        }
     }
 
     /// Останавливает её одну. `false` — просьба ещё не стала работами.

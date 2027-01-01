@@ -206,9 +206,14 @@ fn a_table_is_renamed_by_a_click_on_its_name() {
     title.unwrap().click();
     studio.window.settle();
     let all = Modifiers::CTRL | Modifiers::COMMAND;
-    let fields = studio.window.harness.get_all_by_role(Role::TextInput);
-    let mut own = fields.filter(|own| own.value().as_deref() == Some(name.as_str()));
-    own.next_back().unwrap().click();
+    let is_named = |own: &egui_kittest::Node<'_>| own.value().as_deref() == Some(name.as_str());
+    studio
+        .window
+        .harness
+        .get_all_by_role(Role::TextInput)
+        .rfind(is_named)
+        .unwrap()
+        .click();
     studio.window.settle();
     studio.window.press(all, Key::A);
     studio.type_text("Towns");

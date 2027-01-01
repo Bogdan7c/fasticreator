@@ -8,6 +8,21 @@ use crate::model::media::MediaKind;
 use crate::model::sound_care::{RoleChoice, SoundRole};
 use crate::model::time::{Time, TimeRange};
 
+/// Остальные дубли этого монтажа. Который из двух новее, решает время, когда их сказали: на монтаж они встают и не по порядку, если диск держал файл.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct OtherTakes {
+    /// Сказанные раньше: под новым дублем они молчат.
+    pub older: Vec<ClipId>,
+    /// Сказанные позже: под ними молчит он сам.
+    pub newer: Vec<ClipId>,
+}
+
+impl OtherTakes {
+    fn have(&self, clip: ClipId) -> bool {
+        self.older.contains(&clip) || self.newer.contains(&clip)
+    }
+}
+
 /// Где на монтаже звучит дубль.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TakePlace {
@@ -17,13 +32,13 @@ pub struct TakePlace {
 }
 
 impl Project {
-    /// Дорожка для дубля: та, где лежат только прежние дубли `older`, пустая, а иначе новая. На дорожку
+    /// Дорожка для дубля: та, где лежат только другие дубли `takes`, пустая, а иначе новая. На дорожку
     /// с музыкой голос не встаёт: у них разная громкость и разное занятие. На выключенную тоже:
     /// человек не услышал бы того, что только что сказал.
-    pub fn place_for_voice(&self, range: TimeRange, older: &[ClipId]) -> MediaPlace {
+    pub fn place_for_voice(&self, range: TimeRange, takes: &OtherTakes) -> MediaPlace {
         let holds_takes = |track: &&Track| {
             let mut clips = track.clips().iter();
-            !track.clips().is_empty() && clips.all(|clip| older.contains(&clip.id))
+            !track.clips().is_empty() && clips.all(|clip| takes.have(clip.id))
         };
         let free = || {
             self.tracks().iter().filter(|track| {
@@ -40,12 +55,13 @@ impl Project {
     }
 
     /// Ставит дубль из файла `media`. Прежние дубли в это же время выключаются ровно на его
-    /// длину: остаются на своих местах, и любой можно включить обратно.
+    /// длину: остаются на своих местах, и любой можно включить обратно. А под теми, что сказаны
+    /// позже, выключается он сам.
     pub(crate) fn insert_voice_take(
         &mut self,
         media: MediaId,
         place: TakePlace,
-        older: &[ClipId],
+        takes: &OtherTakes,
     ) -> Result<InsertedMedia, ClipOpError> {
         let name = self
             .media_source(media)
@@ -53,8 +69,8 @@ impl Project {
             .name()
             .to_owned();
         let range = place.timeline;
-        let track = self.place_for_voice(range, older);
-        for clip in older {
+        let track = self.place_for_voice(range, takes);
+        for clip in &takes.older {
             self.silence_take(*clip, range)?;
         }
         let (stream, speed) = (MediaKind::Audio, Speed::NORMAL);
@@ -62,7 +78,30 @@ impl Project {
         let inserted = self.insert_media(spec, track)?;
         self.mark_as_voice(inserted.main.track)?;
         self.join_solo(inserted.main.track)?;
+        for over in self.heard_ranges(&takes.newer) {
+            // Прошлый такой отрезок мог уже разрезать дубль.
+            let track = self.track(inserted.main.track);
+            let pieces = track.into_iter().flat_map(Track::clips);
+            let pieces = pieces.filter(|clip| clip.media_source() == Some(media));
+            let pieces: Vec<ClipId> = pieces.map(Clip::id).collect();
+            for piece in pieces {
+                self.silence_take(piece, over)?;
+            }
+        }
         Ok(inserted)
+    }
+
+    /// Звучит ли в `range` хоть один из этих дублей.
+    pub fn sounds_over(&self, range: TimeRange, takes: &[ClipId]) -> bool {
+        let heard = self.heard_ranges(takes);
+        heard.iter().any(|own| own.intersects(range))
+    }
+
+    /// Где звучат эти дубли. Выключенный человеком не звучит, и заслонять ему нечего.
+    fn heard_ranges(&self, takes: &[ClipId]) -> Vec<TimeRange> {
+        let clips = self.tracks().iter().flat_map(Track::clips);
+        let heard = clips.filter(|clip| clip.enabled() && takes.contains(&clip.id));
+        heard.map(Clip::timeline).collect()
     }
 
     /// Выключает часть дубля внутри `range`. На запертой дорожке всё остаётся как есть.

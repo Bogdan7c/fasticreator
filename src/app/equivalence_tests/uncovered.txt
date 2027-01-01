@@ -1,6 +1,5 @@
-cache.clear	ещё не сделано
-cache.forget	ещё не сделано
-cache.prepare	ещё не сделано
+cache.forget	доказывают a_range_that_waits_for_room_is_stopped_by_its_button, a_range_waits_for_room_without_holding_the_helper
+cache.prepare	доказывают by_hand_renders_the_range_that_was_asked_for, a_program_renders_a_range_without_a_window
 cache.tidy	нет пути в окне
 captions.edit	ещё не сделано
 captions.place	ещё не сделано
@@ -28,7 +27,6 @@ clip.set_speed_rendering	ещё не сделано
 clip.set_speeds	ещё не сделано
 clip.stand_beside	ещё не сделано
 clip.trim	ещё не сделано
-clip.trim_to	ещё не сделано
 clip.unlink	ещё не сделано
 copies.add	ещё не сделано
 copies.add_zone	ещё не сделано
@@ -41,7 +39,6 @@ diagnostics.save_report	ещё не сделано
 edit.group	ещё не сделано
 effect.add_layer	ещё не сделано
 effect.add_shared	ещё не сделано
-effect.check	ещё не сделано
 effect.detach	ещё не сделано
 effect.move	ещё не сделано
 effect.remove	ещё не сделано
@@ -60,7 +57,7 @@ effect_folder.remove	ещё не сделано
 effect_folder.rename	ещё не сделано
 effect_folder.set_enabled	ещё не сделано
 effect_folder.set_order	ещё не сделано
-export.retry	ещё не сделано
+export.retry	доказывают a_retry_asks_about_another_file_in_the_same_place, a_retry_never_replaces_a_file_nobody_agreed_to
 format.add	ещё не сделано
 format.fit	ещё не сделано
 format.forget	ещё не сделано
@@ -68,7 +65,6 @@ format.remove	ещё не сделано
 format.rename	ещё не сделано
 format.set_zone	ещё не сделано
 graphic.add_drawing	ещё не сделано
-graphic.break_apart	ещё не сделано
 graphic.make_independent	ещё не сделано
 graphic.place_rows	ещё не сделано
 graphic.remove	ещё не сделано
@@ -115,6 +111,7 @@ mask.show_object	ещё не сделано
 material.place	ещё не сделано
 media.add	ещё не сделано
 media.fix_speech	ещё не сделано
+media.recognize	нет пути в окне
 media.relink	ещё не сделано
 media.renew	нет пути в окне
 media.set_color	ещё не сделано

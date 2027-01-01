@@ -11,6 +11,7 @@ use super::keyframes::{AnimatedParameterFile, LegacyKeyframesFile, PathKeyFile, 
 use super::knobs::{KnobValueFile, KnobValuesFile};
 use super::labels::LabelsFile;
 use super::leads::LeadFile;
+use super::marks::WorkMarks;
 use super::masks::MaskFile;
 use super::motions::MotionFile;
 use super::music::{InstrumentFile, MusicFile, PatternFile, PerformanceFile};
@@ -33,7 +34,7 @@ pub const FORMAT_NAME: &str = "fasticreator-project";
 pub const FORMER_FORMAT_NAMES: [&str; 2] = ["fasticut-project", "opencut-project"];
 /// Версия, с которой пишется каждый файл; прочесть можно её и все прежние. Растёт, когда прежний
 /// редактор не прочёл бы новый файл или молча потерял бы его часть.
-pub const FORMAT_VERSION: u32 = 53;
+pub const FORMAT_VERSION: u32 = 54;
 // Расширение файла проекта.
 pub const FILE_EXTENSION: &str = "fcreator";
 // Прежние расширения остаются в фильтре открытия, новые файлы предлагаются только как .fcreator.
@@ -67,6 +68,9 @@ pub struct FileEnvelope {
     /// Как окно смотрело на проект. Обычный вид не записывается.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub view: Option<ViewFile>,
+    /// Какая работа сюда вошла. Лежит раньше самого проекта: её узнают, не читая всего файла.
+    #[serde(default, skip_serializing_if = "WorkMarks::is_empty")]
+    pub marks: WorkMarks,
     // Описание документа.
     pub project: ProjectFile,
     /// Рабочие ветки. Их нет — нет и записи.
@@ -359,6 +363,12 @@ pub struct SourceFile {
     pub corrections: Vec<EffectFile>,
     // Путь к файлу материала. Отсутствие пути — это тоже состояние документа.
     pub path: Option<String>,
+    /// Примета содержимого: по ней видно, что под прежним именем лежит уже другой файл. В старых проектах её нет.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
+    /// Каким содержимое увидели впервые, если с тех пор оно стало другим.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_content: Option<String>,
 }
 
 // Потоки материала в файле.
@@ -1111,6 +1121,7 @@ mod tests {
             version: FORMAT_VERSION,
             identity: None,
             view: None,
+            marks: WorkMarks::default(),
             variants: None,
             physics_left_at: Vec::new(),
             // Пустой документ с эталонными настройками.

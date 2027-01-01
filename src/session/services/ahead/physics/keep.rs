@@ -11,15 +11,15 @@ use super::{
 };
 use crate::{
     engine::solids::{
-        CountedOn, DocumentPrint, KeptFile, KeptShelf, KeptTrouble, MontagePhysics, NotRemoved,
-        is_spoiling,
+        Aside, CountedOn, DocumentPrint, KeptFile, KeptShelf, KeptTrouble, MontagePhysics,
+        NotRemoved, is_spoiling,
     },
     model::{knowledge::Knowledge, project::Project},
     session::{
         services::ahead::seen_from,
         works::{
             craft::{About, Asking, Craft, Described, Inputs, Made, Ordered, SignsOfLife, Telling},
-            drafts::{Place as Spot, not_written},
+            drafts::{Place as Spot, Ready, not_written},
             tools::Memory,
             underway::{Underway, left},
         },
@@ -33,7 +33,10 @@ use protocol::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, json};
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
 
 pub const KEEP: &str = "physics.keep";
 pub const KEPT: &str = "physics.kept";
@@ -103,6 +106,7 @@ impl Craft for Keep {
             refusals: &[
                 reasons::PHYSICS_NOTHING,
                 reasons::PROJECT_NOT_NAMED,
+                reasons::PHYSICS_FOLDER_BUSY,
                 reasons::FILE_OPEN_ELSEWHERE,
                 reasons::FILE_NOT_READ,
                 reasons::ENGINE_FAILED,
@@ -283,13 +287,63 @@ impl Kept {
     }
 }
 
+/// Столько ждут папку, занятую другим окном. Не настройка: держат её, только пока ставят файл на место или прибирают, а кто держит дольше, тот, похоже, завис.
+const FOLDER_PATIENCE: Duration = Duration::from_secs(20);
+const ASKS_FOR_FOLDER_EVERY: Duration = Duration::from_millis(50);
+
 /// Полка рядом с проектом и право на неё. Право отпускают, пока считают и пишут: за это время проект вправе переехать.
 pub(super) fn beside(underway: &Underway<'_>) -> Result<(KeptShelf, Hold), Refusal> {
     let tools = underway.tools();
-    let held = tools.ahead.place.hold()?;
+    // Раньше замка: и он заводит рядом с папкой файл, а кому туда нельзя, тот не заведёт и его.
+    if let Some(folder) = tools.ahead.place.folder() {
+        entered_folder(underway, &folder)?;
+    }
+    let started = Instant::now();
+    let held = loop {
+        match tools.ahead.place.hold() {
+            Err(refusal) if is_folder_busy(&refusal) => {
+                if underway.should_stop() {
+                    return Err(left());
+                }
+                if started.elapsed() > FOLDER_PATIENCE {
+                    return Err(refusal);
+                }
+                underway.step();
+                underway.wait_for_news_within(ASKS_FOR_FOLDER_EVERY);
+            }
+            held => break held?,
+        }
+    };
+    Ok((shelf_at(&held, underway)?, held))
+}
+
+/// Папку держит другое окно: оно ставит туда файл или прибирает.
+pub(super) fn is_folder_busy(refusal: &Refusal) -> bool {
+    refusal.reason.as_deref() == Some(reasons::PHYSICS_FOLDER_BUSY)
+}
+
+/// Полка на месте, право на которое уже взяли.
+pub(super) fn shelf_at(held: &Hold, underway: &Underway<'_>) -> Result<KeptShelf, Refusal> {
     // Чтобы найти файлы и убрать лишние, видеокарта не нужна.
-    let shelf = tools.workshop.shelves()?.physics;
-    Ok((shelf.moved_to(held.folder.clone()), held))
+    let shelf = underway.tools().workshop.shelves()?.physics;
+    Ok(shelf.moved_to(held.folder.clone()))
+}
+
+/// Где эта папка на самом деле и пускают ли туда заказчика. Спрашивают перед каждой записью и каждым удалением, и работа с этого мига держится на ответе: закроют папку — она кончится. Дальше
+/// пользуются ответом, а не прежним путём: ссылку могли и перевести.
+pub(super) fn entered_folder(underway: &Underway<'_>, folder: &Path) -> Result<PathBuf, Refusal> {
+    let unreadable = || Refusal::new(RefusalCode::Forbidden).because(reasons::PATH_UNREADABLE);
+    let named = folder.to_str().ok_or_else(unreadable)?;
+    let real = underway.enter(Right::WriteFiles, named)?;
+    Ok(real.as_path().to_owned())
+}
+
+/// То же о файле в папке. Ссылкой здесь бывает только папка: окажись ею сам файл, меняют и убирают её, а не то, на что она указывает.
+pub(super) fn entered(underway: &Underway<'_>, file: &Path) -> Result<PathBuf, Refusal> {
+    let (Some(folder), Some(name)) = (file.parent(), file.file_name()) else {
+        return Err(Refusal::new(RefusalCode::Forbidden).because(reasons::PATH_UNREADABLE));
+    };
+    Ok(entered_folder(underway, folder)?.join(name))
 }
 
 fn keep(
@@ -379,11 +433,11 @@ fn write(
     let path = bodies.place_on(shelf);
     let path = path
         .ok_or_else(|| Refusal::new(RefusalCode::Unavailable).because(reasons::ENGINE_NOT_HERE))?;
-    let made_room = shelf.make_room();
-    made_room.map_err(|error| not_written(&path, &error))?;
     let written = attempt(bodies, source, (shelf, &path), underway, working);
-    if !matches!(written, Ok(true)) {
-        // Папка рядом с проектом появляется вместе с файлом, а не раньше.
+    // Папка рядом с проектом появляется вместе с файлом, а не раньше. Занята она — другое окно как раз кладёт туда своё.
+    if !matches!(written, Ok(true))
+        && let Ok(_held) = underway.tools().ahead.place.hold()
+    {
         KeptShelf::forget_folder_of(&path);
     }
     Ok(written?.then_some(path))
@@ -396,7 +450,18 @@ fn attempt(
     underway: &Underway<'_>,
     working: &Working<'_>,
 ) -> Result<bool, Refusal> {
-    let draft = underway.draft(Spot::Exactly(path.to_owned()))?;
+    let (place, draft) = {
+        // Папку заводят и занимают черновиком под замком: сосед, уходя, пустую убирает.
+        let (now, _held) = beside(underway)?;
+        if now != *shelf {
+            return Ok(false);
+        }
+        let place = entered(underway, path)?;
+        let made_room = shelf.make_room();
+        made_room.map_err(|error| not_written(path, &error))?;
+        let draft = underway.draft(Spot::Exactly(place.clone()))?;
+        (place, draft)
+    };
     let mut did = |share| {
         working.did(share);
         underway.report_in_loop(share);
@@ -407,18 +472,32 @@ fn attempt(
     }
     let ready = draft.seal()?;
     let (now, _held) = beside(underway)?;
-    if now != *shelf {
+    // Писали долго: и проект мог переехать, и ссылку могли перевести.
+    if now != *shelf || entered(underway, path)? != place {
         return Ok(false);
     }
-    // Целый файл не трогают никогда: под одним именем падение одно.
-    if shelf.is_taken_by_spoiled(path) {
-        confirmed(underway)?;
-        let removed = KeptShelf::remove(&[path.to_owned()]);
-        removed.map_err(|lost| not_written(path, &lost.why))?;
-    }
-    underway.publish(vec![ready])?;
+    put(ready, (shelf, path), &place, underway)?;
     bodies.stands_at(path, shelf)?;
     Ok(true)
+}
+
+/// Ставит готовый файл на место, пока папка за нами. Целый не трогают никогда: под одним именем падение одно. Испорченный уступает место, но не раньше, чем новому разрешили встать, а не встал
+/// новый — прежний возвращается. `path` — под каким именем его знает полка, `place` — где это на самом деле: о порче помнят по имени.
+pub(super) fn put(
+    ready: Ready,
+    (shelf, path): (&KeptShelf, &Path),
+    place: &Path,
+    underway: &Underway<'_>,
+) -> Result<(), Refusal> {
+    // Живёт до конца: что с прежним делать дальше, решает то, встал ли новый.
+    let _former = if shelf.is_taken_by_spoiled(path) {
+        confirmed(underway)?;
+        Some(Aside::of(place).map_err(|error| not_written(place, &error))?)
+    } else {
+        None
+    };
+    underway.publish(vec![ready])?;
+    Ok(())
 }
 
 /// Имя файла остаётся хозяину.

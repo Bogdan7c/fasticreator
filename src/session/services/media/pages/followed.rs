@@ -4,6 +4,7 @@
 //! ходит только наблюдатель, в своём потоке.
 use crate::{
     file_watch::{FileWatch, Standing, Stood, Unsettled},
+    model::per_row::Whereabouts,
     session::works::tools::Afresh,
 };
 use kernel::{ProjectTurn, Waker, reasons};
@@ -20,16 +21,6 @@ use std::{
 
 /// Под этим именем за файлами следит окно, а не служба.
 const ROW_PICTURES: &str = "row pictures";
-
-/// Что известно о месте файла.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Whereabouts {
-    /// На него ещё не смотрели, и скоро ответят.
-    Unknown,
-    Nowhere,
-    /// Настоящий путь: человек мог назвать файл через ссылку, а проект знает его под настоящим. Ссылку переведут — станет другим и он.
-    At(PathBuf),
-}
 
 /// Копия — та же самая память.
 #[derive(Clone)]

@@ -9,6 +9,8 @@ checked! {
     a_removal_is_the_same_by_every_way: DELETE,
     a_reversed_clip_is_the_same_by_every_way: REVERSE,
     a_graphic_is_the_same_by_every_way: FOLD,
+    a_graphic_is_broken_apart_by_every_way: BREAK,
+    an_end_is_cut_off_by_every_way: CUT_OFF,
     an_opacity_is_the_same_by_every_way: DIM,
     a_clip_is_switched_off_by_every_way: OFF,
     a_sound_goes_backward_by_every_way: BACKWARD,
@@ -76,6 +78,47 @@ const FOLD: Intent = Intent {
     program: |speaker, start| {
         let input = json!({ "clips": [id(start.shape)] });
         ask(speaker, "graphic.fold", input)
+    },
+    ends: DONE,
+};
+
+/// Монтаж: разобрать графику обратно на клипы.
+const BREAK: Intent = Intent {
+    name: "разобрать графику",
+    covers: &["graphic.break_apart"],
+    start: || {
+        let plain = Start::plain();
+        let fold = ("graphic.fold", json!({ "clips": [id(plain.shape)] }));
+        plain.prepared(&[fold])
+    },
+    hand: |window, start| {
+        click_chip(window, &start.compound().1);
+        window.press(Modifiers::ALT | Modifiers::SHIFT, Key::G);
+    },
+    program: |speaker, start| {
+        let (_, _, clip) = start.compound_with_clip();
+        ask(
+            speaker,
+            "graphic.break_apart",
+            json!({ "clips": [id(clip)] }),
+        )
+    },
+    ends: DONE,
+};
+
+/// Монтаж: отрезать у фигуры всё, что после плейхеда.
+const CUT_OFF: Intent = Intent {
+    name: "отрезать конец",
+    covers: &["clip.trim_to"],
+    start: Start::plain,
+    hand: |window, _| {
+        click_chip(window, "Rectangle");
+        playhead_at_second(window, 1);
+        window.press(Modifiers::ALT, Key::CloseBracket);
+    },
+    program: |speaker, start| {
+        let input = json!({ "clips": [id(start.shape)], "edge": "end", "at": "1s" });
+        ask(speaker, "clip.trim_to", input)
     },
     ends: DONE,
 };

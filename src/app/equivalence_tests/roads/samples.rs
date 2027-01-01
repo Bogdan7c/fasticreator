@@ -16,7 +16,7 @@ use crate::{
     },
     test_support::{DirectEdits as _, TempDir, sample_effect},
 };
-use media_engine::recording::leave_unfinished;
+use media_engine::recording::{leave_unfinished, unfinished_in};
 use protocol::{JobId, VariantId};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -461,7 +461,12 @@ fn services() -> Vec<Act> {
         Act {
             name: "voice.discard",
             // Убранной записи на прежнем месте тоже нет.
-            input: |_, scene| json!({ "file": leave_unfinished(&scene.out(VOICES), 1) }),
+            input: |_, scene| {
+                let file = leave_unfinished(&scene.out(VOICES), 1);
+                let found = unfinished_in(&scene.out(VOICES)).unwrap();
+                let own = found.iter().find(|own| own.path == file).unwrap();
+                json!({ "file": file, "sign": own.sign })
+            },
             apart: NOT_GRANTED,
             ..PLAIN
         },

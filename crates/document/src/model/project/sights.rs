@@ -21,7 +21,7 @@ use crate::model::{
     },
 };
 use projection::Projection;
-use std::sync::Arc;
+use std::{fmt, sync::Arc};
 
 #[cfg(test)]
 mod agreement;
@@ -94,7 +94,7 @@ struct ObjectView {
 
 /// Предметы, за которыми едут один клип и его маски. Считается один раз на правку документа, а
 /// спрашивают на каждый кадр.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct ClipSights {
     carrier: Option<Arc<ObjectView>>,
     masks: Vec<Arc<ObjectView>>,
@@ -120,6 +120,43 @@ pub struct ClipSights {
     pub(super) bodies: Option<SeenBodies>,
     /// Плашка, которая меряет себя по этому титру: езда посчитана до неё, а её собственного движения здесь нет. `None` — езда вся.
     pub(super) carried_up_to: Option<ClipId>,
+}
+
+/// По этому виду зовут файлы посчитанной физики, которые лежат рядом с проектами: лишнее слово здесь — и у всех людей она посчитается заново.
+impl fmt::Debug for ClipSights {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            carrier,
+            masks,
+            parent,
+            neighbour,
+            wrapped,
+            guide,
+            source,
+            ends,
+            grips,
+            steady,
+            frame,
+            bodies,
+            // Следует из связей самих клипов, а они в виде уже есть.
+            carried_up_to: _,
+        } = self;
+        formatter
+            .debug_struct("ClipSights")
+            .field("carrier", carrier)
+            .field("masks", masks)
+            .field("parent", parent)
+            .field("neighbour", neighbour)
+            .field("wrapped", wrapped)
+            .field("guide", guide)
+            .field("source", source)
+            .field("ends", ends)
+            .field("grips", grips)
+            .field("steady", steady)
+            .field("frame", frame)
+            .field("bodies", bodies)
+            .finish()
+    }
 }
 
 /// Клип, которого нет: ни предметов, ни стабилизации.

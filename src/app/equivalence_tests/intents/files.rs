@@ -346,7 +346,7 @@ const CUT_OFF: Intent = Intent {
     ends: DONE,
 };
 
-/// Она не нужна. Рука отвечает дважды, программа называет файл.
+/// Она не нужна. Рука отвечает дважды, программа называет файл и примету, с которой его нашла.
 const UNWANTED: Intent = Intent {
     name: "убрать недописанную запись голоса",
     covers: &["voice.find_unfinished", "voice.discard"],
@@ -367,8 +367,9 @@ const UNWANTED: Intent = Intent {
     program: |speaker, _| {
         let folder = cut_off_again(TO_DISCARD).join(VOICES);
         let found = speaker.work("voice.find_unfinished", json!({ "folders": [folder] }))?;
-        let cut_off = found[0]["found"][0]["file"].clone();
-        speaker.work("voice.discard", json!({ "file": cut_off }))?;
+        let cut_off = &found[0]["found"][0];
+        let input = json!({ "file": cut_off["file"], "sign": cut_off["sign"] });
+        speaker.work("voice.discard", input)?;
         take_thrown();
         Ok(())
     },

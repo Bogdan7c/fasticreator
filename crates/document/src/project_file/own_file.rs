@@ -327,7 +327,7 @@ impl OwnFile {
     }
 
     /// Берёт замок, если его ещё нет. Замков здесь не бывает — тоже успех: остаётся сверка.
-    fn hold(&self) -> Result<(), NotStored> {
+    pub fn hold(&self) -> Result<(), NotStored> {
         let guard = self.state().guard.clone();
         if matches!(&guard, Guard::Held(lock) if lock.is_held()) {
             return Ok(());

@@ -71,6 +71,8 @@ struct WindowRuntime {
     renderer: Renderer,
     window: Arc<Window>,
     repaint_at: Option<Instant>,
+    /// Сказано ли в заголовке, что микрофон открыт.
+    title_tells_of_microphone: bool,
     /// Файлы из файлового менеджера на Wayland; на X11 их приносит сам winit.
     file_drop: Option<WaylandDrop>,
     desktop_theme: DesktopTheme,
@@ -161,6 +163,7 @@ impl WindowRuntime {
             context,
             input,
             repaint_at: None,
+            title_tells_of_microphone: false,
             drop_policy: DroppedFramePolicy::new(
                 settings.surface_retry_delay,
                 settings.max_consecutive_surface_failures,
@@ -176,6 +179,15 @@ impl WindowRuntime {
             gpu: self.renderer.gpu(),
             textures: self.renderer.textures(),
             wake: Arc::new(move || context.request_repaint()),
+        }
+    }
+
+    /// Знак об открытом микрофоне в заголовке. Кадра он не ждёт: свёрнутому окну их не дают, а соврал бы знак именно там.
+    fn follow_microphone(&mut self, editor: &EditorApp) {
+        let is_open = editor.is_microphone_open();
+        if self.title_tells_of_microphone != is_open {
+            self.title_tells_of_microphone = is_open;
+            self.window.set_title(&editor.window_title());
         }
     }
 
@@ -535,6 +547,9 @@ impl ApplicationHandler<Call> for NativeHost {
         runtime.follow_file_drop();
         runtime.follow_desktop_theme();
         runtime.close_quiet_wheel();
+        if let Some(editor) = &self.editor {
+            runtime.follow_microphone(editor);
+        }
         if runtime
             .repaint_at
             .take_if(|deadline| *deadline <= Instant::now())

@@ -49,6 +49,7 @@ use super::knobs::{KnobValuesFile, knob_values_file};
 use super::labels::labels_file;
 use super::leads::lead_file;
 use super::luts::lut_files;
+use super::marks::WorkMarks;
 use super::masks::masks_file;
 use super::motions::motions_file;
 use super::outside::choices_file;
@@ -73,6 +74,7 @@ pub struct ProjectRecord<'a> {
     view: WindowView,
     next_number: Option<u64>,
     variants: Option<&'a Variants>,
+    marks: Option<&'a WorkMarks>,
     physics_left_at: &'a [PathBuf],
 }
 
@@ -85,6 +87,7 @@ impl<'a> ProjectRecord<'a> {
             view: WindowView::USUAL,
             next_number: Some(document.free_number()),
             variants: None,
+            marks: None,
             physics_left_at: &[],
         }
     }
@@ -100,6 +103,15 @@ impl<'a> ProjectRecord<'a> {
     pub const fn with_variants(self, variants: &'a Variants) -> Self {
         Self {
             variants: Some(variants),
+            ..self
+        }
+    }
+
+    /// То же вместе с тем, какая работа в эту запись вошла.
+    #[must_use]
+    pub const fn marked(self, marks: &'a WorkMarks) -> Self {
+        Self {
+            marks: Some(marks),
             ..self
         }
     }
@@ -132,6 +144,7 @@ impl<'a> ProjectRecord<'a> {
             view: WindowView::USUAL,
             next_number: None,
             variants: None,
+            marks: None,
             physics_left_at: &[],
         }
     }
@@ -151,6 +164,7 @@ pub fn encode<'a>(record: impl Into<ProjectRecord<'a>>) -> Result<Vec<u8>, Write
         view,
         next_number,
         variants,
+        marks,
         physics_left_at,
     } = record.into();
     let project = project_file(document, next_number);
@@ -169,6 +183,7 @@ pub fn encode<'a>(record: impl Into<ProjectRecord<'a>>) -> Result<Vec<u8>, Write
             copied_from: identity.copied_from.map(|id| id.to_string()),
         }),
         view: (view != WindowView::USUAL).then(|| view.into()),
+        marks: marks.cloned().unwrap_or_default(),
         // Описание документа.
         project,
         variants,
@@ -348,6 +363,11 @@ fn source_file(source: &crate::model::media::MediaSource) -> SourceFile {
             .collect(),
         // Путь к файлу материала, если он записан в документе.
         path: source.asset_path().map(str::to_string),
+        content: source.content_mark().map(|mark| mark.to_string()),
+        first_content: source
+            .first_content_mark()
+            .filter(|first| Some(*first) != source.content_mark())
+            .map(|mark| mark.to_string()),
     }
 }
 
@@ -733,6 +753,7 @@ mod tests {
                 // Путь к файлу материала.
                 corrections: Default::default(),
                 asset_path: Some("/media/clip.mp4".to_string()),
+                content: [None; 2],
             }],
             montage: MontageRestore {
                 tracks: vec![TrackRestore {

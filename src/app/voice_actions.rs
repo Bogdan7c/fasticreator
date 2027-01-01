@@ -7,7 +7,7 @@ use super::voice_recording::{
 use crate::editor::EditorAction;
 use crate::engine::recorder::{VoiceOrder, folders_for};
 use crate::model::ids::TrackId;
-use crate::model::project::{MediaPlace, Project};
+use crate::model::project::{MediaPlace, OtherTakes, Project};
 use crate::model::time::TimeRange;
 use crate::state::player::{PlayOrder, TransportAction};
 use crate::state::voice::VoiceView;
@@ -63,6 +63,7 @@ impl EditorApp {
         let rate = self.controller.document().settings().frame_rate();
         let cutoff = by.cutoff(self.controller.host());
         let begun = VoiceStart {
+            turn: self.take_turns.next(),
             project: self.controller.project_turn(),
             seat: self.controller.seat(),
             at: rate.frame_start_at(self.state.player.playhead()),
@@ -235,9 +236,23 @@ impl EditorApp {
         }
         self.follow_leaving_voices(context);
         self.advance_voice(context);
-        // Один признак на всё окно, и берут его у самого устройства.
+        self.state.microphone_is_open = self.is_microphone_open();
+    }
+
+    /// Слушает ли микрофон. Один признак на всё окно, и берут его у самого устройства, поэтому верен он и без кадра: свёрнутому окну кадров не дают.
+    pub(crate) fn is_microphone_open(&self) -> bool {
         let mut runs = self.voice.iter().chain(&self.leaving_voices);
-        self.state.microphone_is_open = runs.any(VoiceRecording::is_microphone_open);
+        runs.any(VoiceRecording::is_microphone_open)
+    }
+
+    /// Заголовок окна. Система показывает его и на панели задач, поэтому знак об открытом микрофоне виден и тогда, когда самого окна не видно.
+    pub(crate) fn window_title(&self) -> String {
+        let name = &self.config.copy.app_name;
+        if self.is_microphone_open() {
+            notices::microphone_in_title(name)
+        } else {
+            name.clone()
+        }
     }
 
     fn advance_voice(&mut self, context: &Context) {
@@ -309,7 +324,11 @@ impl EditorApp {
 fn shown_track(document: &Project, view: &VoiceView) -> Option<TrackId> {
     let end = view.start.checked_add(view.elapsed).ok()?;
     let range = TimeRange::new(view.start, end).ok()?;
-    match document.place_for_voice(range, &document.voice_takes(is_take)) {
+    let takes = OtherTakes {
+        older: document.voice_takes(is_take),
+        newer: Vec::new(),
+    };
+    match document.place_for_voice(range, &takes) {
         MediaPlace::Track(track) => Some(track),
         MediaPlace::NewTrack(_) => None,
     }

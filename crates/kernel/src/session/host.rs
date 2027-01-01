@@ -513,6 +513,13 @@ impl Host {
         self.0.within(|inside, now| inside.hub.start_job(job, now))
     }
 
+    /// Перед шагом, который не отменить (файл в папку человека): не отобрали ли к этому мигу право, на котором идёт работа, и не
+    /// отменили ли её.
+    pub fn is_still_wanted(&self, run: &JobRun) -> bool {
+        self.0
+            .within(|inside, now| inside.hub.is_still_wanted(run, now))
+    }
+
     pub fn report_job(&self, run: &JobRun, report: Report) {
         self.0
             .within(|inside, now| inside.hub.report_job(run, report, now));

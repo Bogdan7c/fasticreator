@@ -1,7 +1,8 @@
-//! Простая модель: какая работа где лежит. О том, как устроены запись, копии и вопросы, она не знает ничего, а помнит только, что из чего выросло и
-//! на что согласились.
+//! Простая модель: какая работа где лежит и какую из неё человек обязан получить назад. О том, как устроены запись, копии и вопросы, она не знает
+//! ничего, а помнит только, что из чего выросло и на что согласились.
 //!
-//! Утверждение у неё одно: ни одна подтверждённая правка не исчезла из всех мест сразу.
+//! Утверждений у неё два. Ни одна подтверждённая правка не исчезла из всех мест сразу. И следующий запуск предложит всё, что человек не сохранил и от
+//! чего не отказался, а первой — последнюю работу; старого поверх нового не предлагают вовсе.
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 
@@ -23,15 +24,53 @@ pub struct Found {
     pub is_copy: bool,
 }
 
+/// Работа одного проекта, как бы его ни открывали: спасённую копию открыли — линия прежняя.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Line(u32);
+
+/// Сбережённая работа, которую человеку ещё должны предложить.
+#[derive(Debug)]
+struct Owed {
+    line: Line,
+    work: Work,
+    /// Когда её взяли в копию.
+    at: u64,
+    /// И когда в последний раз: пришлось ли класть её снова, снаружи не видно.
+    again_at: u64,
+}
+
+/// Работа, которую класть пробовали, а диск не ответил.
+#[derive(Debug)]
+pub struct Late {
+    line: Line,
+    work: Work,
+    at: u64,
+}
+
+impl Late {
+    pub const fn line(&self) -> Line {
+        self.line
+    }
+
+    pub const fn work(&self) -> &Work {
+        &self.work
+    }
+}
+
 #[derive(Default)]
 pub struct Ledger {
     /// Что из чего выросло правками.
     grown: HashMap<Work, HashSet<Work>>,
-    /// Что лежало на диске в прошлый раз.
-    kept: HashSet<Work>,
+    /// Когда эта работа была открыта в последний раз. После отмены прежняя снова новее той, которую отменили.
+    open_at: HashMap<Work, u64>,
+    clock: u64,
+    /// Что лежало на диске в прошлый раз и с каких пор.
+    kept: HashMap<Work, u64>,
     /// Работа, которую просили записать: она вправе встать на место той, из которой выросла.
-    asked_to_save: HashSet<Work>,
-    /// Работа, отложенная копией, когда с проектом и правда расстались.
+    ///
+    /// И когда об этом просили: записали её такой, какой она тогда была.
+    asked_to_save: HashMap<Work, u64>,
+    /// Работа, которую положили копией: она вправе встать на место своей же прежней копии.
     set_aside: HashSet<Work>,
     /// Работа, с которой проект открыли из копии. Другая копия её не заменит: только запись в файл.
     rescued: HashSet<Work>,
@@ -41,24 +80,47 @@ pub struct Ledger {
     robbed: HashSet<Work>,
     /// Пустой проект, с которого начинают: терять в нём нечего.
     blank: HashSet<Work>,
+    /// Последняя самая свежая.
+    owed: Vec<Owed>,
+    /// Всё, что хоть раз клали копией.
+    copied: Vec<(Line, Work)>,
+    /// Работа, от которой человек ушёл отменой. Предложить её не обязаны, но и за ошибку это не считают.
+    undone: HashSet<Work>,
+    lines: u32,
 }
 
 impl Ledger {
     pub fn grows(&mut self, from: &Work, into: &Work) {
         let next = self.grown.entry(from.clone()).or_default();
         next.insert(into.clone());
+        if self.open_at.contains_key(into) {
+            self.undone.insert(from.clone());
+        }
+        self.is_open(into);
+    }
+
+    /// Эта работа сейчас перед человеком.
+    pub fn is_open(&mut self, work: &Work) {
+        self.clock += 1;
+        self.open_at.insert(work.clone(), self.clock);
     }
 
     pub fn is_blank(&mut self, work: Work) {
+        self.is_open(&work);
         self.blank.insert(work);
     }
 
     pub fn is_asked_to_save(&mut self, work: &Work) {
-        self.asked_to_save.insert(work.clone());
+        self.clock += 1;
+        self.asked_to_save.insert(work.clone(), self.clock);
     }
 
     pub fn was_asked_to_save(&self, work: &Work) -> bool {
-        self.asked_to_save.contains(work)
+        self.asked_to_save.contains_key(work)
+    }
+
+    pub fn was_set_aside(&self, work: &Work) -> bool {
+        self.set_aside.contains(work)
     }
 
     pub fn is_set_aside(&mut self, work: &Work) {
@@ -82,6 +144,107 @@ impl Ledger {
         self.given_up.clear();
     }
 
+    /// Проект открыли. Спасённый — это по-прежнему та же работа, а остальные начинают свою.
+    pub fn line_of(&mut self, rescued: Option<&Work>) -> Line {
+        let owed = self.owed.iter().rev();
+        let known = rescued.and_then(|work| {
+            let mut owed = owed.filter(|owed| owed.work == *work);
+            owed.next().map(|owed| owed.line)
+        });
+        known.unwrap_or_else(|| {
+            self.lines += 1;
+            Line(self.lines)
+        })
+    }
+
+    /// Работа этой линии сбережена копией, и предложить обязаны её. Прежняя той же линии после этого не нужна.
+    pub fn owes(&mut self, line: Line, work: &Work) {
+        let late = self.is_late(line, work);
+        let is_known = |owed: &&mut Owed| owed.line == line && owed.work == *work;
+        match self.owed.iter_mut().find(is_known) {
+            Some(known) => known.again_at = late.at,
+            None => self.owes_late(late),
+        }
+    }
+
+    pub fn is_late(&mut self, line: Line, work: &Work) -> Late {
+        self.clock += 1;
+        let (work, at) = (work.clone(), self.clock);
+        Late { line, work, at }
+    }
+
+    /// То же, а копия легла позже, чем её взяли. Новее сбережённой с тех пор она уже могла и не быть.
+    pub fn owes_late(&mut self, late: Late) {
+        let Late { line, work, at } = late;
+        let has_newer = |owed: &Owed| owed.line == line && owed.at > at;
+        if !self.owed.iter().any(has_newer) {
+            self.is_settled(line);
+            self.copied.push((line, work.clone()));
+            let again_at = at;
+            self.owed.push(Owed {
+                line,
+                work,
+                at,
+                again_at,
+            });
+        }
+    }
+
+    /// Записать, что о копии этой линии спрашивать не надо, сейчас негде: могут спросить и ещё раз.
+    pub fn may_be_asked_again(&mut self, line: Line) {
+        // И о прежних копиях той же работы: убрать их тоже было нельзя.
+        let copied = self.copied.iter().filter(|(own, _)| *own == line);
+        self.undone.extend(copied.map(|(_, work)| work.clone()));
+    }
+
+    /// В файле лежит `saved`. Есть ли в нём и та, которую эта линия оставила в копии. `None` — взяли её в копию и раньше, и позже, чем просили записать.
+    pub fn is_in_the_file(&self, line: Line, saved: &Work) -> Option<bool> {
+        let asked_at = self.asked_to_save.get(saved);
+        let owed = self.owed.iter().find(|owed| owed.line == line);
+        let (Some(asked_at), Some(owed)) = (asked_at, owed) else {
+            return Some(false);
+        };
+        match (owed.at <= *asked_at, owed.again_at <= *asked_at) {
+            _ if owed.work == *saved => Some(true),
+            (true, false) => None,
+            (is_earlier, _) => Some(is_earlier),
+        }
+    }
+
+    /// Работу этой линии записали в файл, или человек от неё отказался: предлагать нечего.
+    pub fn is_settled(&mut self, line: Line) {
+        self.owed.retain(|owed| owed.line != line);
+    }
+
+    /// То, что предложил запуск, самое свежее первым. `held` — работа, с которой сидят в другом окне: о ней молчат.
+    pub fn check_offered(&self, offered: &[Work], held: Option<Line>) -> Result<(), String> {
+        let owed = self.owed.iter().filter(|owed| Some(owed.line) != held);
+        let owed: Vec<_> = owed.collect();
+        let missing = owed.iter().find(|owed| !offered.contains(&owed.work));
+        if let Some(missing) = missing {
+            return Err(format!("не предложили {missing:?}"));
+        }
+        let owed_as = |work: &Work| owed.iter().find(|owed| owed.work == *work);
+        let spare = offered.iter().find(|work| {
+            let is_owed = owed_as(work).is_some();
+            !is_owed && !self.undone.contains(work)
+        });
+        if let Some(spare) = spare {
+            return Err(format!("предложили лишнее {spare:?}, а должны {owed:?}"));
+        }
+        let first = offered.iter().find_map(owed_as);
+        let is_the_last = |first: &Owed| owed.iter().all(|owed| owed.at <= first.again_at);
+        // Пустых проектов бывает и два: по содержимому их не различить, и годится любой.
+        let is_any_last = |first: &Owed| {
+            let mut alike = owed.iter().filter(|owed| owed.work == first.work);
+            alike.any(|own| is_the_last(own))
+        };
+        if first.is_some_and(|first| !is_any_last(first)) {
+            return Err(format!("первой предложили {first:?} из {owed:?}"));
+        }
+        Ok(())
+    }
+
     /// С работой `work` расстались: в памяти её больше нет.
     pub fn check_parted(&self, work: &Work, disk: &[Found]) -> Result<(), String> {
         let is_safe = self.blank.contains(work)
@@ -93,16 +256,24 @@ impl Ledger {
             .ok_or_else(|| format!("из памяти пропала {work:?}"))
     }
 
-    /// Всё, что лежало на диске, на месте. Или вместо него лежит то, что из него выросло и что просили записать либо отложили, расставаясь.
-    pub fn check_disk(&mut self, disk: &[Found]) -> Result<(), String> {
-        for former in &self.kept {
+    /// Всё, что лежало на диске, на месте. Или вместо него лежит то, что из него выросло и что просили записать либо отложили копией.
+    /// `open` — то, что сейчас открыто в окнах.
+    pub fn check_disk(&mut self, disk: &[Found], open: &[&Work]) -> Result<(), String> {
+        for (former, landed_at) in &self.kept {
             let is_here = |found: &Found| found.work == *former;
             let took_its_place = |found: &Found| {
                 let is_agreed = match found.is_copy {
                     true => self.set_aside.contains(&found.work) && !self.rescued.contains(former),
-                    false => self.asked_to_save.contains(&found.work),
+                    false => self.asked_to_save.contains_key(&found.work),
                 };
-                is_agreed && self.has_grown_into(former, &found.work)
+                // Человек мог и вернуться к ней отменой, уже после просьбы записать следующую: тогда она у него перед глазами.
+                let is_here = open.contains(&former);
+                let has_grown = || self.has_grown_into(former, &found.work);
+                // А мог вернуться и уйти дальше другой дорогой. Записать следующую просили, когда прежняя уже лежала на диске: тогда она и правда следующая.
+                let asked_at = self.asked_to_save.get(&found.work);
+                let is_next = !found.is_copy && asked_at.is_some_and(|at| at > landed_at);
+                let is_newer = self.is_newer(former, &found.work);
+                is_agreed && (is_newer || (is_here || is_next) && has_grown())
             };
             let is_safe = self.blank.contains(former)
                 || self.given_up.contains(former)
@@ -113,8 +284,18 @@ impl Ledger {
                 return Err(format!("с диска пропала {former:?}"));
             }
         }
-        self.kept = disk.iter().map(|found| found.work.clone()).collect();
+        let now = disk.iter().map(|found| {
+            let landed_at = self.kept.get(&found.work).copied();
+            (found.work.clone(), landed_at.unwrap_or(self.clock))
+        });
+        self.kept = now.collect();
         Ok(())
+    }
+
+    /// Выросла ли `into` из `from` и была ли открыта позже. Одного родства мало: после отмены прежняя выросла из следующей, а следующая из прежней, и
+    /// старый снимок поверх нового сошёл бы за законный.
+    fn is_newer(&self, from: &Work, into: &Work) -> bool {
+        self.open_at.get(into) >= self.open_at.get(from) && self.has_grown_into(from, into)
     }
 
     fn has_grown_into(&self, from: &Work, into: &Work) -> bool {

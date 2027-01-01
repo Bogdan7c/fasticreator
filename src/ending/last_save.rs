@@ -10,8 +10,8 @@ use crate::{
     project_file::AtomicProjectWriter,
     refusal_words::not_kept_text,
     session::project::{
-        Destination, LOOKS_EVERY, Lifetime, Lost, NotKept, NotWritten, PLACE_ANSWERS_WITHIN,
-        ProjectHome, SafePlaces, Work, has_nothing_to_lose, in_time, within,
+        Destination, LOOKS_EVERY, Lost, NotSafe, NotWritten, PLACE_ANSWERS_WITHIN, ProjectHome,
+        SafePlaces, Work, has_nothing_to_lose, in_time, within,
     },
     terminal::say,
 };
@@ -58,15 +58,6 @@ pub enum WhyAside {
     TooSlow,
     #[error("{0}")]
     NotWritten(NotWritten),
-}
-
-/// Почему работу нельзя считать сбережённой.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum NotSafe {
-    /// Её нет нигде, кроме памяти программы.
-    Nowhere(NotKept),
-    /// Копия есть, но на диск её не взяло ни одно место, и перезагрузка её сотрёт.
-    UntilRestart { copy: PathBuf, why: NotKept },
 }
 
 /// Срок, который дан диску. Пока файл собирают в памяти, он не идёт: большой проект собирают дольше, чем диск его пишет.
@@ -136,9 +127,10 @@ impl LastSave {
         };
         // С этого мига речь об этой работе и об этих копиях, что бы ни открыли, пока её собирают.
         let work = Arc::new(Work::of(&self.host, &self.home));
-        match self.keep_aside(&work, &place_waits) {
+        match self.home.keep_safe(&work, &place_waits) {
             Ok(copy) => {
                 self.is_settled();
+                let copy = copy.path().to_owned();
                 Ok(Kept::Aside { copy, why })
             }
             Err(why) => {
@@ -219,42 +211,6 @@ impl LastSave {
         }
     }
 
-    /// Кладёт копию туда, где она уцелеет. Нет такого места — хотя бы туда, где она доживёт до перезагрузки.
-    fn keep_aside(
-        &self,
-        work: &Arc<Work>,
-        patience: &dyn Fn() -> Duration,
-    ) -> Result<PathBuf, NotSafe> {
-        let why = match self.put(work, Lifetime::Lasting, patience) {
-            Ok(copy) => return Ok(copy),
-            Err(why) => why,
-        };
-        Err(match self.put(work, Lifetime::UntilRestart, patience) {
-            Ok(copy) => NotSafe::UntilRestart { copy, why },
-            // Надёжных мест могло не быть вовсе: тогда причина у того, что нашлось.
-            Err(other) if why == NotKept::NoPlace => NotSafe::Nowhere(other),
-            Err(_) => NotSafe::Nowhere(why),
-        })
-    }
-
-    /// Кладёт копию и только потом убирает прежнюю: система может просить закончить и раз, и сто, а копия остаётся одна, последняя.
-    fn put(
-        &self,
-        work: &Arc<Work>,
-        wanted: Lifetime,
-        patience: &dyn Fn() -> Duration,
-    ) -> Result<PathBuf, NotKept> {
-        let kept = self.home.put_somewhere(work, wanted, patience)?;
-        if wanted == Lifetime::Lasting {
-            // Записи, ждать которых перестали, узнают об этом, когда проснутся.
-            work.is_safe();
-        }
-        let path = kept.path().to_owned();
-        let (home, work) = (self.home.clone(), work.clone());
-        within(patience, move || home.is_safe_in_copy(&work, &kept, wanted));
-        Ok(path)
-    }
-
     fn note_lost(&mut self, work: &Work, why: &NotSafe, patience: &dyn Fn() -> Duration) {
         let (why, copy) = match why {
             NotSafe::Nowhere(why) => (why, None),
@@ -264,6 +220,7 @@ impl LastSave {
             project: work.name().to_owned(),
             why: not_kept_text(why),
             copy,
+            marks: work.marks().clone(),
         };
         if self.lost.as_ref().is_some_and(|(_, known)| *known == lost) {
             return;

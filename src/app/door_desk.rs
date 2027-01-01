@@ -57,6 +57,7 @@ fn name_of_touched(touched: &NamedObject, document: &Project) -> String {
 impl EditorApp {
     /// Раз в кадр: дверь следует за настройками, а просьбы снаружи — за человеком.
     pub(super) fn follow_door(&mut self, context: &Context) {
+        self.follow_presence(context);
         // Снимок лежит на столе раньше, чем дверь впустит первого.
         self.tell_window(context);
         let settings = self.workspace.settings();

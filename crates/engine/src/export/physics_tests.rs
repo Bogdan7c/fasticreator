@@ -141,7 +141,11 @@ fn written_of(
     let settings = settings(&task);
     let physics = foretell(&timeline, &settings);
     let cancel = AtomicBool::new(false);
-    let outcome = write_down(project, &physics, &cancel, &mut |_| {}, |watch| {
+    // Слово редактора о переезде лежит заранее: здесь проверяют физику, а не право на файл.
+    let (say, word) = std::sync::mpsc::channel();
+    say.send(()).unwrap();
+    let heard = (&cancel, &word);
+    let outcome = write_down(project, &physics, heard, &mut |_| {}, |watch| {
         export_watched_with_ready_picture(
             ExportErrand::default(),
             &gpu(),

@@ -9,6 +9,7 @@ use crate::model::settings::{FrameRate, FrameSize};
 use crate::model::source_color::SourceColor;
 // Импортируем точное время и интервал: длительность источника и диапазон формы волны.
 use crate::model::time::{Time, TimeRange};
+use document::file_stamp::ContentMark;
 use media_engine::analysis::LoudnessProfile;
 use std::sync::Arc;
 
@@ -30,6 +31,7 @@ pub struct SourceReport {
     /// Неподвижная картинка.
     still: bool,
     color: SourceColor,
+    mark: Option<ContentMark>,
 }
 
 // Реализация сборки и чтения отчёта об источнике.
@@ -52,6 +54,7 @@ impl SourceReport {
             frame_rate: None,
             still: false,
             color: SourceColor::AsRecorded,
+            mark: None,
         }
     }
 
@@ -101,6 +104,12 @@ impl SourceReport {
         self.color
     }
 
+    /// По какой примете это содержимое потом узнают.
+    #[must_use]
+    pub const fn with_mark(self, mark: Option<ContentMark>) -> Self {
+        Self { mark, ..self }
+    }
+
     /// Неподвижная картинка: длительность в отчёте условная.
     pub const fn into_still_image(self) -> Self {
         Self {
@@ -116,6 +125,7 @@ impl SourceReport {
     /// Что нашлось в самом файле: этим обновляют источник, файл которого переписали. Отказ — материала в нём нет.
     pub fn content(&self) -> Result<FileContent, ModelError> {
         let content = FileContent::new(self.streams(), self.duration())?;
+        let content = content.with_mark(self.mark);
         let content = match self.frame_size {
             Some(size) => content.with_frame_size(size)?,
             None => content,
@@ -131,6 +141,7 @@ impl SourceReport {
         let spec = MediaSourceSpec::new(path.file_name(), self.streams(), self.duration())
             // По пути библиотека отличит доступный файл.
             .with_path(path.as_str())
+            .with_mark(self.mark)
             .with_color(self.color());
         // У звука размера кадра нет, и выдумывать его незачем.
         let spec = match self.frame_size() {

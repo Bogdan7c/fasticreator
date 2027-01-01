@@ -8,6 +8,7 @@
 // Импортируем стандартные коллекции: множество занятых номеров и дорожки групп связей.
 use super::frames::Formats;
 use super::{ClipEnds, EndLengths, TemplateMark};
+use crate::file_stamp::ContentMark;
 use crate::model::belonging::Belonging;
 use crate::model::beside::Beside;
 use crate::model::copies::{Copies, ZoneNumber};
@@ -90,6 +91,8 @@ pub struct SourceRestore {
     pub corrections: EffectStack,
     // Путь к файлу материала, если он записан в файле проекта.
     pub asset_path: Option<String>,
+    /// Каким содержимое файла видели в последний раз и каким — впервые.
+    pub content: [Option<ContentMark>; 2],
 }
 
 // Описание клипа в прочитанном файле.
@@ -355,6 +358,8 @@ impl Project {
                 // Источник без пути остаётся непривязанным к файлу.
                 None => built,
             };
+            let [now, first] = source.content;
+            let built = built.with_content(now, first);
             // Кладём источник в реестр: повтор номера отсекает и сам реестр.
             media.add(built).map_err(RestoreError::SourceRejected)?;
         }
@@ -855,6 +860,7 @@ mod tests {
             // Путь запишем отдельным тестом.
             corrections: Default::default(),
             asset_path: None,
+            content: [None; 2],
         }
     }
 

@@ -77,7 +77,7 @@ impl Desk {
             variant: VariantId::MAIN,
             files: Vec::new(),
             rights: Vec::new(),
-            permit: None,
+            warrant: None,
             jobs_at_most: 1,
         }
     }
