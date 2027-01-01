@@ -362,7 +362,9 @@ fn killed_while_copying(life: &mut Life) {
 /// Работу записали в файл, а убрать копии не успели: программу убили. Всё, что в них есть, лежит и в файле, и предлагать их нельзя.
 fn killed_after_saving(life: &mut Life) {
     let is_hung = life.disk.now().is_held || life.copies.is_held();
-    if is_hung || life.app.save.location().is_none() {
+    // Пока висит вопрос, запись на него и отвечает: проект тут же сменяется, и это уже другое дело.
+    let is_asked = life.app.save.question().is_some();
+    if is_hung || is_asked || life.app.save.location().is_none() {
         return;
     }
     let survivors = Survivors::of(life);

@@ -194,6 +194,10 @@ impl ProjectDesk {
 
     /// Пишет документ сюда. Сорвавшийся Save As не уводит проект с прежнего места: файл станет своим после удачной записи.
     fn start_write_to(&self, to: Destination, person: &mut dyn Person, purpose: Purpose) -> Begun {
+        if self.has_no_scribe {
+            // Начатую запись было бы некому кончить, и файл остался бы занят навсегда.
+            return Begun::No;
+        }
         if self.after_write.is_some() {
             // Расставание продолжается: в эту запись попадёт всё, что чужие успели.
             self.host.refuse_edits(NoEdits::Parting);
