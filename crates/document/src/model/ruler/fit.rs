@@ -50,9 +50,14 @@ pub fn text_area(clip: &Clip, at: Time, sights: &ClipSights) -> Option<LaidArea>
 }
 
 fn corners_on_plate(title: &WrappedTitle<'_>, frame: FrameSize) -> Vec<MaskVector> {
-    let letters = letters_box(title.clip, title.moment, frame);
-    let corners = letters.into_iter().flat_map(LaidArea::corners);
+    let corners = letters_corners(title.clip, title.moment, frame).into_iter();
     corners.map(|corner| title.on_plate(corner)).collect()
+}
+
+/// Углы того, что у титра написано, в его собственных точках.
+pub(crate) fn letters_corners(title: &Clip, at: Time, frame: FrameSize) -> Vec<MaskVector> {
+    let letters = letters_box(title, at, frame);
+    letters.into_iter().flat_map(LaidArea::corners).collect()
 }
 
 /// Рамки фигуры сейчас и после того, как ей велят облегать `titles`.

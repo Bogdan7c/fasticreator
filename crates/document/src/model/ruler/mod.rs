@@ -27,6 +27,8 @@ pub use area::{
 };
 pub use copies::{CopiesMoment, copies_look};
 pub use edges::{line_on_screen, plain_sides, silhouette_of, size_on_screen};
+#[cfg(test)]
+pub(crate) use fit::letters_corners;
 pub use fit::{fitted_area, frames_when_wrapped, shape_area, text_area};
 pub use guide::{SeenShape, is_led_line};
 pub use letters::{
