@@ -121,6 +121,11 @@ impl SurfaceSearch {
         here.found.get(self.index(here))
     }
 
+    /// По поверхности щёлкнули, а выбор ещё не забрали.
+    pub const fn is_choosing(&self) -> bool {
+        self.is_picked
+    }
+
     /// Готов ли ответ о выбранной точке. Внутренний `None` — плоского там нет.
     pub fn take_picked(&mut self) -> Option<Option<FoundSurface>> {
         let here = self.here.as_ref()?;

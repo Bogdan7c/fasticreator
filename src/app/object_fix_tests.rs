@@ -86,6 +86,12 @@ fn take(window: &mut Window, label: &str) {
 }
 
 fn drag(window: &mut Window, from: Pos2, to: Pos2, modifiers: Modifiers) {
+    drag_and_minimize(window, from, to, modifiers);
+    wait(window);
+}
+
+/// То же перетаскивание, но последний его кадр — тот, где отпустили кнопку.
+fn drag_and_minimize(window: &mut Window, from: Pos2, to: Pos2, modifiers: Modifiers) {
     hover(window, from);
     window.harness.event(Event::ModifiersChanged(modifiers));
     press(window, from, true, modifiers);
@@ -105,7 +111,18 @@ fn drag(window: &mut Window, from: Pos2, to: Pos2, modifiers: Modifiers) {
     input
         .events
         .extend([release, Event::ModifiersChanged(Modifiers::NONE)]);
-    wait(window);
+    window.harness.step();
+}
+
+/// Мазок отпустили и тут же свернули окно: правка маски уже в документе.
+#[test]
+fn a_stroke_ended_by_the_last_frame_is_kept() {
+    let (mut window, clip) = cut_out();
+    take(&mut window, "Remove");
+    let at = middle(&window);
+    let to = at + Vec2::new(60.0, 0.0);
+    drag_and_minimize(&mut window, at, to, Modifiers::NONE);
+    assert_eq!(objects(&window, clip)[0].fixes.len(), 1);
 }
 
 #[test]
