@@ -631,6 +631,7 @@ impl Craft for Beats {
 | `edit_directly`, `read_files` | берут файл в проект | `media.import`, `drawing.import`, `drawing.refresh`, `table.import`, `table.refresh`, `media.source.relink`, `project.open` |
 | — | остановка своего | `job.cancel`, `speech.stop`, `voice.stop`, `cache.forget` |
 | `read_content` | услышать самому | `sound.hear` |
+| `save_project`, `write_files` | файлы рядом с проектом | `physics.keep`, `physics.forget`, `physics.move` |
 | `engineering` | копии, пробы и кеш | `cache.prepare`, `cache.measure`, `cache.clear`, `cache.tidy`, `proxy.try` |
 | `read_project` | ход расчёта | `speech.status`, `voice.status`, `masks.progress`, `tracking.surface.progress`, `stabilize.progress`, `cache.progress`, `cache.clips`, `cache.frames` |
 | `read_project` | какая ветка показана | `variant.choose` |
