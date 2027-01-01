@@ -13,22 +13,26 @@ use super::{
     postponed::{Lack, Request},
     range::{AskedRange, FramesInput, do_range},
     told::{self, CLIPS, FRAMES, clips_of, frames_of, frames_total, totals_of},
-    turns::{Drops, Urgent, Waits},
+    turns::{Drops, Obstacles, Urgent, Waits},
 };
 use crate::{
     engine::to_media_time,
     model::{knowledge::Knowledge, project::Project},
-    session::works::{
-        craft::{
-            About, Asking, Craft, Described, Inputs, Made, Ordered, SignsOfLife, Telling, Wanted,
+    session::{
+        services::objects::ObjectMemory,
+        works::{
+            craft::{
+                About, Asking, Craft, Described, Inputs, Made, Ordered, SignsOfLife, Telling,
+                Wanted,
+            },
+            standing::Situation,
+            tools::Memory,
+            underway::Underway,
         },
-        standing::Situation,
-        tools::Memory,
-        underway::Underway,
     },
 };
 use kernel::{Frozen, Reading, ReadingAsked, reasons};
-use media_engine::{films::FilmStyle, time::MediaTime};
+use media_engine::{films::FilmStyle, steady::EdgePart, time::MediaTime};
 use protocol::{ActsOn, HistoryEffect, Refusal, RefusalCode, Right, Value, VariantId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -134,18 +138,24 @@ impl Prepare {
         due.collect()
     }
 
-    /// Тот же выбор, что в `wanted`, но посреди работы: на то, что видно теперь.
-    fn choice<'a>(&self, underway: &'a Underway<'_>) -> Choice<'a> {
+    /// Ушёл ли человек от куска, за который взялись. Выбирают заново, как в `wanted`, но по тому, что видно теперь.
+    fn has_left(&self, piece: &Piece, chosen_at: MediaTime, underway: &Underway<'_>) -> bool {
         let tools = underway.tools();
         let known = &tools.ahead.known;
-        Choice {
+        let rules = underway.settings().ahead;
+        let obstacles = known.preparing.obstacles();
+        let lacking_edges = lacking_edges(obstacles, tools.objects.memory());
+        let choice = Choice {
             known,
-            rules: underway.settings().ahead,
-            obstacles: known.preparing.obstacles(),
+            rules,
+            obstacles,
             is_cache_full: known.preparing.is_cache_full(&tools.media.memory.cache),
             drops: self.urgent.drops(),
             playhead: to_media_time(tools.attention.looked_at().moment),
-        }
+            lacking_edges: &lacking_edges,
+            style: known.films.trials().map(|trials| rules.style(&trials)),
+        };
+        choice.has_left(piece, chosen_at)
     }
 
     /// Рассказывает планам то, что изменилось не в монтаже: окно могли и свернуть, а кадра от него не дождаться.
@@ -159,6 +169,14 @@ impl Prepare {
             known.frames.sources_arrived();
         }
         style
+    }
+}
+
+/// Каких кусков краёв не хватает. Сами за них берутся, только когда монтаж показывает окно.
+fn lacking_edges(obstacles: Obstacles, objects: &ObjectMemory) -> Vec<EdgePart> {
+    match obstacles.shows {
+        Some(_) => objects.steady().lacking_edges(),
+        None => Vec::new(),
     }
 }
 
@@ -242,11 +260,7 @@ impl Craft for Prepare {
         {
             return Vec::new();
         }
-        // Сами берутся, только когда монтаж показывает окно.
-        let lacking_edges = match obstacles.shows {
-            Some(_) => now.memory.objects.steady().lacking_edges(),
-            None => Vec::new(),
-        };
+        let lacking_edges = lacking_edges(obstacles, &now.memory.objects);
         let is_cache_full = known.preparing.is_cache_full(&now.memory.media.cache);
         let again = self.postponed(now, is_cache_full);
         let playhead = to_media_time(attention.looked_at().moment);
@@ -308,7 +322,7 @@ impl Craft for Prepare {
             } => {
                 let obstacles = underway.tools().ahead.known.preparing.obstacles();
                 let pace = pace_of(piece, obstacles, underway.settings().calm);
-                let has_left = || self.choice(underway).has_left(piece, *chosen_at);
+                let has_left = || self.has_left(piece, *chosen_at, underway);
                 let mut say = |share: f32| underway.report(share);
                 let mut helper = Helper::default();
                 let how = (pace, Taken::ByItself(&has_left));
