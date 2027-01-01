@@ -3,7 +3,7 @@
 //! Помнит это одна память на программу. Пишут в неё службы ввоза и обновления, а читают окно, чужие программы и службы же, когда решают, не пора ли обновить. На диск
 //! ходит только наблюдатель, в своём потоке.
 use crate::{
-    file_watch::{FileWatch, Standing, Unsettled},
+    file_watch::{FileWatch, Standing, Stood, Unsettled},
     session::works::tools::Afresh,
 };
 use kernel::{Waker, reasons};
@@ -107,11 +107,16 @@ impl Followed {
     }
 
     /// Каким файл стоит, когда его никто не трогает. `None` — на него ещё не смотрели.
-    pub(in crate::session::services::media) fn stands(&self, path: &Path) -> Option<Standing> {
+    fn stands(&self, path: &Path) -> Option<Standing> {
         self.0.watch.get()?.as_ref()?.settled(path)
     }
 
-    /// То же словами: по ним видно, что он стал другим.
+    /// Каким его застали впервые и каким он стоит теперь.
+    pub(in crate::session::services::media) fn stood(&self, path: &Path) -> Option<Stood> {
+        self.0.watch.get()?.as_ref()?.stood(path)
+    }
+
+    /// Каким он стоит, словами: по ним видно, что он стал другим.
     pub(super) fn standing(&self, path: &Path) -> Option<String> {
         self.stands(path).map(|standing| standing.written_out())
     }

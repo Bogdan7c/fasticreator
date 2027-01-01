@@ -285,8 +285,8 @@ impl Craft for Renew {
         let records: Vec<_> = records
             .map(|(_, source, path)| (source.content_key(), Path::new(*path)))
             .collect();
-        let stands = |path| media.pages.stands(path);
-        let changed = media.files.changed(now.open.project, &records, stands);
+        let stood = |path| media.pages.stood(path);
+        let changed = media.files.changed(now.open.project, &records, stood);
         let wanted = sources.into_iter().zip(changed);
         let wanted = wanted.filter_map(|((frozen, source, path), change)| {
             let (variant, media) = (frozen.variant.0, source.id());

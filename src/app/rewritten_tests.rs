@@ -45,8 +45,12 @@ impl Studio {
         }
     }
 
+    /// Подменяет файл целиком: недописанного никто не застанет.
     fn writes(&self, file: usize, length: f64) {
-        std::fs::write(&self.files[file], tone(length, 0.2)).unwrap();
+        let file = &self.files[file];
+        let fresh = file.with_extension("fresh");
+        std::fs::write(&fresh, tone(length, 0.2)).unwrap();
+        std::fs::rename(&fresh, file).unwrap();
     }
 
     fn source(&mut self, file: usize) -> MediaSource {

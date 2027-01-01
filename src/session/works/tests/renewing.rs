@@ -57,8 +57,11 @@ impl Stand {
         self.bench.rests();
     }
 
+    /// Подменяет файл целиком, как делает большинство программ: недописанного никто не застанет, сколько бы машина ни медлила.
     fn writes(&self, content: &[u8]) {
-        std::fs::write(&self.file, content).unwrap();
+        let fresh = self.file.with_extension("fresh");
+        std::fs::write(&fresh, content).unwrap();
+        std::fs::rename(&fresh, &self.file).unwrap();
     }
 
     fn source(&self) -> MediaSource {
@@ -141,6 +144,34 @@ fn a_file_may_be_away_for_a_moment() {
     std::fs::rename(&aside, &stand.file).unwrap();
     let told = stand.renewed_since(first);
     assert_eq!((told.length_is, told.problem), (LengthIs::Same, None));
+}
+
+/// Программа пишет поверх прежнего и замирает на полпути. Недописанное могли успеть прочесть, но последним словом остаётся целый файл.
+#[test]
+fn a_file_written_with_a_pause_is_read_whole_in_the_end() {
+    use std::io::Write as _;
+    let stand = Stand::new("renew-slow");
+    let whole = tone(3.0, 0.1);
+    let (half, rest) = whole.split_at(whole.len() / 2);
+    let first = stand.content();
+    let mut file = std::fs::File::create(&stand.file).unwrap();
+    file.write_all(half).unwrap();
+    stand.renewed_since(first);
+    file.write_all(rest).unwrap();
+    drop(file);
+    let is_whole = || {
+        let jobs = stand.bench.jobs_of(RENEW).into_iter();
+        // Чтение, посреди которого файл дописали, кончается отказом, и за ним идёт следующее.
+        let last = jobs.max_by_key(|job| job.id).unwrap();
+        let JobState::Done { result } = last.state else {
+            return false;
+        };
+        let told = Renewal::told(&result.unwrap()).unwrap();
+        told.length == Some(3.0) && told.problem.is_none()
+    };
+    stand.bench.until_so("целого файла", is_whole);
+    let quiet = shown_wave(&stand.bench, stand.content());
+    assert!(quiet < 0.2, "{quiet}");
 }
 
 /// Под прежним именем лежит мусор: прежнего там всё равно нет, и об этом сказано. Записали хороший — прочли его.

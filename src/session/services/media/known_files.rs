@@ -2,11 +2,14 @@
 //!
 //! Сам файл узнаёт наблюдатель ([`Followed`](super::pages::followed::Followed)), а здесь помнят, о каком из его состояний говорит документ. Запись библиотеки узнают по её ревизии: у неё она одна на все
 //! ветки, где запись стоит, и новая после каждого чтения.
-use crate::{file_watch::Standing, model::time::Time};
+use crate::{
+    file_watch::{Standing, Stood},
+    model::time::Time,
+};
 use document::{file_stamp::FileStamp, model::media::MediaContentKey};
 use kernel::ProjectTurn;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
@@ -35,6 +38,11 @@ struct SeenFile {
 }
 
 impl SeenFile {
+    /// О нём ещё ничего не слышали.
+    const fn is_unheard(&self) -> bool {
+        self.stamp.is_none() && !self.was_away
+    }
+
     fn look(&mut self, now: Standing) {
         match now {
             Standing::Here(stamp) => {
@@ -55,13 +63,13 @@ impl KnownFiles {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// У каких записей файл с тех пор другой: после которой перемены его пора прочесть. Порядок тот же. `standing` — каким файл стоит; `None` — на него ещё не смотрели. Пропавший
+    /// У каких записей файл с тех пор другой: после которой перемены его пора прочесть. Порядок тот же. `stood` — каким файл застали и каким он стоит; `None` — на него ещё не смотрели. Пропавший
     /// файл не читают: программы часто пишут новый, убрав прежний, и вернуться он может через миг.
     pub(super) fn changed<'a>(
         &self,
         project: ProjectTurn,
         sources: &[(MediaContentKey, &'a Path)],
-        standing: impl Fn(&'a Path) -> Option<Standing>,
+        stood: impl Fn(&'a Path) -> Option<Stood>,
     ) -> Vec<Option<u64>> {
         let mut known = self.known();
         if known.project != Some(project) {
@@ -72,6 +80,10 @@ impl KnownFiles {
             };
         }
         let Known { files, read, .. } = &mut *known;
+        // За остальными следили и до этого проекта или этой записи: каким такой файл стоит сейчас, таким его и прочитали.
+        let awaited = sources.iter().map(|(_, path)| *path);
+        let awaited = awaited.filter(|path| files.get(*path).is_some_and(SeenFile::is_unheard));
+        let awaited: HashSet<&Path> = awaited.collect();
         // Сперва новые записи: их прочитали только что, раньше перемены, которую увидят сейчас.
         for (content, path) in sources {
             let changes = files.entry((*path).to_owned()).or_default().changes;
@@ -81,11 +93,15 @@ impl KnownFiles {
         let mut now = HashMap::new();
         for (_, path) in sources {
             now.entry(*path).or_insert_with(|| {
-                let standing = standing(path);
-                if let Some((standing, file)) = standing.zip(files.get_mut(*path)) {
-                    file.look(standing);
+                let stood = stood(path)?;
+                if let Some(file) = files.get_mut(*path) {
+                    // Ждали первого взгляда, а файл после него уже сменился: прочитали-то прежний.
+                    if awaited.contains(path) {
+                        file.look(stood.first);
+                    }
+                    file.look(stood.now);
                 }
-                standing
+                Some(stood.now)
             });
         }
         let changed = sources.iter().map(|(content, path)| {
@@ -155,18 +171,18 @@ mod tests {
         let [first, second] = records(&path);
         let write = |text: &str| {
             std::fs::write(&path, text).unwrap();
-            Some(Standing::Here(FileStamp::at(&path).unwrap()))
+            Standing::Here(FileStamp::at(&path).unwrap())
         };
         let known = KnownFiles::default();
-        let ask = |records: &[MediaContentKey], standing| {
+        let ask = |records: &[MediaContentKey], now| {
             let sources: Vec<_> = records.iter().map(|own| (*own, path.as_path())).collect();
-            known.changed(ProjectTurn::FIRST, &sources, |_| standing)
+            let stood = Stood { first: now, now };
+            known.changed(ProjectTurn::FIRST, &sources, |_| Some(stood))
         };
-        assert_eq!(ask(&[first], None), [None]);
         let whole = write("whole");
         assert_eq!(ask(&[first], whole), [None], "так его и прочитали");
         // Пропал на миг — не читают и о прежнем не забывают.
-        assert_eq!(ask(&[first], Some(Standing::Gone)), [None]);
+        assert_eq!(ask(&[first], Standing::Gone), [None]);
         let other = write("another one");
         assert_eq!(ask(&[first], other), [Some(1)]);
         assert_eq!(ask(&[first], other), [Some(1)], "ещё не прочитали");
@@ -182,7 +198,31 @@ mod tests {
         assert_eq!(known.changes_of(&path), 2);
         // Диск отключали: с виду файл прежний.
         known.is_read(first, &path, (2, None));
-        assert_eq!(ask(&[first], Some(Standing::Gone)), [None]);
+        assert_eq!(ask(&[first], Standing::Gone), [None]);
         assert_eq!(ask(&[first], third), [Some(3)]);
+    }
+
+    /// О первом взгляде услышали поздно: машина была занята, и файл успел смениться. Прочитали прежний, и новый ещё читать.
+    #[test]
+    fn a_change_right_after_the_first_look_is_not_lost() {
+        let folder = TempDir::new("known-files-late");
+        let path = folder.file("voice.wav");
+        let [record, _] = records(&path);
+        let write = |text: &str| {
+            std::fs::write(&path, text).unwrap();
+            Standing::Here(FileStamp::at(&path).unwrap())
+        };
+        let (former, now) = (write("whole"), write("another one"));
+        let late = Stood { first: former, now };
+        let sources = [(record, path.as_path())];
+        let ask =
+            |known: &KnownFiles, stood| known.changed(ProjectTurn::FIRST, &sources, |_| stood);
+        let known = KnownFiles::default();
+        assert_eq!(ask(&known, None), [None]);
+        assert_eq!(ask(&known, Some(late)), [Some(1)]);
+        // За файлом следили и раньше, а запись о нём завели уже по новому: прежний вид к ней не относится.
+        let fresh = KnownFiles::default();
+        assert_eq!(ask(&fresh, Some(late)), [None]);
+        assert_eq!(ask(&fresh, Some(late)), [None]);
     }
 }
