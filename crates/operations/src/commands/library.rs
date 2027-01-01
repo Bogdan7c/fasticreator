@@ -4,7 +4,7 @@ use crate::wire::{
     graphics::MediaRemovalPolicy,
     ids::{ClipRef, FormatRef, MediaRef, TableRef},
     is_default,
-    media::{FrameSize, MediaFile, SourceColor, SpeechFix},
+    media::{FileContent, FrameSize, MediaFile, SourceColor, SpeechFix},
     project::{FrameFit, PlacePart, SafeZone, Settings},
     tables::{DecimalMark, NewTable, Sheet, TableFile},
     time::Span,
@@ -52,6 +52,17 @@ operations! {
         }
         refuses [MEDIA_PATH_EMPTY]
         example { "media": "media:1", "path": "/project/moved.mp4" };
+
+        /// Говорит, что файл под прежним путём теперь другой: посчитанное по нему устарело. Клипы остаются на местах и своей длины. Материала источник обещает не меньше, чем они берут,
+        /// даже если в файле его меньше.
+        "media.renew" RenewMedia {
+            media: MediaRef,
+            /// Что в файле теперь. Не названо — прочесть его не вышло.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            file: Option<FileContent>,
+        }
+        refuses [MEDIA_FRAME_WITHOUT_PICTURE, MEDIA_HAS_NO_LENGTH, MEDIA_HAS_NO_STREAMS]
+        example { "media": "media:1", "file": { "has_audio": true, "duration": "9s" } };
 
         /// Назначает файлам профиль цвета. Изменятся все их клипы.
         "media.set_color" SetMediaColor {

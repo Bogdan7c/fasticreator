@@ -21,9 +21,10 @@ mod wav;
 mod writer;
 
 pub use shelf::TakeFolders;
+pub use shelf::is_working as is_unfinished_name;
 #[cfg(any(test, feature = "test-support"))]
 pub use unfinished::leave_unfinished;
-pub use unfinished::{Unfinished, restore, unfinished_in};
+pub use unfinished::{Unfinished, discard, restore, restore_in_place, unfinished_in};
 
 use crate::{
     error::{EngineError, Result},
@@ -34,9 +35,9 @@ use draft::{Disk, RealDisk};
 use feed::Gauge;
 use free_place::FileIdentity;
 use intake::{FeedMaker, KnownStock};
-use shelf::Shelf;
+use shelf::{Begun, Shelf};
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, OnceLock, PoisonError,
         atomic::{AtomicBool, Ordering},
@@ -56,6 +57,27 @@ pub struct RecordingRules {
     pub stock: Duration,
     /// Как часто велеть диску положить написанное на сам накопитель: столько самое большее пропадёт, если погаснет свет.
     pub confirm_every: Duration,
+}
+
+/// Чем запись обрывают со стороны: «слушать больше нельзя». Спрашивает поток микрофона сам, много раз в секунду, поэтому закрывается он и тогда, когда хозяину записи не до него:
+/// свёрнутому окну кадров не дают. Сказанное до этого мига дописывается в файл, как после [`Recorder::finish`].
+#[derive(Clone)]
+pub struct Cutoff(Arc<dyn Fn() -> bool + Send + Sync>);
+
+impl Cutoff {
+    /// Обрывать некому: пишут, пока не велят закончить.
+    pub fn never() -> Self {
+        Self::when(|| false)
+    }
+
+    /// `is_due` зовут из потока микрофона: ждать ни окна, ни диска ей нельзя.
+    pub fn when(is_due: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        Self(Arc::new(is_due))
+    }
+
+    pub fn is_due(&self) -> bool {
+        (self.0)()
+    }
 }
 
 /// Файл готового дубля. Обычно он один. Несколько их, когда диск отказал посреди записи: соседние немного заходят друг на друга.
@@ -90,6 +112,12 @@ impl TakePart {
             draft::remove(&self.path);
         }
     }
+}
+
+/// Один ли это файл, как бы к нему ни вели: напрямую или через ссылку. Ходит на диск.
+pub fn is_same_file(one: &Path, other: &Path) -> bool {
+    let own = FileIdentity::at(one);
+    own.is_some() && own == FileIdentity::at(other)
 }
 
 /// Сколько сказанного пропало. На этих местах тишина той же длины.
@@ -154,6 +182,8 @@ struct Progress {
     peaks: Vec<f32>,
     /// Итог, когда он уже известен.
     lost: Option<LostSound>,
+    /// Файлы со звуком, которым не нашлось места.
+    left: Vec<PathBuf>,
 }
 
 /// Общее у интерфейса, потока микрофона и потока записи.
@@ -168,6 +198,7 @@ struct Shared {
     stock: KnownStock,
     sample_rate: OnceLock<u32>,
     wake: Wake,
+    cutoff: Cutoff,
 }
 
 impl Shared {
@@ -175,14 +206,36 @@ impl Shared {
         self.progress.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn is_cancelled(&self) -> bool {
-        self.is_cancelled.load(Ordering::Acquire)
+    /// Пора ли закрывать микрофон: велели закончить или слушать стало нельзя.
+    fn must_close(&self) -> bool {
+        self.stop.load(Ordering::Acquire) || self.cutoff.is_due()
     }
 
-    fn ends(&self, phase: RecordingPhase) {
+    fn is_cancelled(&self) -> bool {
+        // Один порядок с индикатором на всех: см. [`Recorder::abandon`].
+        self.is_cancelled.load(Ordering::SeqCst)
+    }
+
+    /// `left` — что осталось под рабочими именами.
+    fn ends(&self, phase: RecordingPhase, left: Vec<PathBuf>) {
         self.stop.store(true, Ordering::Release);
-        self.lock().phase = phase;
+        let mut progress = self.lock();
+        progress.phase = phase;
+        progress.left = left;
+        drop(progress);
+        // Отменить могли, пока файл уже ставили на место: тогда отменивший готового ещё не видел.
+        if self.is_cancelled() {
+            self.discard();
+        }
         (self.wake)();
+    }
+
+    /// Убирает готовый дубль. Ходит на диск.
+    fn discard(&self) {
+        let phase = self.lock().phase.clone();
+        if let RecordingPhase::Finished(take) = phase {
+            take.parts.iter().for_each(TakePart::remove);
+        }
     }
 }
 
@@ -193,15 +246,16 @@ pub struct Recorder {
 
 impl Recorder {
     /// Пишет системный микрофон в новый файл. Папку заводит и имя выбирает поток записи: диск бывает и медленным.
-    pub fn start(folders: TakeFolders, rules: RecordingRules, wake: Wake) -> Self {
-        Self::start_with((folders, Arc::new(RealDisk)), rules, wake, microphone::open)
+    pub fn start(folders: TakeFolders, rules: RecordingRules, cutoff: Cutoff, wake: Wake) -> Self {
+        let place = (folders, Arc::new(RealDisk) as Arc<dyn Disk>);
+        Self::start_with(place, rules, (cutoff, wake), microphone::open)
     }
 
     /// `open` включает источник звука и отдаёт то, что держит его включённым.
     fn start_with<Source>(
         (folders, disk): (TakeFolders, Arc<dyn Disk>),
         rules: RecordingRules,
-        wake: Wake,
+        (cutoff, wake): (Cutoff, Wake),
         open: impl FnOnce(FeedMaker) -> Result<(Source, u32)> + Send + 'static,
     ) -> Self {
         let shared = Arc::new(Shared {
@@ -209,6 +263,7 @@ impl Recorder {
                 phase: RecordingPhase::Opening,
                 peaks: Vec::new(),
                 lost: None,
+                left: Vec::new(),
             }),
             stop: AtomicBool::new(false),
             is_cancelled: AtomicBool::new(false),
@@ -217,25 +272,30 @@ impl Recorder {
             stock: KnownStock::new(),
             sample_rate: OnceLock::new(),
             wake,
+            cutoff,
         });
         let working = shared.clone();
         let work = move || {
-            let guard = Fallen(working.clone());
             let shelf = Shelf::new(folders, disk);
+            let guard = Fallen(working.clone(), shelf.begun());
             let phase = match record(&working, &shelf, rules, open) {
                 Ok(take) => RecordingPhase::Finished(take),
                 Err(error) => RecordingPhase::Failed(error),
             };
-            working.ends(phase);
+            let mut left = shelf.begun().left();
+            if let RecordingPhase::Finished(take) = &phase {
+                // Файл мог остаться под рабочим именем и сам быть дублем: переименовать его не дали.
+                left.retain(|own| take.parts.iter().all(|part| part.path != *own));
+            }
+            working.ends(phase, left);
             std::mem::forget(guard);
         };
         let spawned = std::thread::Builder::new()
             .name("fasticreator-recording".into())
             .spawn(work);
         if let Err(error) = spawned {
-            shared.ends(RecordingPhase::Failed(EngineError::Microphone(
-                error.to_string(),
-            )));
+            let error = EngineError::Microphone(error.to_string());
+            shared.ends(RecordingPhase::Failed(error), Vec::new());
         }
         Self { shared }
     }
@@ -246,7 +306,7 @@ impl Recorder {
 
     /// Открыт ли микрофон на самом деле. Просьба закончить его ещё не закрывает: устройство отвечает, когда может.
     pub fn is_microphone_open(&self) -> bool {
-        self.shared.is_microphone_open.load(Ordering::Acquire)
+        self.shared.is_microphone_open.load(Ordering::SeqCst)
     }
 
     /// Сколько сказанного уже пропало.
@@ -264,6 +324,11 @@ impl Recorder {
         }
     }
 
+    /// Файлы со сказанным, которым не нашлось места: дубля из них не вышло, но они целы и ждут под рабочими именами. Известно, когда запись кончилась.
+    pub fn left(&self) -> Vec<PathBuf> {
+        self.shared.lock().left.clone()
+    }
+
     /// Столбики волны, начиная с номера `known`.
     pub fn peaks_after(&self, known: usize) -> Vec<f32> {
         let progress = self.shared.lock();
@@ -276,16 +341,19 @@ impl Recorder {
     }
 
     /// Человек отменил запись: она уходит вместе с файлом. Ждать не заставляет: микрофон может включаться и секунду, и дольше, а диск — думать.
-    pub fn abandon(self) {
-        self.shared.is_cancelled.store(true, Ordering::Release);
+    ///
+    /// Открытый микрофон при этом ещё открыт, и говорит об этом только [`Self::is_microphone_open`]. Закрытый уже не включится: поток микрофона сперва зажигает индикатор, а потом
+    /// спрашивает об отмене, здесь порядок обратный, и хотя бы один из двоих другого увидит.
+    pub fn abandon(&self) {
+        self.shared.is_cancelled.store(true, Ordering::SeqCst);
         self.finish();
         // Файл уже на месте, и поток записи на него больше не посмотрит.
-        let RecordingPhase::Finished(take) = self.phase() else {
+        if !matches!(self.phase(), RecordingPhase::Finished(_)) {
             return;
-        };
+        }
         let cleaning = std::thread::Builder::new().name("fasticreator-recording".into());
-        let discard = move || take.parts.iter().for_each(TakePart::remove);
-        if let Err(error) = cleaning.spawn(discard) {
+        let shared = self.shared.clone();
+        if let Err(error) = cleaning.spawn(move || shared.discard()) {
             eprintln!("Ненужную запись голоса убрать некому: {error}");
         }
     }
@@ -296,18 +364,18 @@ impl Drop for Recorder {
         self.finish();
         // Микрофон ещё не включился: беречь нечего.
         if self.phase() == RecordingPhase::Opening {
-            self.shared.is_cancelled.store(true, Ordering::Release);
+            self.shared.is_cancelled.store(true, Ordering::SeqCst);
         }
     }
 }
 
 /// Поток записи упал: микрофон закрывают, а о беде говорят. Файл остаётся под рабочим именем, его найдёт следующий запуск.
-struct Fallen(Arc<Shared>);
+struct Fallen(Arc<Shared>, Begun);
 
 impl Drop for Fallen {
     fn drop(&mut self) {
         let error = EngineError::Microphone("запись оборвалась".into());
-        self.0.ends(RecordingPhase::Failed(error));
+        self.0.ends(RecordingPhase::Failed(error), self.1.left());
     }
 }
 

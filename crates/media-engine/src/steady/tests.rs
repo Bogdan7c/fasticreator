@@ -254,11 +254,13 @@ fn a_broken_part_of_edges_is_not_called_ready() {
         let film = folder.join("film.mp4");
         std::fs::write(&film, "film").unwrap();
         super::edges::keep_ready(&shelf, &part, &film, &[seconds(0.0)]);
+        assert!(part.is_on(&shelf));
         let own = std::fs::read_dir(&shelf).unwrap().next().unwrap().unwrap();
         match broken {
             "film" => std::fs::remove_file(own.path().join("film")).unwrap(),
             _ => std::fs::write(own.path().join("trust"), "rubbish").unwrap(),
         }
+        assert!(!part.is_on(&shelf), "{broken}");
         let gpu = crate::test_support::gpu();
         let cancel = std::sync::atomic::AtomicBool::new(false);
         let style = crate::films::FilmStyle::default();

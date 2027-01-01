@@ -213,6 +213,8 @@ pub(super) struct PlaybackBridge {
     /// О чём просит выделенный клип.
     pub(super) selected_steady: SelectedSteady,
     shelves: Shelves,
+    /// Сколько раз кеш очищали, когда отсюда смотрели в последний раз.
+    clearings: u64,
     /// Физика. `None` — считать не на чем: так бывает в проверках без видеокарты.
     solids: Option<SolidsWorks>,
     /// Какую посчитанную физику видно на диске.
@@ -286,6 +288,7 @@ impl PlaybackBridge {
             steady_seen: None,
             selected_steady: SelectedSteady::default(),
             shelves,
+            clearings: 0,
             solids: None,
             kept_physics: KeptSeen::default(),
             effects,
@@ -334,11 +337,15 @@ impl PlaybackBridge {
         self.phase = PlaybackPhase::Paused;
     }
 
-    /// Кеш очистили: нужное проекту просим заново, с чистого листа.
-    pub(super) fn forget_ready_work(&mut self) {
-        self.shelves.smooth.look_again();
-        self.shelves.clean.look_again();
-        self.shelves.detail.look_again();
+    /// Кеш очистили с прошлого раза — нужное проекту просим заново, с чистого листа. `clearings` — сколько раз это делали всего.
+    pub(super) fn follow_clearings(&mut self, clearings: u64) {
+        if std::mem::replace(&mut self.clearings, clearings) != clearings {
+            self.forget_ready_work();
+        }
+    }
+
+    fn forget_ready_work(&mut self) {
+        self.shelves.forget_files();
         self.loaded = None;
     }
 

@@ -85,19 +85,10 @@ impl Host {
             .within(|inside, now| inside.hub.lapse_of(warrant, now))
     }
 
-    /// Кто заказал эту работу и владелец ли он. `None` — служба взялась сама.
+    /// Для кого идёт эта работа и владелец ли он: заказчик или тот, по чьей прежней просьбе служба продолжает сама. Отключённый и забытый остаётся собой: его работа не
+    /// становится хозяйской. `None` — служба взялась сама.
     pub fn customer_of(&self, run: &JobRun) -> Option<(ClientId, Requester)> {
-        self.0.within(|inside, _| {
-            let client = inside.hub.customer_of(run)?;
-            let link = inside.hub.link_of(client).ok()?;
-            let is_owner = inside.is_owner(link);
-            let requester = if is_owner {
-                Requester::Owner
-            } else {
-                Requester::Program
-            };
-            Some((client, requester))
-        })
+        self.0.within(|inside, _| inside.hub.customer_of(run))
     }
 
     /// Программе её работа больше не нужна. Заказанной клиентом это не касается, а кончившейся останавливаться незачем.

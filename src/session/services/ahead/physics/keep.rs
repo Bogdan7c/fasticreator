@@ -287,7 +287,8 @@ impl Kept {
 pub(super) fn beside(underway: &Underway<'_>) -> Result<(KeptShelf, Hold), Refusal> {
     let tools = underway.tools();
     let held = tools.ahead.place.hold()?;
-    let shelf = tools.workshop.for_file()?.shelves.physics;
+    // Чтобы найти файлы и убрать лишние, видеокарта не нужна.
+    let shelf = tools.workshop.shelves()?.physics;
     Ok((shelf.moved_to(held.folder.clone()), held))
 }
 

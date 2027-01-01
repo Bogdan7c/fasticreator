@@ -692,6 +692,7 @@ pub fn tools(workshop: Arc<dyn Workshop>, exports: &ExportDesk) -> Tools {
                 cache,
                 cleaner: FakeVoices::default().cleaner(),
                 ear: Arc::new(FakeSpeech::default()),
+                bin: crate::session::services::media::fake::bin(),
             },
             &afresh,
         ),

@@ -54,7 +54,7 @@
 ## Library and import rules (step 12)
 - A card is a view: `library::card::{collect_cards, resolve_card}` read the document and the import queue; the panel stores only `Vec<CardKey>` in `state::library::LibraryState` (never `CardEntry`, which borrows its owners).
 - Selection is by `CardKey` value; a filter, sort or search change must not reassign it. `retain_card` drops a card that no longer exists (undo, deletion, cancelled import, project switch).
-- Import goes file path → `MediaIntent::AnalyzeSource { path }` → `SourceAnalyzed { path, report }` → `EditorCommand::AddMediaSource`. Never invent a `MediaId` before the report.
+- Import goes through the `media.import` service (`mem:works`): the source appears in the document only after the file was read. Never invent a `MediaId` before that.
 - `ImportQueue::has_work()` counts only `Queued`/`Probing`: a `Failed` row must not keep the window repainting.
 - Dragging a card sets the payload on the card's own response (`dnd_set_drag_payload`); the receiver reads the pointer from `input.pointer.hover_pos()` and converts it into scroll-content coordinates (the receiver's `hovered` is false while a drag is in flight).
 

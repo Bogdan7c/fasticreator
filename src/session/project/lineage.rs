@@ -13,6 +13,8 @@ pub(super) struct Lineage {
     opening: Opening,
     /// Что уже лежало в файле или в копии, с которых его открыли.
     former: WorkMarks,
+    /// Место, в котором всё ещё как в файле. Узнают его, когда об отметках спросят впервые. Внутри `None` — к тому мигу работу уже поменяли.
+    began: Option<Option<Moment>>,
 }
 
 impl Default for Lineage {
@@ -24,12 +26,22 @@ impl Default for Lineage {
 impl Lineage {
     /// Каждое открытие — новое, даже если открыли тот же файл: от прежнего места работа могла пойти в две стороны.
     pub fn after(former: WorkMarks) -> Self {
-        let opening = Opening::new(SystemIdentities.fresh());
-        Self { opening, former }
+        Self {
+            opening: Opening::new(SystemIdentities.fresh()),
+            former,
+            began: None,
+        }
     }
 
-    /// Отметки записи, в которую вошло всё до этого мига.
-    pub fn until(&self, at: Moment) -> WorkMarks {
+    /// Отметки записи, в которую вошло всё до этого мига. Не поменяли ничего — они прежние, и файл того же проекта остаётся байт в байт таким же.
+    /// `is_as_in_file` — то же ли в проекте, что и в его файле: спрашивают не больше одного раза.
+    pub fn until(&mut self, at: Moment, is_as_in_file: impl FnOnce() -> bool) -> WorkMarks {
+        let began = self
+            .began
+            .get_or_insert_with(|| is_as_in_file().then_some(at));
+        if *began == Some(at) {
+            return self.former.clone();
+        }
         self.former.continued(WorkMark {
             opening: self.opening,
             work: at.work.0,

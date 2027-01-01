@@ -7,6 +7,7 @@
 //! | [`tries`] | `proxy.try`: проба записи, выбранной для лёгких копий |
 //! | [`prepare`], [`choice`] | `cache.prepare` и за что взяться сейчас |
 //! | [`making`] | Как это делают: одно дело и всё, чего не хватает монтажу |
+//! | [`edges`] | Края кадров: сколько их нужно и что не вышло |
 //! | [`pieces`] | Одно дело: задание помощнику и имя, под которым его помнят |
 //! | [`told`] | Чтения `cache.progress`, `cache.clips` и `cache.frames` |
 //! | [`range`] | Кадры отрезка, о котором попросили |
@@ -19,6 +20,7 @@
 //!
 //! Чем эти службы работают, лежит в [`Ahead`], одном поле общих инструментов, а что помнят — в [`KnownAhead`]. Окно спрашивает память отсюда же, без диска и без замка ядра.
 mod choice;
+pub mod edges;
 pub mod effects;
 pub mod films;
 mod helper;
@@ -48,10 +50,14 @@ use crate::{
     session::works::{Served, attention::Attention, underway::Underway},
 };
 use kernel::ProjectTurn;
-use media_engine::playback::Wake;
+use media_engine::{films::FilmStyle, playback::Wake};
 use physics::{place::Homestead, recorder::Recorder};
 use protocol::{Place, Refusal};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+};
 
 pub(super) fn all() -> Vec<Served> {
     let urgent = turns::Urgent::default();
@@ -101,6 +107,8 @@ pub struct KnownAhead {
     pub films: films::KnownFilms,
     /// Каким файлам монтажа нужны лёгкие копии и чего ещё нет.
     pub proxies: KnownProxies,
+    /// Сколько краёв нужно клипам, которым убирают тряску, и что не вышло.
+    pub edges: edges::KnownEdges,
     /// Чего не хватает клипам, которые просили улучшить кадры файлов.
     pub footage: KnownFootage,
     /// Какие куски монтажа готовы и каких не хватает.
@@ -115,6 +123,8 @@ pub struct KnownAhead {
     pub postponed: postponed::Postponed,
     /// О каком проекте всё это.
     opened: Arc<Mutex<Option<ProjectTurn>>>,
+    /// Сколько раз переписали каждый файл, пока программа открыта.
+    replaced: Arc<Mutex<HashMap<PathBuf, u64>>>,
 }
 
 impl KnownAhead {
@@ -123,6 +133,7 @@ impl KnownAhead {
             effects: KnownEffects::default(),
             films: films::KnownFilms::default(),
             proxies,
+            edges: edges::KnownEdges::default(),
             footage: KnownFootage::default(),
             frames,
             detail_pace: pace::KnownDetailPace::default(),
@@ -130,11 +141,12 @@ impl KnownAhead {
             physics: physics::known::KnownPhysics::default(),
             postponed: postponed::Postponed::default(),
             opened: Arc::default(),
+            replaced: Arc::default(),
         }
     }
 
     /// Открыт этот проект. Планы и неудачи прежнего забывают: его монтаж ничего больше не просит, а причину неудачи могли и устранить. Говорят об этом и окно, раньше чем показать
-    /// новый монтаж, и служба: окна может и не быть. Говорит и сама работа, прежде чем писать сюда: службу спрашивают не сразу.
+    /// новый монтаж, и службы: окна может и не быть ([`Memory::opens`](crate::session::works::tools::Memory)).
     pub fn opens(&self, project: ProjectTurn) {
         // Замок держат до конца: узнавший вторым не должен показать новый монтаж, пока первый забывает прежний.
         let mut opened = self.opened.lock().unwrap_or_else(PoisonError::into_inner);
@@ -145,10 +157,11 @@ impl KnownAhead {
         *opened = Some(project);
         if before.is_some() {
             self.proxies.forget_project();
+            self.edges.forget();
             self.footage.forget_project();
             self.frames.forget_project();
             self.postponed.forget();
-            self.physics.forget_problem();
+            self.physics.forget_project();
         }
     }
 
@@ -169,14 +182,15 @@ impl KnownAhead {
     }
 
     /// Чем пишут недостающее: формат выбирают настройки и пробы, и без кадра окна он тоже бывает другим.
-    fn writes_with(&self, rules: &AheadRules) {
-        let Some(trials) = self.films.trials() else {
-            return;
-        };
+    /// `None` — о видеокарте ещё ничего не известно.
+    fn writes_with(&self, rules: &AheadRules) -> Option<FilmStyle> {
+        let trials = self.films.trials()?;
         let style = rules.style(&trials);
+        self.edges.writes_with(style.format);
         self.footage.writes_with(style.format);
         self.frames.writes_with(style);
         self.proxies.writes_with(trials.best());
+        Some(style)
     }
 
     /// Кого звать, когда узнали новое.
@@ -187,6 +201,27 @@ impl KnownAhead {
         self.footage.calls(Arc::clone(wake));
         self.frames.calls(Arc::clone(wake));
         self.physics.calls(Arc::clone(wake));
+    }
+
+    /// Файл переписали под прежним именем: что посчитали и что не вышло по прежнему, к нему не относится. Планы составят заново.
+    pub(in crate::session) fn file_is_replaced(&self, file: &Path) {
+        // Раньше планов: дело, которое попросят по ним, обязано называться уже по-новому.
+        *self.replaced().entry(file.to_owned()).or_default() += 1;
+        self.edges.file_is_replaced(file);
+        self.proxies.file_is_replaced(file);
+        self.footage.file_is_replaced(file);
+    }
+
+    fn replaced(&self) -> MutexGuard<'_, HashMap<PathBuf, u64>> {
+        self.replaced.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Под каким именем помнят дело. По переписанному файлу оно другое: прежнее сделали или бросили, а за это ещё не брались.
+    fn key_of(&self, piece: &pieces::Piece) -> String {
+        let times = piece
+            .file()
+            .and_then(|file| self.replaced().get(file).copied());
+        times.map_or_else(|| piece.key(), |times| format!("{times}@{}", piece.key()))
     }
 
     /// С этой полки убрали лишнее: увиденному на ней больше не верят. Неудачи помнят дальше: места от них не убыло. Читает папку.
@@ -211,12 +246,13 @@ impl KnownAhead {
             CacheKind::CleanFootage | CacheKind::DetailedFootage | CacheKind::SmoothFrames => {
                 self.footage.look_at_disk();
             }
+            // Чего на ней теперь нет, посмотрит стабилизация.
+            CacheKind::Edges => self.edges.forget(),
             // О том, что лежит на этих полках, службы впрок не помнят.
             CacheKind::CleanVoices
             | CacheKind::Cutouts
             | CacheKind::Covers
             | CacheKind::CameraMotion
-            | CacheKind::Edges
             | CacheKind::Transcripts => {}
         }
     }

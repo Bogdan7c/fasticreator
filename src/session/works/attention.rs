@@ -32,15 +32,6 @@ const TRUSTED_FOR: Duration = Duration::from_secs(2);
 /// Как часто смотреть самим. О доигравшем свёрнутом показе не звонит никто, а о конце экспорта звонят, и второй взгляд на него почти ничего не стоит.
 const LOOKS_EVERY: Duration = Duration::from_millis(500);
 
-/// Что из тяжёлого можно начинать.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Heavy {
-    Nothing,
-    /// Только то, о чём попросили прямо сейчас: пробы форматов и проверка по исходникам.
-    Asked,
-    Everything,
-}
-
 /// Окно в этот миг.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sight {
@@ -301,17 +292,6 @@ impl Attention {
         self.eyes_wait_for().or_else(|| self.calm_in(pause))
     }
 
-    /// Что можно начинать, если рукой считать спокойную дольше `pause`.
-    pub fn heavy(&self, pause: Duration) -> Heavy {
-        if self.is_exporting() || self.eyes_wait() {
-            Heavy::Nothing
-        } else if self.calm_in(pause).is_none() {
-            Heavy::Everything
-        } else {
-            Heavy::Asked
-        }
-    }
-
     /// Через сколько станет спокойно, если больше ничего не тронут. `None` — уже спокойно.
     pub fn calm_in(&self, pause: Duration) -> Option<Duration> {
         let seen = self.seen();
@@ -341,6 +321,28 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     const PAUSE: Duration = Duration::from_secs(2);
+
+    /// Что из тяжёлого можно начинать.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Heavy {
+        Nothing,
+        /// Только то, о чём попросили прямо сейчас: покоя ещё нет.
+        Asked,
+        Everything,
+    }
+
+    impl Attention {
+        /// Что можно начинать, если рукой считать спокойную дольше `pause`.
+        fn heavy(&self, pause: Duration) -> Heavy {
+            if self.is_exporting() || self.eyes_wait() {
+                Heavy::Nothing
+            } else if self.calm_in(pause).is_none() {
+                Heavy::Everything
+            } else {
+                Heavy::Asked
+            }
+        }
+    }
 
     fn attention() -> Attention {
         Attention::new(ExportDesk::alone(Box::new(FakeRunner::default()), 1))

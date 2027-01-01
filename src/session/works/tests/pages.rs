@@ -66,7 +66,7 @@ impl Bench {
     }
 
     /// Обход прошёл не один раз, и всё, что из него вышло, сделано.
-    fn rests(&self) {
+    pub(super) fn rests(&self) {
         std::thread::sleep(Duration::from_millis(60));
         self.quiet(tables::REFRESH);
     }
@@ -359,4 +359,25 @@ fn a_file_for_a_lost_variant_changes_nothing() {
     assert_eq!(told(bench.ended(job))["rows"], 2);
     assert!(bench.document() == before, "легло не в ту ветку");
     assert_eq!(bench.in_variant(other).tables().iter().count(), 2);
+}
+
+/// Оба файла перестали читаться.
+pub(super) fn forgets_the_former_project(switching: &mut switching::Switching) {
+    let shelf = Shelf::new("pages-switched");
+    let bench = shelf.bench();
+    bench.rests();
+    std::fs::write(shelf.drawing(), BINARY).unwrap();
+    std::fs::write(shelf.table(), BINARY).unwrap();
+    let reads = ["drawing.problems", "table.problems"];
+    let deadline = Instant::now() + PATIENCE;
+    while reads.iter().any(|query| {
+        let told = bench.reads(bench.owner, query, json!({})).unwrap();
+        told == json!([])
+    }) {
+        assert!(Instant::now() < deadline, "беду так и не заметили");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let reads = reads.map(|query| (query, json!({})));
+    let after = switching.switched(&bench, reads);
+    assert_eq!(after, [json!([]), json!([])]);
 }

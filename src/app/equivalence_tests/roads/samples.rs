@@ -299,6 +299,11 @@ fn files() -> Vec<Act> {
             ..PLAIN
         },
         Act {
+            name: "media.source.renew",
+            input: |_, scene| json!({ "media": scene.film.sound }),
+            ..PLAIN
+        },
+        Act {
             name: "media.import",
             input: |_, scene| json!({ "paths": [scene.film.file("voice.wav")] }),
             ..PLAIN
@@ -449,6 +454,13 @@ fn services() -> Vec<Act> {
         Act {
             name: "voice.restore",
             // Возвращённой записи на прежнем месте уже нет, поэтому у каждой дороги она своя.
+            input: |_, scene| json!({ "file": leave_unfinished(&scene.out(VOICES), 1) }),
+            apart: NOT_GRANTED,
+            ..PLAIN
+        },
+        Act {
+            name: "voice.discard",
+            // Убранной записи на прежнем месте тоже нет.
             input: |_, scene| json!({ "file": leave_unfinished(&scene.out(VOICES), 1) }),
             apart: NOT_GRANTED,
             ..PLAIN
@@ -619,7 +631,6 @@ fn services() -> Vec<Act> {
         },
         Act {
             name: "physics.forget",
-            apart: NO_CARD,
             ..PLAIN
         },
         Act {

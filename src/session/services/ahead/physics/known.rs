@@ -122,6 +122,14 @@ impl KnownPhysics {
         self.now().problem = None;
     }
 
+    /// Всё, что дальше спросят, — о другом проекте. Доля записи прежнего больше не растёт: её работе велено уйти, а новая начнётся только после неё.
+    pub(in crate::session::services::ahead) fn forget_project(&self) {
+        self.kept.forget_project();
+        let mut now = self.now();
+        now.problem = None;
+        now.working = None;
+    }
+
     /// Открыли проект из файла `file`. `left_at` — прежние файлы проекта, от которых физика ещё не доехала: так записано в нём самом. Диска здесь нет.
     pub fn opens(&self, file: Option<&Path>, left_at: &[PathBuf]) {
         let mut now = self.now();
@@ -222,6 +230,18 @@ impl Drop for Working<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Открыли другой проект: недописанное и беда прежнего о нём не говорят, а опоздавшая доля не возвращается.
+    #[test]
+    fn a_new_project_does_not_see_the_former_writing() {
+        let known = KnownPhysics::default();
+        let writing = known.begins();
+        writing.did(0.5);
+        known.forget_project();
+        writing.did(0.9);
+        assert_eq!(known.working(), None);
+        assert!(known.problem().is_none());
+    }
 
     /// Первый переезд не удался, а проект сохранили ещё раз: физику везут прямо с первого места, и второе её не дожидается. Вернулись на прежнее место — везти оттуда нечего.
     #[test]

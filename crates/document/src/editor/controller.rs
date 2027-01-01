@@ -105,6 +105,8 @@ pub(super) enum Entry {
     Own,
     /// Дописывает последнюю: отменяются они вместе.
     Last,
+    /// Записи нет: это не решение человека, а перемена в мире, и отменять её нечем. Чужие и свои отмены обходят её слиянием, как чужую правку.
+    Nowhere,
 }
 
 // Реализация владельца документа.
@@ -407,6 +409,7 @@ impl EditorController {
         let is_typing = edit.change.is_typing();
         let author = edit.signature.author;
         match entry {
+            Entry::Nowhere => return,
             Entry::Last => self.history.amend(edit, &mut self.memory),
             Entry::Own if is_typing && self.typing.contains(&author) => {
                 self.history.extend(edit, &mut self.memory);

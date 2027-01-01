@@ -31,6 +31,8 @@ pub(super) enum AskedFor {
     UnfinishedVoices,
     /// Вернуть одну из них. Здесь — просьба ввезти её следом.
     RestoredVoice(Ticket),
+    /// Убрать её в корзину.
+    DiscardedVoice,
 }
 
 /// Чем кончилась просьба.
@@ -94,6 +96,7 @@ impl EditorApp {
                 AskedFor::Room => self.end_clearing(ending.state),
                 AskedFor::UnfinishedVoices => self.end_voice_search(ending),
                 AskedFor::RestoredVoice(import) => self.end_voice_restoring(import, ending),
+                AskedFor::DiscardedVoice => self.end_voice_discarding(&ending),
             }
         }
     }

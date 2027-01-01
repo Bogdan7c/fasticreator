@@ -33,7 +33,7 @@ pub(super) fn changes_the_window(life: &mut Life) {
         let (copies, places) = CopiesDisk::under(&life.folder, life.has_more_places);
         let mut app = window(&life.folder, &places, &life.disk, &life.hand);
         let blank = Seat {
-            neighbour: neighbour_of(&mut app),
+            neighbour: neighbour_within(&mut app, &[life.folder.path()]),
             context: Context::default(),
             open: open_in(&app),
             turn: app.controller.project_turn(),

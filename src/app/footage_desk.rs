@@ -1,14 +1,16 @@
-//! Улучшенные кадры файлов в окне: без шума, с деталями и плавные. Что показать человеку, пока их нет, и как их делать.
+//! Улучшенные кадры файлов в окне: без шума, с деталями, плавные и с краями из соседних. Что показать человеку, пока их нет, и как их делать.
 //!
 //! Чего не хватает монтажу, считает [`KnownFootage`](crate::engine::ahead::KnownFootage), а делает служба `cache.prepare`: окно лишь показывает ей монтаж и свои полки.
 pub(super) mod detail_wait;
 
 use super::EditorApp;
 use crate::{
-    engine::ahead::footage::FootageKind, model::ids::ClipId, session::services::ahead::KnownAhead,
+    engine::ahead::footage::FootageKind,
+    model::ids::ClipId,
+    session::services::ahead::{KnownAhead, turns::Running},
     state::prepared::PreparedView,
 };
-use media_engine::films::FilmStyle;
+use media_engine::{films::FilmStyle, steady::EdgePart};
 
 impl EditorApp {
     fn known_ahead(&self) -> &KnownAhead {
@@ -29,6 +31,43 @@ impl EditorApp {
         let seen = montage.map(|(montage, _)| (montage, self.controller.document()));
         let known = &self.engine_ports.ahead().footage;
         known.seek(seen, shelves, style.format);
+    }
+
+    /// Что сказать о краях под стабилизацией выделенного клипа.
+    pub(super) fn show_edges(&mut self) {
+        let asked = self.selected_steady();
+        // Все куски, которые ему нужны, а не только недостающие.
+        let filled = asked.as_ref().and_then(|ask| ask.need().fill.as_ref());
+        let wanted = filled.map(EdgePart::covering);
+        self.state.steady_edges = wanted.map_or(PreparedView::Settled, |own| self.edges_of(&own));
+    }
+
+    fn edges_of(&self, wanted: &[EdgePart]) -> PreparedView {
+        let known = self.known_ahead();
+        let lacking = self.engine_ports.objects().steady().lacking_edges();
+        let tally = known.edges.tally(wanted, &lacking);
+        // Формат, которым писали, ещё пробуют — дело могло быть в нём.
+        if tally.failed > 0 && !known.films.is_in_doubt() {
+            return PreparedView::Failed;
+        }
+        if tally.ready == wanted.len() {
+            return PreparedView::Settled;
+        }
+        let running = known.preparing.running();
+        if self.leaves_it_to_export(running.as_ref()) {
+            return PreparedView::OnExport;
+        }
+        let working = running.filter(|running| {
+            let part = running.piece.edges();
+            part.is_some_and(|part| tally.waiting.contains(part))
+        });
+        let working = working.map_or(0.0, |running| running.progress);
+        PreparedView::Working((tally.ready as f32 + working) / wanted.len() as f32)
+    }
+
+    /// Без просьбы ничего не готовят, и сейчас никто ни о чём не просил.
+    fn leaves_it_to_export(&self, running: Option<&Running>) -> bool {
+        running.is_none() && !self.workspace.settings().render_cache.in_background
     }
 
     /// Что сказать под настройками выделенного клипа.
@@ -55,8 +94,7 @@ impl EditorApp {
             };
         }
         let running = known.preparing.running();
-        let in_background = self.workspace.settings().render_cache.in_background;
-        if !in_background && running.is_none() && self.cache_desk.is_free() {
+        if self.leaves_it_to_export(running.as_ref()) {
             return PreparedView::OnExport;
         }
         let working = running.and_then(|running| {

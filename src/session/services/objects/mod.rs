@@ -47,7 +47,7 @@ use super::Served;
 use crate::engine::cache_gate::CacheGates;
 use aim::{Aiming, eye::EyeMeans};
 use firsts::Firsts;
-use kernel::Waker;
+use kernel::{ProjectTurn, Waker};
 use masks::{MaskMemory, MaskTools, cutting::Cutting};
 use matching::ShotMeans;
 use networks::Searching;
@@ -175,6 +175,11 @@ impl Objects {
 }
 
 impl ObjectMemory {
+    /// То, что эти службы помнят о проекте, переходит на этот. Маски и пути поиска называют проект в самом ответе, им переходить незачем.
+    pub(in crate::session) fn opens(&self, project: ProjectTurn) {
+        self.steady.opens(project);
+    }
+
     /// Как идут маски и накидки.
     pub const fn masks(&self) -> &MaskMemory {
         &self.masks

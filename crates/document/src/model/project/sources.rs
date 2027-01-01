@@ -21,10 +21,12 @@ use crate::model::error::ModelError;
 use crate::model::ids::{ClipId, MediaId, TrackId};
 // Импортируем вид содержимого, описание источника, политику удаления и план удаления.
 use crate::model::media::{
-    MediaOpError, MediaRemovalPlan, MediaRemovalPolicy, MediaSource, MediaSourceSpec,
+    FileContent, MediaKind, MediaOpError, MediaRemovalPlan, MediaRemovalPolicy, MediaSource,
+    MediaSourceSpec, MediaStreams, UsedMaterial,
 };
 use crate::model::physics::Physics;
 use crate::model::simulation::Simulation;
+use crate::model::time::Time;
 // Импортируем вид дорожки: он решает, какой вид дорожки нужен новому клипу.
 // Импортируем типы владельца документа из родительского модуля.
 use super::{ClipOpError, ClipSpec, EditOutcome, NewTrackPlace, Project, Track, TrackKind};
@@ -100,6 +102,93 @@ impl Project {
                 }
             })
             .map_err(|_| MediaOpError::EmptyAssetPath)
+    }
+
+    /// Файл источника переписали под прежним именем. Клипы остаются как были: их не двигают и не режут. Поэтому материала в источнике считается не меньше, чем они берут, даже
+    /// если файл стал короче или потерял звук: недостающее просто пусто, а сам документ остаётся верным. Сколько в файле на самом деле, говорит тот, кто его читал.
+    pub(crate) fn renew_media_source(
+        &mut self,
+        media: MediaId,
+        found: Option<FileContent>,
+    ) -> Result<EditOutcome, MediaOpError> {
+        let source = self.media.get_mut(media);
+        source.ok_or(MediaOpError::SourceNotFound)?.renew(found);
+        self.cover_used_material(media);
+        Ok(EditOutcome::Changed)
+    }
+
+    /// Источники, файл которых с тех пор стал другим, хотя путь мог остаться прежним. В отличия документа ревизия файла не входит: проект от этого не меняется.
+    pub fn files_rewritten_since(&self, before: &Self) -> Vec<MediaId> {
+        if self.media.is_same(&before.media) {
+            return Vec::new();
+        }
+        let sources = self.media_sources().iter().enumerate();
+        let rewritten = sources.filter(|(place, source)| {
+            // Чаще всего он на том же месте, и искать его по всей библиотеке незачем.
+            let same = before.media_sources().get(*place);
+            let same = same.filter(|known| known.id() == source.id());
+            let known = same.or_else(|| before.media_source(source.id()));
+            known.is_some_and(|known| known.content_key() != source.content_key())
+        });
+        rewritten.map(|(_, source)| source.id()).collect()
+    }
+
+    /// Материал источника достаёт до конца каждого клипа, который его берёт.
+    fn cover_used_material(&mut self, media: MediaId) {
+        let used = self.used_material(media);
+        if let Some(source) = self.media.get_mut(media) {
+            source.reaches(used);
+        }
+    }
+
+    /// Сколько материала источника берут его клипы во всех монтажах и видах графики.
+    fn used_material(&self, media: MediaId) -> UsedMaterial {
+        let is_still = self.media_source(media).is_some_and(MediaSource::is_still);
+        let clips = self.clips_everywhere().chain(self.look_clips());
+        let clips = clips.filter(|clip| clip.media_source() == Some(media));
+        let nothing = UsedMaterial {
+            until: Time::ZERO,
+            streams: MediaStreams {
+                video: false,
+                audio: false,
+            },
+        };
+        clips.fold(nothing, |used, clip| UsedMaterial {
+            // Клип картинки длиной файла не ограничен.
+            until: if is_still {
+                used.until
+            } else {
+                used.until.max(clip.source_range().end())
+            },
+            streams: MediaStreams {
+                video: used.streams.video || clip.stream() == MediaKind::Video,
+                audio: used.streams.audio || clip.stream() == MediaKind::Audio,
+            },
+        })
+    }
+
+    /// После слияния клипы могли взять больше, чем осталось в файле: один укорачивал клип, пока файл был длинным, а файл с тех пор переписали короче. Монтаж от этого не
+    /// портится: лишнее пусто, как и в [`Self::renew_media_source`].
+    pub(super) fn cover_shrunk_files(&mut self, sides: [&Self; 2]) {
+        let has_less = |source: &MediaSource| {
+            sides.iter().any(|side| {
+                let known = side.media_source(source.id());
+                known.is_some_and(|known| {
+                    let (had, has) = (known.streams(), source.streams());
+                    let is_poorer = (had.video && !has.video) || (had.audio && !has.audio);
+                    is_poorer || known.duration() > source.duration()
+                })
+            })
+        };
+        let shrunk: Vec<MediaId> = self
+            .media_sources()
+            .iter()
+            .filter(|source| has_less(source))
+            .map(MediaSource::id)
+            .collect();
+        for media in shrunk {
+            self.cover_used_material(media);
+        }
     }
 
     // Перечисляем клипы, которые берут материал из этого источника.

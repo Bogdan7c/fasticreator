@@ -4,6 +4,7 @@ use crate::{
     app::window_variants_tests::{neighbour_of, removal},
     editor::EditorAction,
     preferences::VoiceSettings,
+    session::services::media::fake::thrown,
 };
 use media_engine::recording::{LostSound, TakePart, leave_unfinished};
 use protocol::{MakeVariant, ObjectId, VariantId, window::VoiceRecordingEnd};
@@ -117,6 +118,101 @@ fn a_take_the_disk_holds_lands_later_where_it_was_said() {
     app.show_variant(VariantId::MAIN);
     booth.window.settle();
     assert_eq!(booth.voices().len(), 1);
+}
+
+/// Отсчёт прервали, или микрофон ещё только включался, а устройство не отпускает. Слушать оно не перестало, и окно говорит об этом до конца: индикатор горит, вторую запись рядом не
+/// начать. Отпустило — всё как обычно.
+#[test]
+fn a_cancelled_recording_is_seen_until_the_device_lets_go() {
+    for is_counting in [true, false] {
+        let mut booth = Booth::new();
+        if is_counting {
+            booth.count_down();
+        } else {
+            booth.key(Key::R);
+        }
+        booth.microphone.state().holds_on = true;
+        booth.key(Key::Escape);
+        assert_eq!(booth.stage(), None);
+        assert_eq!(booth.notice(), notices::RECORDING_CANCELLED);
+        booth.window.harness.step();
+        assert!(booth.window.app().state.microphone_is_open);
+        booth.key(Key::R);
+        assert_eq!(booth.stage(), None, "вторая запись рядом с первой");
+        assert_eq!(booth.notice(), notices::MICROPHONE_STILL_CLOSES);
+        assert!(!booth.file().exists(), "файл отменённой остался");
+        booth.microphone.state().holds_on = false;
+        booth.window.harness.step();
+        assert!(!booth.window.app().state.microphone_is_open);
+        assert!(booth.window.app().leaving_voices.is_empty());
+        booth.record(0.0, 1.0);
+        assert_eq!(booth.voices().len(), 1);
+    }
+}
+
+/// Дубля не вышло, а сказанное лежит на диске. «Ничего не сохранено» человеку не говорят: называют папку и тут же предлагают вернуть. Ответил «потом» — до следующего запуска не
+/// переспрашивают.
+#[test]
+fn what_was_said_is_offered_when_the_take_fails() {
+    let mut booth = Booth::new();
+    booth.roll();
+    booth.speak(1.0, 0.5);
+    let folder = booth._folder.path().join("Voice recordings");
+    let left = leave_unfinished(&folder, 65);
+    let error = EngineError::Output {
+        path: folder.clone(),
+        reason: "no room".to_owned(),
+    };
+    let mut state = booth.microphone.state();
+    state.left = vec![left.clone()];
+    state.phase = RecordingPhase::Failed(error);
+    drop(state);
+    booth.window.harness.step();
+    let notice = booth.notice();
+    assert!(
+        notice.contains("is kept in") && notice.contains("Voice recordings"),
+        "{notice}"
+    );
+    let is_asked = |window: &mut Window| window.app().unfinished_voices.is_asked();
+    booth.window.wait_until("вопроса", is_asked);
+    booth.window.settle();
+    booth.window.click("Later");
+    booth.window.settle();
+    let app = booth.window.app();
+    assert!(!app.unfinished_voices.is_asked() && left.exists());
+    app.offer_what_is_left(&[left]);
+    for _ in 0..20 {
+        booth.window.settle();
+        assert!(!booth.window.app().unfinished_voices.is_asked());
+    }
+}
+
+/// Ненужную запись убирают, но не сразу: сперва переспрашивают, и «нет» возвращает к прежнему вопросу. Уходит она в корзину, а не насовсем.
+#[test]
+fn an_unwanted_recording_goes_to_the_trash_after_a_second_question() {
+    let mut booth = Booth::new();
+    let home = TempDir::new("voice-unwanted");
+    let path = leave_unfinished(&home.path().join("Voice recordings"), 65);
+    booth.window.app().data_folder = Some(home.path().to_owned());
+    booth.window.wait_until("вопроса", |window| {
+        window.app().unfinished_voices.is_asked()
+    });
+    for answer in ["Keep", "Move to trash"] {
+        booth.window.settle();
+        booth.window.click(notices::DISCARD_VOICES);
+        booth.window.settle();
+        assert!(path.exists(), "убрали без второго вопроса");
+        booth.window.harness.get_by_label_contains("from the trash");
+        booth.window.click(answer);
+    }
+    booth
+        .window
+        .wait_until("корзины", |_| thrown(&path).exists());
+    assert!(!path.exists());
+    booth.window.wait_until("ответа", |window| {
+        window.app().state.last_notice.as_deref() == Some(notices::VOICE_IN_TRASH)
+    });
+    assert!(!booth.window.app().unfinished_voices.is_asked());
 }
 
 /// Человек закрывает проект, а диск молчит. Окно ждёт не дольше, чем ему осталось, а дубль, который дописался уже при другом проекте, остаётся файлом.

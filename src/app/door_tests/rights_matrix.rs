@@ -41,6 +41,10 @@ const DECLARED: &[(&str, &[Right])] = &[
         "media.source.relink",
         &[Right::EditDirectly, Right::ReadFiles],
     ),
+    (
+        "media.source.renew",
+        &[Right::EditDirectly, Right::ReadFiles],
+    ),
     ("settings.set", &[Right::ChangeSettings]),
     ("settings.reset", &[Right::ChangeSettings]),
     ("shelf.put", &[Right::ChangeShelves]),
@@ -57,6 +61,7 @@ const DECLARED: &[(&str, &[Right])] = &[
         &[Right::Microphone, Right::ReadFiles],
     ),
     ("voice.restore", &[Right::Microphone, Right::WriteFiles]),
+    ("voice.discard", &[Right::Microphone, Right::WriteFiles]),
     ("player.play", &[Right::ControlPlayback]),
     ("player.pause", &[Right::ControlPlayback]),
     ("player.seek", &[Right::ControlPlayback]),

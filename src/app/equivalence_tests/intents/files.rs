@@ -25,8 +25,11 @@ checked! {
     a_drawing_takes_another_file_alike: OTHER_DRAWING,
     a_table_takes_another_file_alike: OTHER_TABLE,
     a_lost_file_is_found_alike: FOUND,
+    a_file_leaves_the_library_alike: REMOVED,
+    a_table_leaves_the_library_alike: REMOVED_TABLE,
     subtitles_are_saved_alike: SUBTITLES,
     a_recording_that_was_cut_off_is_restored_alike: CUT_OFF,
+    an_unwanted_voice_is_thrown_away_alike: UNWANTED,
 }
 
 /// Папка, одна на все проверки: все исполнители читают одни и те же файлы.
@@ -220,17 +223,60 @@ const OTHER_TABLE: Intent = Intent {
 
 const LOST: &str = "lost-take.wav";
 
+/// Монтаж, а в библиотеке ещё и файл, которого на диске нет и который никто не играет.
+fn with_lost() -> Start {
+    let mut start = Start::plain();
+    let streams = MediaStreams::only(MediaKind::Audio);
+    let lost = MediaSourceSpec::new(LOST, streams, seconds(1.0));
+    let lost = lost.with_path(file(LOST).to_str().unwrap());
+    start.project.add_source(lost).unwrap();
+    start
+}
+
+/// Имя этого файла для программы.
+fn lost_media(start: &Start) -> String {
+    let mut sources = start.project.media_sources().iter();
+    let lost = sources.find(|own| own.name() == LOST).expect("источник");
+    format!("media:{}", lost.id().value())
+}
+
+const REMOVED: Intent = Intent {
+    name: "убрать файл из библиотеки",
+    covers: &["media.remove"],
+    start: with_lost,
+    hand: |window, _| {
+        window.click("Media");
+        open_card_menu(window, LOST);
+        window.click("Remove from library");
+    },
+    program: |speaker, start| {
+        let input = json!({ "media": lost_media(start) });
+        ask(speaker, "media.remove", input)
+    },
+    ends: DONE,
+};
+
+const REMOVED_TABLE: Intent = Intent {
+    name: "убрать таблицу из библиотеки",
+    covers: &["table.remove"],
+    start: with_both,
+    hand: |window, _| {
+        window.click("Media");
+        open_card_menu(window, "cities.csv");
+        window.click("Remove from library");
+    },
+    program: |speaker, start| {
+        let table = start.project.tables().iter().next().expect("таблица");
+        let table = format!("table:{}", table.id().value());
+        ask(speaker, "table.remove", json!({ "table": table }))
+    },
+    ends: DONE,
+};
+
 const FOUND: Intent = Intent {
     name: "найти потерянный файл",
     covers: &["media.source.relink"],
-    start: || {
-        let mut start = Start::plain();
-        let streams = MediaStreams::only(MediaKind::Audio);
-        let lost = MediaSourceSpec::new(LOST, streams, seconds(1.0));
-        let lost = lost.with_path(file(LOST).to_str().unwrap());
-        start.project.add_source(lost).unwrap();
-        start
-    },
+    start: with_lost,
     hand: |window, _| {
         will_choose(window, "voice.wav");
         window.click("Media");
@@ -241,10 +287,7 @@ const FOUND: Intent = Intent {
         });
     },
     program: |speaker, start| {
-        let mut sources = start.project.media_sources().iter();
-        let lost = sources.find(|own| own.name() == LOST).expect("источник");
-        let media = format!("media:{}", lost.id().value());
-        let input = json!({ "media": media, "path": file("voice.wav") });
+        let input = json!({ "media": lost_media(start), "path": file("voice.wav") });
         speaker.work("media.source.relink", input).map(drop)
     },
     ends: DONE,
@@ -282,7 +325,7 @@ const CUT_OFF: Intent = Intent {
     covers: &["voice.find_unfinished", "voice.restore"],
     start: Start::plain,
     hand: |window, _| {
-        let home = cut_off_again();
+        let home = cut_off_again(TO_RESTORE);
         window.app().data_folder = Some(home);
         wait_until(window, "вопроса", |window| {
             window.app().modal_blocks_editor_input()
@@ -293,7 +336,7 @@ const CUT_OFF: Intent = Intent {
         window.wait_for_files();
     },
     program: |speaker, _| {
-        let folder = cut_off_again().join(VOICES);
+        let folder = cut_off_again(TO_RESTORE).join(VOICES);
         let found = speaker.work("voice.find_unfinished", json!({ "folders": [folder] }))?;
         let cut_off = found[0]["found"][0]["file"].clone();
         let restored = speaker.work("voice.restore", json!({ "file": cut_off }))?;
@@ -303,11 +346,51 @@ const CUT_OFF: Intent = Intent {
     ends: DONE,
 };
 
+/// Она не нужна. Рука отвечает дважды, программа называет файл.
+const UNWANTED: Intent = Intent {
+    name: "убрать недописанную запись голоса",
+    covers: &["voice.find_unfinished", "voice.discard"],
+    start: Start::plain,
+    hand: |window, _| {
+        let home = cut_off_again(TO_DISCARD);
+        window.app().data_folder = Some(home);
+        wait_until(window, "вопроса", |window| {
+            window.app().modal_blocks_editor_input()
+        });
+        for answer in ["Remove\u{2026}", "Move to trash"] {
+            window.settle();
+            window.click(answer);
+        }
+        window.wait_for_files();
+        take_thrown();
+    },
+    program: |speaker, _| {
+        let folder = cut_off_again(TO_DISCARD).join(VOICES);
+        let found = speaker.work("voice.find_unfinished", json!({ "folders": [folder] }))?;
+        let cut_off = found[0]["found"][0]["file"].clone();
+        speaker.work("voice.discard", json!({ "file": cut_off }))?;
+        take_thrown();
+        Ok(())
+    },
+    ends: Ends::Outside,
+};
+
+/// Запись лежит в корзине проверок, а на прежнем месте её нет.
+fn take_thrown() {
+    let folder = file(TO_DISCARD).join(VOICES);
+    let names = std::fs::read_dir(folder).unwrap();
+    let names: Vec<_> = names.map(|own| own.unwrap().file_name()).collect();
+    assert_eq!(names, ["Voice 1 (unfinished).wav.thrown"]);
+}
+
 const VOICES: &str = "Voice recordings";
+/// Папка у каждого намерения своя: проверяют их разом.
+const TO_RESTORE: &str = "cut off";
+const TO_DISCARD: &str = "not wanted";
 
 /// Кладёт запись заново: каждый исполнитель возвращает её сам, и ложится она под одним и тем же именем.
-fn cut_off_again() -> PathBuf {
-    let home = file("cut off");
+fn cut_off_again(home: &str) -> PathBuf {
+    let home = file(home);
     let _ = std::fs::remove_dir_all(&home);
     media_engine::recording::leave_unfinished(&home.join(VOICES), 1);
     home

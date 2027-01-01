@@ -59,13 +59,12 @@ impl EditorApp {
     }
 
     /// Рассказывает службе, что мешает готовить впрок и что торопит: этого не знает никто, кроме окна.
-    pub(super) fn tell_obstacles(&self, window_needs_helper: bool) {
+    pub(super) fn tell_obstacles(&self) {
         let obstacles = Obstacles {
             shows: Some(self.controller.project_turn()),
             is_being_set_up: self.state.settings.is_open(),
             // Ленты кадров и миниатюры рисует та же видеокарта.
             reads_files: !self.media.is_idle(),
-            window_needs_helper,
             checks: self.originals.range(),
             shows_a_try: self.playback.document_montage().is_none(),
             // Пока ищут путь камеры, картинка ещё не окончательная.

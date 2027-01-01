@@ -14,7 +14,6 @@ use crate::engine::file_paces::FilePaces;
 use crate::engine::format_trials::FormatTrials;
 use crate::workspace::ProxySettings;
 use crate::{
-    cache_making::{CacheMaker, ProcessMaker},
     config::AppConfig,
     engine::{
         cache_care::CacheCare,
@@ -25,7 +24,7 @@ use crate::{
         models::{ModelLibrary, StoredModels},
         object_finding::{GpuObjectFinding, ObjectFinding},
         playback::{EnginePlayback, PlaybackDevice},
-        provider::{EngineMediaProvider, ProviderSettings},
+        provider::EngineMediaProvider,
         recorder::{SystemMicrophone, VoiceInput},
         shelves::{FootageLooks, Shelves},
         solids::SolidsWorks,
@@ -40,7 +39,7 @@ use crate::{
     session::{
         services::{
             ahead::Makers,
-            media::{Ear, clean_voices::Cleaner, voice::by_network},
+            media::{Bin, Ear, clean_voices::Cleaner, voice::by_network},
             objects::ObjectMeans,
         },
         works::{DraftBook, Examine, examine_files},
@@ -61,6 +60,8 @@ pub(super) struct EngineServices {
     pub(super) microphone: Box<dyn VoiceInput>,
     /// Кто чистит голоса клипов.
     pub(super) cleaner: Cleaner,
+    /// Корзина системы.
+    pub(super) bin: Bin,
     pub(super) objects: Box<dyn ObjectFinding>,
     pub(super) shelves: Shelves,
     /// Физика. `None` — считать не на чем.
@@ -121,8 +122,6 @@ pub(super) struct EngineServices {
     pub(super) fake_speech: crate::engine::speech::fake::FakeSpeech,
     #[cfg(test)]
     pub(super) fake_models: crate::engine::models::fake::FakeModels,
-    /// Кто считает впрок в отдельном процессе.
-    pub(super) cache_maker: Box<dyn CacheMaker>,
     #[cfg(test)]
     pub(super) fake_cache_maker: crate::cache_making::fake::FakeMaker,
 }
@@ -136,8 +135,7 @@ impl EngineServices {
         sound: SoundChoices,
     ) -> Result<Self> {
         let still_duration = config.media.still_time()?;
-        let settings = ProviderSettings { still_duration };
-        let media = EngineMediaProvider::new(gpu.gpu.clone(), gpu.wake.clone(), settings)
+        let media = EngineMediaProvider::new(gpu.gpu.clone(), gpu.wake.clone())
             .context("Не удалось запустить потоки разбора файлов")?;
         let exports = HelperProcess::new(gpu.wake.clone());
         let microphone = SystemMicrophone::new(gpu.wake.clone());
@@ -174,7 +172,6 @@ impl EngineServices {
         let trials = format_trials.clone();
         let notes: NotesOfCard = Arc::new(move || Some(CardNotes::beside(trials.clone())));
         let proxies = KnownProxies::of_system(ProxySettings::default().scale(), notes);
-        let cache_maker = Box::new(ProcessMaker::new(gpu.wake.clone()));
         let scopes = ScopeDesk::on_gpu(&gpu);
         let samples = SampleDesk::on_gpu(&gpu);
         let solids = SolidsWorks::new(gpu.gpu.clone(), gpu.wake.clone())
@@ -191,13 +188,13 @@ impl EngineServices {
             card: Some(card),
             microphone: Box::new(microphone),
             cleaner: by_network(),
+            bin: Arc::new(crate::desktop::move_to_trash),
             objects: Box::new(objects),
             shelves: Shelves {
                 sounds,
                 ..Shelves::of_system(looks)
             },
             solids: Some(solids),
-            cache_maker,
             cache_care,
             format_trials,
             detail_pace,
@@ -303,10 +300,10 @@ impl EngineServices {
             card: None,
             microphone: Box::new(microphone.clone()),
             cleaner: voices.cleaner(),
+            bin: crate::session::services::media::fake::bin(),
             objects: Box::new(objects.clone()),
             shelves: Shelves::within("/nonexistent"),
             solids: None,
-            cache_maker: Box::new(cache_maker.clone()),
             fake_cache_maker: cache_maker,
             format_trials,
             detail_pace: DetailPace::within("/nonexistent".into(), "test card"),

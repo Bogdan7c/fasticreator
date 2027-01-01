@@ -124,6 +124,7 @@ mod picker;
 mod proxy_desk;
 mod record_desk;
 mod relink;
+mod rewritten_files;
 mod table_desk;
 mod template_desk;
 // Подмодуль потока работы с файлом: путь, запись, чтение и вопросы пользователю.
@@ -137,6 +138,8 @@ mod layout;
 #[cfg(test)]
 mod platform_input_tests;
 mod range_actions;
+#[cfg(test)]
+mod rewritten_tests;
 mod root;
 #[cfg(test)]
 mod root_tests;
@@ -199,7 +202,7 @@ mod voice_cleaning;
 mod voice_recording;
 mod voice_takes;
 // Общий маршрут кнопок, shortcut-ов и context menu к существующим владельцам состояния.
-pub(crate) mod cache_desk;
+mod cache_desk;
 mod edit_operations;
 mod editor_actions;
 mod families;
@@ -383,8 +386,6 @@ pub struct EditorApp {
     /// Прочитанная история ветки, пока раскрыт список чужих правок.
     known_past: Option<door_desk::KnownPast>,
     card: Option<(media_engine::Gpu, media_engine::Neural)>,
-    /// Края кадров, которые достраивает отдельный процесс.
-    cache_desk: cache_desk::CacheDesk,
     /// С какими форматами видеокарта справилась. Таблица та же, что у служб.
     format_trials: crate::engine::format_trials::FormatTrials,
     formats: format_desk::FormatDesk,
@@ -425,6 +426,8 @@ pub struct EditorApp {
     media_events: Vec<MediaEvent>,
     /// Замены потерянных файлов, которые ещё разбираются.
     relinks: Vec<relink::AwaitedRelink>,
+    /// Что сказали о файлах, которые переписали под прежним именем.
+    rewritten_files: rewritten_files::RewrittenFiles,
     asked_works: Vec<asked_works::AskedWork>,
     // Последние известные часы кадра: по ним медиасервис планирует сроки ответов.
     media_clock: MediaClock,
@@ -661,6 +664,7 @@ impl EditorApp {
                     cache: services.cache_care,
                     cleaner: services.cleaner,
                     ear: services.speech,
+                    bin: services.bin,
                 },
                 &afresh,
             ),
@@ -705,7 +709,7 @@ impl EditorApp {
             .effects
             .tells(Arc::new(move || window.wake()));
         let window = controller.waker();
-        let films = engine_ports.ahead().films.clone();
+        let films = &engine_ports.ahead().films;
         films.learn(&services.format_trials);
         films.calls(Arc::new(move || window.wake()));
         let known_proxies = engine_ports.ahead().proxies.clone();
@@ -835,7 +839,6 @@ impl EditorApp {
             last_refusal: None,
             known_past: None,
             card: services.card,
-            cache_desk: cache_desk::CacheDesk::new(services.cache_maker, films),
             format_trials: services.format_trials,
             formats: format_desk::FormatDesk::default(),
             frames_desk: Default::default(),
@@ -862,6 +865,7 @@ impl EditorApp {
             // Буфер событий кадра пока пуст.
             media_events: Vec::new(),
             relinks: Vec::new(),
+            rewritten_files: Default::default(),
             asked_works: Vec::new(),
             // До первого кадра окна часы стоят в начале отсчёта.
             media_clock: MediaClock::ZERO,
@@ -933,7 +937,6 @@ impl EditorApp {
         self.preview = None;
         self.hand = Default::default();
         self.playback.replace_document();
-        self.cache_desk.forget();
         self.engine_ports
             .ahead()
             .opens(self.controller.project_turn());
@@ -1165,7 +1168,7 @@ impl EditorApp {
         self.follow_voice_cleaning();
         self.follow_steadiness();
         self.tell_attention(frame_time);
-        self.follow_cache_making(ui.ctx());
+        self.follow_cache_making();
         self.follow_tracking_network();
         self.follow_aim();
         self.follow_surfaces(ui.ctx());

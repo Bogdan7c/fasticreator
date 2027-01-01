@@ -843,3 +843,18 @@ fn an_object_is_mended_by_one_work_at_a_time() {
     street.mends();
     told(street.bench.ended(first));
 }
+
+/// Поиск идёт, и часть пути уже видна.
+pub(super) fn forgets_the_former_project(switching: &mut switching::Switching) {
+    let street = Street::new();
+    let job = street.searches(street.input());
+    street.finds(60, None);
+    let deadline = Instant::now() + PATIENCE;
+    while street.reads_path(job, 0).unwrap()["found"] != 60 {
+        assert!(Instant::now() < deadline, "путь так и не показали");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let input = json!({ "job": job, "from": 0 });
+    let [told] = switching.switched(&street.bench, [(PATH, input)]);
+    assert_eq!(told, json!({ "refused": "tracking.not_searching" }));
+}
