@@ -222,13 +222,19 @@ impl EditorApp {
     /// когда его откроют. Заказывают это сразу, и следующих кадров оно не ждёт.
     pub(super) fn set_voices_of_the_former_project_aside(&mut self) {
         let mut aside = Vec::new();
+        let order = &self.controller;
         for asked in &self.asked_works {
-            if let AskedFor::RestoredVoice(voice) = &asked.what
-                && !self.controller.has_done(&voice.import)
-            {
-                let next = |told: &Value| restored_in(Some(told)).map(RestoredFile::of);
-                let order = &self.controller;
-                aside.push(order.order_with_result_of(&asked.work, SET_ASIDE, next));
+            match &asked.what {
+                AskedFor::RestoredVoice(voice) if !order.has_done(&voice.import) => {
+                    let next = |told: &Value| restored_in(Some(told)).map(RestoredFile::of);
+                    aside.push(order.order_with_result_of(&asked.work, SET_ASIDE, next));
+                }
+                // Уже вернули, и окно об этом сказало, а в библиотеку она ещё летит.
+                AskedFor::LandingVoice(file) if !order.has_done(&asked.work) => {
+                    let file = RestoredFile::of(file.to_string_lossy().into_owned());
+                    aside.push(order.order(SET_ASIDE, &file));
+                }
+                _ => {}
             }
         }
         for work in aside {
