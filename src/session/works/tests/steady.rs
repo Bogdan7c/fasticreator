@@ -189,6 +189,28 @@ fn a_slider_never_drops_the_measurement() {
     assert_eq!(studio.measured(), 1);
 }
 
+/// Круг потока служб начат при прежнем проекте, а кончается, когда в новом по просьбе человека уже всё посчитано. Опоздавший круг не стирает посчитанное:
+/// ни замерять, ни придумывать путь заново не идут.
+#[test]
+fn a_round_begun_in_the_former_project_does_not_wipe_what_the_new_one_knows() {
+    let studio = Studio::new();
+    studio.answers(path_of(1.1));
+    // Поток служб встаёт со снимком прежнего проекта в руках.
+    let round = studio.bench.holds_next_settings_read();
+    let scene = Scene::new();
+    studio.bench.host.open(Opened::new(scene.project)).unwrap();
+    studio.smooths(50.0);
+    let job = studio.orders(studio.bench.owner);
+    assert!(matches!(studio.bench.ended(job), JobState::Done { .. }));
+    let studied = (studio.measured(), studio.asked());
+    round.open();
+    // Два круга следом: в них поток служб уже знает о новом проекте и кончил всё, что в нём заказал.
+    studio.bench.holds_next_settings_read().open();
+    studio.bench.holds_next_settings_read().open();
+    studio.is("ready");
+    assert_eq!((studio.measured(), studio.asked()), studied);
+}
+
 /// Держать не за что. Это тоже ответ: документ его знает, сама служба второй раз не пробует, а программа просит — и пробуют снова.
 #[test]
 fn a_hopeless_clip_is_left_alone_until_asked() {
