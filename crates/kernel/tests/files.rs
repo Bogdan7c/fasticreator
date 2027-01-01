@@ -451,7 +451,11 @@ fn a_gesture_holds_to_every_right_its_trials_used() {
     let refusal = ann.commit(1, 1, "add").unwrap_err();
     assert_eq!(refusal.code, RefusalCode::Forbidden);
     assert_eq!(desk.revision(), before);
-    // Новый жест идёт как обычно.
+    // Снятый человеком жест уступает место новому, и тот идёт как обычно.
+    let cancel = GestureStep::Cancel {
+        gesture: GestureId(1),
+    };
+    ann.ask(Request::Gesture(cancel));
     ann.begin(2).unwrap();
     ann.show(2, 1, add(&film_file)).unwrap();
     ann.commit(2, 1, "again").unwrap();
