@@ -32,6 +32,9 @@ fn folder(name: &str) -> PathBuf {
     folder
 }
 
+/// Файл дописан, и помощник ждёт слова редактора.
+const READY: &str = "ready_to_place";
+
 /// Чем закончился процесс, запущенный с таким текстом в stdin.
 struct Helper {
     process: Child,
@@ -66,14 +69,26 @@ impl Helper {
             .then(|| serde_json::from_str(&line).unwrap())
     }
 
+    /// Разрешает поставить готовый файл на место: без этого слова помощник ждёт.
+    fn let_it_place(&mut self) {
+        let input = self.input.as_mut().unwrap();
+        input.write_all(b"place\n").unwrap();
+    }
+
     /// Закрытый канал значит отмену.
     fn close(&mut self) {
         self.input = None;
     }
 
-    /// Все оставшиеся сообщения и код выхода.
+    /// Все оставшиеся сообщения и код выхода. Отвечает, как редактор: файл готов — ставь.
     fn finish(mut self) -> (Vec<Value>, Option<i32>) {
-        let messages = std::iter::from_fn(|| self.next()).collect();
+        let mut messages = Vec::new();
+        while let Some(message) = self.next() {
+            if message == READY && self.input.is_some() {
+                self.let_it_place();
+            }
+            messages.push(message);
+        }
         (messages, self.process.wait().unwrap().code())
     }
 }
@@ -409,6 +424,27 @@ fn av1_mp4_is_written_by_a_separate_process() {
         codec: "av1",
         ..H264_MP4
     });
+}
+
+/// Ролик готов, но без слова редактора на место не встаёт: право на файл могли отобрать за время записи.
+#[test]
+#[ignore = "нужен кодер видеокарты; запускать отдельно от остальных"]
+fn a_finished_film_waits_for_the_word_of_the_editor() {
+    let folder = folder("word");
+    let output = folder.join("film.mp4");
+    std::fs::write(&output, "прежний ролик").unwrap();
+    let mut helper = Helper::start(&task(&output, &quadrants(), H264_MP4));
+    while helper.next().expect("помощник кончился раньше слова") != READY
+    {
+    }
+    assert_eq!(std::fs::read_to_string(&output).unwrap(), "прежний ролик");
+    helper.close();
+    let (messages, code) = helper.finish();
+    assert_eq!(messages.last(), Some(&json!("cancelled")), "{messages:?}");
+    assert_eq!(code, Some(0));
+    assert_eq!(std::fs::read_to_string(&output).unwrap(), "прежний ролик");
+    assert_eq!(names(&folder), ["film.mp4"]);
+    std::fs::remove_dir_all(folder).unwrap();
 }
 
 #[test]
