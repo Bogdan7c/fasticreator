@@ -4,9 +4,8 @@ use super::{
     sound_tests::add_sound,
 };
 use crate::{
-    model::{ids::MediaId, media::MediaSource},
+    model::{ids::MediaId, media::MediaSource, per_row::Whereabouts},
     project_file::LostFile,
-    session::services::media::pages::followed::Whereabouts,
     test_support::{TempDir, tone},
 };
 use media_engine::timeline::SeenContents;

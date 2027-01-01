@@ -8,11 +8,8 @@ use crate::{
     engine::{
         ahead::frames::WhichFrames, format_trials::Verdict, steady_making::fake::SteadyProgress,
     },
-    model::steadiness::Steadiness,
-    session::services::{
-        ahead::{prepare::PREPARE, told::PROGRESS, turns::Obstacles},
-        media::pages::followed::Whereabouts,
-    },
+    model::{per_row::Whereabouts, steadiness::Steadiness},
+    session::services::ahead::{prepare::PREPARE, told::PROGRESS, turns::Obstacles},
 };
 use media_engine::{
     films::{FilmFormat, FilmStyle},
