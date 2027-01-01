@@ -1,72 +1,76 @@
 //! Владелец образцового кадра: берёт его, показывает рядом с текущим и подгоняет под него цвет.
 //!
-//! Образец — это два снимка в видеопамяти. Первый показывают: он такой, каким кадр был на экране.
-//! По второму считают: это картинка самого клипа, без слоёв коррекции над ним. Иначе общий слой
-//! над обоими клипами сработал бы дважды — сначала внутри подгонки, потом сам.
+//! Образец — это снимок кадра, каким он был на экране, и цвет самого клипа несколькими числами: без слоёв коррекции над ним, иначе общий слой над обоими клипами сработал бы дважды —
+//! сначала внутри подгонки, потом сам. Снимок остаётся в видеопамяти и нужен шторке. Подгоняют по числам, и делает это служба [`color.match`](crate::session::services::objects::matching):
+//! того плана к этому времени может уже не быть.
 use super::{EditorApp, frame_looks::LookPurpose, presentation::PresentedFrame};
 use crate::{
-    editor::{EditorAction, EditorCommand, color_match::matched_knobs},
+    editor::color_match::Portrait,
     gpu_textures::{GpuSession, GpuTextures, NativeTexture},
     model::{
-        creative::{EffectInstance, EffectKind, EffectPlacement},
-        effect_name::EffectName,
-        effects::BuiltInEffect,
-        ids::{ClipId, EffectId},
-        project::{Clip, ClipContent, Project},
+        ids::ClipId,
+        project::{Clip, Project},
         time::Time,
     },
+    session::{
+        services::objects::matching::{self, MATCH, MatchInput, is_shot},
+        works::Ticket,
+    },
     state::{
+        client_view::Seat,
         compare::{Against, CompareWish, CompareWork, ShownCompare},
-        effect_choice::is_correction,
         last_choice::ChoiceTurn,
     },
     ui::notices,
 };
+use kernel::{ProjectTurn, reasons};
 use media_engine::{
     error::Result,
     scopes::{Pending, ScopePainter, Tones},
 };
+use protocol::{JobState, Refusal, RefusalCode, Value};
 use std::sync::Arc;
 
-/// Имя, по которому подгонка узнаёт свою прежнюю коррекцию.
-const MATCH_NAME: &str = "Color match";
-const NO_SHOT: &str = "There is no clip with a picture under the playhead.";
 const NO_SAMPLE: &str = "Take a sample frame first.";
-const NOTHING_TO_MATCH: &str = "One of the frames is empty, there is nothing to match.";
 
 struct Sample {
     /// Отличает этот образец от прежнего.
     number: u64,
     shown: NativeTexture,
     seen: gpu::Texture,
-    /// Картинка клипа без слоёв над ним.
-    own: gpu::Texture,
+    /// Цвет самого клипа, без слоёв над ним. `None` — сравнивать не с чем: кадр чёрный.
+    portrait: Option<Portrait>,
     name: String,
 }
 
-/// Что начато и ждёт видеокарту.
+/// Что начато.
 enum Work {
     /// Ждёт картинку клипа, чтобы взять её за образец.
     Taking(Shot),
-    /// Ждёт картинку клипа, который подгоняют.
-    Looking(Shot),
-    Counting {
-        shot: Shot,
-        own: Box<Pending<Tones>>,
-        sample: Box<Pending<Tones>>,
-    },
+    /// Образец взят, а его цвет видеокарта ещё считает.
+    Measuring(Box<(Sample, Pending<Tones>)>),
+    /// Подгоняет служба.
+    Matching(Matching),
 }
 
-/// Клип, с которым работают.
+/// Клип, с которого снимают образец.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Shot {
     pub(super) clip: ClipId,
-    /// Прежняя подгонка этого клипа: новая встанет на её место.
-    pub(super) matched: Option<EffectId>,
     /// Каким был номер кадра, когда о клипе спросили: более старые кадры его не показывают.
     asked_on: u64,
+}
+
+struct Matching {
+    clip: ClipId,
+    at: Time,
+    sample: Portrait,
+    /// Откуда смотрели, когда нажали кнопку.
+    seen_from: Seat,
+    project: ProjectTurn,
     /// На каком ходу выбора просили.
     asked: ChoiceTurn,
+    work: Ticket,
 }
 
 #[derive(Default)]
@@ -86,13 +90,6 @@ struct Worker {
     textures: Arc<GpuTextures>,
 }
 
-/// Ответ видеокарты, по которому пора менять документ.
-struct Measured {
-    shot: Shot,
-    own: Tones,
-    sample: Tones,
-}
-
 impl SampleDesk {
     pub(super) fn on_gpu(session: &GpuSession) -> Self {
         Self {
@@ -107,8 +104,8 @@ impl SampleDesk {
     /// Клип, картинку которого ждут от проигрывателя.
     pub(super) const fn awaited(&self) -> Option<Shot> {
         match &self.work {
-            Some(Work::Taking(shot) | Work::Looking(shot)) => Some(*shot),
-            Some(Work::Counting { .. }) | None => None,
+            Some(Work::Taking(shot)) => Some(*shot),
+            Some(Work::Measuring(_) | Work::Matching(_)) | None => None,
         }
     }
 
@@ -127,60 +124,56 @@ impl SampleDesk {
     const fn doing(&self) -> CompareWork {
         match self.work {
             None => CompareWork::Idle,
-            Some(Work::Taking(_)) => CompareWork::Taking,
-            Some(Work::Looking(_) | Work::Counting { .. }) => CompareWork::Matching,
+            Some(Work::Taking(_) | Work::Measuring(_)) => CompareWork::Taking,
+            Some(Work::Matching(_)) => CompareWork::Matching,
         }
     }
 
-    /// Двигает начатое дальше. Отдаёт измеренное, когда видеокарта всё посчитала.
-    fn follow(
+    /// Двигает дальше образец, который берут. Подгонку двигает не окно.
+    fn follow_taking(
         &mut self,
         frame: Option<&PresentedFrame>,
         name_of: impl Fn(ClipId) -> String,
-    ) -> Result<Option<Measured>> {
+    ) -> Result<()> {
         let Some(worker) = &mut self.worker else {
             self.work = None;
-            return Ok(None);
-        };
-        let picture_of = |shot: &Shot| {
-            let frame = frame.filter(|frame| frame.number() > shot.asked_on)?;
-            let own = frame.view(LookPurpose::ShotItself.tag())?;
-            Some((frame.source()?, own))
+            return Ok(());
         };
         match self.work.take() {
-            None => {}
-            Some(Work::Taking(shot)) => match picture_of(&shot) {
-                Some((seen, own)) => {
-                    self.taken += 1;
-                    self.sample = Some(Sample {
-                        number: self.taken,
-                        shown: worker.textures.register(seen),
-                        seen: seen.clone(),
-                        own: own.clone(),
-                        name: name_of(shot.clip),
-                    });
-                }
-                None => self.work = Some(Work::Taking(shot)),
-            },
-            Some(Work::Looking(shot)) => match (picture_of(&shot), &self.sample) {
-                (_, None) => {}
-                (None, Some(_)) => self.work = Some(Work::Looking(shot)),
-                (Some((_, own)), Some(sample)) => {
-                    self.work = Some(Work::Counting {
-                        shot,
-                        own: Box::new(worker.painter.tones(own)?),
-                        sample: Box::new(worker.painter.tones(&sample.own)?),
-                    });
-                }
-            },
-            Some(Work::Counting { shot, own, sample }) => {
-                if let (Some(own), Some(sample)) = (own.poll()?, sample.poll()?) {
-                    return Ok(Some(Measured { shot, own, sample }));
-                }
-                self.work = Some(Work::Counting { shot, own, sample });
+            Some(Work::Taking(shot)) => {
+                let frame = frame.filter(|frame| frame.number() > shot.asked_on);
+                let picture = frame.and_then(|frame| {
+                    let own = frame.view(LookPurpose::ShotItself.tag())?;
+                    Some((frame.source()?, own))
+                });
+                self.work = Some(match picture {
+                    None => Work::Taking(shot),
+                    Some((seen, own)) => {
+                        self.taken += 1;
+                        let sample = Sample {
+                            number: self.taken,
+                            shown: worker.textures.register(seen),
+                            seen: seen.clone(),
+                            portrait: None,
+                            name: name_of(shot.clip),
+                        };
+                        Work::Measuring(Box::new((sample, worker.painter.tones(own)?)))
+                    }
+                });
             }
+            Some(Work::Measuring(taken)) => match taken.1.poll()? {
+                None => self.work = Some(Work::Measuring(taken)),
+                Some(tones) => {
+                    let portrait = Portrait::of(&tones);
+                    self.sample = Some(Sample {
+                        portrait,
+                        ..taken.0
+                    });
+                }
+            },
+            other => self.work = other,
         }
-        Ok(None)
+        Ok(())
     }
 
     /// Картинка слева от шторки.
@@ -212,25 +205,13 @@ fn shot_at(document: &Project, at: Time) -> Option<&Clip> {
     clips.find(|clip| is_shot(clip) && clip.start() <= at && at < clip.end())
 }
 
-fn is_shot(clip: &Clip) -> bool {
-    let has_footage = matches!(
-        clip.content(),
-        ClipContent::Media(_) | ClipContent::Compound(_)
-    );
-    has_footage && clip.enabled() && clip.accepts_masks()
-}
-
-fn earlier_match(clip: &Clip) -> Option<EffectId> {
-    let mut effects = clip.effects().instances().iter();
-    let is_match = |effect: &&EffectInstance| effect.title() == MATCH_NAME && is_correction(effect);
-    effects.find(is_match).map(EffectInstance::id)
-}
-
 impl EditorApp {
     /// Исполняет просьбы сравнения и готовит картинку для шторки.
     pub(super) fn follow_compare(&mut self, context: &egui::Context) {
         if !self.state.compare.is_open {
-            self.samples.work = None;
+            if let Some(Work::Matching(own)) = self.samples.work.take() {
+                self.controller.stop_work(&own.work);
+            }
             self.samples.before = None;
             self.state.compare.wish = None;
             self.state.compare.shown.left = None;
@@ -244,17 +225,16 @@ impl EditorApp {
             let clip = document.clip(clip);
             clip.map_or_else(String::new, |clip| clip.name().to_owned())
         };
-        let taken = self.samples.taken;
-        match self.samples.follow(self.frames.current(), name_of) {
-            Ok(Some(measured)) => {
-                self.answering(measured.shot.asked, |app| app.apply_match(&measured));
-            }
-            Ok(None) => {}
-            Err(error) => self.state.notify(notices::engine_error_text(&error)),
+        let sample = |desk: &SampleDesk| desk.sample.as_ref().map(|it| it.number);
+        let former = sample(&self.samples);
+        let followed = self.samples.follow_taking(self.frames.current(), name_of);
+        if let Err(error) = followed {
+            self.state.notify(notices::engine_error_text(&error));
         }
-        if self.samples.taken != taken {
+        if sample(&self.samples) != former {
             self.state.compare.against = Against::Sample;
         }
+        self.follow_matching();
         let view = &mut self.state.compare;
         if view.against == Against::Sample && self.samples.sample.is_none() {
             view.against = Against::Before;
@@ -270,78 +250,109 @@ impl EditorApp {
     }
 
     fn start_compare_work(&mut self, wish: CompareWish) {
+        let no_shot = Refusal::new(RefusalCode::NotAllowedHere).because(reasons::COLOR_NO_SHOT);
+        let no_shot = self.controller.refusal_text(&no_shot);
         let Some(frame) = self.frames.current() else {
-            self.state.notify(NO_SHOT);
+            self.state.notify(no_shot);
             return;
         };
-        if wish == CompareWish::Match && self.samples.sample.is_none() {
-            self.state.notify(NO_SAMPLE);
-            return;
-        }
         let (at, asked_on) = (frame.at(), frame.number());
         let document = self.controller.document();
-        // Подгоняют выбранный клип, а если его в кадре нет — тот, что виден.
-        let selected = document.sole_subject(self.state.selection().clips());
-        let selected = selected.filter(|clip| {
-            wish == CompareWish::Match && is_shot(clip) && clip.start() <= at && at < clip.end()
-        });
-        let Some(clip) = selected.or_else(|| shot_at(document, at)) else {
-            self.state.notify(NO_SHOT);
-            return;
-        };
-        let shot = Shot {
-            clip: clip.id(),
-            matched: match wish {
-                CompareWish::Match => earlier_match(clip),
-                // Образец берут вместе со всеми его правками.
-                CompareWish::TakeSample => None,
+        match wish {
+            CompareWish::TakeSample => match shot_at(document, at).map(Clip::id) {
+                Some(clip) => self.samples.work = Some(Work::Taking(Shot { clip, asked_on })),
+                None => self.state.notify(no_shot),
             },
-            asked_on,
-            asked: self.turn_of_request(),
-        };
-        self.samples.work = Some(match wish {
-            CompareWish::TakeSample => Work::Taking(shot),
-            CompareWish::Match => Work::Looking(shot),
-        });
+            CompareWish::Match => {
+                let Some(sample) = &self.samples.sample else {
+                    self.state.notify(NO_SAMPLE);
+                    return;
+                };
+                let Some(sample) = sample.portrait else {
+                    let empty = Refusal::new(RefusalCode::NotAllowedHere);
+                    let empty = empty.because(reasons::COLOR_NOTHING_TO_MATCH);
+                    self.state.notify(self.controller.refusal_text(&empty));
+                    return;
+                };
+                // Подгоняют выбранный клип, а если его в кадре нет — тот, что виден.
+                let selected = document.sole_subject(self.state.selection().clips());
+                let selected =
+                    selected.filter(|clip| is_shot(clip) && clip.start() <= at && at < clip.end());
+                let clip = selected.or_else(|| shot_at(document, at)).map(Clip::id);
+                match clip {
+                    Some(clip) => self.order_match((clip, at), sample, self.turn_of_request()),
+                    None => self.state.notify(no_shot),
+                }
+            }
+        }
     }
 
-    /// Ставит на клип коррекцию подгонки или обновляет прежнюю. Один шаг отмены.
-    fn apply_match(&mut self, measured: &Measured) {
-        let Some(knobs) = matched_knobs(&measured.own, &measured.sample) else {
-            self.state.notify(NOTHING_TO_MATCH);
-            return;
-        };
-        let start = EffectKind::from(BuiltInEffect::Correction);
-        let kind = knobs.iter().try_fold(start, |kind, (name, value)| {
-            kind.with_value(property::Id::new(name)?, value)
-        });
-        let kind = kind.expect("у встроенной коррекции есть эти ручки");
-        let Shot { clip, matched, .. } = measured.shot;
-        // Пока считали, клип могли удалить, а его правку — снять.
-        let Some(target) = self.controller.document().clip(clip) else {
-            return;
-        };
-        let matched = matched.filter(|effect| target.effects().instance(*effect).is_some());
-        // Пока считали, могли выбрать другое: тогда коррекция ложится молча.
-        if !self.answers_late() {
-            self.state.select_clip(clip);
-        }
-        self.apply_actions(vec![EditorAction::BeginGesture]);
-        if let Some(effect) = matched {
-            let replace = EditorCommand::SetClipEffectKind { clip, effect, kind };
-            self.apply_actions(vec![EditorAction::Command(replace)]);
-            if !self.answers_late() {
-                self.state.reveal_effect(clip, effect);
+    fn order_match(&mut self, (clip, at): (ClipId, Time), sample: Portrait, asked: ChoiceTurn) {
+        let seen_from = self.controller.seat();
+        let place = (seen_from.variant, seen_from.place);
+        let input = MatchInput::of(place, (clip, at), &sample);
+        self.samples.work = Some(Work::Matching(Matching {
+            clip,
+            at,
+            sample,
+            seen_from,
+            project: self.controller.project_turn(),
+            asked,
+            work: self.controller.order(MATCH, &input),
+        }));
+    }
+
+    /// Смотрит, чем кончилась подгонка. Правит документ сама служба, а окно открывает поставленную коррекцию.
+    fn follow_matching(&mut self) {
+        let own = match self.samples.work.take() {
+            Some(Work::Matching(own)) if own.project == self.controller.project_turn() => own,
+            Some(Work::Matching(_)) => return,
+            other => {
+                self.samples.work = other;
+                return;
             }
-        } else if let Some(effect) = self.place_effect(clip, kind, EffectPlacement::Last) {
-            let name = EffectName::new(MATCH_NAME);
-            let rename = EditorCommand::RenameClipEffect { clip, effect, name };
-            self.apply_actions(vec![EditorAction::Command(rename)]);
+        };
+        match self.controller.work_state(&own.work) {
+            JobState::Done { result } => self.show_match(&own, result.as_ref()),
+            JobState::Failed { refusal } => {
+                self.state.notify(self.controller.refusal_text(&refusal));
+            }
+            // Пока считали, в монтаже что-то поправили. Клип на месте, и подгонки человек всё ещё ждёт.
+            JobState::Outdated => {
+                let is_here = self.controller.seat() == own.seen_from
+                    && self.controller.document().clip(own.clip).is_some();
+                if is_here {
+                    self.order_match((own.clip, own.at), own.sample, own.asked);
+                }
+            }
+            JobState::Cancelled => {}
+            _ => self.samples.work = Some(Work::Matching(own)),
         }
-        self.apply_actions(vec![EditorAction::CommitGesture]);
+    }
+
+    fn show_match(&mut self, own: &Matching, told: Option<&Value>) {
+        self.follow_others();
+        let Some(effect) = told.and_then(matching::matched) else {
+            return;
+        };
+        // Смотреть могли уйти в другую ветку, а поставленное — сразу отменить.
+        let clip = own.clip;
+        let placed = self.controller.document().clip(clip);
+        let is_here = own.seen_from.variant == self.controller.variant()
+            && placed.is_some_and(|clip| clip.effects().instance(effect).is_some());
+        if !is_here {
+            return;
+        }
+        self.answering(own.asked, |app| {
+            // Пока считали, могли выбрать другое: тогда коррекция ложится молча.
+            if !app.answers_late() {
+                app.state.select_clip(clip);
+                app.state.reveal_effect(clip, effect);
+            }
+        });
     }
 }
 
 #[cfg(test)]
 #[path = "sample_desk_tests.rs"]
-mod tests;
+pub(in crate::app) mod tests;

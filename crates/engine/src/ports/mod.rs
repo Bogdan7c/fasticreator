@@ -11,6 +11,7 @@
 //! | `frames`, `sounds` | Ресурсы `project.frame` и `project.sound` |
 //! | `measures` | Чтения о картинке и звуке числами: `color.path`, `color.scopes`, `sound.measure`, `sound.events`, `sound.route` |
 //! | `findings` | Что в проекте не в порядке (`project.problems`) и что слышат движения (`motion.heard`) |
+//! | `shots` | Цвет одного плана числами: по нему службы подгоняют цвет |
 //! | `noted` | Путь цвета последнего кадра: тот же вопрос второй раз не рисуют |
 //! | `pictures`, `sound_works` | Чего просят у мастера кадров и у мастера звука: ресурс или числа |
 //! | [`exports`] | Видео в файл: работы ядра поверх общей очереди экспорта, повтор и список заказанного |
@@ -36,6 +37,7 @@ mod montages;
 mod noted;
 mod pictures;
 mod reports;
+mod shots;
 mod sound_works;
 mod sounds;
 mod studio;
@@ -46,6 +48,7 @@ mod workshop;
 pub use findings::Findings;
 pub use frames::SharedFrame;
 pub use montages::names_of_lacks;
+pub use shots::{ShotAsk, ShotPainter, ShotTones};
 pub use workshop::{
     AsAsked, Asked, Card, ForFile, Kit, LentCard, OnHand, Overheard, OwnCard, Workshop,
 };

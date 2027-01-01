@@ -1,7 +1,7 @@
 //! Какие ещё виды кадра нужны окну: их рисует проигрыватель вместе с самим кадром.
-use super::{EditorApp, sample_desk::Shot};
+use super::EditorApp;
 use crate::{
-    engine::{FrameLook, ToolInput, Unapplied, layers_above},
+    engine::FrameLook,
     model::{
         creative::EffectInstance,
         effects::EffectTarget,
@@ -30,7 +30,7 @@ pub(crate) enum LookPurpose {
     MaskPlace,
     /// Кадр до правки для шторки сравнения.
     Compared,
-    /// Картинка клипа без слоёв над ним: по ней подгоняют цвет.
+    /// Картинка клипа без слоёв над ним: по ней меряют цвет образца.
     ShotItself,
 }
 
@@ -95,7 +95,8 @@ impl EditorApp {
             });
         let itself = self.samples.awaited().map(|shot| WantedLook {
             purpose: LookPurpose::ShotItself,
-            look: self.shot_itself(shot),
+            // Образец берут вместе со всеми его правками.
+            look: FrameLook::shot_itself(self.controller.document(), shot.clip, None),
         });
         compared.into_iter().chain(itself)
     }
@@ -113,20 +114,6 @@ impl EditorApp {
             .filter(|clip| !clip.effects().instances().is_empty())
             .map(Clip::id)
             .collect()
-    }
-
-    fn shot_itself(&self, shot: Shot) -> FrameLook {
-        let document = self.controller.document();
-        match shot.matched {
-            // Прежняя подгонка заменяется: считать надо картинку до неё.
-            Some(effect) => FrameLook::ToolInput(ToolInput::new(
-                document,
-                shot.clip,
-                Some(effect),
-                Unapplied::WholeEffect,
-            )),
-            None => FrameLook::WithoutLayers(layers_above(document, shot.clip)),
-        }
     }
 
     /// Клип и эффект, для которого сейчас выбирают цвета, если их место просят показать.
