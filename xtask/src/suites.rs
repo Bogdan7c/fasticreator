@@ -3,6 +3,7 @@
 
 use crate::{
     architecture::{Lockfile, crates::Workspace},
+    card::plan::{IGNORED_LIST, entries},
     check::{cargo, cargo_program},
     unverified::{Kind, LIST, Unverified},
 };
@@ -77,8 +78,21 @@ pub fn run(root: &Path, parallel: &Parallel) -> Result<()> {
             &fs::read_to_string(root.join(LIST)).with_context(|| format!("не читается {LIST}"))?,
         )?,
     };
+    let list = fs::read_to_string(root.join(IGNORED_LIST))
+        .with_context(|| format!("не читается {IGNORED_LIST}"))?;
     let programs = build(root)?;
-    execute_all(&programs, parallel, &unverified)
+    let verdict = execute_all(&programs, parallel, &unverified);
+    println!("{}", switched_off(&list));
+    verdict
+}
+
+/// Выключенные проверки прогон не запускает. Их число называют в итоге, чтобы зелёный прогон не читался как «проверено всё».
+fn switched_off(list: &str) -> String {
+    format!(
+        "\nНЕ ЗАПУСКАЛИСЬ: выключенных проверок {}, причины в {IGNORED_LIST}. Те из них, что проверяют кодер видеокарты, \
+         идут командой `cargo xtask check --card`.",
+        entries(list).count()
+    )
 }
 
 fn execute_all(programs: &[Program], parallel: &Parallel, unverified: &Unverified) -> Result<()> {
@@ -418,6 +432,12 @@ mod tests {
         let printed = "warning: x\nlibfoo НЕ ПРОВЕРЕНО: лигатуры — нет шрифта\ntest ok";
         let said: Vec<String> = said_unverified(printed).collect();
         assert_eq!(said, ["лигатуры — нет шрифта"]);
+    }
+
+    #[test]
+    fn switched_off_checks_are_counted_in_the_verdict() {
+        let list = "# пояснение\n\na.rs::tests::one | замер\nb.rs::tests::two | кодер видеокарты\n";
+        assert!(switched_off(list).contains("выключенных проверок 2,"));
     }
 
     #[test]
