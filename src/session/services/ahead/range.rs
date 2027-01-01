@@ -3,10 +3,11 @@
 //! Рисуют кусками по нескольку секунд. Какими они выйдут, знает разбор монтажа, а он есть только у того, что на экране. Поэтому, если просят о другом, помощнику называют номер куска, и
 //! отпечаток узнаёт он сам.
 use super::{
-    helper::Pace,
+    helper::{Helper, Pace},
     making::{Ended, LOOKS_EVERY, Work, do_one, is_cache_full, prepared},
     pieces::{Piece, UnseenPart},
     postponed::{Lack, Request, Waiting},
+    seen_from,
 };
 use crate::{
     engine::{
@@ -99,9 +100,8 @@ impl FramesInput {
             look: self.look,
             format: self.format,
         };
-        let place = operations::place_of(&place).map_err(|fault| in_frames(fault.into()))?;
-        let seen = frozen.document.seen_from(place, &frozen.knowledge);
-        let seen = seen.map_err(|gone| in_frames(operations::fault_of_place(gone).into()))?;
+        let seen = seen_from(&frozen.document, &frozen.knowledge, &place);
+        let seen = seen.map_err(in_frames)?;
         let names = input::no_names();
         let around = Around::new(&seen, &names, &frozen.knowledge);
         let range = input::field(self.range, &around, "frames.range")?;
@@ -378,6 +378,20 @@ impl<'a> Parts<'a> {
         begun: Begun,
         say: &mut dyn FnMut(f32),
     ) -> Result<Drawn, Refusal> {
+        // Все куски рисует один помощник: падение считают один раз, а второго кодера в одном процессе не бывает.
+        let mut helper = Helper::default();
+        let drawn = self.draw_with(&mut helper, (document, underway), begun, say);
+        helper.leaves(underway);
+        drawn
+    }
+
+    fn draw_with(
+        &self,
+        helper: &mut Helper,
+        (document, underway): (&Project, &Underway<'_>),
+        begun: Begun,
+        say: &mut dyn FnMut(f32),
+    ) -> Result<Drawn, Refusal> {
         let calm = underway.settings().calm;
         let pace = match self.asked.shelf {
             // Готовые кадры уступают руке, даже когда о них попросили.
@@ -391,7 +405,7 @@ impl<'a> Parts<'a> {
             document,
             pace,
             underway,
-            prints: self.prints_in(&*Self::plan(underway)?),
+            prints: self.prints_in(&*Self::plan(helper, underway)?),
         };
         let masks = underway.tools().objects.memory().masks();
         let Begun {
@@ -414,7 +428,7 @@ impl<'a> Parts<'a> {
             for (at, number) in left.iter().enumerate() {
                 let done = settled.len() + early.len();
                 let mut say = |share: f32| say((done as f32 + share) / whole);
-                match self.draw_one(*number, &way, &mut say)? {
+                match self.draw_one(*number, &way, helper, &mut say)? {
                     Outcome::NoRoom => {
                         let rest = left[at..].iter().copied().chain(early).collect();
                         return Ok(drawn(rest, settled, Some(Lack::Room)));
@@ -474,17 +488,18 @@ impl<'a> Parts<'a> {
         &self,
         number: i64,
         way: &Way<'_>,
+        helper: &mut Helper,
         say: &mut dyn FnMut(f32),
     ) -> Result<Outcome, Refusal> {
         let underway = way.underway;
         let shelf = self.asked.shelf;
-        let mut draw = |piece| {
+        let mut draw = |piece, helper: &mut Helper| {
             let piece = Arc::new(piece);
-            do_one(&piece, way.document, way.pace, underway, say)
+            do_one((&piece, way.document), way.pace, helper, underway, say)
         };
         loop {
             let era = underway.tools().ahead.gates.era(shelf.kind());
-            let plan = Self::plan(underway)?;
+            let plan = Self::plan(helper, underway)?;
             let mut print = match self.look_at(number, &plan, &way.prints) {
                 Now::Ready(print) => {
                     let print = Some(print);
@@ -496,14 +511,14 @@ impl<'a> Parts<'a> {
             if shelf == FramesShelf::Playback && is_cache_full(underway) {
                 return Ok(Outcome::NoRoom);
             }
-            let mut ended = draw(self.piece(number, print))?;
+            let mut ended = draw(self.piece(number, print), helper)?;
             // Пока готовили файлы, монтаж на экране стал другим, а окно его ещё не пересобрало. Каким выйдет кусок, скажет помощник.
             if print.is_some()
                 && let Ended::Lost(refusal) = &ended
                 && is_about_another_montage(refusal)
             {
                 print = None;
-                ended = draw(self.piece(number, print))?;
+                ended = draw(self.piece(number, print), helper)?;
             }
             return Ok(match ended {
                 Ended::Ready => Outcome::Ready(Written { print, era }),
@@ -537,7 +552,7 @@ impl<'a> Parts<'a> {
     }
 
     /// План монтажа на экране. Пока его считают, ждут: по нему видно, что уже готово. Экрана нет — план пуст.
-    fn plan(underway: &Underway<'_>) -> Result<Arc<FramesPlan>, Refusal> {
+    fn plan(helper: &mut Helper, underway: &Underway<'_>) -> Result<Arc<FramesPlan>, Refusal> {
         let known = &underway.tools().ahead.known.frames;
         loop {
             if let Some(plan) = known.settled() {
@@ -546,6 +561,7 @@ impl<'a> Parts<'a> {
             if underway.should_stop() {
                 return Err(left());
             }
+            helper.yields(underway);
             underway.wait_for_news_within(LOOKS_EVERY);
         }
     }

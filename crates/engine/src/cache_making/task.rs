@@ -191,6 +191,18 @@ impl FramesTask {
         }
     }
 
+    pub(super) const fn size(&self) -> PixelSize {
+        PixelSize {
+            width: self.width,
+            height: self.height,
+        }
+    }
+
+    /// Пишет ли их один и тот же кодер: монтаж, размер и запись у них общие.
+    pub(super) fn shares_a_coder_with(&self, other: &Self) -> bool {
+        (self.size(), self.style) == (other.size(), other.style) && self.montage == other.montage
+    }
+
     /// Что должно получиться. `None` — что получится.
     pub fn print(&self) -> Option<StackPrint> {
         self.print.map(StackPrint::from_number)
@@ -200,16 +212,21 @@ impl FramesTask {
         StackOrder {
             part: self.part,
             print,
-            size: PixelSize {
-                width: self.width,
-                height: self.height,
-            },
+            size: self.size(),
             style: self.style,
         }
     }
 }
 
 impl CacheTask {
+    /// Кадры, которые рисуют. `None` — дело не о них.
+    pub(super) const fn frames(&self) -> Option<&FramesTask> {
+        match self {
+            Self::Frames(task) => Some(task),
+            _ => None,
+        }
+    }
+
     pub fn edges(part: &EdgePart, style: FilmStyle) -> Self {
         Self::Edges(EdgesTask {
             source: part.source.clone(),

@@ -3,6 +3,7 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
 use crate::{
+    decode::stream::DecodePath,
     films::{FilmFormat, FilmQuality, FilmStyle, film_moment},
     render::{Detail, FrameRenderer, RenderPace},
     test_support::*,
@@ -543,8 +544,12 @@ fn order(timeline: &Timeline, height: usize) -> StackOrder {
     }
 }
 
+/// Пишет процессор: видеоблок проверкам недоступен.
+fn plain_maker(order: &StackOrder) -> StackMaker {
+    StackMaker::plain(&gpu(), order.size, order.style, "ffv1").unwrap()
+}
+
 #[test]
-#[ignore = "кодирует на видеокарте: только отдельным процессом"]
 fn a_made_stack_looks_like_the_live_picture() {
     let folder = Folder::new("make");
     let shelf = folder.shelf();
@@ -552,10 +557,12 @@ fn a_made_stack_looks_like_the_live_picture() {
     let order = order(&timeline, 2);
     let cancel = AtomicBool::new(false);
     let mut shares = Vec::new();
-    make_stack(&gpu(), &shelf, &timeline, &order, &cancel, &mut |share| {
+    let mut maker = plain_maker(&order);
+    let made = maker.make(&shelf, &timeline, &order, &cancel, &mut |share| {
         shares.push(share);
-    })
-    .unwrap();
+    });
+    made.unwrap();
+    maker.finish().unwrap();
     assert_eq!(shares.len(), 90);
     let stack = shelf.take(order.print).unwrap();
     assert!(stack.about.is_solid, "красный слой закрывает весь кадр");
@@ -580,15 +587,103 @@ fn a_made_stack_looks_like_the_live_picture() {
 }
 
 #[test]
-#[ignore = "кодирует на видеокарте: только отдельным процессом"]
 fn a_stack_with_holes_says_so_and_leaves_nothing_when_stopped() {
     let folder = Folder::new("stop");
     let shelf = folder.shelf();
     let small = montage(vec![picture(1, "FF0000", 0.5)], 1.0);
     let cancel = AtomicBool::new(false);
     let whole = order(&small, 1);
-    make_stack(&gpu(), &shelf, &small, &whole, &cancel, &mut |_| {}).unwrap();
+    let mut maker = plain_maker(&whole);
+    let made = maker.make(&shelf, &small, &whole, &cancel, &mut |_| {});
+    made.unwrap();
     assert!(!shelf.take(whole.print).unwrap().about.is_solid);
+
+    // Остановили посреди следующего: от него не осталось ничего.
+    let blue = montage(vec![picture(2, "0000FF", 0.5)], 1.0);
+    let next = order(&blue, 1);
+    let made = maker.make(&shelf, &blue, &next, &cancel, &mut |share| {
+        cancel.store(share > 0.3, Ordering::Relaxed);
+    });
+    assert!(matches!(made, Err(crate::error::EngineError::Cancelled)));
+    assert!(!shelf.has(next.print));
+    let left = std::fs::read_dir(folder.0.join("frames")).unwrap();
+    assert_eq!(left.count(), 1);
+}
+
+/// Цвет всего кадра меняется со временем: чужой кадр сразу виден.
+fn changing_video(read_by: DecodePath) -> Timeline {
+    // Полный цвет видеоблоку не по силам, и такой файл читает процессор.
+    let (name, pixels) = match read_by {
+        DecodePath::Gpu => ("changing-colour-card.mp4", "yuv420p"),
+        DecodePath::Software => ("changing-colour.mp4", "yuv444p"),
+    };
+    let file = media(
+        name,
+        &format!(
+            "-f lavfi -i color=red:s=640x360:r=30:d=9,hue=h=40*t -c:v libx264 -pix_fmt {pixels} -g 30"
+        ),
+    );
+    let video = VisualContent::Media(segment(file, 0.0));
+    let video = clip(1, video, VisualStyle::default());
+    montage(vec![video], 9.0)
+}
+
+/// Кодер один, файлов под ним три, и под каждым куском читают видео. Каждый кусок показывает то же, что и живой монтаж.
+fn parts_over_a_video(timeline: Timeline, style: FilmStyle, mut maker: StackMaker) {
+    let folder = Folder::new("one-coder");
+    let shelf = folder.shelf();
+    let size = timeline.canvas;
+    let timeline = Arc::new(timeline);
+    let cancel = AtomicBool::new(false);
+    for part in 0..3 {
+        let order = StackOrder {
+            part,
+            print: prints(&timeline, part)[1],
+            size,
+            style,
+        };
+        let made = maker.make(&shelf, &timeline, &order, &cancel, &mut |_| {});
+        made.unwrap();
+        // Готовый кусок лежит на полке, пока пишут следующий.
+        assert_eq!(shelf.take(order.print).unwrap().about.frames, 90);
+    }
+    maker.finish().unwrap();
+    let mut renderer = quick_renderer();
+    for at in [0.0, 1.5, 2.97, 3.0, 4.4, 5.97, 6.0, 7.2, 8.97] {
+        let live = renderer.render(&timeline, seconds(at), timeline.canvas);
+        let live = live.unwrap();
+        assert_eq!(live.issues, vec![]);
+        let live = read_pixels(&live);
+        let ready = renderer.render_with_stacks(&timeline, seconds(at), timeline.canvas, &shelf);
+        let ready = ready.unwrap();
+        assert_eq!(ready.stacked, 1, "{at}");
+        assert_color(read_pixels(&ready).at(0.5, 0.5), live.at(0.5, 0.5));
+    }
+}
+
+#[test]
+fn one_coder_writes_every_part_of_a_range() {
+    let timeline = changing_video(DecodePath::Software);
+    let style = FilmStyle::default();
+    let maker = StackMaker::plain(&gpu(), timeline.canvas, style, "ffv1").unwrap();
+    parts_over_a_video(timeline, style, maker);
+}
+
+/// То же на живой видеокарте. По одному формату за запуск, потому что кодер в процессе один:
+///
+/// `FASTICREATOR_FILM_FORMAT=hevc cargo test -p media-engine --lib one_card_coder_writes_every_part -- --ignored --nocapture`
+#[test]
+#[ignore = "кодирует на видеокарте: только отдельным процессом"]
+fn one_card_coder_writes_every_part() {
+    let key = std::env::var("FASTICREATOR_FILM_FORMAT").unwrap_or_else(|_| "hevc".into());
+    let timeline = changing_video(DecodePath::Gpu);
+    let style = FilmStyle {
+        format: FilmFormat::from_key(&key).unwrap(),
+        quality: FilmQuality::High,
+    };
+    let maker = StackMaker::open(&gpu(), timeline.canvas, style).unwrap();
+    parts_over_a_video(timeline, style, maker);
+    println!("{key}: три файла под одним кодером");
 }
 
 #[test]
@@ -599,7 +694,8 @@ fn an_outdated_order_is_refused_before_anything_is_written() {
     let order = order(&timeline, 3);
     restyle(&mut timeline, 0, 0.5);
     let cancel = AtomicBool::new(false);
-    let made = make_stack(&gpu(), &shelf, &timeline, &order, &cancel, &mut |_| {});
+    let mut maker = plain_maker(&order);
+    let made = maker.make(&shelf, &timeline, &order, &cancel, &mut |_| {});
     assert!(made.is_err());
     assert!(!shelf.has(order.print));
     assert!(!folder.0.join("frames").exists());

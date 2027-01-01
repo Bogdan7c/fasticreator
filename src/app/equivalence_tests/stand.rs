@@ -17,13 +17,17 @@ use crate::widgets::words::OtherWords;
 use crate::workspace::{PanelId, WorkspaceAction};
 use crate::{
     app::{door_tests::Bench, editing_tests::Window},
-    engine::{format_trials::FormatTrials, ports::LentCard, shelves::Shelves},
+    engine::{
+        format_trials::FormatTrials,
+        ports::{LentCard, WindowCard},
+        shelves::Shelves,
+    },
     export::{ExportDesk, HelperProcess},
     project_file::{AtomicProjectWriter, ProjectRecord, load_document, save_document},
     serve::{Headless, grants_of_the_stand},
     session::{
         ClientSettings, EnginePorts, ProgramPorts,
-        project::{ProjectActions, ProjectHome, ReplacesItself},
+        project::{Beside, ProjectActions, ProjectHome, ReplacesItself},
         services::objects::Objects,
         window::NoWindow,
     },
@@ -43,7 +47,7 @@ use protocol::{
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
-    path::Path,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -215,7 +219,7 @@ impl Stage {
                     origin,
                     ..Opened::new(project)
                 };
-                let (host, bare) = bare_kernel(opened, shelves);
+                let (host, bare) = bare_kernel(opened, Some(file.clone()), shelves);
                 let driver = direct(&host, "driver");
                 author = Some("driver".to_owned());
                 Actor::Kernel {
@@ -488,8 +492,14 @@ impl Drop for Bare {
     }
 }
 
-fn bare_kernel(opened: Opened, shelves_home: ShelvesHome) -> (Host, Bare) {
-    bare_kernel_of(opened, ProjectHome::default(), shelves_home)
+/// `file` — где лежит этот проект. `None` — проект из памяти.
+fn bare_kernel(opened: Opened, file: Option<PathBuf>, shelves_home: ShelvesHome) -> (Host, Bare) {
+    let home = ProjectHome::default();
+    if let Some(file) = file {
+        let (_, at) = home.read(file).unwrap().split();
+        home.begin_at(at);
+    }
+    bare_kernel_of(opened, home, shelves_home)
 }
 
 /// Голое ядро, которое открыло этот файл и само его пишет.
@@ -506,9 +516,15 @@ fn bare_kernel_of(opened: Opened, home: ProjectHome, shelves_home: ShelvesHome) 
     let (_, neural) = card();
     let shelves = Shelves::within("/nonexistent");
     let trials = FormatTrials::within("/nonexistent".into(), "test card");
-    lent.lend(Some((&gpu(), &neural)), &shelves, &trials);
+    let window = WindowCard {
+        gpu: &gpu(),
+        neural: &neural,
+        solids: None,
+    };
+    lent.lend(Some(window), &shelves, &trials);
     let settings = SettingsHome::in_memory();
-    let workshop = as_asked(&settings, &fake::known_models(), lent, || None);
+    let beside = Beside::of(home.clone());
+    let workshop = as_asked(&settings, &fake::known_models(), lent, move || home.path());
     let workshop = Arc::new(workshop);
     let runner = HelperProcess::new(Arc::new(|| ()));
     let limits = ClientSettings::default();
@@ -519,6 +535,7 @@ fn bare_kernel_of(opened: Opened, home: ProjectHome, shelves_home: ShelvesHome) 
         drafts: DraftBook::at(drafts.file("drafts")),
         objects: Objects::new(fake::prompt_objects(), usual.media.cache.gates()),
         models: fake::models_for_masks(),
+        ahead: usual.ahead.living_at(beside.clone()),
         ..usual
     };
     // Настройки службам — те же, что меняет стенд, как у окна и настоящей службы.
@@ -543,6 +560,7 @@ fn bare_kernel_of(opened: Opened, home: ProjectHome, shelves_home: ShelvesHome) 
     settings.serve(&host);
     shelves_home.serve(&host);
     replaces.serve(&host);
+    beside.serve(&host, &engine.ahead().physics);
     let bare = Bare {
         engine,
         _keeper: SettingsKeeper::start(settings).unwrap(),
@@ -554,7 +572,7 @@ fn bare_kernel_of(opened: Opened, home: ProjectHome, shelves_home: ShelvesHome) 
 /// Голое ядро с пустым проектом: спросить, что оно умеет.
 pub(super) fn bare_kernel_of_nothing() -> (Host, Bare) {
     let empty = Opened::new(Project::new(Default::default()));
-    bare_kernel(empty, ShelvesHome::in_memory())
+    bare_kernel(empty, None, ShelvesHome::in_memory())
 }
 
 /// Что сохранит окно, если намерение исполнить рукой и нажать «сохранить».
@@ -580,7 +598,7 @@ pub(super) fn saved_by_hand(intent: &Intent, start: &Start, from: &[u8]) -> Vec<
 
 /// Что станет с проектом после этих операций.
 pub(super) fn prepared(project: Project, commands: &[Op]) -> Project {
-    let (host, _bare) = bare_kernel(Opened::new(project), ShelvesHome::in_memory());
+    let (host, _bare) = bare_kernel(Opened::new(project), None, ShelvesHome::in_memory());
     let mut driver = direct(&host, "setup");
     driver.edit(VariantId::MAIN, commands).unwrap();
     let (session, link) = driver.parts();
