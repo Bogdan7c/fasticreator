@@ -181,6 +181,7 @@ pub fn acted(action: &str, shelf: Option<ShelfName>) -> Option<String> {
         "stabilize.study" => "Studied the camera".to_owned(),
         "tracking.attach" => "Attached something to the picture".to_owned(),
         "color.match" => "Matched the color of a clip".to_owned(),
+        "masks.pick" => "Picked an object to cut out".to_owned(),
         "masks.cut_out" => "Cut out an object".to_owned(),
         "settings.set" => "Changed the editor settings".to_owned(),
         "settings.reset" => "Reset some editor settings".to_owned(),

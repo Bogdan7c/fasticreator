@@ -5,6 +5,19 @@ use egui::{Event, Key, Modifiers, Pos2, accesskit::Role};
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use serde_json::Value;
 
+/// Намерения области: у каждого своя проверка, и все вместе они — список `ALL`. Врозь список и проверки расходятся: намерение числилось бы сверенным, а не сверял бы его никто.
+macro_rules! checked {
+    ($($check:ident: $intent:ident),+ $(,)?) => {
+        pub(super) const ALL: &[&Intent] = &[$(&$intent),+];
+        $(
+            #[test]
+            fn $check() {
+                all_ways_agree(&$intent);
+            }
+        )+
+    };
+}
+
 mod ahead;
 mod editing;
 mod files;
@@ -43,7 +56,11 @@ pub(super) fn all() -> impl Iterator<Item = &'static Intent> {
 #[derive(Clone, Copy)]
 pub(super) enum Ends {
     /// Сделано; одна отмена в этой ветке возвращает всё.
-    Done { undo_in: VariantId },
+    Done {
+        undo_in: VariantId,
+        /// Чего кадрам не хватит и у руки: подставной исполнитель на диск ничего не кладёт.
+        lacks: &'static [&'static str],
+    },
     /// Сделано, но истории это не касается: настройки и полки отменой не возвращают.
     Kept,
     /// Сделано вне проекта и вне настроек. След — файл, например — сверяет само намерение.
@@ -61,6 +78,7 @@ pub(super) enum Ends {
 
 const DONE: Ends = Ends::Done {
     undo_in: VariantId::MAIN,
+    lacks: &[],
 };
 
 pub(super) struct Intent {

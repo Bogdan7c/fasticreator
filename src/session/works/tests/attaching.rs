@@ -1,6 +1,6 @@
 //! Клип бросили на картинку: место ему находит одна работа, путь цели ищет вторая, а отменяется всё вместе.
 use super::{
-    objects::{Street, told},
+    objects::{Street, named, told},
     *,
 };
 use crate::{
@@ -41,7 +41,7 @@ fn seconds(count: i64) -> Time {
 impl Street {
     /// Просьба о титре, который отпустили в этой точке.
     fn attaching(&self, [x, y]: [f32; 2]) -> Value {
-        json!({ "clip": self.name_of(self.title), "at": "1s", "point": { "x": x, "y": y } })
+        json!({ "clip": named(self.title), "at": "1s", "point": { "x": x, "y": y } })
     }
 
     /// Бросает новый титр: появился он этой правкой, и к ней потом допишут остальное. Вместе с ним — просьба о нём.
@@ -55,13 +55,9 @@ impl Street {
         let mut clips = document.clips_everywhere();
         let clip = clips.find(|clip| clip.name() == "dropped").unwrap().id();
         let mut input = self.attaching(at);
-        input["clip"] = json!(self.name_of(clip));
+        input["clip"] = json!(named(clip));
         input["completes"] = json!(PriorEdit::of(&done.unwrap()).unwrap());
         (clip, input)
-    }
-
-    fn name_of(&self, clip: ClipId) -> String {
-        format!("clip:{}", clip.value())
     }
 
     fn attaches(&self, input: Value) -> Value {
@@ -132,7 +128,7 @@ fn a_title_stands_at_the_face_and_then_follows_it_in_one_undo() {
 
     let search = search_of(&told_of_place);
     assert_eq!(search["subject"], "face");
-    assert_eq!(search["attach"]["who"]["clip"], street.name_of(title));
+    assert_eq!(search["attach"]["who"]["clip"], named(title));
     let job = street.searches(search);
     street.finds(240, Some(Ok(())));
     assert_eq!(told(street.bench.ended(job))["attached"], true);
@@ -154,7 +150,7 @@ fn an_effect_is_limited_by_what_is_there() {
         let street = Street::seeing(&sight());
         let effect = street.puts_effect();
         let mut input = street.attaching(at);
-        input["clip"] = json!(street.name_of(street.clip));
+        input["clip"] = json!(named(street.clip));
         input["effect"] = json!(format!("effect:{}", effect.value()));
         let told = street.attaches(input.clone());
         assert_eq!(told["found"], found);
@@ -268,7 +264,7 @@ fn what_is_seen_already_is_not_looked_for() {
     let street = Street::seeing(&sight);
     let effect = street.puts_effect();
     let mut input = street.attaching(ON_THING);
-    input["clip"] = json!(street.name_of(street.clip));
+    input["clip"] = json!(named(street.clip));
     input["effect"] = json!(format!("effect:{}", effect.value()));
     input["seen"] = json!({
         "subject": "object",

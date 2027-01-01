@@ -311,6 +311,7 @@ macOS отвечает «connection refused» и живому редактору
 | `export.video` | `path`, `if_exists`, `agreed`, `row`, `also`, `variant`, `range`, `frame`, `size`, `frame_rate`, `codec`, `quality`, `sound`, `if_shape_differs`, `if_client_leaves` | `export`, `write_files` |
 | `export.retry` | `export`, `agreed` | `export`, `write_files` |
 | `masks.cut_out` | `clip`, `mask`, `variant` | `edit_directly` |
+| `masks.pick` | `clip`, `at`, `points`, `around`, `owner`, `mask`, `step`, `edge`, `place` | `edit_directly` |
 | `stabilize.study` | `clip`, `variant` | `read_project` |
 | `color.match` | `clip`, `at`, `sample`, `place` | `edit_directly`, `read_frames` |
 | `tracking.attach` | `clip`, `effect`, `at`, `point`, `to`, `seen`, `stance`, `completes`, `place` | `edit_directly` |
@@ -478,6 +479,11 @@ macOS отвечает «connection refused» и живому редактору
   работает и тогда, когда сам он не берётся. Считают плёнку один раз: пока о ней просят, сам редактор за неё не берётся, а начатое своё отдаёт. Документ не меняется, готовое лежит в кеше, а в итоге `parts` — какие части файла вырезаны. Пока в окне идёт показ или пишется
   видео, работа стоит `paused` и потом продолжает с того же кадра. Сетей нет на диске — `masks.model_absent`, скачивают их по `fetch` из отказа; маску сейчас ничто не показывает —
   `masks.not_shown`; поправили маску, пока её считали, — `outdated`.
+- **`masks.pick`** отмечает предмет маской, как щелчок по нему в окне: вы называете точки кадра в пикселях проекта от его середины (`points`, у лишнего — `"side": "extra"`) или рамку
+  (`around`), а служба смотрит на кадр. Под одной точкой бывает и часть, и вещь целиком: в итоге `of` — сколько их, `number` — которую взяли, `sides` — её края в долях картинки, а `step` в просьбе берёт
+  крупнее (`1`) или мельче (`-1`) предложенной. `owner` — чья будет маска: клипа, его силуэта или эффекта. Чтобы поправить уже отмеченное, назовите `mask`: точки добавятся к прежним, но только на том же
+  кадре, иначе — `masks.other_frame` с моментом файла в `shown_at`. Кадр, поправленный кистью, точками не меняют — `masks.fixed_by_hand`. Вырезать нечего — `masks.nothing_here`, сетей нет на диске —
+  `masks.model_absent`. Точки и рамку долями картинки файла, без взгляда на кадр, ставит команда `mask.show_object`.
 - **`tracking.surface.cover`** узнаёт, что проходит перед поверхностью, на которой лежит клип, — если клип просит уходить за проходящих или перенимать свет съёмки. Тоже
   начинается само. Поверхность сама всё время меняется, как экран, — `engine.failed`, в `why` — `surface_changes`.
 - Как идёт каждая маска клипа, говорит чтение **`masks.progress`** (`{"clip": …}`, право `read_project`), а о поверхности — **`tracking.surface.progress`**. `state` бывает

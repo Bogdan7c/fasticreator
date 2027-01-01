@@ -5,48 +5,41 @@
 //!
 //! Что под точкой, заказчик мог уже знать: окно подсвечивает это под рукой, и человек выбирает из нескольких. Тогда он называет найденное сам ([`AttachInput::seen`]), и на кадр
 //! больше не смотрят.
-use super::Aiming;
 use super::{
     super::{
         footage::{Footage, Witnessed, print_of},
+        masks::showing::{clue_at, shown},
         search::{Followed, SearchInput, Subject},
         uncut::Uncut,
     },
+    Aiming,
     beside::{Beside, Stand, oval_over},
     eye::SpotEye,
+    still::Still,
     target::Target,
 };
-use crate::engine::models::chosen;
 use crate::{
     editor::{DocumentChange, EditorCommand},
-    engine::{laid_area, object_tracking::Sought, ports::input, to_media_time},
+    engine::{laid_area, models::chosen, object_tracking::Sought, ports::input},
     model::{
         ids::{ClipId, EffectId, MaskId},
         knowledge::Knowledge,
-        mask::{ClueSide, MaskObject, MaskOwner, MaskTemplate, MaskVector, ObjectClue, ObjectEdge},
+        mask::{ClueSide, MaskOwner, MaskTemplate, MaskVector},
         project::{ClipContent, Follower, MaskEdit, PictureSpot, Place, Project, TrackFor},
         time::Time,
         tracking::WhenHidden,
     },
-    session::{
-        services::models::absent,
-        works::{
-            craft::{
-                About, Asking, Craft, Described, Edit, Inputs, Made, Occupation, Ordered,
-                PriorEdit, SignsOfLife,
-            },
-            underway::{Underway, left},
+    session::works::{
+        craft::{
+            About, Asking, Craft, Described, Edit, Inputs, Made, Occupation, Ordered, PriorEdit,
+            SignsOfLife,
         },
+        underway::{Underway, left},
     },
 };
 use kernel::{WhileInHand, reasons};
-use media_engine::{
-    cutouts::{Clue, Hint, SceneOrder, Side},
-    error::EngineError,
-    faces::FaceOrder,
-    facets::FacetOrder,
-};
-use model_store::{Model, Presence};
+use media_engine::cutouts::{Clue, Hint, Side};
+use model_store::Model;
 use operations::{
     Fault,
     reasons::{CLIP_NOT_FOUND, EFFECT_NOT_FOUND, TRACK_LOCKED, VALUE_OUT_OF_RANGE},
@@ -62,10 +55,7 @@ use protocol::{ActsOn, HistoryEffect, Refusal, RefusalCode, Right, Value, Varian
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, json};
-use std::{
-    path::PathBuf,
-    sync::{Arc, Mutex, PoisonError},
-};
+use std::sync::{Arc, Mutex, PoisonError};
 
 pub const ATTACH: &str = "tracking.attach";
 
@@ -282,8 +272,7 @@ pub struct AttachErrand {
     stance: Option<Stance>,
     completes: Option<PriorEdit>,
     spot: PictureSpot,
-    file: PathBuf,
-    profile: Option<color::Profile>,
+    still: Still,
     networks: Networks,
 }
 
@@ -378,7 +367,7 @@ impl Craft for AttachDropped {
         });
         let spot = dropped.spot_under(&document, (at, point), &frozen.knowledge);
         let spot = spot.ok_or_else(|| nothing_here(input.to).in_field("at"))?;
-        let footage = Footage::of(&frozen.document, spot.source, "at")?;
+        let still = Still::of(&frozen.document, (spot.source, spot.moment), "at")?;
         let choices = &asking.settings.objects;
         let catalogue = asking.models;
         let errand = AttachErrand {
@@ -393,8 +382,7 @@ impl Craft for AttachDropped {
             stance: input.stance,
             completes: input.completes,
             spot,
-            file: footage.file,
-            profile: footage.profile,
+            still,
             networks: Networks {
                 things: choices.cutting.networks(catalogue)[0].clone(),
                 surfaces: chosen(&catalogue.surfaces, choices.aiming.surfaces.as_deref()).clone(),
@@ -420,7 +408,7 @@ impl Craft for AttachDropped {
     }
 
     fn make(&self, errand: &AttachErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
-        let file = Witnessed::before(&errand.file, errand.spot.source);
+        let file = errand.still.witnessed();
         let target = match errand.seen {
             Some(target) => target,
             None => errand.look(underway)?,
@@ -480,14 +468,7 @@ impl AttachErrand {
         choices: &Aiming,
         underway: &Underway<'_>,
     ) -> Result<Option<Target>, Refusal> {
-        let order = FaceOrder {
-            file: self.file.clone(),
-            profile: self.profile,
-            at: to_media_time(self.spot.moment),
-            least_sure: choices.least_sure_face,
-        };
-        let faces = eye.faces(&order, &|_| is_wanted(underway));
-        let faces = faces.map_err(|error| self.failed(&error))?;
+        let faces = self.still.faces(eye, choices.least_sure_face, underway)?;
         Ok(Target::face(&self.spot, self.point, &faces))
     }
 
@@ -501,23 +482,8 @@ impl AttachErrand {
         let Some(hint) = self.hint() else {
             return Ok(None);
         };
-        let tools = underway.tools();
-        let model = &self.networks.things;
-        if tools.models.look_at(model) != Presence::Ready {
-            let reason = reasons::MASKS_MODEL_ABSENT;
-            return Err(absent(reason, [model], tools.models.known()));
-        }
-        let order = SceneOrder {
-            file: self.file.clone(),
-            profile: self.profile,
-            at: to_media_time(self.spot.moment),
-            follower: tools.models.known().folder(model),
-        };
-        let answer = eye.things(&order, hint, &|share| {
-            underway.report_in_loop(share);
-            is_wanted(underway)
-        });
-        let answer = answer.map_err(|error| self.failed(&error))?;
+        let question = (hint, &self.networks.things);
+        let answer = self.still.things(eye, question, underway)?;
         Ok(Target::object(&self.spot, &answer, &choices.background))
     }
 
@@ -529,28 +495,9 @@ impl AttachErrand {
         let Some(at) = self.spot.on_picture(self.point) else {
             return Ok(None);
         };
-        let tools = underway.tools();
-        let Networks {
-            surfaces, cutout, ..
-        } = &self.networks;
-        if tools.models.look_at(surfaces) != Presence::Ready {
-            let reason = reasons::TRACKING_SURFACES_ABSENT;
-            return Err(absent(reason, [surfaces], tools.models.known()));
-        }
-        let has_cutout = tools.models.look_at(cutout) == Presence::Ready;
-        let order = FacetOrder {
-            file: self.file.clone(),
-            profile: self.profile,
-            at: to_media_time(self.spot.moment),
-            relief: tools.models.known().folder(surfaces),
-            cutout: has_cutout.then(|| tools.models.known().folder(cutout)),
-        };
+        let networks = (&self.networks.surfaces, &self.networks.cutout);
         let at = [f64::from(at.x), f64::from(at.y)];
-        let facets = eye.surfaces(&order, at, &|share| {
-            underway.report_in_loop(share);
-            is_wanted(underway)
-        });
-        let facets = facets.map_err(|error| self.failed(&error))?;
+        let facets = self.still.surfaces(eye, at, networks, underway)?;
         Ok(Target::surface(&facets))
     }
 
@@ -558,14 +505,6 @@ impl AttachErrand {
         let at = self.spot.share_at(self.point)?;
         let side = Side::Object;
         Hint::new(None, &[Clue { at, side }])
-    }
-
-    fn failed(&self, error: &EngineError) -> Refusal {
-        if *error == EngineError::Cancelled {
-            return left();
-        }
-        eprintln!("На кадр не посмотреть: {error}");
-        input::engine_failed(error).with("media", self.spot.source.name())
     }
 
     /// Правка, а с нею и рассказ: что нашли и какой путь искать дальше.
@@ -603,11 +542,6 @@ impl AttachErrand {
             }),
         }
     }
-}
-
-fn is_wanted(underway: &Underway<'_>) -> bool {
-    underway.step();
-    !underway.should_stop()
 }
 
 /// Найденное на пути в документ.
@@ -711,17 +645,10 @@ impl Attaching {
             return Some(oval_over(on_frame, spot, &self.aiming));
         }
         let (_, point) = self.under;
-        Some(MaskTemplate::cut_out(MaskObject {
-            shown_at: spot.moment,
-            frame: None,
-            clues: vec![ObjectClue {
-                at: spot.share_at(point)?,
-                side: ClueSide::Object,
-            }],
-            reading: self.target.reading,
-            edge: ObjectEdge::default(),
-            fixes: Vec::new(),
-        }))
+        let clue = clue_at(spot, point, ClueSide::Object)?;
+        let mut object = shown(spot, None, vec![clue]);
+        object.reading = self.target.reading;
+        Some(MaskTemplate::cut_out(object))
     }
 
     fn search(

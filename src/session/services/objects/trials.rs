@@ -392,6 +392,33 @@ pub(super) fn attach() -> Trial {
     trial
 }
 
+/// Клип, на который показали в середине кадра. О силуэте и других масках служба не спрашивает, а сам ролик, его замедление и формат ей нужны: где в файле эта точка, зависит от них.
+pub(super) fn pick() -> Trial {
+    let (scene, film) = film();
+    let lacks = [
+        kinds::NOTES,
+        kinds::SPEECH,
+        kinds::BESIDE_THE_FILM,
+        kinds::DRESSED_CLIPS,
+        LOOKS,
+        &[kinds::ANSWERS],
+    ];
+    let input = json!({
+        "clip": scene.clip.name(),
+        "at": "1s",
+        "points": [{ "at": { "x": 0.0, "y": 0.0 } }],
+    });
+    let mut trial = Stage::of(film, input, lacks);
+    if let Trial::On(stage) = &mut trial {
+        let sight = FakeSight::default();
+        sight.things.will_find(&[0.3], 0);
+        let means = ObjectMeans::default().seen_by(sight.means());
+        stage.tools.objects = Objects::new(means, &CacheGates::default());
+        stage.tools.models = fake::models_for_masks();
+    }
+    trial
+}
+
 /// Под соседний план того же монтажа. Прежняя подгонка на клипе уже есть: читают и её, вместе с ключами на ручке и маской, которой её ограничили.
 pub(super) fn matching() -> Trial {
     let (scene, film) = film();

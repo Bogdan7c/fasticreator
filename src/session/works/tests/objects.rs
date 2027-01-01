@@ -68,6 +68,13 @@ impl Street {
         self.library.put(&surfaces.id, Presence::Ready);
     }
 
+    /// Сети, которые видят предмет, с диска убрали.
+    pub(super) fn loses_networks(&self) {
+        for model in &self.library.catalogue().tracking {
+            self.library.put(&model.id, Presence::Absent);
+        }
+    }
+
     /// Видео лежит вот здесь: на диске оно и правда есть.
     pub(super) fn over(file: &std::path::Path) -> Self {
         let tracker = FakeObjectTracking::default();
@@ -179,7 +186,7 @@ fn clips(bench: &Bench) -> Vec<ClipId> {
     document.clips_everywhere().map(|clip| clip.id()).collect()
 }
 
-fn named(clip: ClipId) -> String {
+pub(super) fn named(clip: ClipId) -> String {
     format!("clip:{}", clip.value())
 }
 

@@ -398,11 +398,17 @@ pub fn prompt_objects() -> ObjectMeans {
         .seen_by(prompt_sight().means())
 }
 
-/// Взгляд на кадр, где видно одно лицо.
+/// Взгляд на кадр, где видно одно лицо, а под любой точкой лежит вещь.
 fn prompt_sight() -> FakeSight {
     let sight = FakeSight::default();
     show_a_face(&sight.faces);
+    show_a_thing(&sight.things);
     sight
+}
+
+/// Вещь и её часть. Предлагают вещь целиком.
+pub fn show_a_thing(things: &crate::engine::object_finding::fake::FakeObjectFinding) {
+    things.will_find(&[0.2, 0.6], 1);
 }
 
 /// Одно лицо правее середины картинки: угол и размер в долях её сторон.

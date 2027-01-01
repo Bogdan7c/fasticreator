@@ -25,6 +25,7 @@ mod objects;
 mod orders;
 mod own_drafts;
 mod pages;
+mod picking;
 mod readings;
 mod reads;
 mod replacing;

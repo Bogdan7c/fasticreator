@@ -3,6 +3,7 @@ use super::*;
 use crate::app::{
     aim_desk::tests::{ON_FACE, drop_tile},
     equivalence_tests::start::{CAR, STREET, WORDS, id},
+    object_desk::tests::{click, hover, middle, start_picking},
 };
 use crate::{
     engine::mask_making::fake::MakingProgress, library::LibraryTab,
@@ -13,7 +14,14 @@ use model_store::Presence;
 use protocol::VariantId;
 use serde_json::json;
 
-pub(super) const ALL: &[&Intent] = &[&ON_LABEL, &ON_A_FACE, &LOST_CAR, &FORGOTTEN_CAR, &CUT_AGAIN];
+checked! {
+    a_forgotten_object_is_gone_for_everyone: FORGOTTEN_CAR,
+    an_object_is_cut_out_again_by_every_way: CUT_AGAIN,
+    a_lost_part_is_found_the_same_by_every_way: LOST_CAR,
+    a_title_lies_on_a_label_the_same_by_every_way: ON_LABEL,
+    a_blur_on_a_face_is_the_same_by_every_way: ON_A_FACE,
+    an_object_is_picked_the_same_by_every_way: SHOWN,
+}
 
 /// Этикетка вокруг середины картинки. Числа — доли двойки: у руки и у программы они совпадают до бита.
 const LABEL: [[f64; 2]; 4] = [
@@ -78,20 +86,21 @@ const ON_A_FACE: Intent = Intent {
         });
     },
     program: |speaker, start| {
-        let street = start.clip_of_street();
+        let street = start.street_clip();
         let kind = json!({ "named": { "name": "gaussian_blur" } });
-        let blur = ("effect.add", json!({ "clip": id(street), "kind": kind }));
-        // Номера раздаёт проект, и на таком же проекте выйдет тот же.
-        let after = start.after(std::slice::from_ref(&blur));
-        let effects = after.clip(street).expect("видео").effects().instances();
-        let effect = effects.last().expect("размытие").id();
-        ask(speaker, blur.0, blur.1)?;
+        ask(
+            speaker,
+            "effect.add",
+            json!({ "clip": id(street), "kind": kind }),
+        )?;
+        let effects = speaker.read("effect.list", json!({ "owner": id(street) }));
+        let blur = effects[0]["effect"].clone();
         let main = |own: &protocol::Variant| own.id == VariantId::MAIN;
         let placed = speaker.variants().into_iter().find(main).expect("ветка");
         let [x, y] = ON_FACE;
         let input = json!({
             "clip": id(street),
-            "effect": format!("effect:{}", effect.value()),
+            "effect": blur,
             "at": "3s",
             "point": { "x": x, "y": y },
             "completes": placed.revision,
@@ -102,6 +111,36 @@ const ON_A_FACE: Intent = Intent {
         speaker.work("tracking.object.search", search).map(drop)
     },
     ends: DONE,
+};
+
+/// Предмет отмечают щелчком по середине кадра. Программе щёлкать нечем, и на кадр за неё смотрит служба.
+const SHOWN: Intent = Intent {
+    name: "предмет под щелчком",
+    covers: &["masks.pick"],
+    start: Start::with_street,
+    hand: |window, _| {
+        for model in ["edgetam", "vitmatte-small-composition-1k"] {
+            window.app().puts_model(model, Presence::Ready);
+        }
+        click_chip(window, STREET);
+        playhead_at_second(window, 3);
+        start_picking(window);
+        let middle = middle(window);
+        hover(window, middle);
+        click(window, middle, Modifiers::NONE);
+    },
+    program: |speaker, start| {
+        let input = json!({
+            "clip": id(start.street_clip()),
+            "at": "3s",
+            "points": [{ "at": { "x": 0.0, "y": 0.0 } }],
+        });
+        speaker.work("masks.pick", input).map(drop)
+    },
+    ends: Ends::Done {
+        undo_in: VariantId::MAIN,
+        lacks: &["object_mask"],
+    },
 };
 
 /// Машину потеряли на полсекунды: этот кусок пути ищут заново, а остальной не трогают.
@@ -189,23 +228,3 @@ const CUT_AGAIN: Intent = Intent {
         lacks: &["object_mask"],
     },
 };
-
-#[test]
-fn a_forgotten_object_is_gone_for_everyone() {
-    all_ways_agree(&FORGOTTEN_CAR);
-}
-
-#[test]
-fn an_object_is_cut_out_again_by_every_way() {
-    all_ways_agree(&CUT_AGAIN);
-}
-
-#[test]
-fn a_lost_part_is_found_the_same_by_every_way() {
-    all_ways_agree(&LOST_CAR);
-}
-
-#[test]
-fn a_title_lies_on_a_label_the_same_by_every_way() {
-    all_ways_agree(&ON_LABEL);
-}

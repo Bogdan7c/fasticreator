@@ -147,6 +147,7 @@ fn answer_at_once(window: &mut Window) {
     fake::steady_at_once(&window.app().fake_steady);
     fake::measure_at_once(&window.app().fake_shots);
     fake::show_a_face(&window.app().fake_faces);
+    fake::show_a_thing(&window.app().fake_objects);
 }
 
 /// Окну проверок дают видеокарту: чужим программам и наблюдателю оно считает на своей.

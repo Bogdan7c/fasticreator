@@ -180,18 +180,6 @@ impl Start {
     }
 
     /// Тот же проект после этих операций языка. Исполняет их ядро без окна: стартовый проект не строят тем, что проверяют.
-    /// Каким проект станет после этих команд.
-    pub(super) fn after(&self, commands: &[Op]) -> Project {
-        prepared(self.project.clone(), commands)
-    }
-
-    /// Клип с видео.
-    pub(super) fn clip_of_street(&self) -> ClipId {
-        let mut clips = self.project.clips_everywhere();
-        let clip = clips.find(|own| own.name() == STREET);
-        clip.expect("видео на таймлайне").id()
-    }
-
     pub(super) fn prepared(mut self, commands: &[Op]) -> Self {
         self.project = prepared(self.project, commands);
         self
