@@ -338,6 +338,15 @@ impl Life {
         }
     }
 
+    /// Прошлый запуск оставил копию, и нынешний начинают с неё.
+    fn begins_with_rescued_work(&mut self) {
+        self.told.push("работу спасли в прошлый раз".to_owned());
+        person_edits(self);
+        system_ends(self);
+        self.app.answer_copy_question(CopyAnswer::Open);
+        self.check();
+    }
+
     fn step(&mut self) {
         let is_asked = self.app.save.question().is_some() || self.app.save.stuck().is_some();
         let act = match is_asked && self.dice.roll(3) > 0 {
@@ -443,7 +452,7 @@ impl Life {
 type Act = (&'static str, fn(&mut Life));
 
 /// Что бывает. Повторённое бывает чаще.
-const ACTS: [Act; 38] = [
+const ACTS: [Act; 39] = [
     ("правит человек", person_edits),
     ("правит человек", person_edits),
     ("правит человек", person_edits),
@@ -469,6 +478,7 @@ const ACTS: [Act; 38] = [
     ("отвечает о файле", person_answers_about_file),
     ("вышел срок автосохранения", time_comes),
     ("сеанс кончается", system_ends),
+    ("сеанс кончается", system_ends),
     ("редактор убили", crash),
     ("чужая запись", someone_writes),
     ("файл удалили", someone_deletes),
@@ -488,17 +498,37 @@ const ACTS: [Act; 38] = [
 ];
 
 /// Что бывает, пока человека спрашивают: чаще всего он отвечает, но мир вокруг его не ждёт.
-const WHILE_ASKED: [Act; 9] = [
+const WHILE_ASKED: [Act; 11] = [
     ("отвечает о правках", person_answers),
     ("отвечает о правках", person_answers),
     ("отвечает о файле", person_answers_about_file),
     ("отвечает о файле", person_answers_about_file),
     ("правит человек", person_edits),
     ("программа сохраняет", program_saves),
-    ("программа сохраняет", program_saves),
+    (
+        "программа сохраняет, а человек уже нажимает",
+        answers_come_late,
+    ),
+    (
+        "программа сохраняет, а человек уже нажимает",
+        answers_come_late,
+    ),
+    (
+        "программа сохраняет, а человек уже нажимает",
+        answers_come_late,
+    ),
     ("чужая запись", someone_writes),
     ("диск зависает или отвечает", disk_hangs),
 ];
+
+/// Человек целится в кнопку вопроса, а программа в этот миг записывает проект, может быть и в другой файл.
+fn answers_come_late(life: &mut Life) {
+    program_saves(life);
+    match life.app.save.stuck() {
+        Some(_) => person_answers_about_file(life),
+        None => person_answers(life),
+    }
+}
 
 /// Терять нечего, а номер занят: его ещё допишут в файл.
 fn person_edits_in_vain(life: &mut Life) {
@@ -815,6 +845,9 @@ fn no_confirmed_work_ever_vanishes() {
     for number in first..first + lives {
         let mut life = Life::born(number);
         life.told.push(format!("жизнь {number}"));
+        if life.dice.roll(3) == 0 {
+            life.begins_with_rescued_work();
+        }
         for _ in 0..STEPS {
             life.step();
         }
