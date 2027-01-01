@@ -694,7 +694,7 @@ impl Craft for Beats {
 | `edit_directly` | расчёт для проекта и его правка | `masks.cut_out`, `masks.pick`, `tracking.surface.cover`, `tracking.attach`, `tracking.object.search`, `tracking.object.repair`, `stabilize.study`, `voice.clean`, `sound.balance`, `project.new` |
 | `edit_directly`, `read_content` | расчёт, чей итог — содержимое | `speech.transcribe` |
 | `edit_directly`, `read_frames` | расчёт по кадрам, чей итог — правка | `color.match` |
-| `edit_directly`, `read_files` | берут файл в проект | `media.import`, `drawing.import`, `drawing.refresh`, `table.import`, `table.refresh`, `media.source.relink`, `media.source.renew`, `project.open` |
+| `edit_directly`, `read_files` | берут файл в проект | `media.import`, `drawing.import`, `drawing.refresh`, `table.import`, `table.refresh`, `media.source.relink`, `media.source.renew`, `media.source.check`, `project.open` |
 | — | остановка своего | `job.cancel`, `speech.stop`, `voice.stop`, `cache.forget` |
 | `read_content` | услышать самому | `sound.hear` |
 | `engineering` | копии, пробы и кеш | `cache.prepare`, `cache.measure`, `cache.clear`, `cache.tidy`, `proxy.try` |

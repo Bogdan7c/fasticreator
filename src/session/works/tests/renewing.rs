@@ -9,13 +9,20 @@ use crate::{
     },
     session::{
         services::media::{
+            check::CHECK,
             fake::FakeVoices,
             renew::{LengthIs, RENEW, Renewal},
         },
-        works::{fake::spoken_film_from, tools::examine_files},
+        works::{
+            fake::{older_spoken_film_from, spoken_film_from},
+            tools::examine_files,
+        },
     },
 };
-use document::file_stamp::ContentMark;
+use document::{
+    file_stamp::ContentMark,
+    project_file::{MAIN_VARIANT, SavedVariant, Variants, decode, encode},
+};
 use std::path::PathBuf;
 
 /// Монтаж из одного файла: клип берёт первые двенадцать секунд.
@@ -313,4 +320,217 @@ fn another_project_starts_from_the_file_as_it_is() {
         bench.rests();
     }
     assert_eq!(stand.content(), opened);
+}
+
+/// Закрыли и открыли: из проекта уцелело только то, что лежит в его файле.
+fn reopened(document: &Project) -> Project {
+    decode(&encode(document).unwrap()).unwrap()
+}
+
+/// Файл подменили, пока проект был закрыт. Другим он может быть и при той же длине, и при том же размере: перезаписали голос той же длины.
+#[test]
+fn a_file_swapped_while_the_project_was_closed_is_noticed() {
+    let stand = Stand::new("renew-closed");
+    let bench = &stand.bench;
+    let first = stand.content();
+    stand.writes(&tone(12.0, 0.5));
+    stand.renewed_since(first);
+    for (length, length_is, past_end) in [
+        (12.0, LengthIs::Same, 0),
+        (3.0, LengthIs::Shorter, 1),
+        (20.0, LengthIs::Longer, 0),
+    ] {
+        assert!(stand.knows_the_content());
+        let saved = reopened(&bench.document());
+        let empty = Project::new(Default::default());
+        bench.host.open(Opened::new(empty)).unwrap();
+        bench.rests();
+        stand.writes(&tone(length, 0.1));
+        let before = bench.jobs_of(RENEW).len();
+        bench.host.open(Opened::new(saved)).unwrap();
+        bench.until_so("нового файла", || {
+            bench.jobs_of(RENEW).len() > before && stand.knows_the_content()
+        });
+        let told = stand.last_told();
+        assert_eq!((told.length_is, told.clips_past_end), (length_is, past_end));
+        assert_eq!((told.length, told.problem), (Some(length), None));
+    }
+}
+
+/// Старый проект приметы не знает. Длина сошлась — её дописывают, и больше не меняется ничего; не сошлась — файл подменили, и об этом говорят.
+#[test]
+fn an_older_project_learns_the_marks_of_its_files() {
+    let stand = Stand::new("renew-older");
+    let bench = &stand.bench;
+    let opens = || {
+        let (older, ..) = older_spoken_film_from(&stand.file);
+        bench.host.open(Opened::new(older)).unwrap();
+        stand.content()
+    };
+    let first = opens();
+    assert_eq!(stand.source().content_mark(), None);
+    bench.until_so("приметы", || stand.knows_the_content());
+    bench.rests();
+    assert_eq!(stand.content(), first, "файл прежний, и посчитанное верно");
+    assert!(bench.jobs_of(RENEW).is_empty());
+    assert!(!bench.host.session().view(bench.owner).unwrap().can_undo);
+    let empty = Project::new(Default::default());
+    bench.host.open(Opened::new(empty)).unwrap();
+    bench.rests();
+    stand.writes(&tone(3.0, 0.1));
+    opens();
+    bench.until_so("слов", || {
+        bench.jobs_of(RENEW).len() == 1 && stand.knows_the_content()
+    });
+    assert_eq!(stand.last_told().length_is, LengthIs::Shorter);
+}
+
+/// Диск со старым проектом подключили уже после того, как проект открыли. Файл прочли заново, но подменённым он от этого не стал.
+#[test]
+fn a_file_of_an_older_project_that_returns_is_not_called_another() {
+    let stand = Stand::new("renew-older-away");
+    let bench = &stand.bench;
+    let (older, ..) = older_spoken_film_from(&stand.file);
+    let empty = Project::new(Default::default());
+    bench.host.open(Opened::new(empty)).unwrap();
+    bench.rests();
+    let aside = stand.file.with_extension("aside");
+    std::fs::rename(&stand.file, &aside).unwrap();
+    bench.host.open(Opened::new(older)).unwrap();
+    let files = &bench.engine.works.tools().media.memory.files;
+    bench.until_so("замеченной пропажи", || {
+        files.misses(&stand.file)
+    });
+    let first = stand.content();
+    std::fs::rename(&aside, &stand.file).unwrap();
+    let told = stand.renewed_since(first);
+    assert_eq!((told.length_is, told.problem), (LengthIs::Same, None));
+    assert!(stand.knows_the_content());
+    let source = stand.source();
+    assert_eq!(source.first_content_mark(), source.content_mark());
+}
+
+/// То, что лежит на месте, сверяют один раз и не перечитывают.
+#[test]
+fn the_same_files_are_checked_once_and_left_alone() {
+    let stand = Stand::new("renew-same");
+    let bench = &stand.bench;
+    let (saved, mark) = (reopened(&bench.document()), stand.source().content_mark());
+    assert_eq!(saved.media_sources()[0].content_mark(), mark);
+    let before = bench.jobs_of(CHECK).len();
+    bench.host.open(Opened::new(saved)).unwrap();
+    bench.until_so("сверки", || bench.jobs_of(CHECK).len() > before);
+    bench.turns_down();
+    bench.rests();
+    assert_eq!(bench.jobs_of(CHECK).len(), before + 1);
+    assert!(bench.jobs_of(RENEW).is_empty());
+}
+
+/// О файле, который не читается, сказать «подменили» нельзя: каким он был, не знали. И дважды его не сверяют.
+#[test]
+fn a_file_that_cannot_be_checked_is_left_as_it_was() {
+    let stand = Stand::new("renew-unreadable");
+    let bench = &stand.bench;
+    let (older, ..) = older_spoken_film_from(&stand.file);
+    let empty = Project::new(Default::default());
+    bench.host.open(Opened::new(empty)).unwrap();
+    bench.rests();
+    stand.writes(b"not a sound");
+    let before = bench.jobs_of(CHECK).len();
+    bench.host.open(Opened::new(older)).unwrap();
+    bench.until_so("сверки", || bench.jobs_of(CHECK).len() > before);
+    bench.turns_down();
+    bench.rests();
+    assert_eq!(bench.jobs_of(CHECK).len(), before + 1);
+    assert!(bench.jobs_of(RENEW).is_empty());
+    assert_eq!(stand.source().content_mark(), None);
+}
+
+/// Файл у веток общий: читают его однажды, а примета нужна каждой.
+#[test]
+fn every_variant_knows_the_marks() {
+    let reads = Arc::<std::sync::atomic::AtomicU64>::default();
+    let counted = Arc::clone(&reads);
+    let stand = Stand::with("renew-marks", |tools| {
+        let usual = Arc::clone(&tools.examine);
+        tools.examine = Arc::new(move |path, steps| {
+            counted.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+            usual(path, steps)
+        });
+    });
+    let bench = &stand.bench;
+    let (older, ..) = older_spoken_film_from(&stand.file);
+    let before = reads.load(std::sync::atomic::Ordering::Acquire);
+    bench.host.open(opened_twice(older)).unwrap();
+    let knows = |variant| {
+        let project = bench.host.project_turn();
+        let document = bench.host.frozen(project, variant).unwrap().document;
+        document.media_sources()[0].content_mark() == ContentMark::at(&stand.file)
+    };
+    for variant in [VariantId::MAIN, VariantId(2)] {
+        bench.until_so("обеих веток", || knows(variant));
+    }
+    bench.rests();
+    assert!(bench.jobs_of(RENEW).is_empty());
+    let now = reads.load(std::sync::atomic::Ordering::Acquire);
+    assert_eq!(now, before + 1);
+}
+
+/// Сверяет и программа. Права читать у неё нет — нет и ответа о файлах.
+#[test]
+fn a_program_may_ask_whether_the_files_are_the_same() {
+    let stand = Stand::new("renew-check-asked");
+    let bench = &stand.bench;
+    let job = bench.orders(bench.owner, CHECK, json!({}));
+    let JobState::Done { result } = bench.ended(job) else {
+        panic!("не сверили: {:?}", bench.job(job).state);
+    };
+    let told = result.unwrap();
+    assert_eq!(
+        (&told["same"], &told["changed"], &told["unread"]),
+        (&json!(1), &json!([]), &json!([]))
+    );
+    let guest = bench.guest("helper", &[Right::EditDirectly]);
+    let refused = bench.acts(guest, CHECK, json!({})).unwrap_err();
+    assert_eq!(refused.missing_right, Some(Right::ReadFiles));
+    // О файлах велено спрашивать — спрашивают, а не называют их нечитаемыми.
+    let grants = [
+        (Right::ReadProject, Decision::Allow),
+        (Right::EditDirectly, Decision::Allow),
+        (Right::ReadFiles, Decision::Ask),
+    ];
+    let grants = grants.map(|(right, decision)| Grant {
+        right,
+        decision,
+        scope: anywhere(right),
+    });
+    let careful = bench.guest("careful", &[]);
+    let connector = ConnectorId::new("careful").unwrap();
+    let rights = Rights::read(&DiskFiles, grants.to_vec());
+    bench.host.set_rights(&connector, rights);
+    let job = bench.orders(careful, CHECK, json!({}));
+    let JobState::Failed { refusal } = bench.ended(job) else {
+        panic!("владельца не спросили");
+    };
+    assert_eq!(refusal.code, RefusalCode::NeedsConfirmation);
+}
+
+/// Открытый проект, в котором рядом с главной веткой стоит её точная копия под вторым номером.
+fn opened_twice(document: Project) -> Opened {
+    let copy = SavedVariant {
+        id: 2,
+        name: "Copy".to_owned(),
+        parent: MAIN_VARIANT,
+        made_by: None,
+        base: document.clone(),
+        document: document.clone(),
+    };
+    Opened {
+        variants: Variants {
+            shown: MAIN_VARIANT,
+            next: 3,
+            list: vec![copy],
+        },
+        ..Opened::new(document)
+    }
 }

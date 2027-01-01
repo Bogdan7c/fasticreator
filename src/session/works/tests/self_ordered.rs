@@ -394,6 +394,14 @@ fn a_branch_that_is_gone_does_not_take_its_work_along() {
 #[test]
 fn a_service_that_cannot_decide_is_left_alone() {
     let bench = Bench::stocking(1);
+    // Круг мог начаться ещё при прежнем проекте. Упади служба там, в новом её спросили бы снова, и по праву. Второй круг после правки видит уже этот монтаж.
+    for number in 20..22 {
+        let before = bench.stock().rounds.load(Ordering::SeqCst);
+        bench.edits_beside(number);
+        bench.until("круга", |stock| {
+            stock.rounds.load(Ordering::SeqCst) > before
+        });
+    }
     bench.stock().is_cursed.store(true, Ordering::SeqCst);
     bench.opens_stock();
     bench.until("вопроса", |stock| {
