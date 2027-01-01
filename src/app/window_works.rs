@@ -260,14 +260,20 @@ impl WindowController {
         }
     }
 
-    /// Кончилось ли всё: и то, о чём просило окно, и то, за что службы взялись сами.
+    /// Что ещё не кончилось: и то, о чём просило окно, и то, за что службы взялись сами.
     #[cfg(test)]
-    pub fn is_at_rest(&self) -> bool {
+    pub fn unfinished_works(&self) -> Vec<String> {
         let (tickets, _) = self.wanted.known();
-        let mut tickets = tickets.iter();
-        let jobs = self.known_jobs().unwrap_or_default();
-        tickets.all(|own| self.work_state(own).is_over())
-            && jobs.iter().all(|job| job.state.is_over())
+        // Новостей свёрнутое окно не читает, поэтому спрашивают само ядро, а не то, что окно уже увидело.
+        let asked = tickets
+            .iter()
+            .map(|own| own.state(&self.session, self.link));
+        let asked = asked.filter(|state| !state.is_over());
+        let asked = asked.map(|state| format!("просьба: {state:?}"));
+        let jobs = self.known_jobs().unwrap_or_default().into_iter();
+        let jobs = jobs.filter(|job| !job.state.is_over());
+        let jobs = jobs.map(|job| format!("{}: {:?}", job.kind, job.state));
+        asked.chain(jobs).collect()
     }
 
     /// Сколько раз окно о чём-нибудь просило.

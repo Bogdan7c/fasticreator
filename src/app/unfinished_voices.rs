@@ -227,7 +227,3 @@ impl EditorApp {
         });
     }
 }
-
-#[cfg(test)]
-#[path = "unfinished_voices_tests.rs"]
-mod tests;

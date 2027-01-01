@@ -104,7 +104,8 @@ mod tests {
         own_calls(body_of(&trees, "compose_content").unwrap(), &mut steps);
         assert!(steps.iter().eq(["follow", "show"]));
 
-        let list = |rows: &str| named_in(&format!("# Кадр\n\n| Шаг | Что |\n| --- | --- |\n{rows}"));
+        let list =
+            |rows: &str| named_in(&format!("# Кадр\n\n| Шаг | Что |\n| --- | --- |\n{rows}"));
         assert!(compare(&steps, &list("| `follow`, `show` | `self` |\n")).is_empty());
         let told = compare(&steps, &list("| `follow` | `show` |\n| `gone` | нет |\n"));
         assert_eq!(told.len(), 2);

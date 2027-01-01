@@ -22,10 +22,7 @@ use egui_kittest::{
     Harness, Node,
     kittest::{NodeT as _, Queryable as _},
 };
-use std::{
-    cell::Cell,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 /// Дольше этого ничего здесь не ждут: проверка обязана упасть, а не зависнуть.
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -77,13 +74,19 @@ impl Window {
             return None;
         };
         *times += 1;
-        let moving_at = Cell::new(Instant::now());
-        self.wait_while_minimized(what, |app| {
-            if !app.controller.is_at_rest() {
-                moving_at.set(Instant::now());
+        let deadline = Instant::now() + PATIENCE;
+        let mut moved_at = Instant::now();
+        while moved_at.elapsed() < CALM {
+            let unfinished = self.app().controller.unfinished_works();
+            if !unfinished.is_empty() {
+                moved_at = Instant::now();
             }
-            moving_at.get().elapsed() > CALM
-        });
+            assert!(
+                Instant::now() < deadline,
+                "в свёрнутом окне не кончается: {what}: {unfinished:#?}"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
         Some(self.app().controller.asked_times())
     }
 

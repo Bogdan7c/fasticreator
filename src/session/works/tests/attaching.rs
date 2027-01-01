@@ -3,6 +3,7 @@ use super::{
     objects::{Street, named, told},
     *,
 };
+use crate::test_support::TempDir;
 use crate::{
     model::{
         effects::BuiltInEffect,
@@ -17,7 +18,6 @@ use crate::{
         search::SEARCH,
     },
 };
-use crate::test_support::TempDir;
 use projection::Quad;
 
 /// Лицо правее и выше середины: угол и размер в долях сторон картинки.
@@ -388,8 +388,7 @@ fn a_path_is_sought_in_the_film_the_face_was_seen_in() {
         moves_to("moved.mp4", if is_other { 2 } else { 1 });
         if is_other {
             let job = street.bench.orders(street.bench.owner, SEARCH, search);
-            let why = why(&street.bench.ended(job));
-            assert_eq!(why, "media.file_changed");
+            assert_eq!(why(&street.bench.ended(job)), "media.file_changed");
             assert!(street.orders().is_empty());
             continue;
         }
