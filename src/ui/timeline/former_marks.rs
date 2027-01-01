@@ -12,7 +12,7 @@ use egui::{Id, Painter, Rect, Sense, Ui, Vec2, WidgetInfo, WidgetType};
 /// Что под знаком читает человек и по чему его находит программа чтения с экрана.
 const WORDS: &str = "Made for the previous video";
 
-/// Ставит знак в правый верхний угол видимой части плашки. Узкому клипу он не достаётся: закрыл бы его целиком.
+/// Ставит знак в правый нижний угол видимой части плашки: в верхнем стоит длина клипа. Узкому клипу он не достаётся: закрыл бы его целиком.
 pub(super) fn show(
     ui: &mut Ui,
     painter: &Painter,
@@ -30,7 +30,7 @@ pub(super) fn show(
     if seen.width() < layout.side + 2.0 * layout.inset || seen.height() < layout.side {
         return;
     }
-    let corner = seen.right_top() + Vec2::new(-layout.inset - layout.side, layout.inset);
+    let corner = seen.right_bottom() - Vec2::splat(layout.inset + layout.side);
     let sign = Rect::from_min_size(corner, side);
     painter.rect_filled(sign, layout.side / 4.0, config.theme.panel_bg);
     draw_icon(painter, sign, IconKind::Warning, config.theme.conflict);

@@ -108,7 +108,7 @@ operations! {
             clip: ClipRef,
             mask: MaskRef,
         }
-        refuses [MASK_SHAPE_WRONG, TRACK_LOCKED]
+        refuses [MASK_NEEDS_PICTURE, MASK_SHAPE_WRONG, TRACK_LOCKED]
         example { "clip": "clip:1", "mask": "mask:2" };
 
         /// Заводит отслеженный предмет, а вместе с ним, если велено, привязывает то, ради чего его отслеживали.
