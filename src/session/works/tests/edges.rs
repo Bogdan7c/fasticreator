@@ -9,7 +9,10 @@ use crate::{
         ahead::frames::WhichFrames, format_trials::Verdict, steady_making::fake::SteadyProgress,
     },
     model::steadiness::Steadiness,
-    session::services::ahead::{prepare::PREPARE, told::PROGRESS, turns::Obstacles},
+    session::services::{
+        ahead::{prepare::PREPARE, told::PROGRESS, turns::Obstacles},
+        media::pages::followed::Whereabouts,
+    },
 };
 use media_engine::{
     films::{FilmFormat, FilmStyle},
@@ -45,18 +48,36 @@ impl Lab {
         self.bench.engine.objects().steady().lacking_edges()
     }
 
-    /// Окно показывает этот монтаж.
+    /// Окно показывает этот монтаж. Сначала говорят, что показывает, а планы — потом: узнай служба о планах раньше, она успела бы взяться за замер файла, который идёт после краёв.
     fn is_on_screen(&self) {
-        self.shows();
         self.meets(Obstacles {
             shows: Some(self.bench.host.everywhere().project),
             ..Default::default()
         });
+        self.shows();
     }
 
     /// Помощник дописал кусок, и на диске его больше не хватает.
     fn fills(&self, part: &EdgePart) {
         self.steady.state().lacking.retain(|own| own != part);
+        self.ends(Ok(()));
+    }
+
+    /// Таким по счёту делом помощник пробует формат, и формат годен: виноват был кусок.
+    fn finds_hevc_good(&self, number: usize) {
+        let trial = CacheTask::Trial {
+            format: FilmFormat::Hevc,
+        };
+        assert_eq!(self.waits_for(number), trial);
+        let works = media_engine::films::FilmTrial {
+            frame_bytes: 1,
+            write: Duration::from_millis(1),
+            read: Duration::from_millis(1),
+        };
+        let trials = self.trials_of_helper();
+        trials
+            .record(FilmFormat::Hevc, Verdict::Works(works))
+            .unwrap();
         self.ends(Ok(()));
     }
 
@@ -107,20 +128,7 @@ fn a_part_that_failed_is_written_again_only_by_another_format() {
     lab.is_on_screen();
     lab.waits_for(1);
     lab.fails();
-    let trial = CacheTask::Trial {
-        format: FilmFormat::Hevc,
-    };
-    assert_eq!(lab.waits_for(2), trial);
-    let works = media_engine::films::FilmTrial {
-        frame_bytes: 1,
-        write: Duration::from_millis(1),
-        read: Duration::from_millis(1),
-    };
-    let trials = lab.trials_of_helper();
-    trials
-        .record(FilmFormat::Hevc, Verdict::Works(works))
-        .unwrap();
-    lab.ends(Ok(()));
+    lab.finds_hevc_good(2);
     assert_eq!(lab.waits_for(3), task(&parts[1], FilmFormat::Hevc));
     assert_eq!(lab.told_of_edges()["failed"], 1);
     lab.fills(&parts[1]);
@@ -130,6 +138,41 @@ fn a_part_that_failed_is_written_again_only_by_another_format() {
     lab.bench.chosen.lock().unwrap().ahead.format = Some(FilmFormat::Av1);
     lab.fills(&parts[2]);
     assert_eq!(lab.waits_for(5), task(&parts[0], FilmFormat::Av1));
+}
+
+/// Край файла не вышел, и тем же форматом его больше не пишут. Файл переписали — тот же край просят у помощника ещё раз: дело называется по-новому, и прежняя неудача не о нём.
+#[test]
+fn edges_of_a_rewritten_file_are_ordered_again() {
+    let (lab, parts) = Lab::shaking();
+    let file = &parts[0].source;
+    let lost = task(&parts[0], FilmFormat::Hevc);
+    let orders = || {
+        let maker = lab.maker.state();
+        maker.started.iter().filter(|task| **task == lost).count()
+    };
+    lab.is_on_screen();
+    assert_eq!(lab.waits_for(1), lost);
+    lab.fails();
+    lab.finds_hevc_good(2);
+    for (number, part) in [(3, &parts[1]), (4, &parts[2])] {
+        assert_eq!(lab.waits_for(number), task(part, FilmFormat::Hevc));
+        lab.fills(part);
+    }
+    // Остальное помощник доделал: начатое шло бы раньше края.
+    assert!(matches!(lab.waits_for(5), CacheTask::WeighFile { .. }));
+    lab.fails();
+    lab.stays_with(5);
+    assert_eq!(orders(), 1);
+    let pages = lab.bench.engine.pages();
+    until("первого взгляда", || {
+        matches!(pages.whereabouts(file), Whereabouts::At(_))
+    });
+    std::fs::write(file, "another film").unwrap();
+    // Пока путь камеры по новому файлу считают, каких краёв не хватает, неизвестно, и замер может успеть раньше.
+    if lab.waits_for(6) != lost {
+        lab.fails();
+    }
+    until("края нового файла", || orders() == 2);
 }
 
 /// Тряску убирать передумали: начатый кусок бросают. А просьба человека проверить форматы важнее и начатого, и ждущего.
