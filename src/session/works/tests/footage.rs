@@ -167,6 +167,32 @@ fn every_step_is_made_from_the_one_before() {
     assert!(told.iter().all(|own| own["missing"] == 0));
 }
 
+/// Программа открыла проект и тут же просит приготовить монтаж, а поток служб о новом проекте ещё не слышал. Услышав, он не должен забыть то, что работа уже записала.
+#[test]
+fn a_service_thread_late_for_the_new_project_forgets_nothing() {
+    let lab = Lab::new();
+    let stock = Arc::clone(&lab.bench.stock);
+    let rounds = || stock.rounds.load(Ordering::SeqCst);
+    // О первом проекте память уже знает, а поток служб встаёт посреди круга.
+    until("первый круг", || rounds() > 0);
+    let gate = Gate::default();
+    *stock.stalls.lock().unwrap() = Some(gate.clone());
+    lab.attention.stir();
+    gate.wait_for_work();
+    lab.opens_footage(Asks::CleanOnly, 2.0);
+    lab.bench.orders(lab.bench.owner, PREPARE, json!({}));
+    lab.cleans(1);
+    let before = rounds();
+    gate.open();
+    // Второй круг после ворот начался уже с новым проектом целиком.
+    until("круг о новом проекте", || {
+        rounds() >= before + 2
+    });
+    let states = lab.reads(CLIPS);
+    let states: Vec<_> = states.iter().map(|own| &own["state"]).collect();
+    assert_eq!(states, ["working"]);
+}
+
 /// Из файла не вышло убрать шум. Второй раз тем же форматом не пробуют, а следующие шаги его не ждут: они берут исходный файл.
 #[test]
 fn a_file_that_cannot_be_cleaned_does_not_stop_the_rest() {

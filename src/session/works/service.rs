@@ -115,7 +115,7 @@ impl Held {
                 None
             }
             Finished::NotNow(run) => Some(Self {
-                run,
+                run: *run,
                 finish,
                 placed,
             }),
@@ -243,6 +243,20 @@ fn job_of<Own: Craft>(
         own.inputs(&errand, document, knowledge).into_parts()
     });
     let (versions, files) = inputs.unwrap_or_default();
+    let over = own.marked_when_over(&errand);
+    let parcel = Errand::new(Parcel {
+        settings: settings.clone(),
+        origin,
+        files,
+        errand,
+        about: about
+            .as_ref()
+            .map(|frozen| (frozen.project, frozen.variant)),
+    });
+    let parcel = match over {
+        Some(over) => parcel.marking(over),
+        None => parcel,
+    };
     JobOrder {
         input: about.as_ref().map(|frozen| JobInput {
             variant: frozen.variant,
@@ -254,13 +268,7 @@ fn job_of<Own: Craft>(
         } else {
             ResultIs::OnItsOwn
         },
-        errand: Some(Errand::new(Parcel {
-            settings: settings.clone(),
-            origin,
-            files,
-            errand,
-            about: about.map(|frozen| (frozen.project, frozen.variant)),
-        })),
+        errand: Some(parcel),
         answer,
         ..JobOrder::new(own.described().id, priority)
     }

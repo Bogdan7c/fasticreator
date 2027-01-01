@@ -7,7 +7,9 @@ use crate::app::{
 };
 use serde_json::json;
 
-pub(super) const ALL: &[&Intent] = &[&MATCHED];
+checked! {
+    a_clip_is_matched_the_same_by_every_way: MATCHED,
+}
 
 const MATCHED: Intent = Intent {
     name: "цвет под образец",
@@ -33,8 +35,3 @@ const MATCHED: Intent = Intent {
     },
     ends: DONE,
 };
-
-#[test]
-fn a_clip_is_matched_the_same_by_every_way() {
-    all_ways_agree(&MATCHED);
-}

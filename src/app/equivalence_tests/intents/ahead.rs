@@ -4,7 +4,9 @@ use crate::cache_making::CacheTask;
 use media_engine::films::FilmFormat;
 use serde_json::json;
 
-pub(super) const ALL: &[&Intent] = &[&MEASURED];
+checked! {
+    formats_are_measured_the_same_by_every_way: MEASURED,
+}
 
 /// Все форматы кеша пробуют на этой видеокарте. Проекта и настроек это не касается: след — дела помощника, и сверяют их здесь же.
 const MEASURED: Intent = Intent {
@@ -37,9 +39,4 @@ const MEASURED: Intent = Intent {
 
 fn every_format() -> Vec<&'static str> {
     FilmFormat::ALL.map(FilmFormat::key).into()
-}
-
-#[test]
-fn formats_are_measured_the_same_by_every_way() {
-    all_ways_agree(&MEASURED);
 }
