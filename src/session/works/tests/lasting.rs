@@ -1,0 +1,184 @@
+//! Просьбы, которые остаются в силе: вход поменяли посреди работы, и её делают заново, хотя за ней никто не смотрит.
+use super::{
+    early::{Customer, DRAW, until},
+    *,
+};
+use protocol::VariantId;
+
+/// Столько монтаж стоит нетронутым, прежде чем просят снова.
+const CALM: Duration = Duration::from_millis(250);
+/// За это время повтор обязан был бы начаться.
+const LONG_ENOUGH: Duration = Duration::from_millis(700);
+
+const IN_MAIN: Pursuit = Pursuit {
+    variant: VariantId::MAIN,
+    former: Former::Unnamed,
+};
+
+impl Customer<'_> {
+    fn stands_on(&self, action: &str, input: Value) -> Ticket {
+        let action = self.action(action, "pursued", input);
+        self.clerk.pursue(action, IN_MAIN)
+    }
+
+    /// Ждёт конца и следит, чтобы по дороге просьба ни разу не назвалась устаревшей.
+    fn end_without_a_slip(&self, ticket: &Ticket) -> JobState {
+        until("конца", || {
+            let state = self.state(ticket);
+            assert_ne!(state, JobState::Outdated, "проговорилась");
+            state.is_over()
+        });
+        self.state(ticket)
+    }
+}
+
+fn louder(bench: &Bench, db: f64) {
+    bench.person(EditorCommand::SetTrackState {
+        track: bench.track,
+        state: TrackState::Volume(Volume::from_db(db)),
+    });
+}
+
+/// Громкость дорожки поменяли, пока служба работала. Дело делают заново, билет всё это время один, и кончается он удачей. Обычная просьба, как и просьба чужой программы, кончилась бы
+/// `outdated`.
+#[test]
+fn the_same_is_asked_again_about_the_present_montage() {
+    let bench = Bench::new();
+    let customer = Customer::of(&bench);
+    let pursued = customer.stands_on(DRAW, json!({}));
+    bench.draws.wait_for_work();
+    let first = pursued.job().unwrap();
+    louder(&bench, -3.0);
+    bench.draws.open();
+    until("конца первой", || bench.job(first).state.is_over());
+    assert_eq!(bench.job(first).state, JobState::Outdated);
+    let end = customer.end_without_a_slip(&pursued);
+    assert!(matches!(end, JobState::Done { .. }), "{end:?}");
+    assert_ne!(pursued.job(), Some(first));
+    assert_eq!(bench.drawn.load(Ordering::SeqCst), 2);
+    until("ухода", || !customer.clerk.waiting_threads().1);
+}
+
+/// Итог — о нынешнем монтаже: звук выровняли так, как выровняли бы, попроси об этом сейчас. И правка одна, а не по одной на попытку.
+#[test]
+fn what_comes_out_is_about_the_montage_of_now() {
+    let bench = Bench::new();
+    let customer = Customer::of(&bench);
+    // Посчитанное ждёт, пока разрешат править: монтаж поменяется раньше, чем оно ляжет.
+    bench.host.refuse_edits(NoEdits::Ending);
+    let pursued = customer.stands_on(balance::BALANCE, podcast());
+    until("работы", || pursued.is_placed());
+    louder(&bench, -12.0);
+    bench.host.accept_edits(NoEdits::Ending);
+    let before = bench.host.revision().0;
+    let end = customer.end_without_a_slip(&pursued);
+    assert!(matches!(end, JobState::Done { .. }), "{end:?}");
+    assert_eq!(bench.host.revision().0, before + 1);
+
+    let afresh = Bench::new();
+    louder(&afresh, -12.0);
+    let job = afresh.orders(afresh.owner, balance::BALANCE, podcast());
+    afresh.ended(job);
+    assert!((bench.master() - afresh.master()).abs() < 1e-9);
+}
+
+/// Человек тянет ползунок: на каждый его шаг просить заново незачем. Отпустил — просят один раз.
+#[test]
+fn a_moving_hand_is_not_chased() {
+    let bench = Bench::new();
+    let customer = Customer::of(&bench);
+    let pursued = customer.stands_on(DRAW, json!({}));
+    bench.draws.wait_for_work();
+    let mut db = -1.0;
+    let mut moves = || {
+        db -= 0.01;
+        louder(&bench, db);
+    };
+    moves();
+    bench.draws.open();
+    let until_then = Instant::now() + LONG_ENOUGH;
+    let mut longest = Duration::ZERO;
+    while Instant::now() < until_then {
+        let began = Instant::now();
+        moves();
+        std::thread::sleep(Duration::from_millis(20));
+        longest = longest.max(began.elapsed());
+    }
+    // Машина замерла дольше, чем длится покой, — рука для просьбы и правда остановилась.
+    let drawn = bench.drawn.load(Ordering::SeqCst);
+    assert!(drawn == 1 || longest > CALM, "погнались за рукой: {drawn}");
+    let end = customer.end_without_a_slip(&pursued);
+    assert!(matches!(end, JobState::Done { .. }), "{end:?}");
+    assert_eq!(bench.drawn.load(Ordering::SeqCst), drawn + 1);
+}
+
+/// Передумали между попытками или открыли другой проект: повтора не будет, и просьба говорит почему.
+#[test]
+fn nothing_is_repeated_when_there_is_no_more_need() {
+    for what in ["stop", "project"] {
+        let bench = Bench::new();
+        let customer = Customer::of(&bench);
+        let pursued = customer.stands_on(DRAW, json!({}));
+        bench.draws.wait_for_work();
+        let first = pursued.job().unwrap();
+        louder(&bench, -3.0);
+        bench.draws.open();
+        until("конца первой", || bench.job(first).state.is_over());
+        match what {
+            "stop" => customer.recalls(&pursued),
+            _ => drop(bench.host.open(Opened::new(spoken_film().0)).unwrap()),
+        }
+        let end = customer.end_without_a_slip(&pursued);
+        match what {
+            "stop" => assert_eq!(end, JobState::Cancelled),
+            _ => assert_eq!(why(&end), reasons::PROJECT_REPLACED),
+        }
+        std::thread::sleep(LONG_ENOUGH);
+        assert_eq!(bench.drawn.load(Ordering::SeqCst), 1, "{what}");
+        assert_eq!(customer.state(&pursued), end, "{what}");
+    }
+}
+
+/// Просили о ветке, и повторяют о ней же, хотя смотрят другую. Ветку убрали, пока монтаж успокаивался, — просьба кончается и говорит почему.
+#[test]
+fn it_is_repeated_about_its_own_variant_and_ends_with_it() {
+    for is_removed in [false, true] {
+        let bench = Bench::new();
+        let customer = Customer::of(&bench);
+        let made = bench.acts(
+            bench.owner,
+            "variant.make",
+            json!({ "name": "Try", "parent": 1 }),
+        );
+        let variant = VariantId(made.unwrap()["id"].as_u64().unwrap());
+        bench.host.refuse_edits(NoEdits::Ending);
+        let input = json!({ "loudness": -16.0, "variant": variant.0 });
+        let action = customer.action(balance::BALANCE, "pursued", input);
+        let pursued = Pursuit { variant, ..IN_MAIN };
+        let pursued = customer.clerk.pursue(action, pursued);
+        until("работы", || pursued.is_placed());
+        let first = pursued.job().unwrap();
+        bench.goes_to(variant);
+        louder(&bench, -12.0);
+        bench.goes_to(VariantId::MAIN);
+        bench.host.accept_edits(NoEdits::Ending);
+        until("конца первой", || {
+            bench.job(first).state.is_over()
+        });
+        assert_eq!(bench.job(first).state, JobState::Outdated);
+        let main = bench.document();
+        if is_removed {
+            bench.removes(variant);
+            assert_eq!(
+                why(&customer.end_without_a_slip(&pursued)),
+                reasons::VARIANT_NOT_FOUND
+            );
+        } else {
+            let end = customer.end_without_a_slip(&pursued);
+            assert!(matches!(end, JobState::Done { .. }), "{end:?}");
+            let there = customer.session.view_in(bench.owner, variant).unwrap();
+            assert_ne!(there.confirmed.settings().audio(), main.settings().audio());
+        }
+        assert!(bench.document() == main, "правили не ту ветку");
+    }
+}

@@ -1,0 +1,198 @@
+//! Просьбы, которые остаются в силе.
+//!
+//! Пока работа шла, её вход поменяли, и она кончилась `outdated`. Чужой программе так и говорят: решать ей. А человек ждёт не работы, а дела — субтитров в файле, ровного звука,
+//! найденного предмета, — и окно его могло быть уже свёрнуто. Поэтому своя просьба повторяется сама: о том же, но уже о нынешнем монтаже той же ветки.
+//!
+//! Билет у неё один на все попытки: до самого конца он говорит о нынешней, а между ними — «в очереди». Повторы кончаются вместе с делом: вышло, отказали, остановили, не стало ветки
+//! или проекта. Нужно ли дело ещё, решает служба: повтор для неё — обычная просьба.
+use super::{Early, Fate, Look, Ripeness, Scribe, Ticket, UNTIL_A_RING};
+use crate::{
+    editor::DocumentRevision, identity::SystemIdentities, model::identity::IdentitySource as _,
+};
+use kernel::View;
+use protocol::{Action, JobState, OperationId, Refusal, RefusalCode, Value, VariantId};
+use std::time::{Duration, Instant};
+
+/// Столько монтаж ветки стоит нетронутым, прежде чем просят снова. Не настройка: рука, которая тянет ползунок, меняет его чаще, и работа на каждый его шаг была бы брошена на полпути, а
+/// человек этой паузы не замечает.
+const CALM: Duration = Duration::from_millis(250);
+
+/// Чего просят, пока не выйдет.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pursuit {
+    /// Ветка, о которой просьба. Она же названа и во входе: другую за человека не выбирают.
+    pub variant: VariantId,
+    pub former: Former,
+}
+
+/// Знает ли повтор, какую работу он повторяет.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Former {
+    Unnamed,
+    /// Её номер кладут в это поле входа: служба сверяет по ней, о том ли просят.
+    NamedIn(&'static str),
+}
+
+/// Судьба такой просьбы: она та же, что у нынешней работы, пока та не устарела.
+#[derive(Debug)]
+pub(super) struct Lasting {
+    now: Ticket,
+    if_outdated: Verdict,
+}
+
+/// Чем считать просьбу, когда нынешняя работа устарела.
+#[derive(Clone, Debug)]
+pub(super) enum Verdict {
+    /// Повторят. Пока монтаж не успокоился, она стоит в очереди.
+    Again,
+    GivenUp,
+    Refused(Refusal),
+}
+
+impl Lasting {
+    pub fn now(&self) -> Ticket {
+        self.now.clone()
+    }
+
+    pub fn ends(&mut self, verdict: Verdict) {
+        self.if_outdated = verdict;
+    }
+
+    pub fn verdict(&self) -> Verdict {
+        self.if_outdated.clone()
+    }
+}
+
+impl Verdict {
+    /// Как дела у просьбы, если у её работы они такие.
+    pub fn about(self, look: Look) -> Look {
+        if look.state != JobState::Outdated {
+            return look;
+        }
+        let state = match self {
+            Self::Again => JobState::Queued { ahead: None },
+            Self::GivenUp => JobState::Cancelled,
+            Self::Refused(refusal) => JobState::Failed { refusal },
+        };
+        state.into()
+    }
+}
+
+/// Сколько монтаж уже стоит.
+struct Calm {
+    at: Option<DocumentRevision>,
+    since: Instant,
+}
+
+impl Calm {
+    fn unknown() -> Self {
+        Self {
+            at: None,
+            since: Instant::now(),
+        }
+    }
+
+    /// Сколько ещё ждать. `None` — он успокоился.
+    fn left(&mut self, view: &View, now: Instant) -> Option<Duration> {
+        let is_moving = self.at != Some(view.revision) || view.gesture.is_some();
+        if is_moving {
+            self.at = Some(view.revision);
+            self.since = now;
+        }
+        let stood = now.saturating_duration_since(self.since);
+        CALM.checked_sub(stood).filter(|left| !left.is_zero())
+    }
+}
+
+/// То, что повторяет поток ожидания.
+struct Repeats {
+    /// Билет, который у заказчика.
+    ticket: Ticket,
+    now: Ticket,
+    action: Action,
+    pursuit: Pursuit,
+    calm: Calm,
+}
+
+impl Repeats {
+    fn look(&mut self, scribe: &Scribe) -> Ripeness {
+        let (session, link) = (&scribe.session, scribe.link);
+        match self.now.state(session, link) {
+            JobState::Outdated => {}
+            state if state.is_over() => return Ripeness::NotNeeded,
+            _ => return Ripeness::NotYet(UNTIL_A_RING),
+        }
+        let view = match session.view_in(link, self.pursuit.variant) {
+            Ok(view) => view,
+            // Ветки не стало: класть сделанное было бы некуда.
+            Err(refusal) => return Ripeness::Never(refusal),
+        };
+        if let Some(left) = self.calm.left(&view, Instant::now()) {
+            return Ripeness::NotYet(left);
+        }
+        // Освободившееся место звонит само.
+        let Some(seat) = scribe.seat() else {
+            return Ripeness::NotYet(UNTIL_A_RING);
+        };
+        let Some(action) = self.again(&view) else {
+            return Ripeness::Never(Refusal::new(RefusalCode::Failed));
+        };
+        let in_hands = scribe.take_up().seated(seat);
+        self.now = in_hands.ticket.clone();
+        self.calm = Calm::unknown();
+        self.ticket.goes_on_as(self.now.clone());
+        if self.ticket.0.stop.is_raised() {
+            // Передумали в этот самый миг и остановили ещё прежнюю.
+            self.now.give_up(session, link);
+        }
+        scribe.compose(in_hands, action, None);
+        Ripeness::NotYet(UNTIL_A_RING)
+    }
+
+    /// Та же просьба, но о монтаже, каким он стал. `None` — назвать её нечем.
+    fn again(&self, view: &View) -> Option<Action> {
+        let mut action = Action {
+            operation: OperationId::new(format!("again:{}", SystemIdentities.fresh())).ok()?,
+            seen: Some(view.event),
+            ..self.action.clone()
+        };
+        if let (Former::NamedIn(field), Some(job)) = (self.pursuit.former, self.now.job()) {
+            action
+                .input
+                .as_object_mut()?
+                .insert(field.to_owned(), Value::from(job.0));
+        }
+        Some(action)
+    }
+}
+
+impl Ticket {
+    /// Дальше билет говорит об этой работе.
+    fn goes_on_as(&self, now: Ticket) {
+        *self.fate() = Fate::Lasting(Lasting {
+            now,
+            if_outdated: Verdict::Again,
+        });
+    }
+}
+
+/// Просьба, за которой уже стоит работа `now`, и тот, кто её повторит.
+pub(super) fn begin(
+    scribe: &Scribe,
+    (action, now): (Action, Ticket),
+    pursuit: Pursuit,
+) -> Result<(Ticket, Early), Refusal> {
+    let view = scribe.session.view_in(scribe.link, pursuit.variant)?;
+    let in_hands = scribe.take_up();
+    let ticket = in_hands.ticket.clone();
+    ticket.goes_on_as(now.clone());
+    let mut repeats = Repeats {
+        ticket: ticket.clone(),
+        now,
+        action,
+        pursuit,
+        calm: Calm::unknown(),
+    };
+    let when = Box::new(move |scribe: &Scribe| repeats.look(scribe));
+    Ok((ticket, Early::new(in_hands, view.project, when)))
+}

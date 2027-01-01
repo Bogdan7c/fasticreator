@@ -195,6 +195,29 @@ fn an_edit_meanwhile_makes_it_measure_again() {
     assert_eq!(window.app().fake_shots.state().asked.len(), 2);
 }
 
+/// Окно свернули, и кадров у него нет, а картинку тем временем поправили. Меряют заново, и коррекция ложится сама.
+#[test]
+fn a_minimized_window_still_gets_its_match() {
+    let (mut window, clip) = comparing();
+    take_sample(&mut window);
+    window.click("Match color");
+    window.wait_until("подгонки", |window| {
+        !window.app().fake_shots.state().asked.is_empty()
+    });
+    let blur = EffectKind::from(BuiltInEffect::GaussianBlur);
+    let app = window.app();
+    app.place_effect(clip, blur, EffectPlacement::First)
+        .unwrap();
+    measures(&mut window, COLD);
+    window.wait_while_minimized("подгонки", |app| {
+        let clip = app.controller.stored_document().clip(clip);
+        let effects = clip.unwrap().effects().instances();
+        effects.iter().any(|own| own.title() == MATCH_NAME)
+    });
+    finish_work(&mut window);
+    assert_eq!(effects(&window, clip).len(), 2);
+}
+
 /// То же, что делают и рука, и программа в проверке равенства дорог.
 pub(in crate::app) fn matches_to_warm(window: &mut Window) {
     // Образец берут с кадра, а кадры в таком окне даёт только проверка.

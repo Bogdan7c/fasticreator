@@ -14,7 +14,7 @@ use crate::{
     },
     session::{
         services::objects::matching::{self, MATCH, MatchInput, is_shot},
-        works::Ticket,
+        works::{Former, Pursuit, Ticket},
     },
     state::{
         client_view::Seat,
@@ -63,8 +63,6 @@ pub(super) struct Shot {
 
 struct Matching {
     clip: ClipId,
-    at: Time,
-    sample: Portrait,
     /// Откуда смотрели, когда нажали кнопку.
     seen_from: Seat,
     project: ProjectTurn,
@@ -289,16 +287,17 @@ impl EditorApp {
 
     fn order_match(&mut self, (clip, at): (ClipId, Time), sample: Portrait, asked: ChoiceTurn) {
         let seen_from = self.controller.seat();
-        let place = (seen_from.variant, seen_from.place);
-        let input = MatchInput::of(place, (clip, at), &sample);
+        let Seat { variant, place } = seen_from;
+        let input = MatchInput::of((variant, place), (clip, at), &sample);
+        // Поправят что-то в монтаже, пока считают, — подгонки человек всё равно ждёт.
+        let former = Former::Unnamed;
+        let pursuit = Pursuit { variant, former };
         self.samples.work = Some(Work::Matching(Matching {
             clip,
-            at,
-            sample,
             seen_from,
             project: self.controller.project_turn(),
             asked,
-            work: self.controller.order(MATCH, &input),
+            work: self.controller.pursue(MATCH, &input, pursuit),
         }));
     }
 
@@ -315,17 +314,13 @@ impl EditorApp {
         match self.controller.work_state(&own.work) {
             JobState::Done { result } => self.show_match(&own, result.as_ref()),
             JobState::Failed { refusal } => {
-                self.state.notify(self.controller.refusal_text(&refusal));
-            }
-            // Пока считали, в монтаже что-то поправили. Клип на месте, и подгонки человек всё ещё ждёт.
-            JobState::Outdated => {
-                let is_here = self.controller.seat() == own.seen_from
-                    && self.controller.document().clip(own.clip).is_some();
-                if is_here {
-                    self.order_match((own.clip, own.at), own.sample, own.asked);
+                // Клипа или его ветки больше нет: человек убрал их сам, и говорить ему об этом незачем.
+                let document = self.controller.read_near(own.seen_from);
+                if document.is_ok_and(|document| document.clip(own.clip).is_some()) {
+                    self.state.notify(self.controller.refusal_text(&refusal));
                 }
             }
-            JobState::Cancelled => {}
+            JobState::Cancelled | JobState::Outdated => {}
             _ => self.samples.work = Some(Work::Matching(own)),
         }
     }

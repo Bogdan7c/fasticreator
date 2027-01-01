@@ -51,7 +51,7 @@ pub(super) mod tools;
 pub(super) mod turns;
 pub(super) mod underway;
 
-pub use clerk::{Clerk, Counted, Look, Ticket};
+pub use clerk::{Clerk, Counted, Former, Look, Pursuit, Ticket};
 pub use craft::PriorEdit;
 pub use crew::Patience;
 pub use draft_book::DraftBook;

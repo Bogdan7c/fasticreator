@@ -46,8 +46,6 @@ pub(super) struct AskedFiles {
     asked: AskedIn,
     /// На месте каждого, о чьём конце уже сказано, — пусто.
     files: Vec<Option<AskedFile>>,
-    /// От каких человек отказался раньше, чем просьба стала работами.
-    unwanted: BTreeSet<usize>,
 }
 
 impl AskedFiles {
@@ -115,7 +113,6 @@ impl EditorApp {
         let files = AskedFiles {
             asked,
             files: files.into_iter().map(Some).collect(),
-            unwanted: BTreeSet::new(),
         };
         self.ask_work(IMPORT, &input, AskedFor::Files(files));
     }
@@ -222,30 +219,19 @@ impl EditorApp {
             return;
         }
         let mut is_asked = false;
-        for asked in &mut self.asked_works {
-            if let AskedFor::Files(files) = &mut asked.what
+        for asked in &self.asked_works {
+            if let AskedFor::Files(files) = &asked.what
                 && let Some(at) = files.place_of(import)
             {
                 is_asked = true;
-                files.unwanted.insert(at);
+                self.controller.stop_nth_work(&asked.work, at);
             }
         }
         if is_asked {
             self.state.notify(notices::IMPORT_CANCEL_REQUESTED);
-            self.stop_unwanted_files();
         } else {
             self.imports.remove(import);
             self.resync_library_selection();
-        }
-    }
-
-    /// Останавливает работы о файлах, от которых отказались. Просьба, которую ещё составляют, работами не стала: её спросят в следующий кадр.
-    pub(super) fn stop_unwanted_files(&mut self) {
-        for asked in &mut self.asked_works {
-            if let AskedFor::Files(files) = &mut asked.what {
-                let stopped = |at: &usize| self.controller.stop_nth_work(&asked.work, *at);
-                files.unwanted.retain(|at| !stopped(at));
-            }
         }
     }
 

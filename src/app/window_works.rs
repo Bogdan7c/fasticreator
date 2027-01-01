@@ -9,7 +9,7 @@ use super::WindowController;
 use crate::{
     identity::SystemIdentities,
     model::{identity::IdentitySource as _, ids::ClipId, ids::MediaId},
-    session::works::{Clerk, Ticket, Works},
+    session::works::{Clerk, Pursuit, Ticket, Works},
     state::works::AwaitedWork,
     ui::notices,
 };
@@ -50,6 +50,11 @@ impl WindowController {
         self.order_with(action, input, |clerk, action| {
             clerk.ask_after(first, action)
         })
+    }
+
+    /// Просит о деле, а не об одной работе: поменялся посреди неё монтаж — её сделают снова, уже о нынешнем. Кадров окна и для этого не нужно.
+    pub fn pursue(&self, action: &str, input: &impl Serialize, pursuit: Pursuit) -> Ticket {
+        self.order_with(action, input, |clerk, action| clerk.pursue(action, pursuit))
     }
 
     fn order_with(
@@ -94,9 +99,9 @@ impl WindowController {
         work.look_at_nth(&self.session, self.link, at)
     }
 
-    /// Останавливает её одну. `false` — просьба ещё не стала работами.
-    pub fn stop_nth_work(&self, work: &Ticket, at: usize) -> bool {
-        work.give_up_nth(&self.session, self.link, at)
+    /// Останавливает её одну, даже если просьба работами ещё не стала.
+    pub fn stop_nth_work(&self, work: &Ticket, at: usize) {
+        work.give_up_nth(&self.session, self.link, at);
     }
 
     /// Просьбы окна, которые ещё не кончились, в том порядке, в каком их сделали. `name_of` называет чужую программу.

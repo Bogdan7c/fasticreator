@@ -127,6 +127,27 @@ impl Window {
         }
     }
 
+    /// Ждёт, не рисуя ни одного кадра: окно свёрнуто. Документ при этом виден таким, какой он есть.
+    pub(super) fn wait_while_minimized(
+        &mut self,
+        what: &str,
+        is_so: impl Fn(&mut EditorApp) -> bool,
+    ) {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let app = self.app();
+            app.controller.look();
+            if is_so(app) {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "в свёрнутом окне так и нет: {what}"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
     pub(super) fn app(&mut self) -> &mut EditorApp {
         self.harness.state_mut()
     }

@@ -18,6 +18,7 @@ mod frames;
 mod hands;
 mod hearing;
 mod importing;
+mod lasting;
 mod masks;
 mod matching;
 mod moved_footage;
