@@ -1,4 +1,6 @@
 //! Запись голоса по просьбе программы. Микрофон здесь подставной, а дорога та же, что у кнопки: отсчёт, показ, дубль на монтаже.
+mod last_word;
+
 use super::*;
 use crate::{
     app::voice_recording::StartedBy,
@@ -8,7 +10,8 @@ use crate::{
     test_support::TempDir,
     workspace::SettingsHome,
 };
-use egui::{Key, Modifiers};
+use egui::{Key, Modifiers, vec2};
+use gpu::FrameFate;
 use kernel::{DiskFiles, Rights, reasons};
 use media_engine::{
     error::EngineError,
@@ -200,6 +203,11 @@ fn a_window_without_frames_never_opens_the_microphone() {
             began.elapsed() >= Duration::from_secs(1),
             "срок из настроек"
         );
+        // Кадров всё нет, а программа уже читает правду: записи не будет, и новая просьба ждёт показа, а не конца прежней.
+        assert_eq!(studio.stage(), VoiceRecordingStage::Idle, "{frames}");
+        assert_eq!(studio.desk.state().busy, None, "{frames}");
+        let again = studio.desk.client.act("voice.record", json!({}));
+        assert!(is_hidden(&again), "{frames}: {again:?}");
         studio.was_never_listened_to();
         if frames > 0 {
             let notice = studio.desk.app().state.last_notice.clone().unwrap();
@@ -211,20 +219,22 @@ fn a_window_without_frames_never_opens_the_microphone() {
     }
 }
 
-/// Окно рисует кадр за кадром, а показа ни одного из них не было. Подпись человек увидел бы, вернувшись, но до этого его не слушают.
+/// Окно рисует кадр за кадром, а показа ни одного из них не было: стоят в очереди, выброшены, или спросить о них не у кого. Подпись человек увидел бы, вернувшись, но до этого его не слушают.
 #[test]
 fn frames_that_never_reach_the_screen_prove_nothing() {
-    let mut studio = waits_for_sight(1);
-    studio.desk.app().stand_screen.is_dark = true;
-    let microphone = studio.microphone.clone();
-    let refusal = studio.desk.refused("voice.record", json!({}));
-    assert_eq!(refusal, reasons::WINDOW_HIDDEN);
-    assert!(microphone.state().started.is_empty());
-    studio.was_never_listened_to();
+    for fate in [FrameFate::Queued, FrameFate::Dropped, FrameFate::Unknown] {
+        let mut studio = waits_for_sight(1);
+        studio.desk.app().stand_screen.fate = fate;
+        let microphone = studio.microphone.clone();
+        let refusal = studio.desk.refused("voice.record", json!({}));
+        assert_eq!(refusal, reasons::WINDOW_HIDDEN, "{fate:?}");
+        assert!(microphone.state().started.is_empty());
+        studio.was_never_listened_to();
 
-    // Рука этого не ждёт: человек и так смотрит в окно.
-    studio.desk.window().press(Modifiers::NONE, Key::R);
-    assert_eq!(microphone.state().started.len(), 1);
+        // Рука этого не ждёт: человек и так смотрит в окно.
+        studio.desk.window().press(Modifiers::NONE, Key::R);
+        assert_eq!(microphone.state().started.len(), 1);
+    }
 }
 
 /// Пока подпись идёт на экран, видно, кто просит, микрофон выключен, а Escape или R отменяют запись так же, как на отсчёте.
@@ -233,7 +243,7 @@ fn the_sign_comes_first_and_the_person_may_say_no() {
     for key in [Key::Escape, Key::R] {
         // Отказ по сроку здесь ни при чём, и занятая машина не должна успеть до него.
         let mut studio = waits_for_sight(30);
-        studio.desk.app().stand_screen.is_dark = true;
+        studio.desk.app().stand_screen.fate = FrameFate::Queued;
         // Просьбы одной программы идут по очереди, и своё же чтение ждало бы ответа. Смотрит другая.
         let sees = vec![grant(Right::ReadProject)];
         let watcher = studio.desk.bench.guest("Watcher", sees);
@@ -289,19 +299,19 @@ fn a_hidden_window_does_not_open_the_microphone() {
     assert_eq!(app.window_title(), app.config.copy.app_name);
 }
 
-/// Окно свернули кнопкой в его шапке. Wayland о свёрнутом окне молчит, и знает об этом только сама кнопка.
+/// Окно свернули кнопкой в его шапке. Wayland о свёрнутом окне молчит, и знает об этом только сама кнопка. Вернулось оно сразу с клавиатурой — ни одного кадра без неё не было, а окно всё равно
+/// перед человеком.
 #[test]
 fn a_window_put_away_by_its_button_is_hidden_until_it_is_back() {
     let mut studio = Studio::new();
+    studio.desk.window().harness.input_mut().focused = false;
     studio.desk.app().window_is_put_away();
-    for is_focused in [true, false] {
-        studio.desk.window().harness.input_mut().focused = is_focused;
-        studio.step();
-        assert_eq!(
-            studio.desk.refused("voice.record", json!({})),
-            "window.hidden"
-        );
-    }
+    studio.step();
+    assert_eq!(
+        studio.desk.refused("voice.record", json!({})),
+        "window.hidden"
+    );
+    studio.desk.app().window_is_put_away();
     studio.desk.window().harness.input_mut().focused = true;
     studio.step();
     studio.desk.done("voice.record", json!({}));

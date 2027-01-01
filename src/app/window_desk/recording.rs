@@ -2,14 +2,16 @@
 //!
 //! Микрофон личный. Поэтому программа ничего не пишет за спиной: идёт запись в открытом окне, с отсчётом и подписью, кто её начал, и человек обрывает её в любой миг. Свёрнутое
 //! или закрытое другими окно отказывает. Угадывать этого не надо, доказывает кадр: сперва рисуют подпись, кто просит, и микрофон включают, только когда она побывала на экране
-//! (`app::seen_sign`). Не побывала за срок из настроек — просьбе отказано, а микрофон так и не включали. Запись рукой этого не ждёт: человек и так смотрит в окно. Свернули посреди записи — она идёт, а знак о ней остаётся в заголовке окна. Начатое человеком программа не трогает.
+//! (`app::seen_sign`). Есть ли подпись в кадре, говорит тот, кто рисует плашку записи ([`DrawnProgram`](crate::state::voice::DrawnProgram)), а не сама просьба: общую строку сообщений занимает кто угодно. Не побывала за срок
+//! из настроек — просьбе отказано, а микрофон так и не включали. Последнее слово — у потока микрофона, перед самым устройством: до него ещё ждут диска, и за это время могло измениться всё
+//! (`StartedBy::cutoff`). Остановить свою запись программа вправе без кадра ([`HeldVoice`]). Запись рукой этого не ждёт: человек и так смотрит в окно. Свернули посреди записи — она идёт, а знак о ней остаётся в заголовке окна. Начатое человеком программа не трогает.
 use super::super::{EditorApp, SignNumber, voice_recording::StartedBy};
 use crate::{
     engine::to_project_time,
     session::{
         door::Connector,
         project::{Asker, Reply},
-        window::{WindowWish, busy_with, moment},
+        window::{HeldVoice, busy_with, moment},
     },
     state::voice::{MicrophoneSound, PEAKS_PER_SECOND, VoiceStage, VoiceView},
     ui::notices,
@@ -19,30 +21,30 @@ use kernel::{Warrant, reasons};
 use media_engine::recording::LostSound;
 use protocol::{
     Refusal, RefusalCode,
-    window::{
-        RecordVoice, VoiceRecordingEnd, VoiceRecordingStage, VoiceRecordingState, WindowBusy,
-    },
+    window::{VoiceRecordingEnd, VoiceRecordingStage, VoiceRecordingState, WindowBusy},
 };
+use std::{sync::Arc, time::Instant};
 
 /// По такой доле секунды судят о громкости: короче — столбик пустеет между слогами. Не настройка: это измерение, а не вкус.
 const LEVEL_OVER: usize = PEAKS_PER_SECOND as usize / 10;
 
 /// Просьба о записи, пока подпись о ней не видели.
 pub(in crate::app) struct AskedVoice {
-    record: RecordVoice,
     by: Asker,
     /// Имя коннектора.
     name: String,
     answer: Reply,
     sign: SignNumber,
-    is_seen: bool,
+    /// Когда узнали, что подпись побывала на экране.
+    seen_at: Option<Instant>,
+    /// Остановить запись вправе она с этого мига, а не с включения микрофона.
+    held: Arc<HeldVoice>,
 }
 
 impl EditorApp {
     /// Подписывает на экране, кто сейчас включит микрофон. Включат его, когда подпись увидят: [`follow_asked_voice`](Self::follow_asked_voice).
     pub(in crate::app) fn announce_recording(
         &mut self,
-        record: RecordVoice,
         by: Asker,
         answer: Reply,
         context: &Context,
@@ -56,6 +58,7 @@ impl EditorApp {
         let name = match project.and_then(|()| self.may_record(&by, context)) {
             Ok((connector, _)) => connector.name,
             Err(refusal) => {
+                self.tell_person_of_unconfirmed(&by, &refusal);
                 self.tell_window_after(context, &by);
                 return answer.give(Err(refusal));
             }
@@ -63,36 +66,87 @@ impl EditorApp {
         let rate = self.controller.document().settings().frame_rate();
         let start = rate.frame_start_at(self.state.player.playhead());
         // Панели рисуют после этого, поэтому подпись есть уже в этом кадре.
-        self.state.voice = Some(VoiceView::preparing(start));
+        self.state.voice = Some(VoiceView::preparing(start, Some(name.as_str().into())));
         self.state.notify(notices::recording_started_by(&name));
         self.last_sign = self.last_sign.next();
+        let held = self.held_by(&by);
+        self.window_teller.desk().holds_voice(&held);
         self.asked_voice = Some(AskedVoice {
-            record,
             by,
             name,
             answer,
             sign: self.last_sign,
-            is_seen: false,
+            seen_at: None,
+            held,
         });
         context.request_repaint();
     }
 
-    /// Подпись, которую ещё не видели. Есть она в каждом кадре, пока о ней спрашивают.
-    pub(crate) fn unseen_sign(&self) -> Option<SignNumber> {
-        let unseen = self.asked_voice.as_ref().filter(|asked| !asked.is_seen);
-        unseen.map(|asked| asked.sign)
+    /// Запись этой программы: с какого бы соединения она ни пришла, остановить её она вправе.
+    fn held_by(&self, by: &Asker) -> Arc<HeldVoice> {
+        let host = self.controller.host().clone();
+        let own = host.connector_of(by.client);
+        HeldVoice::by(by.operation.clone(), move |client| {
+            own.is_some() && host.connector_of(client) == own
+        })
+    }
+
+    /// Сразу после панелей: имя на плашку не поместилось. Ждать нечего, следующий кадр будет таким же, и программе называют причину, а не молчат до срока.
+    pub(in crate::app) fn refuse_unreadable_program(&mut self) {
+        let is_cut = self.state.drawn_program.is_some_and(|own| !own.is_whole);
+        let Some(asked) = self.asked_voice.take_if(|_| is_cut) else {
+            return;
+        };
+        self.state.voice = None;
+        self.state
+            .notify(notices::recording_name_hidden(&asked.name));
+        let hidden = Refusal::new(RefusalCode::Unavailable).because(reasons::VOICE_NAME_HIDDEN);
+        asked.answer.give(Err(hidden));
+    }
+
+    /// Человеку тоже надо знать, почему программа микрофона не получит: иначе он винил бы её.
+    fn tell_person_of_unconfirmed(&mut self, by: &Asker, refusal: &Refusal) {
+        if refusal.reason.as_deref() == Some(reasons::WINDOW_UNCONFIRMED)
+            && let Some(connector) = self.door.connector_of(by.client)
+        {
+            self.state
+                .notify(notices::recording_unconfirmed(&connector.name));
+        }
+    }
+
+    /// Подпись, которую ещё не видели, если в собранном кадре она есть: имя программы нарисовано целиком, и ничего на нём не лежит.
+    pub(crate) fn unseen_sign(&self, context: &Context) -> Option<SignNumber> {
+        let asked = self.asked_voice.as_ref()?;
+        if asked.seen_at.is_some() {
+            return None;
+        }
+        let drawn = self.state.drawn_program.filter(|own| own.is_whole)?;
+        let is_uncovered = drawn.is_uncovered(context);
+        // Кадры есть, а имя закрыто: назовут это, а не «окна не видно».
+        let covered = (!is_uncovered).then(|| busy_with(WindowBusy::Question));
+        asked.answer.is_held_up_by(covered);
+        is_uncovered.then_some(asked.sign)
     }
 
     /// Кадр с этой подписью побывал на экране.
     pub(crate) fn sign_is_seen(&mut self, sign: SignNumber) {
-        if let Some(asked) = &mut self.asked_voice {
-            asked.is_seen |= asked.sign == sign;
+        if let Some(asked) = self.asked_voice.as_mut().filter(|own| own.sign == sign) {
+            asked.seen_at.get_or_insert_with(Instant::now);
         }
     }
 
-    /// Раз в кадр. Подпись увидели — запись начинается. Программе уже отказали — подпись убирают.
+    /// Раз в кадр, после остальных просьб. Подпись увидели — запись начинается. Программе уже отказали — подпись убирают, а передумала она сама — записи не будет.
     pub(in crate::app) fn follow_asked_voice(&mut self, context: &Context) {
-        let is_settled = |asked: &mut AskedVoice| asked.is_seen || asked.answer.is_given_up();
+        if self
+            .asked_voice
+            .as_ref()
+            .is_some_and(|asked| asked.held.is_stopped())
+        {
+            self.cancel_asked_voice();
+            return;
+        }
+        let is_settled =
+            |asked: &mut AskedVoice| asked.seen_at.is_some() || asked.answer.is_given_up();
         let Some(asked) = self.asked_voice.take_if(is_settled) else {
             if self.asked_voice.is_some() {
                 // Без следующего кадра не узнать, показали ли этот.
@@ -106,7 +160,7 @@ impl EditorApp {
             return self.state.notify(notices::recording_unseen(&asked.name));
         }
         // Пока подпись шла на экран, могло измениться что угодно: проверяют всё заново.
-        let done = self.fulfil(WindowWish::Record(asked.record), &asked.by, context);
+        let done = self.record_wanted(&asked, context);
         if done.is_err() {
             self.state.notify(notices::RECORDING_CANCELLED);
         }
@@ -129,12 +183,19 @@ impl EditorApp {
     }
 
     /// Начинает запись от имени программы. Всё, чего человек не увидел бы или не смог бы остановить, — отказ.
-    pub(super) fn record_wanted(&mut self, by: &Asker, context: &Context) -> Result<(), Refusal> {
-        let (connector, allowed) = self.may_record(by, context)?;
+    fn record_wanted(&mut self, asked: &AskedVoice, context: &Context) -> Result<(), Refusal> {
+        self.follow_others();
+        self.controller.check_project(asked.by.project)?;
+        let (connector, allowed) = self.may_record(&asked.by, context)?;
+        // Показ верен недолго: за это время человек ещё не мог забыть о нём и уйти от окна. Включит ли микрофон после этого срока диск, решает уже не окно.
+        let seen_at = asked.seen_at.unwrap_or_else(Instant::now);
+        let fresh_for = self.workspace.settings().voice.seen_within();
         self.start_voice_recording(StartedBy::Program {
-            connector: connector.id,
+            name: connector.name.as_str().into(),
             allowed,
             watched: self.door.watch_closely(),
+            held: Arc::clone(&asked.held),
+            opens_by: seen_at.checked_add(fresh_for).unwrap_or(seen_at),
         });
         if self.voice.is_none() {
             // Прошлая запись ещё не отпустила микрофон.
@@ -160,6 +221,10 @@ impl EditorApp {
         // Отключить коннектор могли, пока просьба ждала.
         let gone = || Refusal::new(RefusalCode::Forbidden).because(reasons::NOT_ADMITTED);
         let connector = self.door.connector_of(by.client).ok_or_else(gone)?;
+        if !self.screen_confirms_frames() {
+            let unconfirmed = Refusal::new(RefusalCode::Unavailable);
+            return Err(unconfirmed.because(reasons::WINDOW_UNCONFIRMED));
+        }
         if self.voice_folders().is_none() {
             let nowhere = Refusal::new(RefusalCode::Unavailable);
             return Err(nowhere.because(reasons::VOICE_NO_PLACE));
@@ -173,23 +238,22 @@ impl EditorApp {
         Ok((connector, allowed))
     }
 
-    /// Заканчивает запись, которую начала эта же программа, как её закончила бы кнопка: во время отсчёта — отменяет, потом — ставит дубль. Чужую, человека или другой программы, не
-    /// трогает.
-    pub(super) fn stop_recording_wanted(&mut self, by: &Asker) -> Result<(), Refusal> {
-        let own = self.door.connector_of(by.client).map(|own| own.id);
-        let is_own = if let Some(asked) = &self.asked_voice {
-            let asker = self.door.connector_of(asked.by.client);
-            own.is_some() && asker.map(|asker| asker.id) == own
-        } else if let Some(voice) = &self.voice {
-            own.is_some_and(|own| voice.started_by().is_program(&own))
-        } else {
-            return Ok(());
-        };
-        if !is_own {
-            return Err(busy_with(WindowBusy::VoiceRecording));
+    /// Можно ли на этой видеокарте узнать, что стало с кадром. Нельзя — показанным не доказать ни один.
+    fn screen_confirms_frames(&self) -> bool {
+        #[cfg(test)]
+        return self.stand_screen.confirms;
+        #[cfg(not(test))]
+        self.card
+            .as_ref()
+            .is_some_and(|(gpu, _)| gpu.reports_presents())
+    }
+
+    /// Останавливать программе здесь нечего: до своей записи она дотягивается сама, без окна ([`HeldVoice`]). Чужую, человека или другой программы, не трогает.
+    pub(super) fn stop_recording_wanted(&self) -> Result<(), Refusal> {
+        match self.state.voice {
+            None => Ok(()),
+            Some(_) => Err(busy_with(WindowBusy::VoiceRecording)),
         }
-        self.wind_up_voice_recording();
-        Ok(())
     }
 
     /// Кладёт на стол окна, как идёт запись. Новостью это не становится: громкость меняется каждый кадр.

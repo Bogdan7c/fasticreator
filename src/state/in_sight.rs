@@ -21,6 +21,7 @@ pub struct InSight {
 impl UiState {
     /// Начался новый кадр.
     pub fn begin_frame(&mut self) {
+        self.drawn_program = None;
         let turn = self.choice_turn();
         let seen = &mut self.in_sight;
         seen.before = std::mem::take(&mut seen.now);

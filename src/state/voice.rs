@@ -1,7 +1,9 @@
 //! Что интерфейс показывает, пока идёт запись голоса.
 use crate::model::ids::TrackId;
 use crate::model::time::Time;
+use egui::{Context, LayerId, Pos2, Rect};
 use media_engine::recording::LostSound;
+use std::sync::Arc;
 
 /// Столбиков волны в секунде.
 pub const PEAKS_PER_SECOND: u32 = media_engine::recording::PEAKS_PER_SECOND;
@@ -40,12 +42,38 @@ pub struct VoiceView {
     pub track: Option<TrackId>,
     /// Сколько сказанного уже пропало.
     pub lost: LostSound,
+    /// Имя программы, которая просила записать. `None` — пишет сам человек.
+    pub program: Option<Arc<str>>,
+}
+
+/// Имя программы на плашке записи, каким его нарисовали в этом кадре. Ставит это тот, кто рисует: просьба сама по себе ничего на экран не кладёт, и по ней не судят, видел ли человек, кто включает
+/// микрофон.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DrawnProgram {
+    pub layer: LayerId,
+    pub plate: Rect,
+    /// Каждая буква имени на месте: ничего не обрезано и за край не ушло.
+    pub is_whole: bool,
+}
+
+impl DrawnProgram {
+    /// Не легло ли сверху что-нибудь: окно, меню, вопрос. Спрашивают, когда кадр собран.
+    pub fn is_uncovered(&self, context: &Context) -> bool {
+        let Rect { min, max } = self.plate;
+        let corners = [min, max, Pos2::new(min.x, max.y), Pos2::new(max.x, min.y)];
+        let mut looked_at = corners.into_iter().chain([self.plate.center()]);
+        looked_at.all(|at| {
+            let top = context.layer_id_at(at);
+            top.is_none_or(|top| top == self.layer)
+        })
+    }
 }
 
 impl VoiceView {
-    /// Микрофон включают, дубль начнётся с места `start`.
-    pub fn preparing(start: Time) -> Self {
+    /// Микрофон включают, дубль начнётся с места `start`. `program` — кто просил, если не сам человек.
+    pub fn preparing(start: Time, program: Option<Arc<str>>) -> Self {
         Self {
+            program,
             stage: VoiceStage::Preparing,
             start,
             elapsed: Time::ZERO,

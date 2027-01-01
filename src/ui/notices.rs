@@ -330,7 +330,21 @@ pub(crate) fn recording_started_by(name: &str) -> String {
 /// Программа просила записать голос, а на экране этого никто не видел.
 pub(crate) fn recording_unseen(name: &str) -> String {
     format!(
-        "{name} asked to record your voice while this window was out of sight. The microphone stayed off."
+        "{name} asked to record your voice, but you could not have seen it. The microphone stayed off."
+    )
+}
+
+/// Драйвер не говорит, что стало с кадром.
+pub(crate) fn recording_unconfirmed(name: &str) -> String {
+    format!(
+        "{name} asked to record your voice. This video driver does not confirm what is on the screen, so programs cannot turn on the microphone here. You can still record it yourself."
+    )
+}
+
+/// Имя программы не поместилось на плашке записи.
+pub(crate) fn recording_name_hidden(name: &str) -> String {
+    format!(
+        "{name} asked to record your voice, but its name does not fit in the player. The microphone stayed off. Make the window larger or give the program a shorter name."
     )
 }
 

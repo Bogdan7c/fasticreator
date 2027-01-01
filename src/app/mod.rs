@@ -383,7 +383,7 @@ pub struct EditorApp {
     errands: Arc<Errands>,
     /// Что окно рассказывает о себе чужим программам.
     window_teller: window_desk::WindowTeller,
-    put_away: window_desk::PutAway,
+    is_put_away: bool,
     /// Что на экране и что слышно, для чужих программ.
     screen_teller: screen_desk::ScreenTeller,
     // Очередь импорта: выбранные файлы, которые ещё не стали источниками документа.
@@ -799,7 +799,7 @@ impl EditorApp {
             ),
             microphone: services.microphone,
             voice: None,
-            put_away: window_desk::PutAway::default(),
+            is_put_away: false,
             asked_voice: None,
             last_sign: SignNumber::default(),
             #[cfg(test)]
@@ -1123,7 +1123,7 @@ impl EditorApp {
         self.stand_gives_a_frame();
         root::show(ui.ctx(), |root| self.compose_content(root));
         #[cfg(test)]
-        self.stand_takes_the_frame();
+        self.stand_takes_the_frame(ui.ctx());
     }
 
     // Только эта функция собирает UI; host и harness не дублируют её логику.
@@ -1211,6 +1211,7 @@ impl EditorApp {
         self.forget_drafts(ui.ctx());
         // Собираем панели по плану компоновки: их размеры и видимость задаёт пользователь.
         layout::show_panels(self, ui);
+        self.refuse_unreadable_program();
         self.follow_mask_wish();
         self.catch_up_scopes(ui.ctx());
         // Видимые карточки библиотеки получают каждый свою миниатюру, а волны им слушает служба.

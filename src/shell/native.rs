@@ -382,7 +382,8 @@ impl WindowRuntime {
             DrawOutcome::Queued => {
                 editor.frame_is_queued();
                 if let Some(frame) = self.renderer.accepted() {
-                    self.sight.accepted(frame, editor.unseen_sign());
+                    let sign = editor.unseen_sign(&self.context);
+                    self.sight.accepted(frame, sign);
                 }
                 self.drop_policy.on_submitted();
                 editor.window_reached_screen();
