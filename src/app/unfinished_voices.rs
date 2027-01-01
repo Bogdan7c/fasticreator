@@ -7,6 +7,7 @@ use super::{
     asked_works::{AskedFor, Ending},
 };
 use crate::{
+    engine::recorder::folders_for,
     session::services::media::unfinished::{
         FIND, FindInput, FoundVoice, RESTORE, RestoreInput, found_in, restored_in,
     },
@@ -37,12 +38,17 @@ impl UnfinishedVoices {
 impl EditorApp {
     /// Раз в кадр. Диска здесь нет: в папку ходит служба, и только в ту, где ещё не была.
     pub(super) fn look_for_unfinished_voices(&mut self) {
-        let Some(folders) = self.voice_folders() else {
-            return;
-        };
+        // Упасть могло окно, чей проект ещё ни разу не сохраняли: его записи лежат у программы, и рядом с открытым проектом их нет.
+        let unsaved = folders_for(None, self.data_folder.as_deref());
+        let folders = self.voice_folders().into_iter().chain(unsaved);
+        let folders = folders.flat_map(|own| std::iter::once(own.usual).chain(own.rescued));
         let known = &mut self.unfinished_voices.looked_in;
-        let folders = std::iter::once(folders.usual).chain(folders.rescued);
-        let new: Vec<_> = folders.filter(|own| !known.contains(own)).collect();
+        let mut new: Vec<PathBuf> = Vec::new();
+        for folder in folders {
+            if !known.contains(&folder) && !new.contains(&folder) {
+                new.push(folder);
+            }
+        }
         if new.is_empty() {
             return;
         }

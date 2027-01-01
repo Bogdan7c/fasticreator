@@ -300,6 +300,8 @@ macOS отвечает «connection refused» и живому редактору
 | `speech.transcribe` | — | `read_content` |
 | `speech.stop` | — | `read_content` |
 | `voice.clean` | `clip`, `variant` | `read_content` |
+| `voice.find_unfinished` | `folders` | `microphone`, `read_files` |
+| `voice.restore` | `file` | `microphone`, `write_files` |
 | `shelf.put` | `shelf`, `name`, `effect`, `content` или `from` с `at` и `variant`, `if_exists`, `expected` | `change_shelves`; с `from` — ещё `read_project` и `read_content`; присланному эффекту — `compile_shaders` |
 | `shelf.rename` | `shelf`, `name`, `effect`, `to`, `expected` | `change_shelves` |
 | `shelf.remove` | `shelf`, `name`, `effect`, `expected` | `change_shelves` |
