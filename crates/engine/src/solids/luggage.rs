@@ -64,6 +64,11 @@ impl KeptShelf {
         self.beside_project.as_deref().map_or(0, sweep)
     }
 
+    /// Есть ли папка вообще.
+    pub fn has_folder(folder: &Path) -> bool {
+        folder.is_dir()
+    }
+
     /// Посчитанная физика в этой папке, чья бы она ни была. Чужие файлы в ней не названы.
     pub fn files_in(folder: &Path) -> io::Result<Vec<PathBuf>> {
         files_in(folder)

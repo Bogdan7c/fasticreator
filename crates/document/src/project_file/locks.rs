@@ -3,6 +3,7 @@
 //! Один и тот же файл она открывает и дважды: бросила читать и начала снова, ушла из проекта и тут же вернулась, читает копию, которую сама и
 //! положила. Себе она не чужая, а система этого не знает и второго замка на том же файле не даст. Поэтому замок здесь один на файл и общий:
 //! свободен он, когда его отпустил последний, и ждать для этого никого не надо.
+use super::own_file::real_place;
 use crate::file_lock::{FileLock, NoLock};
 use std::{
     collections::HashMap,
@@ -72,6 +73,12 @@ impl Locks {
             }
         }
         Err(NoLock::Taken)
+    }
+
+    /// Держит ли этот файл другая программа. Своя себе не чужая. Спрашивает диск.
+    pub fn is_held_elsewhere(&self, path: &Path) -> bool {
+        let real = real_place(path);
+        matches!(self.whose(&real), Whose::Theirs) && FileLock::is_taken(&real)
     }
 
     fn whose(&self, real: &Path) -> Whose {
@@ -175,10 +182,14 @@ mod tests {
         let second = ours.take(&film).unwrap();
         assert!(Arc::ptr_eq(&first, &second));
         assert!(matches!(theirs.take(&film), Err(NoLock::Taken)));
+        assert!(theirs.is_held_elsewhere(&film) && !ours.is_held_elsewhere(&film));
         drop(first);
         assert!(matches!(theirs.take(&film), Err(NoLock::Taken)));
         drop(second);
+        assert!(!theirs.is_held_elsewhere(&film));
+        assert!(folder.entries().is_empty(), "вопрос ничего не заводит");
         let elsewhere = theirs.take(&film).unwrap();
+        assert!(ours.is_held_elsewhere(&film));
         assert!(matches!(ours.take(&film), Err(NoLock::Taken)));
         drop(elsewhere);
         assert!(ours.files().is_empty(), "о свободном не помнят");

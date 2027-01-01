@@ -53,10 +53,17 @@ struct Lab {
 struct Turnstile {
     beside: Arc<Beside>,
     at_documents: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Сколько раз просили право на папку: при этом читают проект.
+    holds: AtomicUsize,
 }
 
 impl Homestead for Turnstile {
+    fn folder(&self) -> Option<PathBuf> {
+        self.beside.folder()
+    }
+
     fn hold(&self) -> Result<Hold, Refusal> {
+        self.holds.fetch_add(1, Ordering::SeqCst);
         self.beside.hold()
     }
 
@@ -101,6 +108,7 @@ impl Lab {
         let turnstile = Arc::new(Turnstile {
             beside: Beside::of(home.clone()),
             at_documents: Mutex::default(),
+            holds: AtomicUsize::default(),
         });
         let bench = Bench::with(|tools| {
             tools.workshop = folders.clone();
@@ -463,6 +471,42 @@ fn a_project_of_the_same_name_shares_the_folder() {
     assert_ne!(lab.beside_of("film"), both);
 }
 
+/// Сосед открыт в другом окне: закрепить физику там могли, а сохранить проект ещё нет. Пока он открыт, сами не убирают ничего, а человека спрашивают.
+#[test]
+fn an_open_neighbour_may_need_more_than_it_has_saved() {
+    let lab = Lab::new();
+    lab.keeps();
+    let other = Lab::beside(lab.folders.clone());
+    other.replaces(Next::New(Box::new(Project::new(Default::default()))));
+    let neighbour = lab.file("film").with_extension("fcut");
+    other.writes(Destination::free(&neighbour));
+    other.settles();
+    let refusal = lab.is_asked(json!({}));
+    assert_eq!(refusal.details["projects"], json!(["film.fcut"]));
+
+    lab.bounces(0.9);
+    lab.keeps();
+    lab.saves();
+    lab.reopens("film");
+    let unneeded = json!({ "what": "unneeded" });
+    assert_eq!(lab.removes(unneeded.clone()), 0);
+    assert_eq!(lab.beside_of("film").len(), 2);
+    other.home.let_go();
+    assert_eq!(lab.removes(unneeded), 1);
+}
+
+/// Рядом с проектом физики нет: ради уборки не читают ни его самого, ни соседей.
+#[test]
+fn nothing_is_read_where_nothing_was_kept() {
+    let lab = Lab::new();
+    lab.saves();
+    assert_eq!(lab.removes(json!({ "what": "unneeded" })), 0);
+    assert_eq!(lab.turnstile.holds.load(Ordering::SeqCst), 0);
+    lab.keeps();
+    lab.saves();
+    assert!(lab.turnstile.holds.load(Ordering::SeqCst) > 0);
+}
+
 /// Второе окно с тем же проектом не пишет рядом с ним и ничего не удаляет: хозяин у папки один.
 #[test]
 fn the_second_window_leaves_the_folder_alone() {
@@ -695,6 +739,34 @@ fn a_missing_disk_is_not_an_empty_folder() {
     let brought = done(lab.bench.ended(lab.asks(MOVE, json!({}))));
     assert_eq!(brought["copied"], 1);
     assert!(known.trips().is_empty());
+}
+
+/// Одного из прежних мест нет насовсем. Остальные везут, о пропавшем говорят отдельно и помнят, а закрепить физику это не мешает.
+#[test]
+fn a_place_that_is_gone_does_not_hold_the_others() {
+    let lab = Lab::new();
+    lab.keeps();
+    lab.saves_as("second");
+    fs::remove_file(&lab.beside_of("second")[0]).unwrap();
+    let gone = lab.folders.folder.path().join("gone").join("lost.fcreator");
+    let known = lab.bench.engine.ahead().physics.clone();
+    known.opens(Some(&lab.file("second")), &[gone.clone(), lab.file("film")]);
+    let edition = known.kept.edition();
+    let JobState::Failed { refusal } = lab.bench.ended(lab.asks(MOVE, json!({}))) else {
+        panic!("о пропавшем месте молчать нельзя");
+    };
+    assert_eq!(
+        refusal.reason.as_deref(),
+        Some(kernel::reasons::PHYSICS_NOT_BROUGHT)
+    );
+    assert_eq!(refusal.details["is_absent"], true);
+    assert_eq!(refusal.details["copied"], 1);
+    assert_eq!(known.problem(), Some(refusal));
+    assert_eq!(lab.beside_of("second").len(), 1);
+    let left: Vec<_> = known.trips().into_iter().map(|trip| trip.project).collect();
+    assert_eq!(left, [gone]);
+    assert_ne!(known.kept.edition(), edition, "на файлы смотрят заново");
+    assert_eq!(lab.keeps()["was_ready"], true);
 }
 
 /// Один из файлов испорчен ещё на прежнем месте. Остальным он не помеха, и переезд на этом кончен.

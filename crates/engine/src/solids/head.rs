@@ -68,7 +68,16 @@ pub(super) struct Head {
     pub(super) origin: Option<Origin>,
 }
 
+/// Решатель, которым считали файлы первого издания: своего номера у них нет, а другого тогда и не было.
+const FIRST_SOLVER: u64 = 1;
+
 impl Head {
+    /// Каким решателем это посчитано.
+    pub(super) fn solver(&self) -> u64 {
+        let origin = self.origin.as_ref();
+        origin.map_or(FIRST_SOLVER, |own| own.solver)
+    }
+
     pub(super) fn written(&self) -> Vec<u8> {
         let mut bytes = self.key.to_vec();
         let mut long = |number: u64| bytes.extend(number.to_le_bytes());

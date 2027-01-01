@@ -115,6 +115,21 @@ fn what_is_not_understood_stays() {
     assert!(MontagePhysics::of_document(&empty).is_none());
 }
 
+/// Посчитанное прежним решателем берегут, пока другого файла у падения нет. Посчитали нынешним — оно лишнее.
+#[test]
+fn a_fall_of_a_former_solver_stays_until_it_is_counted_anew() {
+    let mut yard = Yard::new("needs-solver");
+    let film = yard.bouncing(10.0);
+    let path = yard.keep(&film);
+    let first = &path.file_stem().unwrap().to_str().unwrap()[..16];
+    let former = path.with_file_name(format!("{first}-00000000000000aa.physics"));
+    fs::rename(&path, &former).unwrap();
+    super::kept::solved_by(&former, u64::from(physics::SOLVER) + 1);
+    assert_eq!(yard.unneeded(&[&film]), Vec::<PathBuf>::new());
+    yard.keep(&film);
+    assert_eq!(yard.unneeded(&[&film]), [former]);
+}
+
 /// «Remove from project» берёт своё и ничьё, соседнее не трогает, а об общем спрашивает.
 #[test]
 fn removing_tells_own_files_from_shared_ones() {

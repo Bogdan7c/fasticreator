@@ -18,7 +18,7 @@ pub struct KeptStanding {
     pub is_for_former_look: bool,
     /// Почему файла с этим падением всё равно что нет.
     pub trouble: Option<KeptTrouble>,
-    /// Файлы от других видов тех же предметов: прежних или из соседней ветки.
+    /// Файлы от других видов тех же предметов: прежних или из соседней ветки. И от прежнего решателя: нынешний ответил бы иначе.
     pub outdated: Vec<PathBuf>,
     /// Папка рядом с прежним файлом проекта, где это падение лежит, а сюда ещё не доехало.
     pub left_at: Option<PathBuf>,
@@ -85,7 +85,9 @@ impl KeptShelf {
                 .open(path)
                 .ok()
                 .filter(|_| !self.health.is_spoiled(path));
-            tape.is_some_and(|tape| !tape.is_named_for(world) && tape.is_about_any(&clips))
+            let is_former =
+                |tape: &KeptTape| !tape.is_named_for(world) || !tape.is_solved_as_here();
+            tape.is_some_and(|tape| is_former(&tape) && tape.is_about_any(&clips))
         });
         Some(KeptStanding {
             outdated: outdated.cloned().collect(),
@@ -108,7 +110,7 @@ impl KeptShelf {
     ) -> Vec<Arc<KeptTape>> {
         let current = current.filter(|tape| {
             let is_here = files.iter().any(|path| path == tape.path());
-            is_here && !self.health.is_spoiled(tape.path())
+            is_here && !tape.is_rejected() && !self.health.is_spoiled(tape.path())
         });
         let exact = self.made_for(world, layout, files);
         let is_same = exact.as_ref().zip(current);

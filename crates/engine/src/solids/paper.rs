@@ -46,6 +46,13 @@ impl PaperPhysics {
         write_draft(&order, order.reels_on_paper(), &|| ())
     }
 
+    /// Забирает написанное с его места.
+    pub fn take(path: &Path) -> io::Result<Vec<u8>> {
+        let whole = std::fs::read(path)?;
+        std::fs::remove_file(path)?;
+        Ok(whole)
+    }
+
     /// Файл с этим падением, которому ещё верят: записанный по этому же документу, а нет его — с другим видом тех же предметов.
     pub fn kept_on(&self, shelf: &KeptShelf) -> Option<KeptFile> {
         let files = shelf.files().into_iter();

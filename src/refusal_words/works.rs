@@ -19,6 +19,7 @@ pub(crate) fn size_text(bytes: u64) -> String {
 /// `subject` — имя файла или клипа, о котором отказ. В самом отказе только номер, а имя по нему находит тот, у кого открыт проект.
 pub(crate) fn work_refusal_text(refusal: &Refusal, subject: Option<&str>) -> String {
     let number = |name: &str| refusal.details.get(name).and_then(Value::as_u64);
+    let is_true = |name: &str| refusal.details.get(name) == Some(&Value::Bool(true));
     // Подробность системы или движка: она без путей и имён файлов.
     let told = refusal.details.get("why").and_then(Value::as_str);
     let why = told.map(|why| format!(": {}", why.replace('_', " ")));
@@ -90,6 +91,9 @@ pub(crate) fn work_refusal_text(refusal: &Refusal, subject: Option<&str>) -> Str
         Some(reasons::PHYSICS_NOTHING) => "Nothing here falls, flows or ripples.",
         Some(reasons::PHYSICS_NEEDED_ELSEWHERE) => {
             "Another variant, format or look of this project uses the same kept physics."
+        }
+        Some(reasons::PHYSICS_NOT_BROUGHT) if is_true("is_absent") => {
+            "The folder of the former project file is not there, so its kept physics was not brought. If it is on another disk, connect the disk and try again. If it is gone, keep the physics with this project anew."
         }
         Some(reasons::PHYSICS_NOT_BROUGHT) => {
             return format!(

@@ -152,13 +152,23 @@ impl KeptFile {
         self.is_named_right
     }
 
+    /// Перестали ли этому файлу верить, пока он был в руках.
+    pub fn is_rejected(&self) -> bool {
+        self.tape.is_rejected()
+    }
+
     /// Читает файл до конца и сверяет суммы. `false` — велели остановиться. Испорченному больше не верят: миры, которые из него играли, с этого мига считают заново.
     pub fn is_whole(&self, should_stop: &dyn Fn() -> bool) -> io::Result<bool> {
         let checked = self.tape.is_whole(should_stop);
-        if let (Err(_), Some(wake)) = (&checked, &self.wakes_works) {
+        self.tell_trouble(&checked);
+        checked
+    }
+
+    /// Будит миры, которые из него играли: с этого мига они считают заново.
+    fn tell_trouble(&self, outcome: &io::Result<bool>) {
+        if let (Err(_), Some(wake)) = (outcome, &self.wakes_works) {
             wake();
         }
-        checked
     }
 }
 
@@ -223,8 +233,10 @@ impl FinalBodies {
             return Ok(false);
         };
         let named = (&*layout, self.document);
-        kept.tape
-            .rewrite_for(&self.course.world, named, draft, should_stop, did)
+        let tape = &kept.tape;
+        let written = tape.rewrite_for(&self.course.world, named, draft, should_stop, did);
+        kept.tell_trouble(&written);
+        written
     }
 
     /// Пишет их в файл `draft`: сначала досчитывает, потом отдаёт кусками. На своё место файл ставит тот, кто просил, и говорит об этом

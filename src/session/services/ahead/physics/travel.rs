@@ -101,25 +101,18 @@ impl Craft for Travel {
             MoveErrand::Own(own) => trips.filter(|trip| trip.number == own.number).collect(),
             MoveErrand::Asked => trips.collect(),
         };
-        let mut copied = 0;
-        for trip in trips {
-            let brought = bring(&trip, underway);
-            if !underway.should_stop() {
-                known.ended(None, &brought);
-            }
-            // Проект уехал дальше, и о недовезённом уже знают под другим номером.
-            let Some(brought) = brought? else {
-                continue;
-            };
-            copied += brought;
-            known.has_arrived(&trip);
-            ahead.place.has_arrived(&trip.from);
-        }
+        let brought = bring_all(&trips, underway)?;
+        // Не довезли — тоже ответ: пока прежнего места нет, физику можно закрепить и здесь.
         known.kept.look_at_disk();
-        Ok(Made::told(Map::from_iter([(
-            "copied".to_owned(),
-            json!(copied),
-        )])))
+        let copied = json!(brought.copied);
+        let outcome = match brought.lost {
+            None => Ok(Map::from_iter([("copied".to_owned(), copied)])),
+            Some(refusal) => Err(refusal.with("copied", copied)),
+        };
+        if !trips.is_empty() {
+            known.ended(None, &outcome);
+        }
+        outcome.map(Made::told)
     }
 
     #[cfg(test)]
@@ -128,13 +121,45 @@ impl Craft for Travel {
     }
 }
 
+/// Что вышло из всех переездов.
+#[derive(Default)]
+struct Brought {
+    /// Сколько файлов приехало.
+    copied: usize,
+    /// Почему довезли не всё. Беда первого, с кем не вышло.
+    lost: Option<Refusal>,
+}
+
+/// Одного места может не быть и насовсем: папку удалили, диск выбросили. Остальным оно не помеха. Отказ — велели остановиться.
+fn bring_all(trips: &[Trip], underway: &Underway<'_>) -> Result<Brought, Refusal> {
+    let ahead = &underway.tools().ahead;
+    let mut all = Brought::default();
+    for trip in trips {
+        match bring(trip, underway) {
+            Ok(Some(copied)) => {
+                all.copied += copied;
+                ahead.known.physics.has_arrived(trip);
+                ahead.place.has_arrived(&trip.from);
+            }
+            // Проект уехал дальше, и о недовезённом уже знают под другим номером.
+            Ok(None) => {}
+            Err(refusal) if underway.should_stop() => return Err(refusal),
+            Err(refusal) => {
+                all.lost.get_or_insert(refusal);
+            }
+        }
+    }
+    Ok(all)
+}
+
 /// Привозит всё, чего на новом месте ещё нет. Ответ — сколько файлов приехало, а `None` — проект тем временем уехал дальше. Прежнее место не трогают: там по-прежнему лежит прежний проект.
 fn bring(trip: &Trip, underway: &Underway<'_>) -> Result<Option<usize>, Refusal> {
     let not_read = |error: std::io::Error| {
         eprintln!("Физика рядом с прежним файлом не прочиталась: {error}");
-        Refusal::new(RefusalCode::Failed)
-            .because(reasons::PHYSICS_NOT_BROUGHT)
-            .with("why", error.kind().to_string())
+        let refusal = Refusal::new(RefusalCode::Failed).because(reasons::PHYSICS_NOT_BROUGHT);
+        let refusal = refusal.with("why", error.kind().to_string());
+        // Ни папки, ни проекта рядом с ней: человеку это говорят иначе, чем о сбое чтения.
+        refusal.with("is_absent", error.kind() == io::ErrorKind::NotFound)
     };
     let luggage = Luggage::of_project(&trip.project, &trip.to).map_err(not_read)?;
     if luggage.pieces().is_empty() {

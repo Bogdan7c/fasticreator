@@ -310,6 +310,8 @@ fn what_stayed_behind_is_brought_by_a_button() {
     std::fs::write(&taken, "здесь лежит файл, а не папка").unwrap();
     bench.saves_as();
     bench.waits_for("stayed next to the former project file");
+    // Не довезли — ждать прежнего места человек не обязан: закрепить можно и здесь.
+    bench.window.harness.get_by_label("Keep with project");
     std::fs::remove_file(&taken).unwrap();
     bench.presses("Bring it here");
     bench.waits_for("Kept with the project");

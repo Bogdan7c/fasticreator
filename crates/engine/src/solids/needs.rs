@@ -60,7 +60,7 @@ impl Sorted {
 /// Лежащие рядом файлы, какими их видит уборка.
 struct Beside {
     tapes: Vec<Arc<KeptTape>>,
-    /// Падения, у которых есть свой собственный файл.
+    /// Падения, у которых есть свой собственный файл, посчитанный нынешним решателем.
     exact: HashSet<Key>,
 }
 
@@ -74,16 +74,19 @@ impl Beside {
             .filter(|path| !shelf.health.is_spoiled(path))
             .filter_map(|path| shelf.open(path).ok())
             .collect();
-        let exact = tapes.iter().filter_map(|own| own.document().copied());
+        let played = tapes.iter().filter(|own| own.is_solved_as_here());
+        let exact = played.filter_map(|own| own.document().copied());
         Ok(Self {
             exact: exact.collect(),
             tapes,
         })
     }
 
-    /// Нужен ли файл этому падению. Свой нужен всегда. Чужой с теми же предметами — пока у падения нет своего: правка цвета меняет отпечаток, а играет оно из прежнего файла.
+    /// Нужен ли файл этому падению. Свой нужен всегда. Чужой с теми же предметами или от прежнего решателя — пока у падения нет своего: правка цвета меняет отпечаток, а играет оно из прежнего
+    /// файла.
     fn is_needed(&self, tape: &KeptTape, fall: &Fall) -> bool {
-        fall.owns(tape) || !self.exact.contains(&fall.key) && tape.is_about_any(&fall.clips)
+        let is_own = fall.owns(tape) && tape.is_solved_as_here();
+        is_own || !self.exact.contains(&fall.key) && tape.is_about_any(&fall.clips)
     }
 }
 

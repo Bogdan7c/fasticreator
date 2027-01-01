@@ -172,10 +172,16 @@ impl KeptTape {
         &self.head.clips
     }
 
-    /// Столько ли в записи тел и шагов, сколько в этом мире.
+    /// Тем ли решателем это посчитано, который считает здесь. Другой ответил бы иначе: продолжить за ним или выдать его ответ за нынешний нельзя.
+    pub(super) fn is_solved_as_here(&self) -> bool {
+        self.head.solver() == u64::from(physics::SOLVER)
+    }
+
+    /// Тот же ли решатель и столько ли в записи тел и шагов, сколько в этом мире.
     pub(super) fn fits(&self, layout: &Layout) -> bool {
         let (head, steps) = (&self.head, layout.steps());
-        head.shape == layout.shape
+        self.is_solved_as_here()
+            && head.shape == layout.shape
             && head.first == layout.first
             && head.steps.len() == steps
             && head.reels.len() == steps.div_ceil(REEL_STEPS)
@@ -296,7 +302,9 @@ impl KeptTape {
             let mut packed = Vec::new();
             (&source).take(place.bytes).read_to_end(&mut packed)?;
             if place.sum.is_some_and(|sum| sum != sum_of(&packed)) {
-                return Err(broken("кусок испорчен"));
+                let error = broken("кусок испорчен");
+                self.note_trouble(&error);
+                return Err(error);
             }
             file.add(&packed)?;
             did((number + 1) as f32 / self.head.reels.len() as f32);
@@ -307,7 +315,7 @@ impl KeptTape {
             layout: layout.print,
             origin: Some(Origin {
                 document,
-                solver: u64::from(physics::SOLVER),
+                solver: self.head.solver(),
                 shapes: layout.shapes.clone(),
             }),
             ..(*self.head).clone()
@@ -635,6 +643,23 @@ pub(super) fn counted_elsewhere(path: &Path) {
         origin: head.origin.unwrap(),
     };
     write_draft(&order, reels, &|| ()).unwrap();
+}
+
+/// Тот же файл, но считал его решатель с этим номером.
+#[cfg(test)]
+pub(super) fn solved_by(path: &Path, solver: u64) {
+    let tape = KeptTape::open(path, &Health::default()).unwrap();
+    let mut head = (*tape.head).clone();
+    head.origin.as_mut().unwrap().solver = solver;
+    let mut file = DraftTape::create(path.with_extension("draft").as_path()).unwrap();
+    let bytes = std::fs::read(path).unwrap();
+    for place in &tape.head.reels {
+        let start = place.start as usize;
+        file.add(&bytes[start..start + place.bytes as usize])
+            .unwrap();
+    }
+    file.close(head).unwrap();
+    std::fs::rename(path.with_extension("draft"), path).unwrap();
 }
 
 /// Одна ли и та же лента в двух файлах.

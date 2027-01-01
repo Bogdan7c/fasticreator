@@ -18,7 +18,7 @@ use crate::{
 use kernel::{Host, WeakHost, Whole, reasons};
 use protocol::{Refusal, RefusalCode, VariantId};
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Arc, OnceLock},
 };
 
@@ -91,16 +91,18 @@ impl Neighbour {
         Self {
             name,
             documents: Some(documents.collect()),
+            is_open_elsewhere: false,
         }
     }
 }
 
 /// Проекты, у которых папка с физикой та же самая, что и у нашего. Замков на них не берут: их только читают.
-fn neighbours_of(own: &OwnPlace) -> Vec<Neighbour> {
+fn neighbours_of(own: &OwnPlace, home: &ProjectHome) -> Vec<Neighbour> {
     let ours = folder_beside(&own.path);
     let unread = |path: &Path| Neighbour {
         name: name_of(path),
         documents: None,
+        is_open_elsewhere: false,
     };
     // У имени без папки она — нынешняя.
     let folder = own.path.parent().filter(|own| *own != Path::new(""));
@@ -119,26 +121,38 @@ fn neighbours_of(own: &OwnPlace) -> Vec<Neighbour> {
     let others = files.filter(|path| {
         is_project_name(path) && folder_beside(path) == ours && !own.file.is_at(path)
     });
-    let read = others.map(|path| match load_document(&path) {
-        Ok(loaded) => {
-            let whole = Whole {
-                document: loaded.document,
-                variants: loaded.variants,
-            };
-            Neighbour::read(name_of(&path), whole)
-        }
-        Err(error) => {
-            eprintln!(
-                "Проект {} рядом с нашим не прочитался: {error:?}",
-                path.display()
-            );
-            unread(&path)
+    let read = others.map(|path| {
+        // Спрашивают раньше, чем читают: закроют его между делом — прочтётся уже сохранённое.
+        let is_open_elsewhere = home.is_open_elsewhere(&path);
+        let neighbour = match load_document(&path) {
+            Ok(loaded) => {
+                let whole = Whole {
+                    document: loaded.document,
+                    variants: loaded.variants,
+                };
+                Neighbour::read(name_of(&path), whole)
+            }
+            Err(error) => {
+                eprintln!(
+                    "Проект {} рядом с нашим не прочитался: {error:?}",
+                    path.display()
+                );
+                unread(&path)
+            }
+        };
+        Neighbour {
+            is_open_elsewhere,
+            ..neighbour
         }
     });
     read.collect()
 }
 
 impl Homestead for Beside {
+    fn folder(&self) -> Option<PathBuf> {
+        Some(folder_beside(&self.home.path()?))
+    }
+
     fn hold(&self) -> Result<Hold, Refusal> {
         loop {
             let Some(own) = self.home.own_place() else {
@@ -161,7 +175,8 @@ impl Homestead for Beside {
         let host = self.host.get()?.upgrade()?;
         // Диск читают раньше, чем смотрят на сам проект: он медленный.
         let own = self.home.own_place();
-        let mut neighbours = own.as_ref().map_or_else(Vec::new, neighbours_of);
+        let neighbours = own.as_ref();
+        let mut neighbours = neighbours.map_or_else(Vec::new, |own| neighbours_of(own, &self.home));
         let Everything { turn, in_file, now } = self.home.everything(&host);
         let in_file = match in_file {
             InFileNow::Nothing => None,

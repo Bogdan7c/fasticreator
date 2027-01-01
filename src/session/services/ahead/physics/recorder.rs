@@ -204,20 +204,29 @@ pub mod fake {
             solids::{PaperPhysics, folder_beside},
         },
         model::{
-            physics::{Physics, PhysicsRole},
-            project::{ClipSpec, TrackKind},
+            keyframe::{KeyframeParameter, StyleParameter},
+            physics::{Physics, PhysicsKnob, PhysicsRole},
+            project::{ClipSpec, FrameEdit, Place as PlaceInProject, TrackKind},
+            settings::FrameAspectPreset,
             time::{TICKS_PER_SECOND, Time, TimeRange},
         },
         session::{
             services::ahead::physics::place::{Documents, Hold, Homestead},
-            works::{proof, proof_kinds as kinds},
+            works::{DraftBook, proof, proof_kinds as kinds},
         },
         test_support::{DirectEdits as _, TempDir},
     };
+    use document::editor::{EditorCommand, PhysicsEdit, Rehearsal};
     use kernel::ProjectTurn;
     use protocol::VariantId;
     use serde_json::Value;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::{
+        collections::HashMap,
+        sync::{
+            Mutex,
+            atomic::{AtomicBool, AtomicUsize, Ordering},
+        },
+    };
 
     /// Кто пишет. Копия — тот же самый.
     #[derive(Clone, Default)]
@@ -229,8 +238,8 @@ pub mod fake {
         is_slow: AtomicBool,
         /// Сколько раз дошли до половины.
         begun: AtomicUsize,
-        /// Файлу верят только один раз: проверка входов пишет его снова и снова.
-        is_forgetful: bool,
+        /// Проверка входов просит одно и то же снова и снова. Написанное забирают с места, чтобы писали заново, и помнят: под одним именем падение одно. `None` — файлы остаются лежать.
+        taken: Option<Mutex<HashMap<PathBuf, Vec<u8>>>>,
     }
 
     impl Paper {
@@ -266,8 +275,7 @@ pub mod fake {
         }
 
         fn kept_on(&self, shelf: &KeptShelf) -> Option<KeptFile> {
-            let kept = self.physics.kept_on(shelf);
-            kept.filter(|_| !self.paper.0.is_forgetful)
+            self.physics.kept_on(shelf)
         }
 
         fn record(
@@ -306,7 +314,15 @@ pub mod fake {
             written.map_err(|error| not_written(draft, &error))
         }
 
-        fn stands_at(&self, _: &Path, _: &KeptShelf) -> Result<(), Refusal> {
+        fn stands_at(&self, path: &Path, _: &KeptShelf) -> Result<(), Refusal> {
+            if let Some(taken) = &self.paper.0.taken {
+                let written =
+                    PaperPhysics::take(path).map_err(|error| not_written(path, &error))?;
+                let mut taken = taken.lock().unwrap();
+                let known = taken.entry(path.to_owned());
+                let known = known.or_insert_with(|| written.clone());
+                assert!(*known == written, "под одним именем два разных падения");
+            }
             Ok(())
         }
     }
@@ -363,6 +379,10 @@ pub mod fake {
     }
 
     impl Homestead for Settled {
+        fn folder(&self) -> Option<PathBuf> {
+            self.folder.clone()
+        }
+
         fn hold(&self) -> Result<Hold, Refusal> {
             let folder = self.folder.clone().ok_or_else(|| {
                 Refusal::new(RefusalCode::Unavailable).because(reasons::PROJECT_NOT_NAMED)
@@ -397,21 +417,99 @@ pub mod fake {
         film
     }
 
+    /// То же падение, но упругость поправлена, сосед назван, у прозрачности есть ключ, а у проекта — второй формат кадра.
+    fn dressed_fall() -> Project {
+        let film = falling_film();
+        let [falls, stands] = [0, 1].map(|track: usize| film.tracks()[track].clips()[0].id());
+        let physics = |edit| EditorCommand::EditPhysics { clip: falls, edit };
+        let bouncy = [(PhysicsKnob::Bounce.id(), 80.0.into())];
+        let commands = [
+            physics(PhysicsEdit::Values(bouncy.into())),
+            physics(PhysicsEdit::ToggleName(stands)),
+            EditorCommand::SetClipKeyframe {
+                clip: falls,
+                parameter: KeyframeParameter::Style(StyleParameter::Opacity),
+                at: Time::from_ticks(TICKS_PER_SECOND),
+                value: 50.0.into(),
+            },
+            EditorCommand::Frames(FrameEdit::Add {
+                size: FrameAspectPreset::Portrait.frame_size(),
+                name: "Portrait".to_owned(),
+            }),
+        ];
+        let known = Knowledge::default();
+        let built = Rehearsal::of(&film, PlaceInProject::MAIN, commands, &known);
+        assert_eq!(built.refused(), [], "монтаж не собрался");
+        built.into_document()
+    }
+
+    /// Чего в этом монтаже нет. Забыть о таком служба не может: и вход работы, и имя файла — отпечаток одного и того же собранного падения, а каждый участник лежит в нём целиком.
+    const NOT_WORN: &[&str] = &[
+        "formats/zone",
+        "luts",
+        "objects",
+        "safe_zone",
+        "settings/material_frame",
+        "settings/motion_blur",
+        "settings/preview_quality",
+        "sources",
+        "tracks/balance",
+        "tracks/clips/animation/link",
+        "tracks/clips/animation/repeat",
+        "tracks/clips/follow",
+        "tracks/clips/formats",
+        "tracks/clips/masks",
+        "tracks/clips/matte",
+        "tracks/clips/motions",
+        "tracks/clips/outside",
+        "tracks/clips/path",
+        "tracks/clips/path_link",
+        "tracks/clips/path_repeat",
+        "tracks/clips/physics/animation",
+        "tracks/clips/physics/grips",
+        "tracks/clips/pins",
+        "tracks/clips/repaint",
+        "tracks/clips/silhouette",
+        "tracks/clips/speed_rendering",
+        "tracks/clips/steadiness",
+        "tracks/clips/style/blend_mode",
+        "tracks/clips/style/detail",
+        "tracks/clips/style/pivot",
+        "tracks/clips/text_presentation/animation",
+        "tracks/clips/text_presentation/design",
+        "tracks/clips/text_presentation/parts",
+        "tracks/clips/text_presentation/words",
+        "tracks/clips/voice_cleaning",
+        "tracks/clips/voice_evenness",
+        "tracks/ducking_db",
+        "tracks/role",
+        "tracks/solo",
+        "tracks/volume_db",
+    ];
+
     /// На чём проверять службы физики.
     pub fn trial(input: Value) -> proof::Trial {
-        let lacks = [kinds::NOTES, &[kinds::ANSWERS]];
-        let trial = proof::Stage::of(falling_film(), input, lacks);
+        let lacks = [
+            kinds::NOTES,
+            kinds::SPEECH,
+            kinds::BESIDE_THE_FILM,
+            kinds::DRESSED_CLIPS,
+            NOT_WORN,
+            &[kinds::ANSWERS],
+        ];
+        let trial = proof::Stage::of(dressed_fall(), input, lacks);
         let proof::Trial::On(mut stage) = trial else {
             unreachable!("монтаж только что назван");
         };
         let folders = Folders::new();
         stage.tools.ahead.place = Arc::new(Settled {
             folder: Some(folders.beside("film.fcreator")),
-            film: falling_film(),
+            film: dressed_fall(),
         });
+        stage.tools.drafts = DraftBook::at(folders.folder.path().join("drafts"));
         stage.tools.workshop = Arc::new(folders);
         stage.tools.ahead.recorder = Paper(Arc::new(Page {
-            is_forgetful: true,
+            taken: Some(Mutex::default()),
             ..Page::default()
         }))
         .recorder();

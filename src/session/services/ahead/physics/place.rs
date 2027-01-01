@@ -54,9 +54,21 @@ pub struct Neighbour {
     pub name: String,
     /// Все его ветки. `None` — файл не прочитался, и что ему нужно, не узнать.
     pub documents: Option<Vec<Project>>,
+    /// Он открыт в другом окне: закрепить физику там могли, а сохранить проект ещё нет.
+    pub is_open_elsewhere: bool,
+}
+
+impl Neighbour {
+    /// Может ли ему быть нужно и то, о чём в прочитанном не сказано.
+    pub(super) const fn may_need_more(&self) -> bool {
+        self.documents.is_none() || self.is_open_elsewhere
+    }
 }
 
 pub trait Homestead: Send + Sync {
+    /// Папка рядом с проектом. Диска не касается. `None` — проект ещё не записан.
+    fn folder(&self) -> Option<PathBuf>;
+
     /// Берут право ненадолго, на само дело: пока пишут минутами, проект вправе переехать. Отказ — проект ещё не записан или писать его сейчас не нам.
     fn hold(&self) -> Result<Hold, Refusal>;
 
@@ -77,9 +89,9 @@ impl AsRef<Project> for Seen {
 }
 
 impl Documents {
-    /// Есть ли рядом проект, которого не прочесть. Пока он есть, без просьбы человека не убирают ничего.
-    pub(super) fn has_unread_neighbour(&self) -> bool {
-        self.neighbours.iter().any(|own| own.documents.is_none())
+    /// Есть ли рядом проект, о котором известно не всё. Пока он есть, без просьбы человека не убирают ничего.
+    pub(super) fn has_unclear_neighbour(&self) -> bool {
+        self.neighbours.iter().any(Neighbour::may_need_more)
     }
 
     /// Все документы по одному, нужные чаще — раньше: до прошлого дело доходит, только если в настоящем файл не нашёлся.
@@ -100,6 +112,10 @@ impl Documents {
 pub struct NoHome;
 
 impl Homestead for NoHome {
+    fn folder(&self) -> Option<PathBuf> {
+        None
+    }
+
     fn hold(&self) -> Result<Hold, Refusal> {
         Err(Refusal::new(RefusalCode::Unavailable).because(reasons::PROJECT_NOT_NAMED))
     }

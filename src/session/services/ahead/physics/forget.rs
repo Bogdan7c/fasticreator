@@ -284,12 +284,12 @@ impl Found {
                 }
             }
         }
-        if documents.has_unread_neighbour() && !found.free.is_empty() {
-            // Что нужно такому соседу, не узнать, и без спроса не убирают ничего.
+        if documents.has_unclear_neighbour() && !found.free.is_empty() {
+            // Что нужно такому соседу, до конца не узнать, и без спроса не убирают ничего.
             found.shared.append(&mut found.free);
-            let unread = documents.neighbours.iter();
-            let unread = unread.filter(|own| own.documents.is_none());
-            found.projects.extend(unread.map(|own| own.name.clone()));
+            let unclear = documents.neighbours.iter();
+            let unclear = unclear.filter(|own| own.may_need_more());
+            found.projects.extend(unclear.map(|own| own.name.clone()));
         }
         // Ветку сверяют и такой, какой она лежит в файле, и такой, какая она сейчас.
         let mut seen = Vec::new();
@@ -331,13 +331,18 @@ impl Found {
 
 /// Прибирает рядом с проектом: уходит то, на что больше никто не ссылается.
 fn tidy(underway: &Underway<'_>) -> Result<Removed, Refusal> {
+    // Просят об этом после каждой записи проекта, а физику держат рядом с немногими. Нет папки — ни проекта, ни соседей ради неё не читают.
+    let folder = underway.tools().ahead.place.folder();
+    if folder.is_some_and(|folder| !KeptShelf::has_folder(&folder)) {
+        return Ok(Removed::default());
+    }
     let (shelf, held) = beside(underway)?;
     // Второе окно здесь ничем не удержать, и что нужно ему, не узнать.
     if !held.is_exclusive {
         return Ok(Removed::default());
     }
     let documents = underway.tools().ahead.place.documents().ok_or_else(left)?;
-    if documents.project != held.project || documents.has_unread_neighbour() {
+    if documents.project != held.project || documents.has_unclear_neighbour() {
         return Ok(Removed::default());
     }
     let unneeded = shelf.unneeded(documents.all(), &|| underway.should_stop());

@@ -77,6 +77,10 @@ pub(super) fn show(
                 UPDATE,
                 "Calculate the physics on this computer and keep it. Things will fall a little differently than in the damaged file",
             )),
+            // Привезти не вышло: ждать прежнего диска человек не обязан.
+            KeptPhysicsFiles::LeftBehind if view.problem.is_some() => {
+                Some(("Keep with project", KEEPS))
+            }
             // Пока смотрят, предлагать нечего: файл, может быть, уже лежит.
             KeptPhysicsFiles::Checking
             | KeptPhysicsFiles::Kept(_)

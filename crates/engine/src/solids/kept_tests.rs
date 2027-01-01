@@ -417,6 +417,47 @@ fn a_repainted_fall_is_written_down_for_the_new_look() {
     assert!(!Desk::open(&stage.project, &folder).is_read(2.0));
 }
 
+/// Файл испортился уже после проверки, и переписать его не вышло. Больше ему не верят: следующая попытка физику посчитает.
+#[test]
+fn a_file_that_fails_while_it_is_rewritten_is_rejected() {
+    let folder = Folder::new("rewritten-spoiled");
+    let mut stage = Stage::new();
+    let load = stage.square(PhysicsRole::Solid, [0.0, -300.0]);
+    let former = Desk::open(&stage.project, &folder).keep();
+    stage.restyle(load, |style| style.opacity = 50.0);
+    let pale = Desk::open(&stage.project, &folder);
+    assert!(pale.is_read(2.0));
+    let (shelf, bodies) = (&pale.stock.shelves.physics, pale.bodies());
+    let kept = bodies.kept_on(shelf).unwrap();
+    assert!(kept.is_whole(&|| false).unwrap());
+    super::kept::spoil(&former, 1);
+    let draft = folder.0.join("draft");
+    let why = bodies.rewrite(&kept, &draft, &|| false, &mut |_| ());
+    assert!(crate::solids::is_spoiling(&why.unwrap_err()));
+    assert!(kept.is_rejected());
+    let again = bodies.kept_on(shelf);
+    assert!(again.is_none_or(|again| again.is_whole(&|| false).is_err()));
+    assert!(bodies.kept_on(shelf).is_none());
+}
+
+/// Другая версия решателя ответила бы на то же самое иначе. Её файл не выдают за нынешний ответ, а говорят, что он устарел.
+#[test]
+fn a_fall_of_another_solver_is_counted_anew() {
+    let folder = Folder::new("another-solver");
+    let project = letters();
+    let path = Desk::open(&project, &folder).keep();
+    super::kept::solved_by(&path, u64::from(physics::SOLVER));
+    assert!(Desk::open(&project, &folder).is_read(2.0));
+
+    super::kept::solved_by(&path, u64::from(physics::SOLVER) + 1);
+    let desk = Desk::open(&project, &folder);
+    assert!(!desk.is_read(2.0));
+    let standing = desk.standing();
+    assert_eq!((standing.kept, standing.trouble), (None, None));
+    assert_eq!(standing.outdated, [path]);
+    assert!(desk.bodies().kept_on(&desk.stock.shelves.physics).is_none());
+}
+
 /// Испорченное, не прочитанное и устаревшее — три разные беды, а чей расчёт испорчен, сказано отдельно.
 #[test]
 fn every_trouble_with_a_file_has_its_name() {

@@ -726,6 +726,11 @@ impl ProjectHome {
         whole(&self.0.place).turn
     }
 
+    /// Держит ли этот файл другая программа. Спрашивает диск.
+    pub(super) fn is_open_elsewhere(&self, file: &Path) -> bool {
+        self.0.locks.is_held_elsewhere(file)
+    }
+
     /// Ждёт, пока файл освободят, и занимает его.
     pub(super) fn take_turn(&self, real: &Path) -> Turn<'_> {
         self.0.queue.take(real)

@@ -323,7 +323,13 @@ fn keep(
             Source::Former(_) => Counting::WasDone,
             Source::Works => Counting::DoneNow,
         };
-        if let Some(path) = write(&*bodies, source, &shelf, underway, working)? {
+        let written = write(&*bodies, source, &shelf, underway, working);
+        // Файл испортился уже после проверки. Больше ему не верят, и падение считают заново.
+        let is_source_lost = whole.as_ref().is_some_and(KeptFile::is_rejected);
+        if written.is_err() && is_source_lost && !underway.should_stop() {
+            continue;
+        }
+        if let Some(path) = written? {
             // Прежние расчёты остаются лежать: на них ещё ссылается записанный проект. Лишнее уберут после его записи.
             underway.tools().ahead.known.physics.kept.look_at_disk();
             return Ok(Kept::at(&path, counting, damaged));
