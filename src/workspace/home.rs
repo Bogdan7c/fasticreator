@@ -22,7 +22,7 @@ use super::{
 };
 use crate::{
     config::BackgroundProgressConfig,
-    disk_news::{LookPace, Looks},
+    disk_news::{Found, LookPace, Looks},
     preferences::{
         described::Audience,
         tree::{at, put, settings_of, tree_of},
@@ -525,21 +525,24 @@ impl SettingsHome {
     }
 
     /// Смотрит, не записал ли файл кто-то другой. Читают его, когда он перестал меняться: редакторы текста пишут не мигом, и
-    /// половина файла выглядела бы как сброшенные настройки.
-    fn look(&self) {
+    /// половина файла выглядела бы как сброшенные настройки. Ответ — не застал ли взгляд его посреди записи.
+    fn look(&self) -> Found {
         let _turn = self.turn_at_the_file();
         let now = self.0.store.stamp();
         {
             let mut known = self.known();
             let was_glimpsed = std::mem::replace(&mut known.glimpsed, now) == now;
-            if now == known.seen || !was_glimpsed {
-                return;
+            if now == known.seen {
+                return Found::Same;
+            }
+            if !was_glimpsed {
+                return Found::Change;
             }
             known.seen = now;
         }
         // Файл убрали: настройки открытой программы от этого не сбрасываются, и вернёт его следующая запись.
         if now.is_none() {
-            return;
+            return Found::Same;
         }
         let Loaded {
             contents, trouble, ..
@@ -555,6 +558,7 @@ impl SettingsHome {
                 known.write_at = Some(Instant::now());
             }
         }
+        Found::Same
     }
 
     /// Не пишет ли файл кто-то прямо сейчас: приметы у него новые, и второй раз их ещё не видели.

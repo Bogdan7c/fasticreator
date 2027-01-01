@@ -3,7 +3,7 @@
 //! Поток у слушателя свой: подписка сама ходит на диск и на молчащем зависла бы. Тогда о новых файлах просто некому рассказать, и их обходят по часам,
 //! как если бы новостей не было вовсе.
 use super::{Shared, State};
-use crate::disk_news::{DiskNews, Heard, Places};
+use crate::disk_news::{DiskNews, Heard, Kept, Places};
 use std::{
     collections::BTreeSet,
     io,
@@ -25,6 +25,22 @@ pub(super) struct Listening {
 impl Listening {
     pub fn hears_all_of(&self, files: &[PathBuf]) -> bool {
         files.iter().all(|file| self.heard.contains(file))
+    }
+
+    /// Взгляд застал перемену, о которой система не рассказала: имя могло повести в другую папку, и подписку проверяют.
+    pub const fn check_again(&mut self) {
+        self.news += 1;
+    }
+
+    /// Слушатель проверил подписку на файлы `asked`.
+    pub(super) fn subscribed(&mut self, asked: BTreeSet<PathBuf>, kept: Kept) {
+        let heard = match kept.heard {
+            Heard::Everything => asked,
+            Heard::NotAll => BTreeSet::new(),
+        };
+        // Файл мог смениться между прошлым взглядом и подпиской, даже если файлы те же, а сменилась под ними папка.
+        self.has_news |= kept.is_renewed || self.heard != heard;
+        self.heard = heard;
     }
 
     /// Посмотреть пора, даже если система молчит.
@@ -84,20 +100,10 @@ fn listen(shared: &Arc<Shared>) {
         };
         let mut places = Places::default();
         now.0.iter().for_each(|file| places.add_file(file));
-        let heard = match news.keep(places) {
-            Heard::Everything => now.0.clone(),
-            Heard::NotAll => BTreeSet::new(),
-        };
+        let kept = news.keep(places);
+        shared.state().listening.subscribed(now.0.clone(), kept);
+        shared.moved.notify_all();
         known = now;
-        {
-            let listening = &mut shared.state().listening;
-            if listening.heard != heard {
-                listening.heard = heard;
-                // Файл мог смениться между прошлым взглядом и подпиской.
-                listening.has_news = true;
-                shared.moved.notify_all();
-            }
-        }
         // Файл, который пишут без остановки, даёт новости сотнями, а проверять подписку чаще, чем смотрят на файлы, незачем.
         thread::sleep(every);
     }

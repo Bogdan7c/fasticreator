@@ -73,7 +73,7 @@ fn relinking_back_to_the_saved_path_restores_saved_state() {
     };
     app.apply_actions(vec![relink("/review/saved.mp4")]);
     let saved_content = content_of(&app, media);
-    let file = Destination::FreeFile(Path::new("/review/film.fcreator"));
+    let file = Destination::free(Path::new("/review/film.fcreator"));
     let saving = app.controller.begin_save(file).ok().unwrap();
     let writer = FakeWriter::reporting(SystemTime::UNIX_EPOCH);
     let host = app.controller.host().clone();

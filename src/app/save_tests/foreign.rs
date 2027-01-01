@@ -5,6 +5,8 @@ use super::{
     *,
 };
 use crate::{project_file::encode, saving::Autosaving, session::project::SafePlaces, ui::notices};
+use kernel::{Link, Session};
+use protocol::{Action, EventNumber, OperationId, Request, RequestId, ServerMessage};
 use std::path::Path;
 
 pub(super) fn writer() -> Box<AtomicProjectWriter> {
@@ -27,6 +29,28 @@ pub(super) fn markers_in(path: &Path) -> usize {
 pub(super) fn save(app: &mut EditorApp) {
     app.apply_file_choice(FileMenuChoice::Save);
     wait_for_save(app);
+}
+
+/// Последнее, что программа видела: без этого просьб о проекте от неё не принимают.
+pub(super) fn last_event((session, link): (&Session, Link)) -> EventNumber {
+    let answer = session.handle(link, RequestId(0), Request::Situation);
+    let ServerMessage::Situation { situation, .. } = answer else {
+        panic!("ответ не об обстановке: {answer:?}");
+    };
+    situation.event
+}
+
+/// Чужая программа записывает проект в другой файл, и дальше он живёт там.
+pub(super) fn neighbour_saves_as(app: &mut EditorApp, path: &Path) {
+    let (session, link) = crate::app::variant_panel_tests::neighbour_of(app);
+    let request = Request::Act(Action {
+        operation: OperationId::new("save-elsewhere").unwrap(),
+        seen: Some(last_event((&session, link))),
+        action: "project.save_as".to_owned(),
+        input: serde_json::json!({ "path": path }),
+    });
+    let answer = session.handle(link, RequestId(1), request);
+    assert!(matches!(answer, ServerMessage::Done { .. }), "{answer:?}");
 }
 
 /// Срок автосохранения вышел, и писарь закончил.

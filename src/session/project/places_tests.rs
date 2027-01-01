@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     model::{project::Project, settings::ProjectSettings, time::Time},
-    project_file::{AtomicProjectWriter, OwnFile, load_document, save_document},
+    project_file::{AtomicProjectWriter, Locks, OwnFile, load_document, save_document},
     test_support::{DirectEdits as _, TempDir},
 };
 use kernel::{Moment, WorkVersion};
@@ -43,7 +43,7 @@ fn note_of(copy: &Path) -> PathBuf {
 }
 
 fn opened(copy: &Path) -> KeptCopy {
-    let (_, file) = OwnFile::read(copy, None).unwrap();
+    let (_, file) = OwnFile::read(copy, &Locks::default()).unwrap();
     KeptCopy::at(copy, &Arc::new(file)).unwrap()
 }
 
@@ -67,7 +67,7 @@ fn copies_do_not_replace_each_other_and_are_told_about_once() {
     assert_eq!(names(&places.untold(&[])), ["Trip.fcreator"]);
     assert!(second.path().exists(), "сама копия остаётся");
     assert_eq!(opened(second.path()).former(), Some(film), "и помнит место");
-    first.is_not_needed(moment(9));
+    assert!(first.remove());
     assert!(places.untold(&[]).is_empty() && !first.path().exists());
 }
 
@@ -91,7 +91,7 @@ fn windows_that_end_at_the_same_moment_keep_their_own_copies() {
     assert_eq!(kept, [0, 1, 2, 3, 4, 5, 6, 7]);
 }
 
-/// Копию открыли в другом окне или поправили. Она уже не наша: не убирают её и не переписывают, а о той, что открыта, и не говорят.
+/// Копию открыли в другом окне или поправили. Она уже не наша: убирать её нельзя, а о той, что открыта, и не говорят.
 #[test]
 fn a_copy_in_other_hands_is_left_alone() {
     let own = TempDir::new("copies-in-hands");
@@ -99,14 +99,12 @@ fn a_copy_in_other_hands_is_left_alone() {
     let copy = places.keep_calmly(work(1, None)).unwrap();
     let reader = opened(copy.path());
     assert!(places.untold(&[]).is_empty(), "человек уже смотрит на неё");
-    copy.is_not_needed(moment(9));
-    assert!(copy.take_in(&work(2, None)).is_err());
+    copy.remove();
     assert_eq!(markers_in(copy.path()), 1);
     reader.let_go();
     let theirs = work(5, None).project.document;
     save_document(&theirs, copy.path(), &AtomicProjectWriter::new()).unwrap();
-    copy.is_not_needed(moment(9));
-    assert!(copy.take_in(&work(2, None)).is_err());
+    copy.remove();
     assert_eq!(markers_in(copy.path()), 5);
 }
 
@@ -121,10 +119,10 @@ fn a_copy_that_cannot_be_removed_yet_is_not_forgotten() {
     let name = copy.path().file_name().unwrap().to_str().unwrap();
     let lock = copy.path().with_file_name(format!(".{name}.lock"));
     std::fs::create_dir(&lock).unwrap();
-    assert!(!copy.is_not_needed(moment(9)));
+    assert!(!copy.remove());
     assert!(copy.path().exists() && places.untold(&[]).is_empty());
     std::fs::remove_dir(&lock).unwrap();
-    assert!(copy.is_not_needed(moment(9)));
+    assert!(copy.remove());
     assert!(!copy.path().exists() && !note_of(copy.path()).exists());
 }
 
@@ -258,15 +256,14 @@ fn a_folder_in_memory_is_told_from_a_folder_on_a_disk() {
     assert!(!is_in_memory(Path::new(env!("CARGO_MANIFEST_DIR"))));
 }
 
-/// Копию пишут и убирают разные потоки. Та, в которой есть что-то новее записанного в свой файл, остаётся, пока не запишут и его.
+/// Копия, в которой есть что-то новее записанного в свой файл, нужна, пока не запишут и его. А та, с которой проект открыли, старше любой
+/// правки.
 #[test]
 fn a_copy_goes_only_with_all_it_holds() {
     let own = TempDir::new("copies-newer");
     let places = SafePlaces::within(own.path());
-    let copy = places.keep_calmly(work(1, None)).unwrap();
-    copy.take_in(&work(3, None)).unwrap();
-    assert!(!copy.is_not_needed(moment(2)));
-    assert_eq!(markers_in(copy.path()), 3);
-    assert!(copy.is_not_needed(moment(3)));
-    assert!(!copy.path().exists() && !note_of(copy.path()).exists());
+    let copy = places.keep_calmly(work(3, None)).unwrap();
+    assert!(!copy.is_covered_by(moment(2)));
+    assert!(copy.is_covered_by(moment(3)));
+    assert!(opened(copy.path()).is_covered_by(moment(0)));
 }

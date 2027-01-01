@@ -53,6 +53,9 @@ struct Kept<P: Planning> {
     asked: Option<P::Question>,
     plan: Arc<P::Plan>,
     calls: Vec<Wake>,
+    /// Пока его держат, поток планов окну не отвечает: проверка застаёт пересчёт посередине не по везению.
+    #[cfg(any(test, feature = "test-support"))]
+    gate: Arc<Mutex<()>>,
     planner: Option<Sender<Ask<P>>>,
     /// Сколько вопросов и новостей потоку отдали и сколько он уже учёл.
     given: u64,
@@ -76,6 +79,8 @@ impl<P: Planning> Planned<P> {
             asked: None,
             plan: Arc::default(),
             calls: Vec::new(),
+            #[cfg(any(test, feature = "test-support"))]
+            gate: Arc::default(),
             planner: None,
             given: 0,
             heard: 0,
@@ -180,6 +185,12 @@ impl<P: Planning> Planned<P> {
         kept.plan = Arc::default();
     }
 
+    /// Держа этот замок, проверка не даёт ответить окну.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn gate(&self) -> Arc<Mutex<()>> {
+        Arc::clone(&self.kept().gate)
+    }
+
     /// Дальше считает другой: у проверки записи свои.
     #[cfg(any(test, feature = "test-support"))]
     pub fn replaces(&self, fresh: impl Fn() -> P + Send + Sync + 'static) {
@@ -261,6 +272,10 @@ fn run<P: Planning>(planning: &mut P, kept: &Weak<Mutex<Kept<P>>>, asks: &Receiv
 
 /// Составляет план того, что на экране. Новости меняют его, даже когда монтаж прежний.
 fn answer_the_window<P: Planning>(planning: &mut P, kept: &Mutex<Kept<P>>, heard: u64) {
+    #[cfg(any(test, feature = "test-support"))]
+    let gate = Arc::clone(&lock(kept).gate);
+    #[cfg(any(test, feature = "test-support"))]
+    let _passed = gate.lock().unwrap_or_else(PoisonError::into_inner);
     let question = lock(kept).asked.clone();
     let plan = question.as_ref().and_then(|own| {
         let is_stale = || {

@@ -3,7 +3,7 @@
 use super::{ShelvesHome, lists::Glance};
 use crate::{
     config::BackgroundProgressConfig,
-    disk_news::{DiskNews, LookPace, Looks, Places},
+    disk_news::{DiskNews, Found, LookPace, Looks, Places},
     shelves::records::Layout,
 };
 use std::{
@@ -54,13 +54,26 @@ enum Errand {
     None,
 }
 
+/// Чем кончился один взгляд.
+struct Glimpse {
+    found: Found,
+    /// Когда посмотреть ещё раз, даже если новостей не будет: сейчас увидели не всё.
+    again: Option<Instant>,
+}
+
+impl Glimpse {
+    /// Увидели всё, что есть.
+    const fn whole(found: Found) -> Self {
+        Self { found, again: None }
+    }
+}
+
 /// Что поручено потоку.
 struct Watch {
     errand: Errand,
     /// За чем следить. Спрашивают перед каждым взглядом: папок внутри становится больше.
     places: fn(&ShelvesHome) -> Places,
-    /// Один взгляд. Ответ — когда посмотреть ещё раз, даже если новостей не будет: сейчас увидели не всё.
-    look: fn(&ShelvesHome) -> Option<Instant>,
+    look: fn(&ShelvesHome) -> Glimpse,
 }
 
 impl ShelfHands {
@@ -80,20 +93,25 @@ impl ShelfHands {
             errand: Errand::Orders,
             places: ShelvesHome::places_of_lists,
             look: |home| {
+                let mut found = Found::Same;
                 for layout in Layout::ALL {
                     home.meet(layout.shelf());
-                    home.look_at_list(layout, Glance::WhenSettled);
+                    if home.look_at_list(layout, Glance::WhenSettled) == Found::Change {
+                        found = Found::Change;
+                    }
                 }
-                home.look_at_fonts();
-                None
+                if home.look_at_fonts() == Found::Change {
+                    found = Found::Change;
+                }
+                Glimpse::whole(found)
             },
         };
         let effects = Watch {
             errand: Errand::None,
             places: ShelvesHome::places_of_effects,
-            look: |home| {
-                home.look_at_effects();
-                home.next_walk_for_luts()
+            look: |home| Glimpse {
+                found: home.look_at_effects(),
+                again: home.next_walk_for_luts(),
             },
         };
         let templates = Watch {
@@ -101,8 +119,7 @@ impl ShelfHands {
             places: ShelvesHome::places_of_templates,
             look: |home| {
                 home.meet(protocol::ShelfName::Templates);
-                home.look_at_templates();
-                None
+                Glimpse::whole(home.look_at_templates())
             },
         };
         hire("shelves", pace.lists, lists)?;
@@ -134,18 +151,28 @@ impl ShelvesHome {
         let mut looks = Looks::new(pace);
         let mut pause = pace.settling;
         loop {
-            // О чём система не расскажет, увидит редкий взгляд.
-            let _heard = news.keep((watch.places)(self));
+            let places = (watch.places)(self);
+            let mut kept = news.keep(places.clone());
             let looked = super::survived(|| (watch.look)(self));
+            let mut found = looked.as_ref().map_or(Found::Same, |own| own.found);
+            // Взгляд нашёл новые папки: подписывают их сразу, а что успело случиться в них до подписки, увидит скорый второй взгляд.
+            let places_now = (watch.places)(self);
+            if places_now != places {
+                kept = news.keep(places_now);
+                if kept.is_renewed {
+                    found = Found::Change;
+                }
+            }
             let now = Instant::now();
-            looks.looked(now);
+            looks.rely_on(kept.heard);
+            looks.looked(now, found);
             // Взгляд, который срывается, срывается обычно и в следующий раз: просьбы идут своим чередом, а он — всё реже.
             pause = match looked {
                 Some(_) => pace.settling,
                 None => (pause * 2).min(LONGEST_PAUSE),
             };
-            let again = looked.flatten();
             let is_broken = looked.is_none();
+            let again = looked.and_then(|own| own.again);
             loop {
                 if watch.errand == Errand::Orders {
                     self.do_asked();
@@ -180,6 +207,11 @@ impl ShelvesHome {
     pub fn look_now(&self) {
         for shelf in protocol::ShelfName::ALL {
             self.meet(shelf);
+        }
+        // Таблицы цвета обходят тем реже, чем дольше шёл прошлый обход. Здесь отдыха не ждут: иначе на занятой машине «взгляд
+        // сейчас» показывал бы то, что лежало раньше.
+        if let Some(folder) = super::lock(&self.0.effects).as_mut() {
+            self.look_in(folder, super::Credit::Whole(&kernel::Cause::kernel()));
         }
         for _ in 0..2 {
             for layout in Layout::ALL {

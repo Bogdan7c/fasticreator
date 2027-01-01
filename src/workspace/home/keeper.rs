@@ -58,7 +58,6 @@ impl Known {
         }
         let look_at = self.looks.next(now);
         if look_at <= now {
-            self.looks.looked(now);
             return Duty::Look;
         }
         let next = [tell_at, self.write_at].into_iter().flatten();
@@ -96,9 +95,11 @@ impl SettingsHome {
                         // Беду с файлом уже записали: расскажет о ней тот, кого позовут.
                         Duty::Write if !self.is_file_busy() => drop(self.write_now()),
                         Duty::Look => {
-                            // О чём система не расскажет, увидит редкий взгляд.
-                            let _heard = news.keep(self.0.store.watched());
-                            self.look();
+                            let heard = news.keep(self.0.store.watched()).heard;
+                            let found = self.look();
+                            let looks = &mut self.known().looks;
+                            looks.rely_on(heard);
+                            looks.looked(Instant::now(), found);
                         }
                         _ => {}
                     }

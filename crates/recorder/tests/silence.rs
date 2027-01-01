@@ -67,3 +67,35 @@ fn the_rate_falls_to_nothing_in_silence() {
         stand.flight.status().cost.records_per_second == 0
     });
 }
+
+/// Запись ушла в другую папку, и рекордер уснул без срока. Момент сберегли или отпустили, а отметку в прежней папке поставить не дали: к ней обязаны вернуться сами.
+#[test]
+fn a_mark_refused_in_silence_is_tried_again() {
+    let mut settings = on_disk();
+    settings.pace.collect_every = usual().pace.collect_every;
+    settings.triggers.error.enabled = true;
+    let stand = stand(settings.clone());
+    stand.writer().event(&FAILED).send();
+    wait_until("фрагмент вокруг беды", || {
+        !stand.flight.status().fragments.is_empty()
+    });
+    let id = stand.flight.status().fragments[0].id;
+    stand.flight.flush(common::PATIENCE);
+    settings.disk.folder = Some("another".into());
+    stand.flight.apply(settings);
+    stand.flight.flush(common::PATIENCE);
+    let is_marked = || {
+        let names = stand.storages.names(FOLDER);
+        names.iter().any(|name| name.ends_with(".fckept"))
+    };
+    let fall_asleep = || std::thread::sleep(Duration::from_millis(1_500));
+    fall_asleep();
+    stand.storages.forbid_creating(Some(".fckept"));
+    assert!(stand.flight.keep(id));
+    wait_until("отметку не дали поставить", || {
+        !stand.flight.status().disk.unmarked.is_empty()
+    });
+    fall_asleep();
+    stand.storages.forbid_creating(None);
+    wait_until("отметка в прежней папке", is_marked);
+}

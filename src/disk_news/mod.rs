@@ -4,13 +4,19 @@
 //! записи, а на сетевом диске чужой правки не слышно вовсе. Поэтому без новостей тоже смотрят, но редко: сроки ведёт [`Looks`].
 //!
 //! Следят за папками, а не за самими файлами: программы заменяют файл целиком, и новость о прежнем была бы последней.
+#[cfg(test)]
+pub(crate) mod deaf;
 mod looks;
 #[cfg(test)]
 mod tests;
+mod volume;
 
-pub use looks::{LookPace, Looks};
+pub(crate) use looks::{Found, LookPace, Looks};
 
-use notify::{Config, Event, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher as _};
+use notify::{
+    Config, Event, EventKind, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher as _,
+    event::ModifyKind,
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -46,30 +52,38 @@ impl Places {
         let is_inside = changed
             .parent()
             .is_some_and(|folder| self.folders.contains(folder));
+        is_inside || self.is_on_the_way(changed)
+    }
+
+    /// Сама ли это вещь или папка по дороге к ней.
+    fn is_on_the_way(&self, changed: &Path) -> bool {
         // Пути с общим началом стоят подряд, поэтому хватает первого не меньшего.
-        let is_on_the_way = |own: &BTreeSet<PathBuf>| {
+        let leads_to = |own: &BTreeSet<PathBuf>| {
             let mut next = own.range::<Path, _>((Bound::Included(changed), Bound::Unbounded));
             next.next().is_some_and(|own| own.starts_with(changed))
         };
-        is_inside || is_on_the_way(&self.files) || is_on_the_way(&self.folders)
+        leads_to(&self.files) || leads_to(&self.folders)
     }
 
     /// Папки, о которых надо спросить систему. Нет самой — ближайшая над ней: там она и появится.
-    fn standing(&self) -> BTreeMap<PathBuf, FolderMark> {
+    fn standing(&self, mark_of: MarkOf) -> BTreeMap<PathBuf, FolderMark> {
         let homes = self.files.iter().filter_map(|file| file.parent());
         let folders = homes.chain(self.folders.iter().map(PathBuf::as_path));
         let once: BTreeSet<&Path> = folders.collect();
         let standing = once.into_iter().filter_map(|folder| {
             folder.ancestors().find_map(|own| {
                 let facts = fs::metadata(own).ok().filter(fs::Metadata::is_dir)?;
-                Some((own.to_owned(), FolderMark::of(&facts)))
+                Some((own.to_owned(), mark_of(&facts)))
             })
         });
         standing.collect()
     }
 }
 
-/// Та ли это папка: под прежним именем могла встать другая, а новости остались бы у прежней.
+type MarkOf = fn(&fs::Metadata) -> FolderMark;
+
+/// Та ли это папка: под прежним именем могла встать другая, а новости остались бы у прежней. Одинаковы приметы бывают и у разных: номер удалённой папки
+/// некоторые диски (ext4, XFS) тут же отдают новой. Поэтому о конце папки слушают ещё и саму систему: [`Told::ended`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct FolderMark {
     #[cfg(unix)]
@@ -99,33 +113,95 @@ pub(crate) enum Heard {
     NotAll,
 }
 
+/// Чем кончилась подписка.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Kept {
+    pub heard: Heard,
+    /// На какую-то папку подписались впервые или заново. Что в ней случилось до этого мига, новостью уже не станет: увидит это только взгляд после.
+    pub is_renewed: bool,
+}
+
+/// Папка, о которой система рассказывает.
+#[derive(Clone, Copy)]
+struct Followed {
+    mark: FolderMark,
+    is_heard_whole: bool,
+}
+
+/// О чём с системой уже говорили.
+#[derive(Default)]
+struct Told {
+    places: Places,
+    ended: Ended,
+}
+
+/// Подписки, которым больше нельзя верить: папку убрали или унесли, и что стоит под её именем теперь, прежняя подписка не расскажет.
+#[derive(Default)]
+struct Ended {
+    folders: BTreeSet<PathBuf>,
+    /// Часть новостей потеряна, и какие именно, неизвестно.
+    any: bool,
+}
+
+impl Ended {
+    /// Убрали эту папку или ту, в которой она лежала.
+    fn has(&self, folder: &Path) -> bool {
+        self.any || folder.ancestors().any(|above| self.folders.contains(above))
+    }
+}
+
+impl Told {
+    /// Принимает новость. Ответ — надо ли о ней звонить.
+    fn hear(&mut self, event: &notify::Result<Event>) -> bool {
+        // Слушать стало трудно или часть новостей потеряна: что переменилось, неизвестно, и взглянуть надо самим.
+        let Some(event) = event.as_ref().ok().filter(|event| !event.need_rescan()) else {
+            self.ended.any = true;
+            return true;
+        };
+        if may_end_a_folder(event.kind) {
+            let ended = event.paths.iter();
+            let ended = ended.filter(|path| self.places.is_on_the_way(path));
+            self.ended.folders.extend(ended.cloned());
+        }
+        event.paths.iter().any(|path| self.places.is_about(path))
+    }
+}
+
+/// Мог ли под этим именем встать уже другой: прежнего убрали, унесли, или появился новый.
+const fn may_end_a_folder(kind: EventKind) -> bool {
+    matches!(
+        kind,
+        EventKind::Create(_) | EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
+    )
+}
+
 pub(crate) struct DiskNews {
     /// `None` — система рассказывать отказалась, и остаётся смотреть самим.
     watcher: Option<RecommendedWatcher>,
-    places: Arc<Mutex<Places>>,
-    /// О каких папках система рассказывает.
-    heard: BTreeMap<PathBuf, FolderMark>,
+    told: Arc<Mutex<Told>>,
+    followed: BTreeMap<PathBuf, Followed>,
     /// О беде уже сказали: каждый взгляд она повторялась бы.
     is_trouble_told: bool,
+    mark_of: MarkOf,
 }
 
 /// Под замком только подменяют готовое: упавший поток оставил после себя целое.
-fn lock(places: &Mutex<Places>) -> MutexGuard<'_, Places> {
-    places.lock().unwrap_or_else(PoisonError::into_inner)
+fn lock(told: &Mutex<Told>) -> MutexGuard<'_, Told> {
+    told.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl DiskNews {
     /// `ring` зовут из чужого потока, когда с одним из мест что-то случилось. Замок, который она берёт, нельзя держать, зовя [`keep`](Self::keep): тот
     /// ждёт этого же потока.
     pub fn start(ring: impl Fn() + Send + 'static) -> Self {
-        let places = Arc::<Mutex<Places>>::default();
-        let known = Arc::clone(&places);
+        let told = Arc::<Mutex<Told>>::default();
+        let known = Arc::clone(&told);
         let hear = move |event: notify::Result<Event>| {
-            // Часть событий потеряна или слушать стало трудно: что переменилось, неизвестно, и взглянуть надо самим.
-            let is_ours = event.map_or(true, |event| {
-                let places = lock(&known);
-                event.need_rescan() || event.paths.iter().any(|path| places.is_about(path))
-            });
+            #[cfg(test)]
+            if event.as_ref().is_ok_and(deaf::is_unheard) {
+                return;
+            }
+            let is_ours = lock(&known).hear(&event);
             if is_ours {
                 ring();
             }
@@ -134,9 +210,10 @@ impl DiskNews {
         let config = Config::default().with_event_kinds(EventKindMask::CORE);
         let mut news = Self {
             watcher: None,
-            places,
-            heard: BTreeMap::new(),
+            told,
+            followed: BTreeMap::new(),
             is_trouble_told: false,
+            mark_of: FolderMark::of,
         };
         match RecommendedWatcher::new(hear, config) {
             Ok(watcher) => news.watcher = Some(watcher),
@@ -147,46 +224,60 @@ impl DiskNews {
 
     /// Следит ровно за этим. Зовут перед каждым взглядом: папка могла появиться или смениться другой. Что случится после возврата, даст новость, а
     /// что случилось до него, увидит взгляд.
-    pub fn keep(&mut self, places: Places) -> Heard {
+    pub fn keep(&mut self, places: Places) -> Kept {
         let Some(watcher) = &mut self.watcher else {
-            return Heard::NotAll;
+            return Kept {
+                heard: Heard::NotAll,
+                is_renewed: false,
+            };
         };
-        let standing = places.standing();
-        *lock(&self.places) = places;
-        self.heard.retain(|folder, mark| {
-            let is_same = standing.get(folder) == Some(mark);
+        let standing = places.standing(self.mark_of);
+        let ended = {
+            let mut told = lock(&self.told);
+            told.places = places;
+            std::mem::take(&mut told.ended)
+        };
+        self.followed.retain(|folder, own| {
+            let is_same = standing.get(folder) == Some(&own.mark) && !ended.has(folder);
             if !is_same {
                 // Папку убрали — её подписка кончилась раньше нас, и отказ здесь ничего не значит.
                 let _already_over = watcher.unwatch(folder);
             }
             is_same
         });
-        let mut trouble = None;
+        let (mut trouble, mut is_renewed) = (None, false);
         for (folder, mark) in standing {
-            if self.heard.contains_key(&folder) {
+            if self.followed.contains_key(&folder) {
                 continue;
             }
             match watcher.watch(&folder, RecursiveMode::NonRecursive) {
                 Ok(()) => {
-                    self.heard.insert(folder, mark);
+                    let is_heard_whole = volume::is_heard_whole(&folder);
+                    let own = Followed {
+                        mark,
+                        is_heard_whole,
+                    };
+                    self.followed.insert(folder, own);
+                    is_renewed = true;
                 }
                 Err(error) => trouble = Some(error),
             }
         }
-        match trouble {
-            Some(error) => {
-                self.tell_trouble(&error);
-                Heard::NotAll
-            }
-            None => Heard::Everything,
+        let is_heard_whole = self.followed.values().all(|own| own.is_heard_whole);
+        let heard = if trouble.is_none() && is_heard_whole {
+            Heard::Everything
+        } else {
+            Heard::NotAll
+        };
+        if let Some(error) = trouble {
+            self.tell_trouble(&error);
         }
+        Kept { heard, is_renewed }
     }
 
     fn tell_trouble(&mut self, error: &notify::Error) {
         if !std::mem::replace(&mut self.is_trouble_told, true) {
-            eprintln!(
-                "О переменах на диске система не расскажет, смотреть будем изредка сами: {error}"
-            );
+            eprintln!("О переменах на диске система не расскажет, смотреть будем сами: {error}");
         }
     }
 }

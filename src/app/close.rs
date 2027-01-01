@@ -2,6 +2,7 @@
 //! пока потоки движка держат кадры видеокарты.
 use super::EditorApp;
 use crate::{
+    session::project::PLACE_ANSWERS_WITHIN,
     ui::confirm::{self, ExportCloseAnswer},
     workspace::SettingsHome,
 };
@@ -103,6 +104,9 @@ impl EditorApp {
         self.black_box.stop();
         // Другое окно с этим же проектом ждёт, когда сможет в него писать.
         self.controller.home().let_go();
+        // Всё, чего ждать нельзя было, пока окно жило. Диск не ответил — недоделанное доделает следующий запуск: замок без хозяина никого не
+        // держит, а о копии просто спросят ещё раз.
+        self.controller.home().finish_chores(PLACE_ANSWERS_WITHIN);
         self.close = CloseState::Complete;
     }
 }
