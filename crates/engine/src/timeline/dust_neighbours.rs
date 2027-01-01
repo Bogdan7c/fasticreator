@@ -19,6 +19,7 @@ use crate::{
 use media_engine::timeline::{
     DustContent, DustNeighbours, Effects, Plate, VisualClip, VisualContent, VisualTrack,
 };
+use std::collections::HashSet;
 
 impl MontagePicture<'_> {
     /// Частицы клипа вместе со всеми, кто им нужен.
@@ -60,27 +61,50 @@ impl MontagePicture<'_> {
         DustContent::new(dust, neighbours)
     }
 
-    /// Снятые клипы, о чьи вырезанные предметы стукаются падающие. Пока никто не падает, вырезать их незачем.
+    /// Клипы, чьи вырезанные предметы нужны физике: о них стукаются, из них льётся, их наполняют. Пока считать нечего, вырезать их незачем. Это единственный такой перечень: по нему маски вырезает
+    /// служба, их же ждут экспорт и готовые кадры. Кто в физике участвует, решает её мир (`World::of`), и условия здесь те же.
     pub(super) fn felt_tracks(&self) -> Vec<VisualTrack> {
-        if !self.montage().clips().any(PlaybackClip::is_falling) {
+        let shown = self.tracks_from_below();
+        let shown = shown.filter(|track| track.contributes_to_output());
+        let mut shown = shown.flat_map(|track| track.clips());
+        if !shown.any(|clip| clip.enabled() && clip.runs_physics()) {
             return Vec::new();
         }
-        let is_felt = |clip: &&PlaybackClip| {
-            let is_shot = matches!(clip.content(), ClipContent::Media(_));
-            clip.enabled() && is_shot && clip.body_pieces().is_some()
-        };
-        let tracks = self.tracks_from_below();
-        let tracks = tracks.filter(|track| track.contributes_to_output());
-        let tracks = tracks.map(|track| VisualTrack {
-            clips: track
-                .clips()
-                .iter()
-                .filter(is_felt)
-                .filter_map(|clip| self.form(clip))
-                .collect(),
-            ..VisualTrack::default()
+        let poured = self.forms_of_matter();
+        let tracks = self.tracks_from_below().map(|track| {
+            let is_shown = track.contributes_to_output();
+            let is_felt = |clip: &&PlaybackClip| {
+                // Край фигуры и буквы известен и без картинки, а снятое бывает и внутри графики.
+                let is_filmed = matches!(
+                    clip.content(),
+                    ClipContent::Media(_) | ClipContent::Compound(_)
+                );
+                let is_body = is_shown && clip.enabled() && clip.body_pieces().is_some();
+                is_filmed && (is_body || poured.contains(&clip.id()))
+            };
+            VisualTrack {
+                clips: track
+                    .clips()
+                    .iter()
+                    .filter(is_felt)
+                    .filter_map(|clip| self.form(clip))
+                    .collect(),
+                ..VisualTrack::default()
+            }
         });
         tracks.filter(|track| !track.clips.is_empty()).collect()
+    }
+
+    /// Предметы, форму которых берёт вещество. Сосуд и источник оно видит и на скрытой дорожке.
+    fn forms_of_matter(&self) -> HashSet<ClipId> {
+        let clips = self.tracks_from_below().flat_map(|track| track.clips());
+        let physics = clips.filter(|clip| clip.is_matter());
+        let physics = physics.filter_map(PlaybackClip::physics);
+        let grips = physics.filter_map(|own| {
+            let [first, ..] = own.grips();
+            first.as_ref().filter(|_| own.comes_from().needs_object())
+        });
+        grips.flat_map(|grip| grip.pieces.iter().copied()).collect()
     }
 
     /// Чем нарисована каждая частица, если картинка у неё своя.

@@ -474,6 +474,11 @@ impl TapeOrder {
     }
 
     /// Её куски. У каждого падения они свои.
+    /// То же падение, но предметы вырезаны иначе.
+    pub(super) fn outlined(self, layout: u64) -> Self {
+        Self { layout, ..self }
+    }
+
     pub(super) fn reels_on_paper(&self) -> impl Iterator<Item = Vec<u8>> {
         let steps = self.steps.chunks(REEL_STEPS);
         let shapes = steps.map(|steps| ReelShape {

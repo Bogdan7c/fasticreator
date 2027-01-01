@@ -313,12 +313,14 @@ fn one_course(
         left: parts.numbers.clone(),
         settled: Vec::new(),
     });
+    let arrivals = underway.tools().ahead.known.arrivals();
     let (left, _) = lacking()?;
-    let Drawn { begun, lack } = if !left.is_empty() && is_cache_full(underway) {
+    let waits_for_room = left.iter().any(Piece::waits_for_room) && is_cache_full(underway);
+    let Drawn { begun, lack } = if waits_for_room {
         // Файлам не хватило места, а рисовать по неулучшенным незачем: такие кадры никому не нужны.
         Drawn {
             begun,
-            lack: Some(Lack::Room),
+            lack: Some(Lack::Room(arrivals)),
         }
     } else {
         let mut say = |share: f32| say(share_of_files + share * (1.0 - share_of_files));
@@ -425,7 +427,8 @@ impl<'a> Parts<'a> {
             underway,
             prints: self.prints_in(&*Self::plan(helper, underway)?),
         };
-        let masks = underway.tools().objects.memory().masks();
+        let tools = underway.tools();
+        let masks = tools.objects.memory().masks();
         let Begun {
             version,
             mut left,
@@ -441,7 +444,7 @@ impl<'a> Parts<'a> {
             lack,
         };
         loop {
-            let seen = masks.grown();
+            let (seen, arrivals) = (masks.grown(), tools.ahead.known.arrivals());
             let mut early = Vec::new();
             for (at, number) in left.iter().enumerate() {
                 let done = settled.len() + early.len();
@@ -449,7 +452,7 @@ impl<'a> Parts<'a> {
                 match self.draw_one(*number, &way, helper, &mut say)? {
                     Outcome::NoRoom => {
                         let rest = left[at..].iter().copied().chain(early).collect();
-                        return Ok(drawn(rest, settled, Some(Lack::Room)));
+                        return Ok(drawn(rest, settled, Some(Lack::Room(arrivals))));
                     }
                     Outcome::Early => early.push(*number),
                     outcome => settled.push((*number, outcome)),

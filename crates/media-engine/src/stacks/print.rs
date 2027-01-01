@@ -48,7 +48,9 @@ pub(crate) struct Printer {
     /// Монтажи, внутри которых он лежит, начиная с самого внешнего.
     above: Rc<[Level]>,
     /// Чего из встреченного ещё нет на диске.
-    waits_for: BTreeSet<Lack>,
+    waits_for: BTreeSet<Absent>,
+    /// Какой клип сейчас опрашивают.
+    asked: u64,
 }
 
 /// Текст, который сразу уходит в отпечаток.
@@ -82,6 +84,13 @@ pub enum Lack {
     Physics,
 }
 
+/// Чего и на каком клипе нет. Номер у клипа один на весь проект, поэтому клип внутри графики зовут так же, как и снаружи.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Absent {
+    pub clip: u64,
+    pub lack: Lack,
+}
+
 /// Из чего собран один кадр.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FramePrint {
@@ -97,7 +106,7 @@ impl FramePrint {
         let prints = printer.moments(timeline, &[at]);
         Self {
             print: prints.last().copied().unwrap_or(StackPrint(0)),
-            lacking: printer.waits_for,
+            lacking: printer.waits_for.iter().map(|own| own.lack).collect(),
         }
     }
 }
@@ -132,14 +141,20 @@ impl Printer {
         prints
     }
 
-    /// Ждали ли чего-то куски, опрошенные с прошлого раза.
+    /// Чего не хватило кускам, опрошенным с прошлого раза.
+    pub(crate) fn takes_absent(&mut self) -> BTreeSet<Absent> {
+        std::mem::take(&mut self.waits_for)
+    }
+
+    /// Не хватило ли им чего-нибудь.
     pub(crate) fn takes_wait(&mut self) -> bool {
-        !std::mem::take(&mut self.waits_for).is_empty()
+        !self.takes_absent().is_empty()
     }
 
     fn wait(&mut self, is_ready: bool, lack: Lack) {
         if !is_ready {
-            self.waits_for.insert(lack);
+            let clip = self.asked;
+            self.waits_for.insert(Absent { clip, lack });
         }
     }
 
@@ -162,6 +177,12 @@ impl Printer {
     }
 
     fn clip(&mut self, mark: &mut Fingerprint, clip: &VisualClip, at: MediaTime) {
+        let outer = std::mem::replace(&mut self.asked, clip.id);
+        self.inside_clip(mark, clip, at);
+        self.asked = outer;
+    }
+
+    fn inside_clip(&mut self, mark: &mut Fingerprint, clip: &VisualClip, at: MediaTime) {
         let VisualClip {
             // Номер и границы клипа на картинку не влияют, пока он виден.
             id: _,
@@ -179,7 +200,7 @@ impl Printer {
             blend,
             shutter,
             // Посчитанное входит в отпечаток тем, каким клип от него стал.
-            reckoning: _,
+            reckoning,
         } = clip;
         let passed = at.saturating_sub(range.start);
         let above = self.above.clone();
@@ -188,6 +209,10 @@ impl Printer {
         note(mark, &(style, blend));
         if style.opacity <= 0.0 {
             return;
+        }
+        if let Some(reckoning) = reckoning {
+            // Без силуэта, о который стукаются, место клипа другое, сколько бы раз его ни досчитали.
+            self.waits_for.extend(reckoning.absent());
         }
         if let Some((shutter, open)) = shutter.zip(clip.open_shutter(at, self.shown)) {
             note(

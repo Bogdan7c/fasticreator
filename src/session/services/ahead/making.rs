@@ -4,11 +4,13 @@ use super::{
     edges::EdgesTally,
     helper::{self, Done, Helper, MadeFrom, Pace, Watch},
     pieces::{Materials, Piece},
+    shelf_news::ShelfNews,
     told::totals_of,
     tries::not_written,
     turns::Preparing,
 };
 use crate::{
+    cache_making::Shelved,
     engine::{
         ahead::{
             edges,
@@ -117,6 +119,8 @@ pub(super) fn do_one(
     let tools = underway.tools();
     let known = &tools.ahead.known;
     let settings = underway.settings();
+    // Раньше задания: перепишут файл посреди дела — отказ будет о прежнем.
+    let edition = known.edition_of(piece);
     let kept = tools.workshop.for_file()?.shelves;
     let kept = kept.improving(settings.looks);
     let task = piece.task(&Materials {
@@ -128,7 +132,7 @@ pub(super) fn do_one(
         Ok(task) => task,
         Err(reason) => {
             let failure = HelperFailure::from(reason);
-            lost(piece, &failure, underway);
+            lost((piece, edition), &failure, underway);
             return Ok(Ended::Lost(not_made(piece, &failure)));
         }
     };
@@ -152,7 +156,7 @@ pub(super) fn do_one(
             // Помощник не завёлся. Больше этого дела не просят, иначе за ним стояло бы всё остальное.
             Err(refusal) if refusal.reason.as_deref() == Some(reasons::HELPER_NOT_STARTED) => {
                 let failure = HelperFailure::from("The helper did not start".to_owned());
-                lost(piece, &failure, underway);
+                lost((piece, edition), &failure, underway);
                 return Ok(Ended::Lost(refusal));
             }
             made => made?,
@@ -187,7 +191,7 @@ pub(super) fn do_one(
                 }
             }
             Err(failure) => {
-                lost(piece, &failure, underway);
+                lost((piece, edition), &failure, underway);
                 return Ok(Ended::Lost(not_made(piece, &failure)));
             }
         }
@@ -225,23 +229,8 @@ fn arrived(piece: &Piece, kept: &Shelves, underway: &Underway<'_>) -> bool {
     let tools = underway.tools();
     let known = &tools.ahead.known;
     match piece {
-        Piece::Edges(part, _) => {
-            // Пришло всё, чего не хватало, — путь считают заново: с краями картинку приближают меньше.
-            if tools.objects.memory().steady().edges_arrived(part) {
-                tools.afresh.ask_again();
-            }
-            edges::is_ready(part)
-        }
-        Piece::Footage(job, _) => {
-            known.footage.arrived(job, kept);
-            // Кадры рисуют по этим файлам.
-            known.frames.sources_arrived();
-            match job {
-                FootageJob::Clean(part) => kept.clean.has(part),
-                FootageJob::Detail(part) => kept.detail.has(part),
-                FootageJob::Smooth(part) => kept.smooth.has_part(part),
-            }
-        }
+        Piece::Edges(part, _) => ShelfNews::of(tools).has_come(&Shelved::Edges(part.clone()), kept),
+        Piece::Footage(job, _) => ShelfNews::of(tools).has_come(&Shelved::from(job), kept),
         Piece::Proxy(ProxyJob::Weigh { source, .. }) => {
             known.proxies.weighed(source);
             true
@@ -266,14 +255,16 @@ fn arrived(piece: &Piece, kept: &Shelves, underway: &Underway<'_>) -> bool {
     }
 }
 
-/// Запоминает, что не вышло: от этого зависит, чего ещё не хватает.
-fn lost(piece: &Piece, failure: &HelperFailure, underway: &Underway<'_>) {
+/// Запоминает, что не вышло: от этого зависит, чего ещё не хватает. Вместе с делом называют версию файла, по которой работали.
+fn lost((piece, edition): (&Piece, u64), failure: &HelperFailure, underway: &Underway<'_>) {
     let known = &underway.tools().ahead.known;
     if let Some(format) = piece.written_by() {
         // Формат — дело видеокарты, а не проекта.
         suspect(format, failure, underway);
     }
-    known.hears_of(underway.project(), |known| remember(piece, failure, known));
+    known.hears_of(underway.project(), |known| {
+        known.fails_with(piece, edition, || remember(piece, failure, known));
+    });
 }
 
 fn remember(piece: &Piece, failure: &HelperFailure, known: &KnownAhead) {
@@ -419,25 +410,27 @@ impl<'a> Work<'a> {
         }))
     }
 
-    /// Делает всё, что называет `lacking`, и каждое не больше одного раза. Ответ — чем кончилось, по строке на вид.
+    /// Делает всё, что называет `lacking`, и каждое не больше одного раза: переписанный файл — уже другое дело. Кеш полон — только то, что места не ждёт. Ответ — чем кончилось, по строке на вид.
     pub fn one_by_one(
         &self,
         lacking: &dyn Fn() -> Result<Lacking, Refusal>,
         say: &mut dyn FnMut(f32),
     ) -> Result<Vec<Value>, Refusal> {
+        let known = &self.underway.tools().ahead.known;
         let mut tried = HashSet::new();
         loop {
             let (pieces, totals) = lacking()?;
-            let next = pieces
-                .into_iter()
-                .find(|piece| !tried.contains(&piece.key()));
-            let next = next.filter(|_| !is_cache_full(self.underway));
+            let is_full = is_cache_full(self.underway);
+            let mut pieces = pieces.into_iter();
+            let next = pieces.find(|piece| {
+                !(is_full && piece.waits_for_room() || tried.contains(&known.key_of(piece)))
+            });
             let Some(piece) = next else {
                 return Ok(totals);
             };
             let (ready, whole) = share_of(&totals);
             let mut say = |done: f32| say((ready + done) / whole);
-            tried.insert(piece.key());
+            tried.insert(known.key_of(&piece));
             let piece = Arc::new(piece);
             // О неудаче помнит план, а остальным делам она не мешает.
             let mut helper = Helper::default();

@@ -11,8 +11,9 @@ use crate::model::{
 };
 use std::{
     collections::{BTreeSet, HashSet},
+    ffi::OsString,
     io,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
@@ -62,11 +63,13 @@ struct Beside {
     tapes: Vec<Arc<KeptTape>>,
     /// Падения, у которых есть свой собственный файл, посчитанный нынешним решателем.
     exact: HashSet<Key>,
+    /// Эти падения сохранили заново, когда силуэты или звук стали другими. Нет больше нового — прежний снова нужен: лучше него ничего нет.
+    replaced: HashSet<PathBuf>,
 }
 
 impl Beside {
-    /// Чего не открыть, того не судят: такой файл остаётся лежать.
-    fn of(shelf: &KeptShelf) -> io::Result<Self> {
+    /// Чего не открыть, того не судят: такой файл остаётся лежать. `replaced` — имена тех, вместо которых уже записали новые.
+    fn of(shelf: &KeptShelf, replaced: &HashSet<OsString>) -> io::Result<Self> {
         let folder = shelf.beside_project.as_deref();
         let files = folder.map_or_else(|| Ok(Vec::new()), files_in)?;
         let tapes: Vec<_> = files
@@ -74,18 +77,27 @@ impl Beside {
             .filter(|path| !shelf.health.is_spoiled(path))
             .filter_map(|path| shelf.open(path).ok())
             .collect();
+        let replaced: HashSet<PathBuf> = {
+            let paths = tapes.iter().map(|own| own.path());
+            let gone =
+                paths.filter(|path| path.file_name().is_some_and(|own| replaced.contains(own)));
+            gone.map(Path::to_owned).collect()
+        };
         let played = tapes.iter().filter(|own| own.is_solved_as_here());
+        let played = played.filter(|own| !replaced.contains(own.path()));
         let exact = played.filter_map(|own| own.document().copied());
         Ok(Self {
             exact: exact.collect(),
             tapes,
+            replaced,
         })
     }
 
     /// Нужен ли файл этому падению. Свой нужен всегда. Чужой с теми же предметами или от прежнего решателя — пока у падения нет своего: правка цвета меняет отпечаток, а играет оно из прежнего
     /// файла.
     fn is_needed(&self, tape: &KeptTape, fall: &Fall) -> bool {
-        let is_own = fall.owns(tape) && tape.is_solved_as_here();
+        let is_replaced = self.replaced.contains(tape.path());
+        let is_own = fall.owns(tape) && tape.is_solved_as_here() && !is_replaced;
         is_own || !self.exact.contains(&fall.key) && tape.is_about_any(&fall.clips)
     }
 }
@@ -137,13 +149,28 @@ fn falls_of(project: &Project, about: &BTreeSet<u64>) -> Vec<(Place, Fall)> {
 }
 
 impl KeptShelf {
-    /// Файлы рядом с проектом, которых не ждёт ни один из этих документов. `None` — велели остановиться. Документы берут по одному и только пока есть о чём спрашивать: их бывают сотни.
+    /// Остальные файлы с этим же падением на бумаге: силуэты или звук у них другие. Записали их здесь раньше или на другом компьютере, где предметы выглядят иначе, по самим файлам не отличить.
+    pub fn same_on_paper(&self, file: &Path) -> io::Result<Vec<PathBuf>> {
+        let beside = Beside::of(self, &HashSet::new())?;
+        let mut tapes = beside.tapes.iter();
+        let own = tapes.find(|own| own.path() == file);
+        let Some(fall) = own.and_then(|own| own.document()) else {
+            return Ok(Vec::new());
+        };
+        let others = beside.tapes.iter().filter(|own| {
+            own.path() != file && own.document() == Some(fall) && own.is_solved_as_here()
+        });
+        Ok(others.map(|own| own.path().to_owned()).collect())
+    }
+
+    /// Файлы рядом с проектом, которых не ждёт ни один из этих документов. `replaced` — имена тех, вместо которых здесь же записали новые. `None` — велели остановиться. Документы берут по одному и только пока есть о чём спрашивать: их бывают сотни.
     pub fn unneeded<Document: AsRef<Project>>(
         &self,
         documents: impl IntoIterator<Item = Document>,
+        replaced: &HashSet<OsString>,
         should_stop: &dyn Fn() -> bool,
     ) -> io::Result<Option<Vec<PathBuf>>> {
-        let beside = Beside::of(self)?;
+        let beside = Beside::of(self, replaced)?;
         let mut left: Vec<_> = beside.tapes.iter().collect();
         for document in documents {
             if left.is_empty() {
@@ -169,7 +196,7 @@ impl KeptShelf {
         others: impl IntoIterator<Item = &'a Project>,
         spoiled: Vec<PathBuf>,
     ) -> io::Result<Sorted> {
-        let beside = Beside::of(self)?;
+        let beside = Beside::of(self, &HashSet::new())?;
         let here = Fall {
             key: montage.document_print().0,
             clips: montage.clips(),
