@@ -181,6 +181,11 @@ impl ShelvesHome {
         for shelf in protocol::ShelfName::ALL {
             self.meet(shelf);
         }
+        // Таблицы цвета обходят тем реже, чем дольше шёл прошлый обход. Здесь отдыха не ждут: иначе на занятой машине «взгляд
+        // сейчас» показывал бы то, что лежало раньше.
+        if let Some(folder) = super::lock(&self.0.effects).as_mut() {
+            self.look_in(folder, super::Credit::Whole(&kernel::Cause::kernel()));
+        }
         for _ in 0..2 {
             for layout in Layout::ALL {
                 self.look_at_list(layout, Glance::WhenSettled);
