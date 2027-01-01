@@ -3,10 +3,10 @@
 //! Здесь только то, что записывает владелец. Что из этого выходит программе, складывает ядро ([`Charter`]): второй раз это
 //! нигде не считают.
 use super::connectors::Connector;
-use kernel::Charter;
+use kernel::{Charter, DiskFiles, RealPath};
 use protocol::{Decision, Grant, Right, Scope};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, path::Path};
 
 pub use kernel::names_a_place as needs_folders;
 
@@ -134,10 +134,7 @@ pub fn move_to(connector: &mut Connector, folders: Vec<String>) {
         .collect();
     let mut emptied = Vec::new();
     connector.grants.retain_mut(|grant| {
-        let is_placed = grant.decision != Decision::Deny
-            && needs_folders(grant.right)
-            && !grant.scope.folders.is_empty();
-        if !is_placed {
+        if !is_placed(grant) {
             return true;
         }
         let own = &mut grant.scope.folders;
@@ -158,6 +155,63 @@ pub fn move_to(connector: &mut Connector, folders: Vec<String>) {
     connector.folders = folders;
 }
 
+/// Разрешение на файлы, называющее свои папки.
+fn is_placed(grant: &Grant) -> bool {
+    grant.decision != Decision::Deny
+        && needs_folders(grant.right)
+        && !grant.scope.folders.is_empty()
+}
+
+/// Прочитанное из файла: своё разрешение на файлы действует только внутри папок программы, а папки вне их человек на карточке не видит. Их убирают при чтении: иначе следующая правка прав
+/// списала бы список папок с выдач и открыла их. Что после этого осталось без единой папки, выключают насовсем: это не уборка папки человеком, и возвращать с новой папкой нечего.
+pub fn drop_unseen_folders(connector: &mut Connector) {
+    let shown = &connector.folders;
+    let mut emptied = Vec::new();
+    connector.grants.retain_mut(|grant| {
+        if !is_placed(grant) {
+            return true;
+        }
+        let seen = seen_part(&grant.scope.folders, shown);
+        if seen.is_empty() {
+            emptied.push(grant.clone());
+            return false;
+        }
+        grant.scope.folders = seen;
+        true
+    });
+    switch_off_gone(connector, &emptied);
+}
+
+/// Общее у двух списков папок, как его складывает ядро: из вложенных одна в другую остаётся внутренняя.
+fn seen_part(own: &[String], shown: &[String]) -> Vec<String> {
+    let mut seen: Vec<String> = Vec::new();
+    for folder in own {
+        for bound in shown {
+            let inner = if lies_inside(folder, bound) {
+                folder
+            } else if lies_inside(bound, folder) {
+                bound
+            } else {
+                continue;
+            };
+            if !seen.contains(inner) {
+                seen.push(inner.clone());
+            }
+        }
+    }
+    seen
+}
+
+/// Лежит ли папка внутри другой по настоящим путям: ссылка внутри списка, ведущая наружу, внутри не лежит. Диск не ответил — судят по записанному, чтобы отключённый на время диск не стёр
+/// выдачи.
+fn lies_inside(folder: &str, bound: &str) -> bool {
+    let real = |path: &str| RealPath::find(&DiskFiles, Path::new(path)).ok();
+    match (real(folder), real(bound)) {
+        (Some(folder), Some(bound)) => folder.is_inside(&bound),
+        _ => Path::new(folder).starts_with(bound),
+    }
+}
+
 /// Запрет, который встаёт на место разрешения без папок.
 fn off(right: Right) -> Grant {
     Grant {
@@ -170,11 +224,7 @@ fn off(right: Right) -> Grant {
 /// Запоминает ответы о правах, от которых после удаления папки не осталось ни одной строки. Осталась другая своя строка об
 /// этом праве — право решает она, и возвращать нечего.
 fn remember_lost(connector: &mut Connector, emptied: Vec<Grant>) {
-    let gone: BTreeSet<Right> = emptied
-        .iter()
-        .map(|grant| grant.right)
-        .filter(|right| !connector.grants.iter().any(|own| own.right == *right))
-        .collect();
+    let gone = switch_off_gone(connector, &emptied);
     connector
         .lost_with_folder
         .retain(|lost| !gone.contains(&lost.right));
@@ -182,9 +232,19 @@ fn remember_lost(connector: &mut Connector, emptied: Vec<Grant>) {
     connector
         .lost_with_folder
         .extend(lost.filter(|grant| gone.contains(&grant.right)));
+}
+
+/// Права, о которых своих строк не осталось. У программы с ролью на их место встаёт запрет: иначе заговорила бы роль — там, где у самой программы права не было.
+fn switch_off_gone(connector: &mut Connector, emptied: &[Grant]) -> BTreeSet<Right> {
+    let gone: BTreeSet<Right> = emptied
+        .iter()
+        .map(|grant| grant.right)
+        .filter(|right| !connector.grants.iter().any(|own| own.right == *right))
+        .collect();
     if connector.role.is_some() {
-        connector.grants.extend(gone.into_iter().map(off));
+        connector.grants.extend(gone.iter().copied().map(off));
     }
+    gone
 }
 
 /// Человек добавил папку: то, что выключило удаление последней, возвращается с прежним ответом и пределами, но только в

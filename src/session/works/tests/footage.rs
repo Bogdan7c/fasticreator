@@ -42,7 +42,7 @@ use media_engine::{
 
 /// О чём просит клип.
 #[derive(Clone, Copy)]
-enum Asks {
+pub(super) enum Asks {
     Everything,
     CleanOnly,
 }
@@ -65,7 +65,7 @@ impl Lab {
     }
 
     /// Открывает проект с этим файлом: новый, даже если такой уже был открыт.
-    fn opens_footage(&self, asks: Asks, length: f64) {
+    pub(super) fn opens_footage(&self, asks: Asks, length: f64) {
         let lab = self;
         let file = lab.folder.path().join("street.mp4");
         std::fs::write(&file, "video").unwrap();
@@ -106,7 +106,7 @@ impl Lab {
         }
     }
 
-    fn cleans(&self, number: usize) -> CleanPart {
+    pub(super) fn cleans(&self, number: usize) -> CleanPart {
         match self.waits_for(number) {
             CacheTask::Clean { part, .. } => part,
             other => panic!("ждали чистки: {other:?}"),
@@ -127,7 +127,7 @@ impl Lab {
         }
     }
 
-    fn puts_clean(&self, number: usize) {
+    pub(super) fn puts_clean(&self, number: usize) {
         let part = self.cleans(number);
         self.shelves.clean.keep_unmade(&part).unwrap();
         self.ends(Ok(()));

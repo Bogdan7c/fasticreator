@@ -90,6 +90,11 @@ impl Craft for Try {
         let task = CacheTask::Check {
             recipe: recipe.clone(),
         };
+        // Ответ на диске — только от этой самой пробы. Не убрать прежнего — не отличить и нынешнего.
+        recipe_check::forget().map_err(|error| {
+            eprintln!("Прежний ответ пробы не убрать: {error}");
+            trial_broke(&EngineRefusal::NotWritten.into())
+        })?;
         let mut say = |done| underway.report_in_loop(done);
         let mut helper = Helper::default();
         let made = helper::make(underway, &mut helper, &task, Pace::ASKED, &(), &mut say)?;

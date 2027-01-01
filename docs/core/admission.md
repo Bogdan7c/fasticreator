@@ -27,7 +27,7 @@
 
 «G7» в последней колонке — номер пробела в [списке пробелов](#пробелы).
 
-Всего строк: 146 — доказано 91, частично 28, делается 10, ждёт замера 10, нет 5, нельзя проверить здесь 2. До пересмотра было
+Всего строк: 146 — доказано 92, частично 27, делается 10, ждёт замера 10, нет 5, нельзя проверить здесь 2. До пересмотра было
 77, 43, 19, 0, 5 и 2.
 
 ## Числа из матрицы и стендов
@@ -35,7 +35,7 @@
 | Что | Сколько |
 | --- | --- |
 | Строк матрицы `docs/core/coverage` | 828 |
-| Из них с обходом (`bypass`) | 1: `jobs.services.pump` |
+| Из них с обходом (`bypass`) | 0 |
 | Строк без названной проверки (`tests` пуст) | 168, из них 23 со `state: done` |
 | Строк со `state: todo` | 486 (в том числе команды документа, уже открытые программам) |
 | Строк `service` и `extern` в `tests/architecture/exceptions.txt` | 6 (8 мест) и 1 |
@@ -52,7 +52,7 @@
 | Выбор, инструмент и локальная проба доступны по сессии, если меняют смысл операции | чтение `window.state`; `crates/kernel/tests/gestures.rs::a_preview_is_seen_by_its_owner_alone` `[все]`; программа называет цель явно, а не выбором (`window.point_at`) | доказано | — |
 | Инвентарь, привязки UI, реестр и независимые сценарии сопоставлены | `equivalence_tests/coverage.rs::what_is_not_compared_is_named_and_only_shrinks` (реестр против сценариев); `equivalence_tests/controls`: рука нажимает каждое управление в каждом состоянии окна | частично | Без управления в окне названо 23 имени (`controls/no_control.txt`), из них три — находки (`table.add`, `outside_list.move`, `settings.reset`). Строки матрицы с привязками окна не сопоставляются. G7 |
 | Новые обходы блокируются | правила `bypass`, `service`, `mandatory`, `ignored` (`cargo xtask check --fast`), поломки в `cargo xtask selftest` | доказано | Пределы правил названы в `checks.md` (вызов по имени получателя) |
-| Список старых обходов — ноль до 4.11 | `tests/architecture/exceptions.txt`, матрица | нет | 6 строк `service` (8 мест), 1 `extern`, 1 строка матрицы с обходом (`jobs.services.pump`). G1 |
+| Список старых обходов — ноль до 4.11 | `tests/architecture/exceptions.txt`, матрица | нет | 6 строк `service` (8 мест), 1 `extern`; в матрице обходов нет. G1 |
 
 ## CORE-02: самостоятельное ядро и единый вход (раздел 4)
 
@@ -102,11 +102,11 @@
 | Монтаж, вложенность, выделение, скорость, переходы, маркеры, ключи, формулы, связи | команды документа открыты все (`language.json`); `crates/operations/tests` | частично | Большинство команд не сравнивается «рукой и программой». G6 |
 | Плеер, кадры, звук, уровни, текст, субтитры, графика, трекинг, маски | `player.*`, `project.frame`, `project.sound`; `ports/tests/hearing.rs`; намерения `intents/objects.rs` (`tracking.attach`, `masks.pick`); `window_tests/voice.rs::a_program_records_a_take_in_plain_sight` | делается | Запись голоса чинится в соседней ветке; `motion.record.take` программе не открыт. G1 |
 | Цвет: стадия, домен и причины преобразований; поведение холста, превью и экспорта прежнее | `ports/tests/measures.rs::the_path_of_colour_names_every_stage_and_its_reason`; `src/app/client_frame_tests.rs::a_client_gets_the_very_frame_the_window_shows`; `color.match` — намерение «цвет под образец» (`intents/matching.rs`) | частично | Готовый файл с превью сверяет `tests/same_picture` — только по `check --card`, на настоящем кодере ещё не запускалась; обычный прогон проверяет саму мерку на файле-дублёре `libx264`. G3 |
-| Копии, частицы, физика, связи, инструменты, кеш, закрепление | `tests/serve_physics.rs`; `ports/tests/diagnostics.rs`; намерения `intents/ahead.rs` («физики нет», «очистка полки кеша») | частично | Что считать впрок (`cache.prepare`, `physics.keep`), всё ещё рассказывает кадр окна (`jobs.services.pump`). G1 |
+| Копии, частицы, физика, связи, инструменты, кеш, закрепление | `tests/serve_physics.rs`; `ports/tests/diagnostics.rs`; намерения `intents/ahead.rs` («физики нет», «очистка полки кеша»); без кадров окна — `src/session/works/tests/unseen.rs` | доказано | — |
 | Рендер, экспорт, анализ, декодирование, расширения, профилирование, диагностика | `ports/tests/exports.rs` (помощник подставной); `tests/serve_engine.rs::a_program_exports_a_video_without_a_window` — по `cargo xtask check --card` | частично | На GitHub настоящий экспорт не идёт. `project.script.build` и `jobs.measurements.save` программе не открыты. G1, G3 |
 | Жест: сотни движений — одна запись истории | `src/app/tests.rs::slider_drag_previews_live_and_records_one_entry` | доказано | — |
 | Незаконченная проба не попадает в чужую сессию, автосохранение и экспорт | `kernel/tests/gestures.rs::a_preview_is_seen_by_its_owner_alone`, `projects.rs::an_autosave_does_not_take_what_is_in_hand` `[все]`; `ports/tests/exports.rs::what_is_in_hand_reaches_neither_the_file_nor_another_program`; `door_tests/shelves.rs::an_unfinished_gesture_never_reaches_a_shelf` | доказано | — |
-| Правила доступности, проверки, изменения и сброса кеша — в ядре | `crates/document`, `crates/kernel`; правило `bypass` | делается | 6 строк `service` и 1 обход в матрице. G1 |
+| Правила доступности, проверки, изменения и сброса кеша — в ядре | `crates/document`, `crates/kernel`; правило `bypass` | делается | 6 строк `service`. G1 |
 
 ## CORE-05: совместная работа, ветки, задачи (раздел 7)
 
@@ -251,7 +251,7 @@
 
 | № | Пробел | Сцене | Самый дешёвый способ закрыть |
 | --- | --- | --- | --- |
-| G1 | Обходы не ноль: 6 строк `service` и 1 `extern` в исключениях, 1 строка матрицы. `motion.record.take`, `project.script.build`, `jobs.measurements.save` программе не открыты | Блок | Довести идущие службы; трём оставшимся назначить исполнителя или записать решение владельца, почему это не обход |
+| G1 | Обходы не ноль: 6 строк `service` и 1 `extern` в исключениях; в матрице обходов нет. `motion.record.take`, `project.script.build`, `jobs.measurements.save` программе не открыты | Блок | Довести идущие службы; трём оставшимся назначить исполнителя или записать решение владельца, почему это не обход |
 | G2 | Код не отправлен на GitHub; полного прогона на Radeon для нынешней вершины в журнале нет | Блок | После слияний: `cargo xtask check`, `cargo xtask check --card`, отправить `main`, дождаться `required`, записать номер прогона |
 | G3 | Настоящий экспорт по общему входу идёт только по `check --card` на этой машине; сравнение готового файла с превью (`tests/same_picture`) на настоящем кодере ещё не запускалось | Блок | `check --card` перед сценой, итог — в `plan.md`; в нём же `tests/same_picture` (кодирует отдельный процесс-помощник) |
 | G5 | Права: два обхода предела после отзыва; своих прав у отдельного клиента и сессии нет | Блок | Обходы чинятся. Права клиента и сессии — записать как решение, а не пробел |

@@ -374,15 +374,7 @@ fn program_bounds(
             until,
         }));
     }
-    let mut folders = view.connector.folders.clone();
-    bounds::files(ui, config, view, &mut folders, asked);
-    if folders != view.connector.folders {
-        let connector = view.connector.id.clone();
-        asked.push(ConnectionsAction::Ask(DoorAction::SetFolders {
-            connector,
-            folders,
-        }));
-    }
+    bounds::files(ui, config, view, asked);
 }
 
 /// Первый уровень: ступени и то, что выбирают вместе с ними.
@@ -409,14 +401,14 @@ fn steps(
     };
     let is_chosen = before.as_ref().map(|access| access.level) != Some(level);
     if is_chosen {
-        // Вывод видео у каждой ступени свой, а выданное сверх ступени другая не держит.
-        access.export = Access::usual(level).export;
-        access.level = level;
-        access.extra.clear();
-        // Срок и папки человек выбрал сам: ступень берёт их с программы. Более ранний срок строк не продлевают.
+        // Ступень заменяет всё, что ниже неё на карточке: настройки, заготовки, свои эффекты, сети и выданное сверх — в её исходное. Срок и папки человек выбрал сам, их берут с программы, и
+        // более ранний срок строк не продлевают.
         let until = [access.until, view.connector.until];
-        access.until = until.into_iter().flatten().min();
-        access.folders.clone_from(&view.connector.folders);
+        access = Access {
+            until: until.into_iter().flatten().min(),
+            folders: view.connector.folders.clone(),
+            ..Access::usual(level)
+        };
     }
     if level > Level::NoAccess {
         limits(ui, config, view, &mut access, asked);
@@ -502,7 +494,7 @@ fn limits(
         access.models = access.models.reversed();
     }
     hint(ui, config, words::ABOUT_MODELS);
-    bounds::files(ui, config, view, &mut access.folders, asked);
+    bounds::files(ui, config, view, asked);
 }
 
 /// Адреса страниц. Программе вне браузера они не нужны, поэтому поле есть только у сетевых заготовок или когда адрес уже назван.

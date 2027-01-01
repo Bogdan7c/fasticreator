@@ -421,7 +421,8 @@ def summary(rows: list[tuple[str, dict]]) -> str:
     lines.append(counts("**всего**", [row for _, row in rows]))
     classes = collections.Counter(row["bypass"]["class"] for _, row in rows if row["bypass"])
     lines.append("")
-    lines.append("Обходы по видам: " + ", ".join(f"{name} {count}" for name, count in sorted(classes.items())) + ".")
+    told = ", ".join(f"{name} {count}" for name, count in sorted(classes.items()))
+    lines.append(f"Обходы по видам: {told}." if told else "Обходов нет.")
     return "\n".join(lines)
 
 
