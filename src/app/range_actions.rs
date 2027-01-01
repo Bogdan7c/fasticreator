@@ -2,7 +2,7 @@
 
 use super::EditorApp;
 use crate::editor::EditorCommand;
-use crate::engine::to_media_time;
+use crate::engine::{ahead::frames::Verdict, to_media_time};
 use crate::model::ids::TrackId;
 use crate::model::project::GapPolicy;
 use crate::model::time::TimeRange;
@@ -25,6 +25,7 @@ const NO_RANGE: &str = "Set the range first: I for the start, O for the end.";
 pub(super) const FRAMES_ARE_OFF: &str =
     "Rendering ahead is off. Turn it on in Settings › Render cache.";
 const NOTHING_TO_RENDER: &str = "There is nothing to render in this range.";
+const ALREADY_RENDERED: &str = "This range is already rendered.";
 const NO_CLIP_FOR_RANGE: &str = "Select a clip or move the playhead over one.";
 
 impl EditorApp {
@@ -71,12 +72,15 @@ impl EditorApp {
         let known = &self.engine_ports.ahead().frames;
         let (start, end) = (to_media_time(range.start()), to_media_time(range.end()));
         // Пока монтаж разбирают, верить прежнему рано: чего нет, то не нарисует и служба.
-        let is_empty = known.settled().is_some_and(|plan| {
-            let mut parts = plan.within(MediaRange::new(start, end));
-            parts.next().is_none()
-        });
-        if is_empty {
-            return self.state.notify(NOTHING_TO_RENDER);
+        if let Some(plan) = known.settled() {
+            let mut parts = plan.within(MediaRange::new(start, end)).peekable();
+            if parts.peek().is_none() {
+                return self.state.notify(NOTHING_TO_RENDER);
+            }
+            // Служба кончит такую просьбу раньше, чем её покажет полоса, и кнопка казалась бы неживой.
+            if parts.all(|part| part.verdict == Verdict::Ready) {
+                self.state.notify(ALREADY_RENDERED);
+            }
         }
         // Чем кончится, скажет полоса работ.
         let place = place_name(self.controller.place(), self.controller.variant());

@@ -150,6 +150,7 @@ mod scope_desk;
 mod scope_mask;
 mod screen_desk;
 mod search_desk;
+mod seen_sign;
 mod shown_trail;
 // Оправа панелей: зазоры, отступы окна и скруглённые углы; размеры панелей считает workspace.
 mod panel_chrome;
@@ -237,6 +238,7 @@ use crate::gpu_textures::GpuSession;
 use crate::ui::project_settings::{self, ProjectSettingsWindow};
 use editor_actions::EditorActionRequest;
 pub(crate) use ending::Farewell;
+pub(crate) use seen_sign::{SightWatch, SignNumber};
 use services::EngineServices;
 pub(crate) use start::StartRequest;
 use window_controller::WindowController;
@@ -301,6 +303,13 @@ pub struct EditorApp {
     microphone: Box<dyn crate::engine::recorder::VoiceInput>,
     /// Идущая запись голоса.
     voice: Option<voice_recording::VoiceRecording>,
+    /// О записи просит программа, а человек этого ещё не видел: микрофон выключен.
+    asked_voice: Option<window_desk::AskedVoice>,
+    /// Последняя подпись о такой просьбе.
+    last_sign: SignNumber,
+    /// Экран проверок: кадр за кадром отвечает за систему показа.
+    #[cfg(test)]
+    stand_screen: window_desk::StandScreen,
     /// Законченные записи, чьи файлы ещё дописываются: диск не ответил вовремя, и окно их не ждёт.
     leaving_voices: Vec<voice_recording::VoiceRecording>,
     take_turns: voice_takes::TakeTurns,
@@ -680,7 +689,12 @@ impl EditorApp {
         let mut engine_ports = EnginePorts::new(tools, chosen, exports.clone(), &clients);
         let opened = Opened::new(document);
         let window_teller = window_desk::WindowTeller::default();
-        let window_port = WindowPort::new(window_teller.desk().clone(), errands.clone());
+        let seen_within = {
+            let home = workspace.home().clone();
+            Box::new(move || home.now().voice.seen_within())
+        };
+        let window_port =
+            WindowPort::new(window_teller.desk().clone(), errands.clone(), seen_within);
         let screen_teller = screen_desk::ScreenTeller::default();
         let screen_port = ScreenPort::new(screen_teller.desk().clone());
         let program = described::window_ports(
@@ -782,6 +796,10 @@ impl EditorApp {
             microphone: services.microphone,
             voice: None,
             put_away: window_desk::PutAway::default(),
+            asked_voice: None,
+            last_sign: SignNumber::default(),
+            #[cfg(test)]
+            stand_screen: Default::default(),
             leaving_voices: Vec::new(),
             take_turns: voice_takes::TakeTurns::default(),
             voice_lost: Default::default(),
@@ -955,6 +973,7 @@ impl EditorApp {
         self.aim.forget_project();
         // Запись закончена раньше, вместе с просьбой открыть другой проект.
         self.voice = None;
+        self.asked_voice = None;
         self.voice_end = None;
         self.voice_lost = Default::default();
         self.shelves.forget_project();
@@ -1095,7 +1114,11 @@ impl EditorApp {
     /// textures и shapes. Headless caller явно обрабатывает или очищает deltas.
     pub(crate) fn compose(&mut self, ui: &mut egui::Ui) {
         let _composing = crate::state::journal::composing();
+        #[cfg(test)]
+        self.stand_gives_a_frame();
         root::show(ui.ctx(), |root| self.compose_content(root));
+        #[cfg(test)]
+        self.stand_takes_the_frame();
     }
 
     // Только эта функция собирает UI; host и harness не дублируют её логику.

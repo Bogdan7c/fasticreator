@@ -34,7 +34,7 @@ impl EditorApp {
 
     /// Начатое, которое чужой или свой переход принял бы или бросил. О курсоре в поле ввода спрашивают отдельно.
     fn unfinished(&self) -> Option<WindowBusy> {
-        if self.voice.is_some() {
+        if self.voice.is_some() || self.asked_voice.is_some() {
             return Some(WindowBusy::VoiceRecording);
         }
         if self.is_person_asked() {

@@ -140,6 +140,25 @@ fn a_shot_is_matched_to_the_sample_in_one_step() {
     assert_eq!(effects(&window, clip), [], "подгонка — один шаг");
 }
 
+/// Картинку выбрали вместе с её звуком: подгонка открывает свои ручки, а звук из выбранного не выпадает.
+#[test]
+fn a_match_keeps_the_sound_chosen_together_with_its_shot() {
+    let (mut window, clip) = comparing();
+    take_sample(&mut window);
+    let partners = window.app().controller.document().linked_partners(clip);
+    let sound = *partners.first().expect("у ролика есть звук");
+    window.app().state.set_selection(&[clip, sound], false);
+    window.settle();
+    window.click("Match color");
+    measures(&mut window, COLD);
+    finish_work(&mut window);
+    let made = effects(&window, clip);
+    let state = &window.app().state;
+    assert_eq!(state.selection().clips(), [clip, sound]);
+    let effect = ChosenEffect::Placed(made[0].id());
+    assert_eq!(state.last_choice(), LastChoice::Effect { clip, effect });
+}
+
 /// Вторая подгонка считает картинку без первой и встаёт на её место.
 #[test]
 fn matching_again_replaces_the_earlier_match() {

@@ -348,7 +348,23 @@ fn worn_role(
             &format!("Its own changes on top: {own}. See all rights."),
         );
     }
-    // Срок и папки принадлежат программе и при роли: без них роль с файлами не открывает ничего.
+    // Без папок роль с файлами не открывает ничего.
+    program_bounds(ui, config, view, asked);
+    if is_taken_off {
+        asked.push(ConnectionsAction::Ask(DoorAction::Wear {
+            connector: view.connector.id.clone(),
+            role: None,
+        }));
+    }
+}
+
+/// Срок и папки там, где ступени нет или она их не открывает: принадлежат они программе и видны всегда.
+fn program_bounds(
+    ui: &mut Ui,
+    config: &AppConfig,
+    view: &ConnectorView,
+    asked: &mut Vec<ConnectionsAction>,
+) {
     let mut until = view.connector.until;
     bounds::works(ui, config, &mut until);
     if until != view.connector.until {
@@ -365,12 +381,6 @@ fn worn_role(
         asked.push(ConnectionsAction::Ask(DoorAction::SetFolders {
             connector,
             folders,
-        }));
-    }
-    if is_taken_off {
-        asked.push(ConnectionsAction::Ask(DoorAction::Wear {
-            connector: view.connector.id.clone(),
-            role: None,
         }));
     }
 }
@@ -395,18 +405,30 @@ fn steps(
     });
     hint(ui, config, level.map_or(words::CUSTOM, Level::hint));
     let Some(level) = level else {
-        return;
+        return program_bounds(ui, config, view, asked);
     };
-    if before.as_ref().map(|access| access.level) != Some(level) {
-        // Срок и папки человек выбрал сам, а вывод видео у каждой ступени свой. Выданное сверх ступени другая не держит.
+    let is_chosen = before.as_ref().map(|access| access.level) != Some(level);
+    if is_chosen {
+        // Вывод видео у каждой ступени свой, а выданное сверх ступени другая не держит.
         access.export = Access::usual(level).export;
         access.level = level;
         access.extra.clear();
+        // Срок и папки человек выбрал сам: ступень берёт их с программы. Более ранний срок строк не продлевают.
+        let until = [access.until, view.connector.until];
+        access.until = until.into_iter().flatten().min();
+        access.folders.clone_from(&view.connector.folders);
     }
     if level > Level::NoAccess {
         limits(ui, config, view, &mut access, asked);
+    } else {
+        program_bounds(ui, config, view, asked);
     }
-    if before.as_ref() != Some(&access) {
+    if is_chosen {
+        asked.push(ConnectionsAction::Ask(DoorAction::ChooseStep {
+            connector: view.connector.id.clone(),
+            grants: access.grants_over(before.as_ref(), &view.connector.grants),
+        }));
+    } else if before.as_ref() != Some(&access) {
         asked.push(ConnectionsAction::Ask(DoorAction::SetGrants {
             connector: view.connector.id.clone(),
             grants: access.grants_over(before.as_ref(), &view.connector.grants),

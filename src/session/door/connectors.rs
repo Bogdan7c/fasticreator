@@ -387,7 +387,26 @@ impl Connectors {
         })
     }
 
-    /// Права целиком, какими их составили: ступенью или по-своему.
+    /// Ступень, выбранная на карточке: она заменяет все прежние строки, и запреты тоже, — это карточка и обещает. Срок и папки
+    /// принадлежат программе и ступенью не меняются: на выдачах названы те же.
+    pub fn choose_step(
+        &mut self,
+        id: &ConnectorId,
+        grants: Vec<Grant>,
+    ) -> Result<(), ConnectorsError> {
+        self.edit(id, |connector| {
+            connector.grants = grants;
+            connector.lost_with_folder.clear();
+            // У «No access» разрешающих строк нет, и срок программы взять не с чего: он остаётся прежним.
+            let mut grants = connector.grants.iter();
+            if grants.any(|grant| grant.decision != Decision::Deny) {
+                roles::remember_term(connector);
+            }
+            connector.decide_engineering_if_named();
+        })
+    }
+
+    /// Права целиком, какими их составили, без выбора ступени: прежние прямые запреты остаются.
     pub fn set_grants(
         &mut self,
         id: &ConnectorId,
@@ -588,7 +607,7 @@ impl Connector {
     }
 }
 
-/// Новые выдачи вместе с прежними прямыми запретами. Смена ступени или срока запрет не снимает; переключатель отдельного
+/// Новые выдачи вместе с прежними прямыми запретами. Смена срока или папок запрет не снимает; переключатель отдельного
 /// права — снимает, ведь человек включил именно его.
 fn keeping_denials(former: &[Grant], grants: Vec<Grant>) -> Vec<Grant> {
     let named: BTreeSet<Right> = grants.iter().map(|grant| grant.right).collect();

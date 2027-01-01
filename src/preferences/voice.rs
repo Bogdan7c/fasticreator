@@ -19,6 +19,9 @@ described! {
         /// Раз в сколько секунд класть записанное на сам накопитель: столько самое большее пропадёт, если погаснет свет.
         #[setting(choice().within(Self::CONFIRM_SECONDS))]
         pub confirm_seconds: u32,
+        /// Сколько секунд ждать, пока на экране покажется, что микрофон включает программа. Не показалось — окна не видно, и микрофон остаётся выключен. Записи, начатой рукой, это не касается.
+        #[setting(choice().within(Self::SEEN_SECONDS))]
+        pub seen_within_seconds: u32,
     }
 }
 
@@ -28,6 +31,7 @@ impl Default for VoiceSettings {
             countdown_seconds: 3,
             stock_seconds: 120,
             confirm_seconds: 3,
+            seen_within_seconds: 2,
         }
     }
 }
@@ -38,6 +42,13 @@ impl VoiceSettings {
     const STOCK_SECONDS: RangeInclusive<u32> = 10..=1800;
     /// Чаще секунды накопитель не успевал бы ничего другого.
     const CONFIRM_SECONDS: RangeInclusive<u32> = 1..=60;
+
+    /// Меньше секунды не хватит занятой машине, а дольше полуминуты программа принимает за зависшее окно.
+    const SEEN_SECONDS: RangeInclusive<u32> = 1..=30;
+
+    pub fn seen_within(self) -> Duration {
+        within(self.seen_within_seconds, &Self::SEEN_SECONDS)
+    }
 
     /// Сколько отсчитывать. Нелепые числа из файла прижаты к пределам, здесь и ниже.
     pub fn countdown(self) -> Duration {

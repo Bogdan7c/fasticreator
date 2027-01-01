@@ -16,8 +16,8 @@ pub(super) struct WheelGesture {
     quiet_time: Duration,
     /// Есть только у начатой и ещё не законченной прокрутки.
     closes_at: Option<Instant>,
-    /// Конец прокрутки, чьи движения показывает уже отданный кадр: egui получит его следующим.
-    held_end: Option<egui::Event>,
+    /// Конец прокрутки, чьи движения показывает уже отданный кадр, и всё, что крутили после него.
+    for_next_frame: Vec<egui::Event>,
 }
 
 impl WheelGesture {
@@ -25,11 +25,14 @@ impl WheelGesture {
         Self {
             quiet_time,
             closes_at: None,
-            held_end: None,
+            for_next_frame: Vec::new(),
         }
     }
 
     pub(super) fn on_wheel(&mut self, phase: TouchPhase, now: Instant) {
+        // Тишина уже кончилась, а сказать о ней не успели: новое движение — это другая прокрутка.
+        let ended = self.take_end(now);
+        self.for_next_frame.extend(ended);
         self.closes_at = match phase {
             TouchPhase::Started => now.checked_add(self.quiet_time),
             // Обычное колесо шлёт только движения: такую прокрутку egui закрывает сам.
@@ -56,9 +59,14 @@ impl WheelGesture {
     }
 
     /// События кадра, из которых egui не потеряет ни одного сдвига.
+    ///
+    /// Всё повёрнутое за кадр egui понимает одинаково: либо листает, либо, с Ctrl, меняет масштаб. Поэтому в кадре живёт одна прокрутка, а её
+    /// конец и то, что крутили уже после него, достаются следующему.
     pub(super) fn whole(&mut self, events: Vec<egui::Event>) -> Vec<egui::Event> {
-        let mut whole = Vec::with_capacity(events.len() + 1);
-        whole.extend(self.held_end.take());
+        let events = std::mem::take(&mut self.for_next_frame)
+            .into_iter()
+            .chain(events);
+        let mut whole = Vec::new();
         let mut has_moved = false;
         for event in events {
             let egui::Event::MouseWheel {
@@ -71,6 +79,10 @@ impl WheelGesture {
                 whole.push(event);
                 continue;
             };
+            if !self.for_next_frame.is_empty() {
+                self.for_next_frame.push(event);
+                continue;
+            }
             let wheel = |delta, phase| egui::Event::MouseWheel {
                 unit,
                 delta,
@@ -82,8 +94,6 @@ impl WheelGesture {
             match phase {
                 egui::TouchPhase::Move => whole.push(event),
                 egui::TouchPhase::Start => {
-                    // Новая прокрутка продолжает прежнюю в том же кадре, конец у неё будет свой.
-                    self.held_end = None;
                     whole.push(wheel(egui::Vec2::ZERO, phase));
                     whole.extend(moved);
                 }
@@ -91,7 +101,7 @@ impl WheelGesture {
                     whole.extend(moved);
                     let end = wheel(egui::Vec2::ZERO, phase);
                     if has_moved {
-                        self.held_end = Some(end);
+                        self.for_next_frame.push(end);
                     } else {
                         whole.push(end);
                     }
@@ -101,9 +111,9 @@ impl WheelGesture {
         whole
     }
 
-    /// Ждёт ли конец прокрутки следующего кадра: тогда кадр нужен, даже если больше ничего не случится.
+    /// Осталось ли что-то следующему кадру: тогда он нужен, даже если больше ничего не случится.
     pub(super) const fn awaits_frame(&self) -> bool {
-        self.held_end.is_some()
+        !self.for_next_frame.is_empty()
     }
 }
 
@@ -233,16 +243,59 @@ mod tests {
         assert_eq!(page.scrolled_by(Vec::new()), 31.0);
     }
 
-    /// Пальцы подняли и тут же повели снова: второе движение не обрывается концом первого.
+    /// Пальцы подняли и тут же повели снова: вторая прокрутка идёт следующим кадром и не обрывается концом первой.
     #[test]
     fn a_swipe_right_after_another_stays_open() {
         use egui::TouchPhase::{End, Move, Start};
         let mut page = Page::new();
         page.scrolled_by(vec![wheel(Start, 5.0), wheel(End, 0.0), wheel(Start, 6.0)]);
+        assert!(page.gesture.awaits_frame());
+        page.scrolled_by(Vec::new());
         assert!(!page.gesture.awaits_frame());
         assert!(page.context.input(egui::InputState::is_scrolling));
         page.scrolled_by(vec![wheel(Move, 4.0), wheel(End, 0.0)]);
         assert_eq!(page.scrolled_by(Vec::new()), 15.0);
+    }
+
+    /// Масштаб колесом с Ctrl и сразу за ним листание без Ctrl: второе не становится масштабом, и порядок остаётся прежним.
+    #[test]
+    fn a_wheel_turned_after_the_end_belongs_to_the_next_frame() {
+        use egui::TouchPhase::{End, Move, Start};
+        let with_ctrl = |phase, down: f32| egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -down),
+            phase,
+            modifiers: egui::Modifiers::CTRL,
+        };
+        let mut gesture = WheelGesture::new(QUIET);
+        let first = gesture.whole(vec![
+            with_ctrl(Start, 5.0),
+            with_ctrl(End, 0.0),
+            egui::Event::PointerGone,
+            wheel(Move, 6.0),
+        ]);
+        let expected = [
+            with_ctrl(Start, 0.0),
+            with_ctrl(Move, 5.0),
+            egui::Event::PointerGone,
+        ];
+        assert_eq!(first, expected);
+        let second = gesture.whole(Vec::new());
+        assert_eq!(second, [with_ctrl(End, 0.0), wheel(Move, 6.0)]);
+        assert!(!gesture.awaits_frame());
+    }
+
+    /// Редактор был занят дольше тишины: прежняя прокрутка закрывается раньше, чем начнётся новая.
+    #[test]
+    fn movement_after_an_unnoticed_silence_starts_anew() {
+        let start = Instant::now();
+        let mut gesture = WheelGesture::new(QUIET);
+        gesture.on_wheel(TouchPhase::Started, start);
+        gesture.on_wheel(TouchPhase::Moved, start + QUIET * 2);
+        assert_eq!(gesture.closes_at(), None);
+        let moved = wheel(egui::TouchPhase::Move, 9.0);
+        let given = gesture.whole(vec![moved.clone()]);
+        assert_eq!(given, [wheel(egui::TouchPhase::End, 0.0), moved]);
     }
 
     /// Мышь с обычным колесом шлёт одни движения, а тишина закрывает прокрутку сразу.

@@ -7,7 +7,9 @@ use super::super::{
     without_marks,
 };
 use super::beside::{film_of, first_identity};
-use crate::{model::project::Project, serve::Headless, test_support::TempDir};
+use crate::{
+    model::project::Project, serve::Headless, test_support::TempDir, workspace::WorkspaceStore,
+};
 use client::{Client, Entrance, Local, News, Settings};
 use protocol::{
     ClientId, EventBody, EventNumber, Page, Place, Read, Refusal, Request, Right, ServerMessage,
@@ -122,8 +124,11 @@ impl Traces {
 fn saves_only_when_asked(home: &Path) {
     let folder = home.join("config/fasticreator");
     std::fs::create_dir_all(&folder).unwrap();
-    let text = "version = 2\n[project]\nautosave_seconds = 600\n";
-    std::fs::write(folder.join("workspace.toml"), text).unwrap();
+    let file = folder.join("workspace.toml");
+    std::fs::write(&file, "version = 2\nautosave = false\n").unwrap();
+    // Незнакомый ключ отвергает весь файл, и служба молча живёт по умолчаниям: так запись по часам уже возвращалась.
+    let read = WorkspaceStore::at(file).load();
+    assert!(!read.contents.settings.autosave, "{read:?}");
 }
 
 impl Road {

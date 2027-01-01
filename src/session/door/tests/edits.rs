@@ -80,9 +80,9 @@ fn a_role_made_from_rights_leaves_them_as_they_were() {
     assert!(!has(&role.grants, Right::Export) && !has(&role.grants, Right::ReadFiles));
 }
 
-/// Прямое «нет» переживает смену ступени: снимает его только новое слово о том же праве.
+/// Прямое «нет» переживает перезапись прав без выбора ступени: снимает его только новое слово о том же праве.
 #[test]
-fn a_level_change_keeps_the_explicit_no() {
+fn a_rewrite_of_rights_keeps_the_explicit_no() {
     let folder = TempDir::new("door-keeps-no");
     let program = Program::over(&folder);
     let (helper, _) = program.add("Helper", Level::Edit);
@@ -115,6 +115,65 @@ fn a_level_change_keeps_the_explicit_no() {
         assert!(!has(&kept, Right::ReadFiles), "{level:?}: {kept:?}");
         assert!(has(&kept, Right::WriteFiles), "{level:?}: {kept:?}");
     }
+}
+
+/// Выбранная ступень заменяет всё прежнее, а срок программы не её: он остаётся и там, где выдач нет вовсе.
+#[test]
+fn a_chosen_step_replaces_the_rows_and_keeps_the_time() {
+    let folder = TempDir::new("door-step");
+    let program = Program::over(&folder);
+    let (helper, _) = program.add("Helper", Level::Edit);
+    let connector = helper.clone();
+    let (right, choice) = (Right::ReadFrames, RightChoice::Deny);
+    done(
+        &program,
+        DoorAction::SetRight {
+            connector,
+            right,
+            choice,
+        },
+    );
+    let until = Some(u64::from(u32::MAX));
+    let connector = helper.clone();
+    done(&program, DoorAction::SetUntil { connector, until });
+    for level in [Level::NoAccess, Level::Suggest] {
+        let access = Access {
+            until,
+            ..Access::usual(level)
+        };
+        let connector = helper.clone();
+        let grants = access.grants();
+        done(&program, DoorAction::ChooseStep { connector, grants });
+        let seen = program.seen(&helper);
+        assert_eq!(seen.connector.until, until, "{level:?}");
+        assert_eq!(seen.access.map(|own| own.level), Some(level));
+    }
+    assert!(has(&program.rights_in_the_core(&helper), Right::ReadFrames));
+}
+
+/// Список без папок — тоже ответ: выдача, назвавшая папку сама, без него не открывает ничего, и прочтённый файл этого
+/// не меняет. Достроить список из выдач значило бы прибавить доступ.
+#[test]
+fn a_list_without_folders_opens_no_files() {
+    let folder = TempDir::new("door-no-list");
+    let id = {
+        let program = Program::over(&folder);
+        let (id, _) = program.add("Helper", Level::Edit);
+        let access = Access {
+            folders: vec![folder.path().display().to_string()],
+            ..Access::usual(Level::Edit)
+        };
+        program.let_do(&id, access);
+        assert!(has(&program.rights_in_the_core(&id), Right::WriteFiles));
+        id
+    };
+    rewrite(&folder, |file| {
+        let connector = file["connectors"][0].as_object_mut().unwrap();
+        assert!(connector.remove("folders").is_some());
+    });
+    let program = Program::over(&folder);
+    assert!(program.seen(&id).connector.folders.is_empty());
+    assert!(!has(&program.rights_in_the_core(&id), Right::WriteFiles));
 }
 
 /// Правка по снимку, который успел устареть, не проходит: иначе она вернула бы отозванное в другом редакторе.
