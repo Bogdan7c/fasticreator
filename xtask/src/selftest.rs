@@ -16,7 +16,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Что копируется: код, списки и инвентарь возможностей. Остальная документация и эталоны правилам не нужны.
+/// Что копируется: код, списки и договоры ядра. Договоры берут целиком: с ними сверяют свои слова и проверки самого приложения, и без любого из них оно не соберётся. Остальная документация и эталоны
+/// правилам не нужны.
 const COPIED_FOLDERS: &[&str] = &[
     "src",
     "crates",
@@ -25,13 +26,7 @@ const COPIED_FOLDERS: &[&str] = &[
     "examples",
     ".cargo",
     ".github/workflows",
-    "docs/core/coverage",
-    "docs/core/language.json",
-    "docs/core/protocol.json",
-    "docs/core/program.json",
-    "docs/core/pump.md",
-    // Проверки самого приложения сверяют с ним свои слова.
-    "docs/core/clients.md",
+    "docs/core",
 ];
 const EXCEPTIONS: &str = architecture::ratchet::EXCEPTIONS;
 const IGNORED: &str = architecture::ignored::LIST;
