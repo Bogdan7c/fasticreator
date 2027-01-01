@@ -45,7 +45,7 @@
       "kind": "action",
       "output": {"properties":{"incident":{"type":"integer"}},"required":["incident"],"type":"object"},
       "refusals": ["recording.off","incident.no_room"],
-      "rights": ["read_deep"],
+      "rights": ["read_deep","engineering"],
       "summary": "Снимает ближайшие кадры и звук изнутри и закрепляет вокруг них происшествие. В ответе его номер: по нему читают записи, снимки и причину. Показ кадров захвата не ждёт."
     },
     {
@@ -253,6 +253,7 @@
         "window.busy"
       ],
       "rights": ["edit_directly"],
+      "rights_by_input": ["save_project"],
       "summary": "Начинает новый проект вместо нынешнего."
     },
     {
@@ -329,6 +330,7 @@
         "window.busy"
       ],
       "rights": ["edit_directly","read_files"],
+      "rights_by_input": ["save_project"],
       "summary": "Открывает другой проект вместо нынешнего."
     },
     {
@@ -473,6 +475,7 @@
         "right.outside_folders"
       ],
       "rights": ["change_settings"],
+      "rights_by_input": ["engineering","read_files","write_files"],
       "summary": "Возвращает названным настройкам исходные значения."
     },
     {
@@ -517,6 +520,7 @@
         "right.outside_folders"
       ],
       "rights": ["change_settings"],
+      "rights_by_input": ["engineering","read_files","write_files"],
       "summary": "Меняет названные настройки разом: все или ни одной. В историю правок это не идёт."
     },
     {
@@ -590,6 +594,7 @@
         "shelf.wrong_file"
       ],
       "rights": ["change_shelves"],
+      "rights_by_input": ["write_files","read_content"],
       "summary": "Кладёт копию вещи в папку path. Чужого там не трогает: занятое имя получает номер. Где легло, сказано в ответе. Нужны ещё права read_content и write_files на эту папку."
     },
     {
@@ -678,6 +683,7 @@
         "shelf.wrong_file"
       ],
       "rights": ["change_shelves"],
+      "rights_by_input": ["read_files","compile_shaders"],
       "summary": "Кладёт на полку копию файла: шаблон, шрифт, таблицу .cube или папку с эффектом. Нужно ещё право read_files на этот путь, а шаблону и эффекту — compile_shaders: в них бывает код."
     },
     {
@@ -3989,6 +3995,7 @@
         "knob.value_wrong"
       ],
       "rights": ["change_shelves"],
+      "rights_by_input": ["read_project","read_content","compile_shaders"],
       "summary": "Кладёт вещь на полку: присланную в content или взятую из монтажа, из места from. Ответ приходит, когда она уже на диске. На присланный эффект нужно ещё право compile_shaders, на взятое из монтажа — read_project и read_content."
     },
     {
@@ -4424,9 +4431,17 @@
       },
       "kind": "job",
       "output": {"properties":{"job":{"type":"integer"}},"required":["job"],"type":"object"},
-      "refusals": ["cache.nothing_waits","kernel.crashed","project.replaced","works.stuck","session.closing","job.silent"],
-      "rights": ["engineering"],
-      "summary": "Снимает просьбу cache.prepare, которая ждёт места в кеше или масок. Уже нарисованное остаётся в кеше. За просьбу успели взяться снова — работу бросают."
+      "refusals": [
+        "cache.nothing_waits",
+        "right.owner_only",
+        "kernel.crashed",
+        "project.replaced",
+        "works.stuck",
+        "session.closing",
+        "job.silent"
+      ],
+      "rights": [],
+      "summary": "Снимает просьбу cache.prepare, которая ждёт места в кеше или масок. Программа снимает только то, что просила сама, хозяин окна — любую. Уже нарисованное остаётся в кеше. За просьбу успели взяться снова — работу бросают."
     },
     {
       "acts_on": "whole",
@@ -4978,6 +4993,7 @@
         "export.failed"
       ],
       "rights": ["export","write_files"],
+      "rights_by_input": ["read_content"],
       "summary": "Повторяет видео, которое не записалось или было отменено, из того же снимка монтажа: правки, вышедшие с тех пор, в файл не попадут. Номер называет export.list."
     },
     {
@@ -6479,8 +6495,8 @@
       "kind": "job",
       "output": {"properties":{"job":{"type":"integer"}},"required":["job"],"type":"object"},
       "refusals": ["kernel.crashed","project.replaced","works.stuck","session.closing","job.silent"],
-      "rights": ["read_content"],
-      "summary": "Слушать новое больше не надо: `speech.transcribe` бросают на полуслове, и правок текст не догоняет. Расслышанное и скачанное остаётся."
+      "rights": [],
+      "summary": "Слушать новое больше не надо: `speech.transcribe` бросают на полуслове, и правок текст не догоняет. Программа прекращает только то, что просила сама, хозяин окна — всё. Расслышанное и скачанное остаётся."
     },
     {
       "acts_on": "whole",
@@ -6500,7 +6516,7 @@
         "session.closing",
         "job.silent"
       ],
-      "rights": ["read_content"],
+      "rights": ["edit_directly","read_content"],
       "summary": "Переводит речь монтажа в текст, от плейхеда к краям, и дальше догоняет правки сам: до `speech.stop`, до другого проекта или до другой модели в настройках. Кончается, когда расслышано всё, что есть сейчас. Музыку не слушает. Слова отдаёт чтение `speech.words`, ход — `speech.status`. Модели не скачаны — отказ называет готовый вход для `models.fetch`."
     },
     {
@@ -6547,7 +6563,7 @@
         "session.closing",
         "job.silent"
       ],
-      "rights": ["read_project"],
+      "rights": ["edit_directly"],
       "summary": "Изучает, как шла камера, и убирает тряску у клипа, у которого это включено. Само это начинается без просьб; просьба ставит клип первым и пробует снова, если в прошлый раз не вышло. Как идёт каждый, говорит stabilize.progress. Итог — вышло ли и насколько пришлось приблизить картинку, чтобы не было видно краёв: не за что было зацепиться — тоже ответ, клип тогда показывают, как он снят."
     },
     {
@@ -7293,7 +7309,7 @@
         "session.closing",
         "job.silent"
       ],
-      "rights": ["read_content"],
+      "rights": ["edit_directly"],
       "summary": "Чистит от шума голос клипа, у которого включена очистка. Редактор делает это сам, минуту за минутой от плейхеда: просить нужно, только чтобы дождаться одного клипа или попробовать снова после неудачи. Монтажа готовое не меняет: до него звучит исходный звук."
     },
     {
@@ -7501,7 +7517,7 @@
         },
         "type": "array"
       },
-      "rights": ["read_telemetry"],
+      "rights": ["read_project"],
       "summary": "Что готово впрок для монтажа, который показывает окно, а без окна — для того, о котором просили последним. Не просили ни о чём или готовить нечего — числа нули."
     },
     {
@@ -10764,6 +10780,7 @@
             "access": {"enum":["open","owner_only","place"]},
             "also_needs": {"description":"Право, без которого это место не назвать.","type":"string"},
             "applies": {"enum":["at_once","after_restart"]},
+            "engineering": {"description":"Менять её нужно ещё и с инженерным правом. Поля нет — не нужно.","type":"boolean"},
             "name": {"type":"string"},
             "page": {"description":"Страница окна настроек, где лежит та же ручка.","type":"string"},
             "schema": {"additionalProperties":true,"description":"Каким бывает значение.","type":"object"},
@@ -10776,7 +10793,7 @@
         "type": "array"
       },
       "rights": ["read_settings"],
-      "summary": "Какие у программы настройки: имя, что она значит, каким бывает значение, пределы, исходное значение, на какой странице окна её ручка и что нужно, чтобы её видеть. О закрытых сказано, что они есть и почему закрыты."
+      "summary": "Какие у программы настройки: имя, что она значит, каким бывает значение, пределы, исходное значение, на какой странице окна её ручка и что нужно, чтобы её видеть или менять. `engineering` — менять её нужно ещё и с инженерным правом. О закрытых сказано, что они есть и почему закрыты."
     },
     {
       "acts_on": "whole",
@@ -13054,7 +13071,7 @@
         },
         "type": "array"
       },
-      "rights": ["read_content"],
+      "rights": ["read_project"],
       "summary": "Как идёт очистка голоса у клипов, где она включена: клип, состояние, готовая доля от нуля до единицы и причина неудачи. Пока чистого звука нет, звучит исходный."
     },
     {

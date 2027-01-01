@@ -143,6 +143,19 @@ impl Actions for Both {
         self.owner(action).access(action, input)
     }
 
+    fn names_files_later(&self, action: &str) -> bool {
+        self.owner(action).names_files_later(action)
+    }
+
+    fn access_for(
+        &self,
+        client: protocol::ClientId,
+        action: &str,
+        input: &Value,
+    ) -> Result<Vec<operations::Access>, Refusal> {
+        self.owner(action).access_for(client, action, input)
+    }
+
     fn perform(
         &self,
         asked: &kernel::Asked,

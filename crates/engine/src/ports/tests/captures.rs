@@ -31,11 +31,12 @@ fn watched(bench: &Bench, choose: impl FnOnce(&mut Captures)) -> BlackBox {
     black_box
 }
 
-const ALL: [Right; 4] = [
+const ALL: [Right; 5] = [
     Right::ReadProject,
     Right::ReadFrames,
     Right::ReadTelemetry,
     Right::ReadDeep,
+    Right::Engineering,
 ];
 
 /// Просит снять, рисует кадр и ждёт конца съёмки. Номер — происшествия.
@@ -250,6 +251,9 @@ fn the_records_are_open_to_one_right_and_the_pictures_to_another() {
     let reader = bench.program("reader", &[Right::ReadProject, Right::ReadDeep]);
     let listed = reader.read(CAPTURES, json!({ "incident": incident }), None);
     assert_eq!(listed.unwrap().items["pieces"].as_array().unwrap().len(), 2);
+    // Читать уже снятое хватает права на записи, а заказать новое — нет: съёмка вмешивается в ход вычислений.
+    let refused = reader.act("again", CAPTURE, json!({})).unwrap_err();
+    assert_eq!(refused.missing_right, Some(Right::Engineering));
     let refused = reader.lease(PICTURE, piece.clone()).unwrap_err();
     assert_eq!(refused.code, RefusalCode::Forbidden);
     // Картинку не вынести под именем чисел, на которые право есть.

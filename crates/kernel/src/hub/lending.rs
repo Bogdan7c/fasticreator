@@ -4,7 +4,7 @@ use crate::{
     clients::Link,
     leases::{Begun, LeaseEnd, Offer, Reserved},
     reasons, record,
-    rights::Need,
+    rights::{Need, forbidden},
     time::Now,
 };
 use protocol::{Decision, Delivery, Lease, OperationId, Refusal, RefusalCode, ResourceId};
@@ -138,6 +138,10 @@ impl Hub {
                 .with("variant", variant.0));
         }
         self.honours(client, &begun.permit)?;
+        // Право забирали, пока ресурс делали: вернувшееся прежней просьбы не оживляет.
+        if begun.ended == Some(LeaseEnd::RightLost) {
+            return Err(forbidden(&begun.permit.need, reasons::EXPIRED));
+        }
         if !client.deliveries.contains(&offer.delivery) {
             return Err(no_such_way());
         }

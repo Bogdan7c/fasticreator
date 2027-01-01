@@ -17,6 +17,7 @@ use crate::state::client_view::Seat;
 use crate::state::last_choice::ChoiceTurn;
 use crate::state::voice::{MicrophoneSound, PEAKS_PER_SECOND, VoiceStage, VoiceView};
 use kernel::ProjectTurn;
+use kernel::Warrant;
 use media_engine::{
     error::EngineError,
     recording::{LostSound, RecordingPhase, Take, TakePart},
@@ -34,11 +35,30 @@ const DEAD_SILENCE_SECONDS: usize = 2;
 const STUTTER_SECONDS: f64 = 0.06;
 
 /// Кто включил микрофон. Программа останавливает только своё, а человек — любое.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub(super) enum StartedBy {
     Person,
-    /// Программа с этим коннектором. Уйти и вернуться она вправе: запись всё ещё её.
-    Program(ConnectorId),
+    /// Программа. Уйти и вернуться она вправе: запись всё ещё её, потому что названа коннектором. А идёт запись, пока держится
+    /// разрешение, на котором о ней просили.
+    Program {
+        connector: ConnectorId,
+        allowed: Warrant,
+    },
+}
+
+impl StartedBy {
+    /// Эта ли программа начала запись.
+    pub(super) fn is_program(&self, own: &ConnectorId) -> bool {
+        matches!(self, Self::Program { connector, .. } if connector == own)
+    }
+
+    /// Разрешение программы. У записи человека его нет: своё у него не отбирают.
+    pub(super) const fn warrant(&self) -> Option<&Warrant> {
+        match self {
+            Self::Person => None,
+            Self::Program { allowed, .. } => Some(allowed),
+        }
+    }
 }
 
 /// Проигрывание, под которое говорят.

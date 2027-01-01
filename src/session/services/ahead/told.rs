@@ -190,7 +190,7 @@ pub(super) fn progress() -> Telling {
         summary: "Что готово впрок для монтажа, который показывает окно, а без окна — для того, о котором просили последним. Не просили ни о чём или готовить нечего — числа нули.",
         input: json!({ "type": "object", "properties": {}, "additionalProperties": false }),
         output: json!({ "type": "array", "items": kind }),
-        rights: &[Right::ReadTelemetry],
+        rights: &[Right::ReadProject],
         acts_on: ActsOn::Whole,
         refusals: &[],
     }

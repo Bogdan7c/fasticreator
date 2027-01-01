@@ -360,6 +360,7 @@ fn every_answer_survives_the_wire() {
                 id: QuestionId(3),
                 client: ClientId(2),
                 right: Right::WriteFiles,
+                action: None,
                 variant: None,
                 path: Some("/films/out.mp4".to_owned()),
                 bytes: 0,

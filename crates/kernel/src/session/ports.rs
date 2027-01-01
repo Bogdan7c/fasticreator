@@ -3,7 +3,7 @@ use super::{files::AllowedFile, host::ProjectTurn, reads::Frozen};
 use crate::{
     jobs::{JobOrder, JobSeries},
     leases::Offer,
-    rights::{Files, RealPath},
+    rights::{Files, Permit, RealPath},
     time::Clock,
 };
 use document::model::{identity::IdentitySource, project::Place};
@@ -48,6 +48,10 @@ pub struct Asked {
     /// То, что порт запомнил о миге просьбы сам: [`Actions::remembered`].
     pub remembered: Option<Remembered>,
     pub files: Vec<AllowedFile>,
+    /// Права, которые ядро выдало на это дело: на них держится и работа, если дело долгое.
+    pub rights: Vec<Right>,
+    /// Разрешение, на котором идёт это действие. Его берёт тот, чьё дело переживёт ответ: [`Host::warrant_on`](super::Host::warrant_on). `None` — прав действие не требовало.
+    pub permit: Option<Permit>,
     /// Сколько работ ядро возьмёт из одной просьбы: [`Self::admits_jobs`].
     pub jobs_at_most: usize,
 }
@@ -56,6 +60,12 @@ impl Asked {
     /// Возьмут ли из этой просьбы столько работ. Спрашивают раньше, чем их составлять: отказ на сотне тысяч готовых заказов стоил бы их всех.
     pub fn admits_jobs(&self, jobs: usize) -> Result<(), Refusal> {
         JobSeries::check_length(jobs, self.jobs_at_most)
+    }
+
+    /// Выдало ли ядро это право на само дело. Спрашивать о нём в стороне нельзя: такой ответ ни отобранным правом, ни сроком
+    /// дело не остановит.
+    pub fn holds(&self, right: Right) -> bool {
+        self.rights.contains(&right)
     }
 
     /// Куда на самом деле ведёт путь, который назвал клиент. Открывать и писать надо сюда: ссылку за это время могли
@@ -140,6 +150,18 @@ pub trait Actions: Send + Sync {
     fn access(&self, action: &str, input: &Value) -> Result<Vec<Access>, Refusal> {
         let (_, _) = (action, input);
         Ok(Vec::new())
+    }
+
+    /// То же для названного клиента: право бывает нужно оттого, чьё это дело. Всё, без чего дело не вправе идти, называют здесь, и
+    /// ядро держит на этом работу до конца.
+    fn access_for(
+        &self,
+        client: ClientId,
+        action: &str,
+        input: &Value,
+    ) -> Result<Vec<Access>, Refusal> {
+        let _ = client;
+        self.access(action, input)
     }
 
     /// Назовёт ли файлы сама работа, когда до них дойдёт: [`Host::enter_file`](super::Host::enter_file). Тогда при заказе диска не касаются, а

@@ -38,8 +38,8 @@ pub use detail::ToldRefusal;
 pub use events::{Batch, Cause, News};
 pub use hub::{Cleanup, Hub, Snapshot, Subscribed};
 pub use jobs::{
-    Ending, Errand, InSeries, JobOrder, JobRun, JobSeries, Moving, NotPublished, Outcome, Overdue,
-    OwnJob, Pulse, Report, ResultIs, SeriesLook, Settled, StopFlag, Taken, Unawaited,
+    Ending, Errand, InSeries, JobOrder, JobRun, JobSeries, Moving, NotPublished, Outcome, Over,
+    Overdue, OwnJob, Pulse, Report, ResultIs, SeriesLook, Settled, StopFlag, Taken, Unawaited,
     WhenClientLeaves,
 };
 pub use leases::{Offer, Reserved};
@@ -51,14 +51,15 @@ pub use operations::{BasedOn, Fingerprint, Kept, Operation, Recall, Reply};
 pub use owner::{Answer, OwnerDecisions, consult};
 pub use record::operation_number;
 pub use rights::{
-    Because, DiskFiles, Files, FolderProblem, Need, PathProblem, Permit, RealPath, Rights, Verdict,
+    Because, Charter, Deed, DiskFiles, Files, FolderProblem, Need, Origin, PathProblem, Permit,
+    RealPath, Rights, Ruling, Verdict, Warrant, names_a_place,
 };
 pub use session::{
     Acted, Actions, AllowedFile, Asked, AutosaveStart, Everywhere, Finished, Frame, Frozen, Host,
     InputsNow, JobEdit, JobEnd, Joined, Learned, LentBytes, LockCost, MayLose, Moment, NoEdits,
     NotMade, NothingHere, Once, OnceKey, Opened, Package, Parting, Past, Piece, PlacedOrder,
     Placing, Ports, Prepared, ProjectSave, ProjectTurn, Reading, ReadingAsked, Readings, Refused,
-    Remembered, Resources, Session, Settings, Supply, View, Wanted, WeakHost, WhileInHand, Whole,
-    WorkVersion, is_under_lock, own_actions,
+    Remembered, Requester, Resources, Session, Settings, Supply, View, Wanted, WeakHost,
+    WhileInHand, Whole, WorkVersion, is_under_lock, own_actions,
 };
 pub use time::{Clock, Now, SystemClock};

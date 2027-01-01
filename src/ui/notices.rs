@@ -299,6 +299,8 @@ pub(crate) const RECORDING_FIRST: &str = "Stop the recording first.";
 pub(crate) const NOTHING_RECORDED: &str = "Nothing was recorded.";
 pub(crate) const RECORDING_CANCELLED: &str = "Recording cancelled.";
 
+pub(crate) const RECORDING_RIGHT_TAKEN: &str =
+    "The program lost its right to record, so the recording stopped.";
 pub(crate) const RECORDING_STILL_SAVED: &str = "The disk is slow: the recording is still being saved. It will take its place when it is ready.";
 pub(crate) const MICROPHONE_STILL_CLOSES: &str =
     "The microphone is still closing after the last recording. Try again in a moment.";

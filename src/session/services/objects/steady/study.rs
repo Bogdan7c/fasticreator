@@ -197,7 +197,7 @@ impl Craft for Study {
             occupation: Occupation::Ahead("steady"),
             signs: SignsOfLife::Given,
             about: About::Project,
-            rights: &[Right::ReadProject],
+            rights: &[Right::EditDirectly],
             acts_on: ActsOn::OneVariant,
             history: HistoryEffect::None,
             answer: Map::new(),

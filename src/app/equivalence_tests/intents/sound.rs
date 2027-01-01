@@ -15,18 +15,18 @@ use media_engine::{
 use model_store::Presence;
 use serde_json::json;
 
-pub(super) const ALL: &[&Intent] = &[
-    &MUTE,
-    &BALANCE,
-    &TEMPO,
-    &METER,
-    &PATTERN_NAME,
-    &PATTERN_LENGTH,
-    &INSTRUMENT_NAME,
-    &CUT_WORD,
-    &EVEN_VOICE,
-    &SOLO,
-];
+checked! {
+    a_track_is_heard_alone_by_every_way: SOLO,
+    a_voice_is_evened_by_every_way: EVEN_VOICE,
+    a_balance_is_the_same_by_every_way: BALANCE,
+    a_meter_is_the_same_by_every_way: METER,
+    a_pattern_name_is_the_same_by_every_way: PATTERN_NAME,
+    a_pattern_length_is_the_same_by_every_way: PATTERN_LENGTH,
+    an_instrument_name_is_the_same_by_every_way: INSTRUMENT_NAME,
+    a_muted_track_is_the_same_by_every_way: MUTE,
+    a_tempo_is_the_same_by_every_way: TEMPO,
+    a_word_cut_out_is_the_same_by_every_way: CUT_WORD,
+}
 
 /// Что звучит в тоне стенда по словам распознавателя: четыре слова по полсекунды с первой секунды.
 const PHRASE: &str = "раз два три четыре";
@@ -253,53 +253,3 @@ const EVEN_VOICE: Intent = Intent {
     },
     ends: DONE,
 };
-
-#[test]
-fn a_track_is_heard_alone_by_every_way() {
-    all_ways_agree(&SOLO);
-}
-
-#[test]
-fn a_voice_is_evened_by_every_way() {
-    all_ways_agree(&EVEN_VOICE);
-}
-
-#[test]
-fn a_balance_is_the_same_by_every_way() {
-    all_ways_agree(&BALANCE);
-}
-
-#[test]
-fn a_meter_is_the_same_by_every_way() {
-    all_ways_agree(&METER);
-}
-
-#[test]
-fn a_pattern_name_is_the_same_by_every_way() {
-    all_ways_agree(&PATTERN_NAME);
-}
-
-#[test]
-fn a_pattern_length_is_the_same_by_every_way() {
-    all_ways_agree(&PATTERN_LENGTH);
-}
-
-#[test]
-fn an_instrument_name_is_the_same_by_every_way() {
-    all_ways_agree(&INSTRUMENT_NAME);
-}
-
-#[test]
-fn a_muted_track_is_the_same_by_every_way() {
-    all_ways_agree(&MUTE);
-}
-
-#[test]
-fn a_tempo_is_the_same_by_every_way() {
-    all_ways_agree(&TEMPO);
-}
-
-#[test]
-fn a_word_cut_out_is_the_same_by_every_way() {
-    all_ways_agree(&CUT_WORD);
-}

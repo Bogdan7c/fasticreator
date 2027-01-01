@@ -475,6 +475,7 @@ pub fn capability(id: &str, kind: CapabilityKind, rights: Vec<Right>) -> Capabil
         input: json!({}),
         output: json!({}),
         rights,
+        rights_by_input: Vec::new(),
         acts_on: ActsOn::OneVariant,
         history: HistoryEffect::None,
         can_cancel: kind == CapabilityKind::Job,

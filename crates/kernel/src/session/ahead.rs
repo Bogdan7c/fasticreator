@@ -5,10 +5,18 @@
 use super::{Host, ProjectTurn, reads::Frozen};
 use crate::{
     bell::Ear,
-    jobs::{JobOrder, OwnJob},
+    jobs::{JobOrder, JobRun, OwnJob},
+    rights::{Permit, Warrant},
 };
 use document::model::knowledge::Question;
-use protocol::{JobId, Refusal, VariantId};
+use protocol::{ClientId, JobId, Refusal, VariantId};
+
+/// Кто заказал работу: хозяин окна останавливает и чужое, программа — только своё.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Requester {
+    Owner,
+    Program,
+}
 
 /// Всё, что открыто, на один миг.
 #[derive(Clone, Debug)]
@@ -39,11 +47,12 @@ impl Host {
     }
 
     /// Заводит работу по снимку этого проекта. Открыли другой — отказ: номера в нём свои, и чужая работа не нашла бы в нём своего. Убрали ветку, о которой просят, —
-    /// тоже.
+    /// тоже. `on_behalf` — служба продолжает по прежней просьбе клиента: без его права такую работу не заводят.
     pub fn order_job_about(
         &self,
         project: ProjectTurn,
         mut order: JobOrder,
+        on_behalf: Option<&Warrant>,
     ) -> Result<OwnJob, Refusal> {
         self.0.within(|inside, now| {
             inside.check_world(project.0)?;
@@ -52,7 +61,42 @@ impl Host {
                 inside.branch(input.variant)?;
             }
             order.belong_to(project)?;
-            inside.hub.order_ahead(order, now)
+            match on_behalf {
+                Some(warrant) => inside.hub.order_ahead_for(order, warrant, now),
+                None => inside.hub.order_ahead(order, now),
+            }
+        })
+    }
+
+    /// Разрешение, на котором идёт эта работа: им продолжают дело, начатое по просьбе клиента. `None` — права под ней уже нет.
+    pub fn warrant_of(&self, run: &JobRun) -> Option<Warrant> {
+        self.0.within(|inside, now| inside.hub.warrant_of(run, now))
+    }
+
+    /// Разрешение на праве уже принятого действия ([`Asked::permit`](super::Asked)): им держится то, что идёт и после ответа клиенту. Отказ — права к этому мигу нет.
+    pub fn warrant_on(&self, permit: &Permit) -> Result<Warrant, Refusal> {
+        self.0
+            .within(|inside, now| inside.hub.warrant_on(permit.clone(), now))
+    }
+
+    /// Чем кончилось разрешение дела: право отобрали или вышел срок. `None` — оно в силе.
+    pub fn lapse_of(&self, warrant: &Warrant) -> Option<Refusal> {
+        self.0
+            .within(|inside, now| inside.hub.lapse_of(warrant, now))
+    }
+
+    /// Кто заказал эту работу и владелец ли он. `None` — служба взялась сама.
+    pub fn customer_of(&self, run: &JobRun) -> Option<(ClientId, Requester)> {
+        self.0.within(|inside, _| {
+            let client = inside.hub.customer_of(run)?;
+            let link = inside.hub.link_of(client).ok()?;
+            let is_owner = inside.is_owner(link);
+            let requester = if is_owner {
+                Requester::Owner
+            } else {
+                Requester::Program
+            };
+            Some((client, requester))
         })
     }
 

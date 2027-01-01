@@ -228,6 +228,7 @@ fn a_wish_nobody_took_is_taken_back() {
     let session = host.unwrap().session();
     let owner = crate::session::connect_window(&session).unwrap().link;
     let by = Asker {
+        permit: None,
         client: owner.client(),
         operation: protocol::OperationId::new("one").unwrap(),
         project: session.view(owner).unwrap().project,

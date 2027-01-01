@@ -1,5 +1,5 @@
 //! Кто сейчас работает с проектом.
-use crate::{ClientId, ClientName, ConnectorId, EventNumber, Grant, Refusal};
+use crate::{ClientId, ClientName, ConnectorId, EventNumber, Grant, Refusal, RuledRight};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -33,6 +33,9 @@ pub struct Participant {
     /// `false` — связь оборвалась, и ядро ещё ждёт его обратно.
     pub is_here: bool,
     pub grants: Vec<Grant>,
+    /// Что владелец решил о нём самом. `grants` это уже учитывают.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<RuledRight>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub refusals: Vec<RefusalNote>,
 }

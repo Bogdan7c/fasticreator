@@ -5,6 +5,19 @@ use egui::{Event, Key, Modifiers, Pos2, accesskit::Role};
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use serde_json::Value;
 
+/// Намерения области: у каждого своя проверка, и все вместе они — список `ALL`. Врозь список и проверки расходятся: намерение числилось бы сверенным, а не сверял бы его никто.
+macro_rules! checked {
+    ($($check:ident: $intent:ident),+ $(,)?) => {
+        pub(super) const ALL: &[&Intent] = &[$(&$intent),+];
+        $(
+            #[test]
+            fn $check() {
+                all_ways_agree(&$intent);
+            }
+        )+
+    };
+}
+
 mod ahead;
 mod editing;
 mod files;

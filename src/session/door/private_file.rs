@@ -22,18 +22,62 @@ pub(super) fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {
     }
 }
 
-/// Заменяет файл целиком: читатель видит либо прежний, либо новый.
+/// Заменяет файл целиком: читатель видит либо прежний, либо новый. Зовётся только со своей очередью ([`Turn`]).
 pub(super) fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder)?;
     }
+    remove_leftovers(path)?;
     let temporary = temporary_name(path);
     let written = write_private(&temporary, bytes).and_then(|()| fs::rename(&temporary, path));
     if written.is_err() {
         // Главная причина уже есть; остатка могло и не быть.
         let _ = fs::remove_file(&temporary);
     }
-    written
+    written?;
+    sync_folder(path)
+}
+
+/// Убирает временные файлы оборванных записей этого списка. Очередь держит пишущий, поэтому чужой недописанный среди них
+/// быть не может.
+fn remove_leftovers(path: &Path) -> io::Result<()> {
+    let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+        return Ok(());
+    };
+    let start = format!("{}.", name.to_string_lossy());
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        let found = entry.file_name();
+        let found = found.to_string_lossy();
+        // Только точный вид своего временного имени: чужая копия рядом с похожим именем не наша.
+        if found.strip_prefix(&start).is_some_and(is_own_temporary) {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+/// Хвост имени, которое даёт [`temporary_name`]: `<процесс>.<номер>.tmp`.
+fn is_own_temporary(tail: &str) -> bool {
+    let parts = tail
+        .strip_suffix(".tmp")
+        .and_then(|numbers| numbers.split_once('.'));
+    let is_number = |part: &str| !part.is_empty() && part.bytes().all(|sign| sign.is_ascii_digit());
+    parts.is_some_and(|(process, number)| is_number(process) && is_number(number))
+}
+
+/// Имя нового файла держит папка: без этого после отключения питания на месте списка мог остаться прежний, с правами,
+/// которые владелец уже отобрал.
+#[cfg(unix)]
+fn sync_folder(path: &Path) -> io::Result<()> {
+    path.parent()
+        .map_or(Ok(()), |folder| File::open(folder)?.sync_all())
+}
+
+/// На Windows папку так не открыть; там переименование записывает в журнал сама файловая система.
+#[cfg(not(unix))]
+fn sync_folder(_: &Path) -> io::Result<()> {
+    Ok(())
 }
 
 /// Сколько ждать другую программу. Не настройка: замок держат, пока пишут один маленький файл, а дольше человек решил бы, что

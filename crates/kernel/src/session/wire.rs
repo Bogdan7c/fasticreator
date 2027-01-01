@@ -9,12 +9,13 @@ use crate::{
     operations::Fingerprint,
     owner::Answer,
     reasons,
-    rights::Rights,
+    rights::{Rights, Ruling},
 };
 use document::editor::Direction;
 use protocol::{
-    ClientId, ConnectorId, Event, Job, JobId, Limits, Question as Asked, QuestionId, Refusal,
-    RefusalCode, Request, RequestId, ServerMessage, Told, Value, Welcome,
+    ClientId, ClientRule, ConnectorId, Event, Job, JobId, Limits, Question as Asked, QuestionId,
+    Refusal, RefusalCode, Request, RequestId, Right, RuledRight, ServerMessage, Told, Value,
+    Welcome,
 };
 
 /// Клиента пустили.
@@ -90,6 +91,38 @@ impl Session {
         let done = self.within(|inside, now| inside.hub.expel(by, client, now));
         self.tidy();
         done
+    }
+
+    /// Владелец урезает одно подключение или разрешает ему, пока оно не отключится.
+    pub fn set_client_rule(
+        &self,
+        by: Link,
+        client: ClientId,
+        right: Right,
+        rule: ClientRule,
+    ) -> Result<(), Refusal> {
+        let done =
+            self.within(|inside, now| inside.hub.set_client_rule(by, client, right, rule, now));
+        self.tidy();
+        done
+    }
+
+    /// Что выходит подключённой программе по каждому праву, с решениями владельца о ней самой.
+    pub fn client_rulings(&self, by: Link, client: ClientId) -> Result<Vec<Ruling>, Refusal> {
+        self.within(|inside, _| inside.hub.client_rulings(by, client))
+    }
+
+    /// Чем урезаны новые подключения коннектора.
+    pub fn newcomer_rules(
+        &self,
+        by: Link,
+        connector: &ConnectorId,
+    ) -> Result<Vec<RuledRight>, Refusal> {
+        self.within(|inside, _| inside.hub.newcomer_rules(by, connector))
+    }
+
+    pub fn lift_newcomers(&self, by: Link, connector: &ConnectorId) -> Result<(), Refusal> {
+        self.within(|inside, now| inside.hub.lift_newcomers(by, connector, now))
     }
 
     /// Отдаёт не больше `most` событий.

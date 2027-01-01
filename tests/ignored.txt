@@ -66,6 +66,7 @@ crates/physics/tests/solids.rs::ten_seconds_cost | замер, а не пров�
 crates/physics/tests/ties.rs::ten_seconds_cost | замер, а не проверка
 crates/trace/tests/cost.rs::cost_of_one_record | замер, а не проверка
 src/app/black_box_tests/page.rs::diagnostics_gallery | пишет картинки в FASTICREATOR_GALLERY
+src/app/door_tests/rights_window.rs::rights_gallery | пишет картинки в FASTICREATOR_GALLERY
 src/app/icon_sheet_tests.rs::capture_icon_sheet | Рисует лист значков в target/icon-sheet: его смотрит человек
 src/app/load_tests.rs::selection_cost_of_three_thousand_clips | замер, а не проверка
 src/app/window_cost_tests.rs::window_cost | замер, а не проверка

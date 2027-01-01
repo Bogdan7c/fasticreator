@@ -5,7 +5,12 @@ use kernel::reasons;
 use media_engine::films::FilmFormat;
 use serde_json::json;
 
-pub(super) const ALL: &[&Intent] = &[&MEASURED, &TRIED, &NOTHING_FALLS, &NOTHING_KEPT];
+checked! {
+    formats_are_measured_the_same_by_every_way: MEASURED,
+    a_proxy_recipe_is_tried_the_same_by_every_way: TRIED,
+    a_montage_without_physics_has_nothing_to_keep_for_everyone: NOTHING_FALLS,
+    there_is_nothing_to_remove_for_everyone: NOTHING_KEPT,
+}
 
 /// Все форматы кеша пробуют на этой видеокарте. Проекта и настроек это не касается: след — дела помощника, и сверяют их здесь же.
 const MEASURED: Intent = Intent {
@@ -108,24 +113,4 @@ fn refused(
 
 fn every_format() -> Vec<&'static str> {
     FilmFormat::ALL.map(FilmFormat::key).into()
-}
-
-#[test]
-fn formats_are_measured_the_same_by_every_way() {
-    all_ways_agree(&MEASURED);
-}
-
-#[test]
-fn a_proxy_recipe_is_tried_the_same_by_every_way() {
-    all_ways_agree(&TRIED);
-}
-
-#[test]
-fn a_montage_without_physics_has_nothing_to_keep_for_everyone() {
-    all_ways_agree(&NOTHING_FALLS);
-}
-
-#[test]
-fn there_is_nothing_to_remove_for_everyone() {
-    all_ways_agree(&NOTHING_KEPT);
 }

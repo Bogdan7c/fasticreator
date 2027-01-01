@@ -116,7 +116,7 @@ fn a_right_to_a_file_is_checked_by_the_work_itself() {
     let grant = |right, decision| Grant {
         right,
         decision,
-        scope: Scope::default(),
+        scope: anywhere(right),
     };
     let grants = vec![
         grant(Right::ReadProject, Decision::Allow),

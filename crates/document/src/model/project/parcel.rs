@@ -126,6 +126,18 @@ impl Project {
         clips.find_map(Clip::compound)
     }
 
+    /// Файлы диска, которые называет документ: материал и то, за чем следят рисунки и таблицы. Кто принимает такой документ
+    /// от другого, тот их прочтёт.
+    pub fn named_files(&self) -> impl Iterator<Item = &str> {
+        let media = self.media_sources().iter();
+        let media = media.filter_map(|source| source.asset_path());
+        let drawings = self.drawings().map(|(_, file)| file.path.as_str());
+        let tables = self.tables().iter().filter_map(|table| table.file());
+        media
+            .chain(drawings)
+            .chain(tables.map(|file| file.path.as_str()))
+    }
+
     /// Та же посылка, файлы которой лежат в другом месте. `None` — путь остаётся.
     #[must_use]
     pub fn with_media_at(mut self, place_of: impl Fn(&str) -> Option<String>) -> Self {

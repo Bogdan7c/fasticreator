@@ -24,10 +24,10 @@ use crate::{
     },
     export::{ExportDesk, HelperProcess},
     project_file::{AtomicProjectWriter, ProjectRecord, load_document, save_document},
-    serve::Headless,
+    serve::{Headless, grants_of_the_stand},
     session::{
         ClientSettings, EnginePorts, ProgramPorts,
-        project::{Beside, ProjectActions, ProjectHome},
+        project::{Beside, ProjectActions, ProjectHome, ReplacesItself},
         services::objects::Objects,
         window::NoWindow,
     },
@@ -37,7 +37,7 @@ use crate::{
 };
 use client::{Client, Entrance, Local, Settings};
 use egui::{Key, Modifiers};
-use kernel::{Arrival, DiskFiles, Host, Opened, Rights, Standing};
+use kernel::{Arrival, DiskFiles, Host, Opened, Rights, Standing, names_a_place};
 use media_engine::test_support::gpu;
 use model_store::Presence;
 use protocol::{
@@ -196,8 +196,9 @@ impl Stage {
                     window.app().puts_model(model, Presence::Ready);
                 }
                 let mut bench = Bench::around(window);
-                let (client, connector) = bench.helper_with(SETS_UP);
-                author = Some(connector.as_str().to_owned());
+                let (connector, secret) = bench.connector("Helper", grants_of_the_stand(&SETS_UP));
+                let client = bench.enter(&connector, &secret);
+                author = Some(connector);
                 Actor::Program(bench, client)
             }
             Way::Service => {
@@ -491,8 +492,26 @@ impl Drop for Bare {
     }
 }
 
-/// `file` — где лежит этот проект.
+/// `file` — где лежит этот проект. `None` — проект из памяти.
 fn bare_kernel(opened: Opened, file: Option<PathBuf>, shelves_home: ShelvesHome) -> (Host, Bare) {
+    let home = ProjectHome::default();
+    if let Some(file) = file {
+        let (_, at) = home.read(file).unwrap().split();
+        home.begin_at(at);
+    }
+    bare_kernel_of(opened, home, shelves_home)
+}
+
+/// Голое ядро, которое открыло этот файл и само его пишет.
+pub(super) fn bare_kernel_at(file: &Path, shelves: &Path) -> (Host, Bare) {
+    let home = ProjectHome::default();
+    let (opened, at) = home.read(file.to_owned()).unwrap().split();
+    home.begin_at(at);
+    bare_kernel_of(opened, home, ShelvesHome::in_folder(shelves))
+}
+
+/// `home` знает файл проекта: у проекта из памяти его нет.
+fn bare_kernel_of(opened: Opened, home: ProjectHome, shelves_home: ShelvesHome) -> (Host, Bare) {
     let lent = Arc::<LentCard>::default();
     let (_, neural) = card();
     let shelves = Shelves::within("/nonexistent");
@@ -504,13 +523,9 @@ fn bare_kernel(opened: Opened, file: Option<PathBuf>, shelves_home: ShelvesHome)
     };
     lent.lend(Some(window), &shelves, &trials);
     let settings = SettingsHome::in_memory();
-    let home = ProjectHome::default();
-    if let Some(file) = file {
-        let (_, at) = home.read(file).unwrap().split();
-        home.begin_at(at);
-    }
     let beside = Beside::of(home.clone());
-    let workshop = as_asked(&settings, &fake::known_models(), lent, move || home.path());
+    let asked = home.clone();
+    let workshop = as_asked(&settings, &fake::known_models(), lent, move || asked.path());
     let workshop = Arc::new(workshop);
     let runner = HelperProcess::new(Arc::new(|| ()));
     let limits = ClientSettings::default();
@@ -527,10 +542,8 @@ fn bare_kernel(opened: Opened, file: Option<PathBuf>, shelves_home: ShelvesHome)
     // Настройки службам — те же, что меняет стенд, как у окна и настоящей службы.
     let chosen = crate::workspace::chosen_in(&settings);
     let mut engine = EnginePorts::new(tools, chosen, desk, &limits);
-    let actions = ProjectActions::new(
-        Default::default(),
-        Arc::<crate::session::project::Errands>::default(),
-    );
+    let replaces = Arc::new(ReplacesItself::new(home.clone()));
+    let actions = ProjectActions::new(home, replaces.clone());
     let program = ProgramPorts::of(Arc::new(SettingsPort::new(settings.clone())))
         .and(Arc::new(ShelvesPort::new(shelves_home.clone())))
         .and(Arc::new(NoWindow));
@@ -547,6 +560,7 @@ fn bare_kernel(opened: Opened, file: Option<PathBuf>, shelves_home: ShelvesHome)
     engine.start_works(&host).unwrap();
     settings.serve(&host);
     shelves_home.serve(&host);
+    replaces.serve(&host);
     beside.serve(&host, &engine.ahead().physics);
     let bare = Bare {
         engine,
@@ -598,7 +612,14 @@ pub(super) fn direct(host: &Host, name: &str) -> Direct {
     let grants = Right::ALL.iter().map(|right| Grant {
         right: *right,
         decision: Decision::Allow,
-        scope: Scope::default(),
+        scope: if names_a_place(*right) {
+            Scope {
+                folders: vec!["/".to_owned()],
+                ..Scope::default()
+            }
+        } else {
+            Scope::default()
+        },
     });
     host.set_rights(&connector, Rights::read(&DiskFiles, grants.collect()));
     let session = host.session();

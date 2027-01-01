@@ -265,6 +265,69 @@ fn a_range_waits_for_room_without_holding_the_helper() {
     assert!(matches!(lab.bench.ended(again), JobState::Failed { .. }));
 }
 
+/// Ждущая просьба программы держится на её праве: отобрали — за неё не берутся и тогда, когда место появилось, а вернувшееся право прежней
+/// просьбы не оживляет.
+#[test]
+fn a_waiting_request_ends_with_the_right_of_who_asked() {
+    const RIGHTS: [Right; 2] = [Right::ReadProject, Right::Engineering];
+    let lab = Lab::with_three_clips();
+    lab.wants(WhichFrames::OnlyAsked);
+    lab.fills_cache(true);
+    let program = lab.bench.guest("preparer", &RIGHTS);
+    let job = lab.bench.orders(program, PREPARE, range("1s", "5s"));
+    assert!(matches!(lab.bench.ended(job), JobState::Done { .. }));
+    assert_eq!(lab.reads("cache.waiting")[0]["waits_for"], json!("room"));
+
+    lab.bench.gives("preparer", &[Right::ReadProject]);
+    lab.bench.gives("preparer", &RIGHTS);
+    assert!(
+        lab.reads("cache.waiting").is_empty(),
+        "отобранное видно сразу"
+    );
+    lab.fills_cache(false);
+    lab.stays_with(0);
+}
+
+/// Снять ждущую просьбу вправе тот, кто просил, и хозяин. Чужая программа — нет, а о той, что просили двое, отказ одного другому не мешает.
+#[test]
+fn a_waiting_request_is_taken_back_only_by_its_own() {
+    const RIGHTS: [Right; 2] = [Right::ReadProject, Right::Engineering];
+    let lab = Lab::with_three_clips();
+    lab.wants(WhichFrames::OnlyAsked);
+    lab.fills_cache(true);
+    let first = lab.bench.guest("first", &RIGHTS);
+    let other = lab.bench.guest("other", &RIGHTS);
+    let asks = |who| {
+        let job = lab.bench.orders(who, PREPARE, range("1s", "5s"));
+        assert!(matches!(lab.bench.ended(job), JobState::Done { .. }));
+    };
+    let forgets = |who| {
+        let number = lab.reads("cache.waiting")[0]["request"].clone();
+        let input = json!({ "request": number });
+        let job = lab.bench.orders(who, "cache.forget", input);
+        lab.bench.ended(job)
+    };
+    let waiting = || lab.reads("cache.waiting").len();
+    asks(first);
+    let refused = forgets(other);
+    assert!(
+        matches!(&refused, JobState::Failed { refusal } if refusal.reason.as_deref() == Some(reasons::OWNER_ONLY)),
+        "{refused:?}"
+    );
+    assert_eq!(waiting(), 1);
+
+    asks(other);
+    assert_eq!(waiting(), 1, "о том же самом второй раз не помнят");
+    assert!(matches!(forgets(other), JobState::Done { .. }));
+    assert_eq!(waiting(), 1, "первый своё не снимал");
+    assert!(matches!(forgets(first), JobState::Done { .. }));
+    assert_eq!(waiting(), 0);
+
+    asks(first);
+    assert!(matches!(forgets(lab.bench.owner), JobState::Done { .. }));
+    assert_eq!(waiting(), 0, "хозяин снимает любую");
+}
+
 /// Первый кусок записали, а пока рисовали второй, полку очистили. Готовым называют только то, что лежит на ней в конце: стёртое рисуют снова.
 #[test]
 fn what_was_cleared_on_the_way_is_drawn_again() {

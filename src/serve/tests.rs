@@ -617,3 +617,18 @@ fn a_copy_somebody_works_with_is_not_removed() {
     assert_eq!(kept.clip_count(), 0, "правка человека цела");
     drop(saving.join().unwrap());
 }
+
+/// Список из командной строки называет роль: иначе коннектор с ролью выглядел бы как коннектор без прав.
+#[test]
+fn the_list_of_connectors_names_the_worn_role() {
+    let bench = Bench::new();
+    let name = "Colorist".to_owned();
+    let from = bench.connector.clone();
+    lock(&bench.service.desk)
+        .carry_out(DoorAction::MakeRole { name, from })
+        .unwrap();
+    let view = lock(&bench.service.desk).view();
+    let line = super::connectors::line_of(&view.connectors[0]);
+    assert!(line.contains("role Colorist"), "{line}");
+    assert!(!line.contains("none"), "{line}");
+}

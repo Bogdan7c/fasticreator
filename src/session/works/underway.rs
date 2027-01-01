@@ -11,9 +11,10 @@ use crate::{
     model::{knowledge::Knowledge, project::Project},
 };
 use kernel::{
-    Ear, Host, JobRun, NotPublished, ProjectTurn, Pulse, RealPath, Report, StopFlag, Waker, reasons,
+    Ear, Host, JobRun, NotPublished, ProjectTurn, Pulse, RealPath, Report, Requester, StopFlag,
+    Waker, Warrant, reasons,
 };
-use protocol::{InputVersions, JobId, Refusal, RefusalCode, Revision, Right, VariantId};
+use protocol::{ClientId, InputVersions, JobId, Refusal, RefusalCode, Revision, Right, VariantId};
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -174,6 +175,16 @@ impl<'a> Underway<'a> {
     /// Номер этой работы.
     pub fn job(&self) -> JobId {
         self.run.id()
+    }
+
+    /// Кто просил эту работу. `None` — никто: редактор взялся за неё сам.
+    pub fn customer(&self) -> Option<(ClientId, Requester)> {
+        self.host.customer_of(self.run)
+    }
+
+    /// Разрешение, на котором идёт эта работа: продолжают её на нём же. `None` — права уже не действуют.
+    pub fn warrant(&self) -> Option<Warrant> {
+        self.host.warrant_of(self.run)
     }
 
     /// Флаг для расчёта, который о работах ничего не знает: поднят — отменили, отобрали право, открыли другой проект, программа

@@ -25,10 +25,13 @@ operations::reasons! {
     RIGHTS_KNOWN = "right.already_known", "Права этого коннектора в этой сессии уже названы.";
     NOT_GRANTED = "right.not_granted", "Такого права не выдавали.";
     DENIED = "right.denied", "Владелец прямо запретил.";
+    CLIENT_LIMITED = "right.client_limited", "Владелец урезал это самое подключение: соседям того же коннектора может быть можно.";
     OTHER_VARIANT = "right.other_variant", "Право выдано на другой вариант проекта.";
     OTHER_PROJECT = "right.other_project", "Право выдано на ветку другого проекта или не сказано, какого. Номера веток у каждого свои.";
     OUTSIDE_FOLDERS = "right.outside_folders", "Файл лежит вне папок, на которые выдано право.";
     PLACE_NOT_NAMED = "right.place_not_named", "Право ограничено местом, а место в просьбе не названо.";
+    NEEDS_FOLDER = "right.needs_folder", "Права на файлы действуют только в папках программы, а ни одной у неё нет.";
+    FOLDER_UNREADABLE = "right.folder_unreadable", "Папку из выдачи не прочесть: что ею прикрыто, неизвестно, и это закрыто.";
     EXPIRED = "right.expired", "Срок права вышел.";
     BYTES_SPENT = "right.bytes_spent", "Отдано столько байт, сколько разрешил владелец.";
     OWNER_SAID_NO = "right.owner_said_no", "Владелец ответил «нет».";
