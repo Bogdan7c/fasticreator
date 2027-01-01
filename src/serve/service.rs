@@ -259,7 +259,7 @@ impl Service {
             ),
             Some(FileTrouble::ChangedOutside { .. }) | None => {}
         }
-        home.keep_copies_in(SafePlaces::usual());
+        home.keep_copies_in(near_known_projects(SafePlaces::usual(), &settings_home));
         let last_save = LastSave::new(host.clone(), home.clone(), AtTheEnd::SaveTheFile);
         // Список коннекторов лежит рядом с настройками.
         let folder = settings_home.folder();
@@ -463,6 +463,14 @@ impl Service {
     }
 }
 
+/// Где служба ищет копии прошлых запусков, кроме обычных мест: рядом с проектами, которые открывали на этом компьютере. Личная папка бывает и закрыта, и тогда
+/// копия ложилась туда, а после перезапуска о ней больше никто не помнит.
+pub(super) fn near_known_projects(places: SafePlaces, settings: &SettingsHome) -> SafePlaces {
+    let (memory, wanted) = (settings.memory(), settings.now());
+    let places = places.near(memory.recent.listed(wanted.recent));
+    places.keeping_discarded_for(wanted.unsaved_work.keeps_discarded_for())
+}
+
 /// Рассказывает о неудавшемся автосохранении тому, кто читает терминал. Удачное молчит.
 fn tell(told: Told) {
     let why = match told {
@@ -472,6 +480,13 @@ fn tell(told: Told) {
             ..
         }) => StoreError::NotStored(why).into(),
         Told::Stuck(_, trouble, _) => NotWritten::NotOurs(trouble),
+        Told::NotSafe(why) => {
+            let why = match &why {
+                NotSafe::Nowhere(why) | NotSafe::UntilRestart { why, .. } => not_kept_text(why),
+            };
+            say(format_args!("No safety copy of the work: {why}"));
+            return;
+        }
         Told::Ended(_) | Told::PutAside { .. } => return,
     };
     say(format_args!("The project was not saved: {}", words(&why)));

@@ -14,7 +14,7 @@ use crate::{
     },
     session::{
         ClientSettings, EnginePorts, ProgramPorts, connect_window,
-        project::{Next, ProjectActions, ReplacesItself, write},
+        project::{Lifetime, Next, ProjectActions, ReplacesItself, write},
     },
     test_support::TempDir,
 };
@@ -157,7 +157,7 @@ fn a_big_project_is_put_aside_without_hurry_in_the_making() {
     let desk = Desk::new();
     let work = Arc::new(Work::of(&desk.host, &desk.home));
     let places = desk.home.safe_places();
-    let kept = places.keep(&work, Lifetime::Lasting, &|| HURRIED_PLACE_ANSWERS_WITHIN);
+    let kept = places.keep_alone(&work, Lifetime::Lasting, &|| HURRIED_PLACE_ANSWERS_WITHIN);
     let loaded = load_document(kept.unwrap().path()).unwrap();
     assert_eq!(loaded.variants.list.len() as u64, VARIANTS);
 }
@@ -354,4 +354,38 @@ fn a_write_that_woke_up_late_does_not_cover_the_rescued_work() {
     // Программа ушла, и следующий запуск видит одну копию.
     desk.home.let_go();
     assert_eq!(places.untold(&[]), [kept]);
+}
+
+/// Чего стоит страховочная копия большого монтажа. Собирают её и пишут в стороне, а сессию, которой ждёт и окно, занимают только на снимок: работа человека от этого
+/// не дёргается.
+#[test]
+fn a_safety_copy_of_a_big_project_holds_nobody() {
+    let film = Fixture::load(FixtureId::ManyClips).into_project();
+    let clips: usize = film.tracks().iter().map(|track| track.clips().len()).sum();
+    assert!(clips >= 3_000, "{clips}");
+    let desk = Desk::holding(film.into());
+    desk.mark(1.0);
+    let [mut snapshots, mut wholes] = [Vec::new(), Vec::new()];
+    for second in 2..12_u32 {
+        desk.mark(f64::from(second));
+        let began = Instant::now();
+        // Под замком сессии берут ровно это.
+        let snapshot = desk.host.work();
+        snapshots.push(began.elapsed());
+        drop(snapshot);
+        let began = Instant::now();
+        let work = Arc::new(Work::of(&desk.host, &desk.home));
+        desk.home.keep_safe(&work, &|| PATIENT).unwrap();
+        wholes.push(began.elapsed());
+    }
+    let (snapshot, whole) = (middle(&mut snapshots), middle(&mut wholes));
+    println!("клипов {clips}: снимок {snapshot:?}, вся копия {whole:?}");
+    // Считают не миллисекунды, они у каждой машины свои: снимок — малая часть того, что уходит в сторону.
+    assert!(snapshot * 10 < whole, "снимок {snapshot:?} из {whole:?}");
+}
+
+/// Посередине, когда они по порядку: случайная заминка машины ответа не меняет.
+fn middle(times: &mut [Duration]) -> Duration {
+    times.sort_unstable();
+    times[times.len() / 2]
 }

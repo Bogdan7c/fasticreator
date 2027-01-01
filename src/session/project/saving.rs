@@ -10,7 +10,7 @@ use crate::{
     model::window_view::WindowView,
     project_file::{
         Consent, CounterError, FileTrouble, NotStored, OwnFile, PreparedFile, ProjectRecord,
-        ProjectWriter, WriteError,
+        ProjectWriter, WorkMarks, WriteError,
     },
 };
 use kernel::{Cause, Host, ProjectSave, ProjectTurn};
@@ -40,6 +40,8 @@ pub(super) enum What {
         /// Все ветки, снятые разом.
         begin: ProjectSave,
         view: WindowView,
+        /// Какая работа в снимок вошла.
+        marks: WorkMarks,
         /// Текст файла: собирают его один раз.
         file: OnceLock<Result<PreparedFile, WriteError>>,
     },
@@ -78,9 +80,15 @@ impl Saving {
 
     /// Собирает файл в памяти. Диска не касается: кто ждёт его не дольше срока, зовёт это раньше, чем начинает ждать.
     pub fn prepare(&self) {
-        if let What::Project { begin, view, file } = &self.what {
+        if let What::Project {
+            begin,
+            view,
+            marks,
+            file,
+        } = &self.what
+        {
             // Не собрался — об этом скажет сама запись.
-            let _ = prepared(begin, *view, file);
+            let _ = prepared(begin, (*view, marks), file);
         }
     }
 
@@ -100,7 +108,12 @@ impl Saving {
             return Err(StoreError::Superseded);
         }
         let stored = match &self.what {
-            What::Project { begin, view, file } => match prepared(begin, *view, file) {
+            What::Project {
+                begin,
+                view,
+                marks,
+                file,
+            } => match prepared(begin, (*view, marks), file) {
                 Ok(ready) => self.file.save(ready, self.consent, writer),
                 Err(why) => Err(NotStored::File(why.clone())),
             },
@@ -115,12 +128,13 @@ impl Saving {
 
 fn prepared<'a>(
     begin: &ProjectSave,
-    view: WindowView,
+    (view, marks): (WindowView, &WorkMarks),
     file: &'a OnceLock<Result<PreparedFile, WriteError>>,
 ) -> &'a Result<PreparedFile, WriteError> {
     file.get_or_init(|| {
         let record = ProjectRecord::of_project(&begin.snapshot, begin.identity);
-        PreparedFile::of(record.seen_as(view).with_variants(&begin.variants))
+        let record = record.seen_as(view).marked(marks);
+        PreparedFile::of(record.with_variants(&begin.variants))
     })
 }
 

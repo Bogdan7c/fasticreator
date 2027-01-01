@@ -40,21 +40,23 @@ impl ProjectActions {
 
     /// Самая свежая из оставшихся копий, о которых человеку ещё не сказали.
     pub(super) fn newest_copy(&self) -> Result<String, Refusal> {
-        let copies = self.home.left_over().copies.into_iter();
+        let (found, silent) = self.home.left_over();
         // Имени, которого не записать текстом, не назвать и праву.
-        let mut named = copies.filter_map(|copy| copy.path.into_os_string().into_string().ok());
-        named.next().ok_or_else(no_kept_copy)
+        let paths = found.copies.into_iter().map(|found| found.copy.path);
+        let mut named = paths.filter_map(|path| path.into_os_string().into_string().ok());
+        named.next().ok_or_else(|| no_kept_copy(silent))
     }
 
     /// Она же, но только если на неё и давали право: пока его сверяли, рядом могла лечь ещё одна. Помнит и то, что в ней лежит: до самого чтения
     /// ещё пишут нынешний проект, и под её именем успел бы оказаться другой.
     fn newest_allowed_copy(&self, asked: &Asked) -> Result<LeftCopy, Refusal> {
-        let copies = self.home.left_over().copies.into_iter();
+        let (found, silent) = self.home.left_over();
+        let copies = found.copies.into_iter().map(|found| found.copy);
         let mut allowed = copies.filter_map(|copy| {
             let path = asked.real(copy.path.to_str()?)?.as_path().to_owned();
             Some(LeftCopy { path, ..copy })
         });
-        allowed.next().ok_or_else(no_kept_copy)
+        allowed.next().ok_or_else(|| no_kept_copy(silent))
     }
 
     /// Чем программа расплатится за смену проекта. Отказывают раньше, чем станут зря читать файл, а последнее слово всё равно у самой замены.
@@ -114,6 +116,7 @@ impl ProjectActions {
                 Leaving::from(aside)
             }
         };
+        let aside = leaving.aside.clone();
         let kept = leaving.kept_copy().map(Path::to_owned);
         self.replaces
             .replace(next, leaving)
@@ -121,6 +124,12 @@ impl ProjectActions {
                 // Проект прежний, а копия уже лежит: программа узнаёт и о том, и о другом.
                 Some(copy) => refusal.with("kept_copy", copy.display().to_string()),
                 None => refusal,
+            })
+            .inspect_err(|_| {
+                // Просить и получать отказ можно сколько угодно, а копия у проекта остаётся одна, последняя.
+                if let Some(aside) = aside {
+                    self.home.stays_with(&aside);
+                }
             })?;
         self.opened_instead_of(asked.project, kept.as_deref())
     }
@@ -142,9 +151,14 @@ impl ProjectActions {
     }
 }
 
-fn no_kept_copy() -> Refusal {
+/// `silent` — сколько мест, где она могла бы лежать, так и не ответило: стоит спросить ещё раз.
+fn no_kept_copy(silent: usize) -> Refusal {
     let refusal = Refusal::new(RefusalCode::NotFound).because(reasons::PROJECT_NO_KEPT_COPY);
-    refusal.in_field("copy")
+    let refusal = refusal.in_field("copy");
+    match silent {
+        0 => refusal,
+        silent => refusal.with("silent_places", silent),
+    }
 }
 
 fn not_read(why: &LoadError) -> Refusal {

@@ -49,6 +49,7 @@ use super::knobs::{KnobValuesFile, knob_values_file};
 use super::labels::labels_file;
 use super::leads::lead_file;
 use super::luts::lut_files;
+use super::marks::WorkMarks;
 use super::masks::masks_file;
 use super::motions::motions_file;
 use super::outside::choices_file;
@@ -71,6 +72,7 @@ pub struct ProjectRecord<'a> {
     view: WindowView,
     next_number: Option<u64>,
     variants: Option<&'a Variants>,
+    marks: Option<&'a WorkMarks>,
 }
 
 impl<'a> ProjectRecord<'a> {
@@ -82,6 +84,7 @@ impl<'a> ProjectRecord<'a> {
             view: WindowView::USUAL,
             next_number: Some(document.free_number()),
             variants: None,
+            marks: None,
         }
     }
 
@@ -96,6 +99,15 @@ impl<'a> ProjectRecord<'a> {
     pub const fn with_variants(self, variants: &'a Variants) -> Self {
         Self {
             variants: Some(variants),
+            ..self
+        }
+    }
+
+    /// То же вместе с тем, какая работа в эту запись вошла.
+    #[must_use]
+    pub const fn marked(self, marks: &'a WorkMarks) -> Self {
+        Self {
+            marks: Some(marks),
             ..self
         }
     }
@@ -119,6 +131,7 @@ impl<'a> ProjectRecord<'a> {
             view: WindowView::USUAL,
             next_number: None,
             variants: None,
+            marks: None,
         }
     }
 }
@@ -137,6 +150,7 @@ pub fn encode<'a>(record: impl Into<ProjectRecord<'a>>) -> Result<Vec<u8>, Write
         view,
         next_number,
         variants,
+        marks,
     } = record.into();
     let project = project_file(document, next_number);
     // Счёт номеров у веток общий с главной, поэтому и записан он у них одинаково: отличием он не станет.
@@ -154,6 +168,7 @@ pub fn encode<'a>(record: impl Into<ProjectRecord<'a>>) -> Result<Vec<u8>, Write
             copied_from: identity.copied_from.map(|id| id.to_string()),
         }),
         view: (view != WindowView::USUAL).then(|| view.into()),
+        marks: marks.cloned().unwrap_or_default(),
         // Описание документа.
         project,
         variants,

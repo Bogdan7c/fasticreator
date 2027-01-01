@@ -542,6 +542,7 @@ pub fn save_event_text(
         SaveEvent::ProjectOpened { file, .. } => Some(open_notice(&file.path, file.lost.len())),
         SaveEvent::VersionKept { .. } => Some("Your version is kept as a copy.".to_string()),
         SaveEvent::CopyStays { .. } => Some(COPY_STAYS.to_string()),
+        SaveEvent::NoSafetyCopy { why } => Some(no_safety_copy_text(why)),
         SaveEvent::VersionNotKept { why } => Some(format!(
             "Your version could not be kept as a copy: {}. Nothing was changed.",
             not_kept_text(why)

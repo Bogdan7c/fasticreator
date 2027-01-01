@@ -168,6 +168,9 @@ impl ProjectDesk {
     fn is_not_opened(&mut self, leaving: &Leaving) -> Option<PathBuf> {
         self.parted_at = None;
         self.has_refused_to_save = false;
+        if let Some(aside) = leaving.aside.clone() {
+            self.home.chore(move |home| home.stays_with(&aside));
+        }
         leaving.kept_copy().map(Path::to_owned)
     }
 }

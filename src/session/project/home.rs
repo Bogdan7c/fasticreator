@@ -10,6 +10,7 @@ use super::{
     copies::KeptCopy,
     file::ProjectFile,
     has_nothing_to_lose,
+    lineage::Lineage,
     names::{ChosenFile, Destination, Spot, Wanted},
     places::SafePlaces,
     queue::{FileQueue, NewestSafe, SnapshotNumber, Turn},
@@ -22,8 +23,9 @@ use crate::{
     model::{project::Project, window_view::WindowView},
     project_file::{
         AtomicProjectWriter, Consent, FileTrouble, LoadError, Locks, OwnFile, ProjectWriter,
+        WorkMarks,
     },
-    saving::Autosaving,
+    saving::{Autosaving, SafetyCopies},
 };
 use kernel::{
     AutosaveStart, Cause, Host, Moment, Opened, ProjectTurn, Whole, WorkVersion, reasons,
@@ -50,8 +52,15 @@ pub(super) struct Home {
     writer: Arc<dyn ProjectWriter + Sync>,
     /// Пишет ли проект себя сам. По этому же выбору решают, трогать ли его файл в самом конце.
     autosaving: Mutex<Autosaving>,
+    /// Кладут ли страховочные копии, пока проект открыт.
+    safety_copies: Mutex<SafetyCopies>,
+    /// Лишние копии убирает один: двое, каждый со своей новой, убрали бы друг друга обе.
+    pub(super) tidying: Mutex<()>,
     /// Куда класть работу, которой нет места в своём файле.
     safe_places: Mutex<SafePlaces>,
+    /// Проверкам: отложили ли работу, когда проект сменили. `None` — с прошлого вопроса его не меняли.
+    #[cfg(test)]
+    was_put_aside: Mutex<Option<bool>>,
     /// Файлы, где проект этого сеанса жил, и копии, которые легли. Рядом с ними и ищут оставшееся: проект оттуда мог давно уйти.
     visited: Mutex<BTreeSet<PathBuf>>,
 }
@@ -73,9 +82,12 @@ pub(super) struct Place {
     seen_as: Option<Look>,
     /// Который это проект по счёту.
     pub(super) turn: ProjectTurn,
+    /// Человек с ним уже расстался, хотя другого не открыл: окно закрывают. Копия, которую дописали после этого, — часть того, от чего он отказался.
+    pub(super) is_parted_with: bool,
     /// Файл, в который нынешний проект пишут, пока запись не принята.
     pub(super) claimed: Option<PathBuf>,
     newest_safe: NewestSafe,
+    lineage: Lineage,
 }
 
 /// Взгляд, который помнит файл проекта: как смотрят и на какую ветку.
@@ -113,10 +125,11 @@ pub(super) struct Taken {
     pub number: SnapshotNumber,
     pub newest_safe: NewestSafe,
     pub locks: Locks,
+    pub marks: WorkMarks,
 }
 
 /// До какого места дошла работа открытого проекта.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Reached {
     /// Который это проект по счёту.
     pub(super) turn: ProjectTurn,
@@ -128,6 +141,8 @@ pub struct Reached {
 pub struct At {
     pub lives: Lives,
     pub look: Look,
+    /// Какая работа там уже лежит.
+    pub marks: WorkMarks,
 }
 
 /// Где проект лежит.
@@ -183,7 +198,11 @@ impl ProjectHome {
             chores: Chores::default(),
             writer,
             autosaving: Mutex::new(never),
+            safety_copies: Mutex::new(SafetyCopies::OFF),
+            tidying: Mutex::default(),
             safe_places: Mutex::default(),
+            #[cfg(test)]
+            was_put_aside: Default::default(),
             visited: Mutex::default(),
         }))
     }
@@ -227,8 +246,10 @@ impl ProjectHome {
     pub(super) fn take(&self, host: &Host) -> Taken {
         // Проект меняют под этим же замком.
         let place = whole(&self.0.place);
+        let work = host.work();
         Taken {
-            work: host.work(),
+            marks: place.lineage.until(work.1),
+            work,
             turn: place.turn,
             former: place.lives_at(),
             copies: place.copies.clone(),
@@ -241,13 +262,13 @@ impl ProjectHome {
     /// Работа проекта `turn` легла ещё и в эту копию.
     pub fn is_kept_in(&self, copy: KeptCopy, turn: ProjectTurn) {
         let mut place = whole(&self.0.place);
-        if place.turn == turn {
+        if place.turn == turn && !place.is_parted_with {
             place.copies.push(copy);
             return;
         }
         drop(place);
         // С тем проектом человек уже расстался.
-        self.chore(move |_| copy.leave());
+        self.chore(move |home| home.leave_copy(&copy));
     }
 
     /// Какой проект открыт и до какого места дошла его работа: одно без другого ничего не значит.
@@ -307,6 +328,14 @@ impl ProjectHome {
         *whole(&self.0.autosaving)
     }
 
+    pub fn safety_copies(&self) -> SafetyCopies {
+        *whole(&self.0.safety_copies)
+    }
+
+    pub(super) fn set_safety_copies(&self, wanted: SafetyCopies) {
+        *whole(&self.0.safety_copies) = wanted;
+    }
+
     pub(super) fn set_autosaving(&self, wanted: Autosaving) {
         *whole(&self.0.autosaving) = wanted;
     }
@@ -334,6 +363,13 @@ impl ProjectHome {
         let place = Place::of(at);
         self.has_moved(&place);
         *whole(&self.0.place) = place;
+    }
+
+    /// Проект живёт в этом файле. Лежит тот среди копий — впредь о нём не спрашивают: человек знает, что это его проект.
+    fn lives_in(&self, file: &Path) {
+        if self.safe_places().is_among_copies(file) {
+            KeptCopy::is_a_project(file);
+        }
     }
 
     fn has_moved(&self, place: &Place) {
@@ -367,13 +403,27 @@ impl ProjectHome {
             self.chore(move |_| drop(next));
             return Err(refusal);
         }
+        #[cfg(test)]
+        whole(&self.0.was_put_aside).get_or_insert(aside.is_some());
         let turn = host.project_turn();
+        let home = next.own.as_ref().map(|own| own.file.real().to_owned());
         self.has_moved(&next);
         let former = std::mem::replace(&mut *place, Place { turn, ..next });
         place.tell_trouble(host);
         drop(place);
-        self.chore(move |home| home.leave(&former, aside.as_ref()));
+        self.chore(move |this| {
+            this.leave(&former, aside.as_ref());
+            if let Some(home) = home {
+                this.lives_in(&home);
+            }
+        });
         Ok(())
+    }
+
+    /// Отложили ли работу копией, когда проект сменили в первый раз после прошлого вопроса.
+    #[cfg(test)]
+    pub fn was_put_aside(&self) -> bool {
+        whole(&self.0.was_put_aside).take().unwrap_or_default()
     }
 
     /// Рассказывает клиентам, что в файл не записать. Сессия узнаёт об этом сама, кроме одного раза: когда родилась позже файла.
@@ -411,6 +461,7 @@ impl ProjectHome {
         place.claimed = Some(target.own.file.real().to_owned());
         let view = view.unwrap_or(place.look.window);
         let what = What::Project {
+            marks: place.lineage.until(begin.at),
             begin,
             view,
             file: OnceLock::new(),
@@ -456,6 +507,7 @@ impl ProjectHome {
             AutosaveStart::Project(begin) => {
                 place.claimed = Some(own.file.real().to_owned());
                 What::Project {
+                    marks: place.lineage.until(begin.at),
                     begin,
                     view,
                     file: OnceLock::new(),
@@ -539,6 +591,9 @@ impl ProjectHome {
             former.file.let_go();
         }
         moved_in.iter().for_each(KeptCopy::is_a_project_now);
+        if kept.is_some() {
+            self.lives_in(saving.file.real());
+        }
         // Работа всех веток легла в свой файл. Копия, в которой за это время появилось что-то новее, остаётся.
         if let Some(saved) = kept {
             self.has_been_at(&saving.path);
@@ -584,6 +639,7 @@ impl Place {
             own,
             copies,
             look: at.look,
+            lineage: Lineage::after(at.marks),
             ..Self::default()
         }
     }

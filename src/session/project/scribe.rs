@@ -2,28 +2,40 @@
 //!
 //! Срок считает он сам, а не кадр окна. Свёрнутому и закрытому другим окну рабочий стол кадров не заказывает, и всё, что ждёт
 //! кадра, в нём стоит; а работа человека обязана дойти до файла и тогда. У окна и у службы писарь один и тот же.
+//!
+//! Он же отвечает за правило: **несохранённая работа старше срока всегда есть на диске**. Файла у проекта может ещё не быть, он может быть занят,
+//! изменён снаружи или не писаться, а автосохранение человек мог и выключить. Тогда работа ложится страховочной копией в сторону, и вылет или обрыв
+//! питания стоит человеку не больше одного срока. Зависший файл этому не мешает: пишет его рука ([`Hand`]), а писарь, пока её ждёт, продолжает
+//! беречь.
 use super::{
-    aside::PutAside,
+    PLACE_ANSWERS_WITHIN,
+    aside::{NotSafe, PutAside},
     copies::{NotKept, Work},
-    home::ProjectHome,
+    home::{ProjectHome, Reached, whole},
+    in_time::within,
     names::Spot,
     saving::{Saving, StoreError},
 };
 use crate::{
     editor::AutosaveScope,
     project_file::{FileTrouble, ProjectWriter},
-    saving::{Autosaving, SaveReason},
+    saving::{Autosaving, SafetyCopies, SaveReason},
+    terminal::say,
 };
 use kernel::{Host, ProjectTurn};
 use std::{
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
         mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
     thread::JoinHandle,
     time::{Duration, Instant},
 };
+
+/// Насколько страховочная копия уступает записи в файл. Сроки у неё и автосохранения обычно одни, и без этого одну и ту же работу писали бы дважды: сперва
+/// в сторону, а мгновением позже в файл. Не настройка: срок этим удлиняется на секунду, а дольше пишет только больной диск.
+const AUTOSAVE_GOES_FIRST: Duration = Duration::from_secs(1);
 
 /// Что рассказывает писарь. Ядро обо всём этом уже знает.
 #[derive(Debug)]
@@ -34,6 +46,8 @@ pub enum Told {
     Stuck(Spot, FileTrouble, SaveReason),
     /// Работу положили в сторону или не вышло.
     PutAside(Result<PutAside, NotKept>),
+    /// Работы нет в файле, и страховочной копии не нашлось надёжного места. Говорят об этом один раз, пока место не найдётся.
+    NotSafe(NotSafe),
 }
 
 /// Чем кончилась запись. Проект за это время могли и сменить: тогда ответ не о нынешнем.
@@ -60,6 +74,8 @@ enum Job {
     /// Проверкам ждать настоящего срока некогда.
     #[cfg(test)]
     TimeIsUp,
+    #[cfg(test)]
+    CopyIsDue,
 }
 
 pub struct Scribe {
@@ -83,11 +99,16 @@ impl Scribe {
         let unfinished = Arc::<AtomicUsize>::default();
         let desk = Desk {
             unfinished: unfinished.clone(),
+            hand: Hand {
+                host: host.clone(),
+                home: home.clone(),
+                writer: Arc::new(Mutex::new(writer)),
+            },
             host,
             home: home.clone(),
-            writer,
             tell: Box::new(tell),
             told: None,
+            safety: Safety::default(),
         };
         let thread = std::thread::Builder::new()
             .name("fasticreator-save".to_owned())
@@ -129,11 +150,24 @@ impl Scribe {
         self.send(Job::NewChoice);
     }
 
+    /// Класть ли страховочные копии и как часто. Действует так же.
+    pub fn keep_copies(&self, wanted: SafetyCopies) {
+        self.home.set_safety_copies(wanted);
+        self.send(Job::NewChoice);
+    }
+
     /// Уходит. Диск не отвечает — его не ждут: зовут это, когда работа уже сбережена.
     pub fn leave(mut self) {
         if self.is_busy() {
             drop(self.thread.take());
         }
+    }
+
+    /// Вышел срок страховочной копии.
+    #[cfg(test)]
+    pub fn copy_is_due(&self) {
+        self.unfinished.fetch_add(1, Ordering::AcqRel);
+        self.send(Job::CopyIsDue);
     }
 
     #[cfg(test)]
@@ -164,36 +198,75 @@ impl Drop for Scribe {
     }
 }
 
+/// Рука писаря: всё, для чего нужен диск под файлом проекта. Диск бывает и зависшим, и ждать его сам писарь не вправе: за ним ещё и копии.
+#[derive(Clone)]
+struct Hand {
+    host: Host,
+    home: ProjectHome,
+    writer: Arc<Mutex<Box<dyn ProjectWriter>>>,
+}
+
+impl Hand {
+    fn carry_out(&self, saving: &Saving) -> Result<(), StoreError> {
+        // Писарь отдаёт руке по одному делу, и ждать здесь некого.
+        let writer = whole(&self.writer);
+        saving.carry_out(&self.host, &**writer)
+    }
+}
+
 /// То, что лежит у писаря на столе.
 struct Desk {
     unfinished: Arc<AtomicUsize>,
+    hand: Hand,
     host: Host,
     home: ProjectHome,
-    writer: Box<dyn ProjectWriter>,
     tell: Box<dyn FnMut(Told) + Send>,
     /// О чём человеку уже сказали, и в котором проекте.
     told: Option<(ProjectTurn, FileTrouble)>,
+    safety: Safety,
+}
+
+/// Что писарь помнит о страховочных копиях.
+#[derive(Default)]
+struct Safety {
+    period: Period,
+    /// Докуда дошла работа, которая лежит в последней из них.
+    kept: Option<Reached>,
+    /// Надёжного места не нашлось, и об этом уже сказали.
+    is_homeless: bool,
+}
+
+/// Чего ждёт писарь.
+struct Left {
+    until_autosave: Option<Duration>,
+    until_copy: Option<Duration>,
+}
+
+impl Left {
+    fn nearest(&self) -> Option<Duration> {
+        let both = [self.until_autosave, self.until_copy];
+        both.into_iter().flatten().min()
+    }
 }
 
 impl Desk {
     fn work(mut self, asked: &Receiver<Job>) {
         let mut period = Period::beginning(Instant::now());
+        self.safety.period = Period::beginning(Instant::now());
         loop {
-            let left = period.left(self.home.autosaving(), Instant::now());
-            let job = match left {
+            let left = self.left(&mut period, Instant::now());
+            let job = match left.nearest() {
                 Some(left) => asked.recv_timeout(left),
                 None => asked.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
             match job {
                 Ok(Job::Write(saving, reason)) => {
-                    self.write(&saving, reason);
-                    // Запись кончилась, и её файл больше никого не держит.
-                    drop(saving);
+                    self.write(saving, reason);
                     self.unfinished.fetch_sub(1, Ordering::AcqRel);
                 }
                 Ok(Job::NewChoice) => {}
                 Ok(Job::LookAgain) => {
-                    if let Some((spot, trouble)) = self.home.look_again(&self.host) {
+                    if let Some((spot, trouble)) = self.look_again() {
                         (self.tell)(Told::Stuck(spot, trouble, SaveReason::User));
                     }
                     self.unfinished.fetch_sub(1, Ordering::AcqRel);
@@ -209,31 +282,156 @@ impl Desk {
                     self.save_itself();
                     self.unfinished.fetch_sub(1, Ordering::AcqRel);
                 }
-                Err(RecvTimeoutError::Timeout) => {
-                    self.unfinished.fetch_add(1, Ordering::AcqRel);
-                    self.save_itself();
+                #[cfg(test)]
+                Ok(Job::CopyIsDue) => {
+                    self.keep_safe();
                     self.unfinished.fetch_sub(1, Ordering::AcqRel);
-                    period = Period::beginning(Instant::now());
+                }
+                Err(RecvTimeoutError::Timeout) => {
+                    let left = self.left(&mut period, Instant::now());
+                    // Сперва файл: что легло в него, в копии уже не нуждается.
+                    if left.until_autosave.is_some_and(|left| left.is_zero()) {
+                        self.unfinished.fetch_add(1, Ordering::AcqRel);
+                        self.save_itself();
+                        self.unfinished.fetch_sub(1, Ordering::AcqRel);
+                        period = Period::beginning(Instant::now());
+                    }
+                    self.keep_safe_in_time();
                 }
                 Err(RecvTimeoutError::Disconnected) => return,
             }
         }
     }
 
-    fn write(&mut self, saving: &Saving, reason: SaveReason) {
-        let stored = saving.carry_out(&self.host, &*self.writer);
+    /// Сколько ждать каждого срока. Автосохранению, которое вот-вот наступит, копия уступает.
+    fn left(&mut self, period: &mut Period, now: Instant) -> Left {
+        let until_autosave = period.left(self.home.autosaving(), now);
+        let until_copy = self.until_copy(now).map(|copy| match until_autosave {
+            Some(save) if save > copy && save - copy <= AUTOSAVE_GOES_FIRST => save,
+            _ => copy,
+        });
+        Left {
+            until_autosave,
+            until_copy,
+        }
+    }
+
+    fn until_copy(&mut self, now: Instant) -> Option<Duration> {
+        let SafetyCopies { is_on, every } = self.home.safety_copies();
+        self.safety.period.left(Autosaving { is_on, every }, now)
+    }
+
+    /// Кладёт копию, если вышел её срок.
+    fn keep_safe_in_time(&mut self) {
+        let now = Instant::now();
+        if self.until_copy(now).is_some_and(|left| left.is_zero()) {
+            // Отсчёт начинают раньше, чем смотрят на работу: правка, которая выйдет, пока копию пишут, ждать лишнего не должна.
+            self.safety.period = Period::beginning(now);
+            self.keep_safe();
+        }
+    }
+
+    /// Кладёт копию работы, которой нет в её файле. Движение, которое ещё под рукой, в неё не входит, и ждать его незачем. Не поменялось ничего — не
+    /// пишут тоже ничего.
+    fn keep_safe(&mut self) {
+        let reached = self.home.reached(&self.host);
+        if !self.home.has_work(&self.host) {
+            // Работа вернулась к той, что лежит в файле: копия того, от чего отказались, ни к чему.
+            if self.safety.kept.take().is_some() {
+                let home = self.home.clone();
+                within(&|| PLACE_ANSWERS_WITHIN, move || {
+                    home.is_safe_in_file(reached);
+                });
+            }
+            return;
+        }
+        if self.safety.kept == Some(reached) {
+            return;
+        }
+        let work = Arc::new(Work::of(&self.host, &self.home));
+        let kept = self.home.keep_safe(&work, &|| PLACE_ANSWERS_WITHIN);
+        let was_homeless = std::mem::replace(&mut self.safety.is_homeless, kept.is_err());
+        match kept {
+            Ok(_) => self.safety.kept = Some(work.reached()),
+            Err(why) if !was_homeless => (self.tell)(Told::NotSafe(why)),
+            Err(_) => {}
+        }
+    }
+
+    /// Отдаёт дело руке и ждёт её. Ждать приходится сколько угодно, и страховочные копии тем временем ложатся: места у них другие.
+    fn by_hand<Done: Send + 'static>(
+        &mut self,
+        act: impl FnOnce(&Hand) -> Done + Send + 'static,
+    ) -> Done {
+        let (tell, told) = channel();
+        let (hand, act) = (self.hand.clone(), Arc::new(Mutex::new(Some(act))));
+        let working = std::thread::Builder::new()
+            .name("fasticreator-hand".to_owned())
+            .spawn({
+                let (hand, act) = (hand.clone(), act.clone());
+                move || {
+                    if let Some(act) = whole(&act).take() {
+                        // Ждут всегда: уходя, писарь дожидается и руки.
+                        let _ = tell.send(act(&hand));
+                    }
+                }
+            });
+        let working = match working {
+            Ok(working) => working,
+            Err(error) => {
+                // Второго потока система не дала: копии подождут, а файл — нет.
+                say(format_args!("The project is saved without help: {error}"));
+                let act = whole(&act).take();
+                return match act {
+                    Some(act) => act(&hand),
+                    None => unreachable!("поток не начался, и дела никто не брал"),
+                };
+            }
+        };
+        let began = Instant::now();
+        loop {
+            // Исправный диск отвечает раньше, и копия записанного уже не нужна.
+            let hopes = AUTOSAVE_GOES_FIRST.saturating_sub(began.elapsed());
+            let done = match self.until_copy(Instant::now()) {
+                Some(left) => told.recv_timeout(left.max(hopes)),
+                None => told.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            };
+            match done {
+                Ok(done) => return done,
+                Err(RecvTimeoutError::Timeout) => self.keep_safe_in_time(),
+                // Рука упала, и писарь падает вместе с ней: о проекте, который так не записать, надо узнать сразу.
+                Err(RecvTimeoutError::Disconnected) => match working.join() {
+                    Err(why) => std::panic::resume_unwind(why),
+                    Ok(()) => unreachable!("рука ушла, ничего не сказав"),
+                },
+            }
+        }
+    }
+
+    fn look_again(&mut self) -> Option<(Spot, FileTrouble)> {
+        self.by_hand(|hand| hand.home.look_again(&hand.host))
+    }
+
+    /// Пишет файл и говорит, лёг ли он.
+    fn write(&mut self, saving: Box<Saving>, reason: SaveReason) -> bool {
+        let (spot, is_at_home) = (saving.spot(), saving.is_at_home());
+        let is_counter = saving.is_counter();
+        // Запись кончилась, и её файл больше никого не держит: рука его и отпускает.
+        let stored = self.by_hand(move |hand| hand.carry_out(&saving));
         if let Err(StoreError::NotStored(why)) = &stored
-            && !saving.is_counter()
+            && !is_counter
         {
             self.told = why.trouble().map(|trouble| (self.home.turn(), trouble));
         }
+        let is_stored = stored.is_ok();
         (self.tell)(Told::Ended(Ended {
-            spot: saving.spot(),
-            is_at_home: saving.is_at_home(),
+            spot,
+            is_at_home,
             reason,
-            is_counter: saving.is_counter(),
+            is_counter,
             stored,
         }));
+        is_stored
     }
 
     fn save_itself(&mut self) {
@@ -244,7 +442,7 @@ impl Desk {
             if !has_work && matches!(trouble, FileTrouble::ChangedOutside { .. }) {
                 return;
             }
-            if let Some((spot, trouble)) = self.home.look_again(&self.host) {
+            if let Some((spot, trouble)) = self.look_again() {
                 let turn = self.home.turn();
                 let is_known = |(known, told): (ProjectTurn, FileTrouble)| {
                     known == turn && told.is_like(trouble)
@@ -257,17 +455,28 @@ impl Desk {
             }
         }
         self.told = None;
+        let began = Instant::now();
         let scope = AutosaveScope::Everything;
-        if let Some(saving) = self.home.begin_autosave(&self.host, scope) {
-            self.write(&saving, SaveReason::Autosave);
+        if let Some(saving) = self.home.begin_autosave(&self.host, scope)
+            && self.write(Box::new(saving), SaveReason::Autosave)
+        {
+            // Всё до этого мига лежит в файле, и срок копии считают отсюда: правка, которая вышла, пока файл писали, подождёт следующего.
+            self.safety.period = Period::beginning(began);
         }
     }
 }
 
 /// Сколько осталось до следующей записи.
+#[derive(Clone, Copy)]
 struct Period {
     since: Instant,
     was_on: bool,
+}
+
+impl Default for Period {
+    fn default() -> Self {
+        Self::beginning(Instant::now())
+    }
 }
 
 impl Period {

@@ -14,6 +14,7 @@ mod recording;
 pub mod scopes;
 pub mod touched;
 pub mod tree;
+mod unsaved_work;
 mod voice;
 
 pub use detail::DetailSettings;
@@ -22,6 +23,7 @@ pub use frame_formats::{FrameFormatSettings, KeepCare};
 pub use frame_snap::FrameSnapSettings;
 pub use pages::SettingsPage;
 pub use recording::RecordingSettings;
+pub use unsaved_work::UnsavedWorkSettings;
 pub use voice::VoiceSettings;
 
 /// Что владелец решил о файле.

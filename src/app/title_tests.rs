@@ -295,6 +295,9 @@ fn an_absent_font_does_not_hide_absent_files() {
                 media: MediaId::from_value(7),
                 path: None,
             }],
+            seen: None,
+            marks: Default::default(),
+            is_older_than_its_file: false,
         }),
         leaving: parting.into(),
     }]);

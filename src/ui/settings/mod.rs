@@ -35,7 +35,7 @@ use crate::{
     workspace::{
         DetailSettings, NoiseSettings, ObjectMaskSettings, OccupiedSettings, OriginalsSettings,
         ProxySettings, RenderCacheSettings, SmoothSettings, StorageSettings, TrackingSettings,
-        VoiceSettings, WorkspaceAction, WorkspaceSettings,
+        UnsavedWorkSettings, VoiceSettings, WorkspaceAction, WorkspaceSettings,
     },
 };
 use egui::{
@@ -63,6 +63,7 @@ pub enum SettingsAction {
     ToggleFrameSnap,
     /// Длина новых появлений и уходов; `None` — у каждого движения своя.
     SetMotionSeconds(Option<f32>),
+    SetUnsavedWork(Touched<UnsavedWorkSettings>),
     SetVoice(Touched<VoiceSettings>),
     SetTracking(Touched<TrackingSettings>),
     SetObjectMasks(Touched<ObjectMaskSettings>),

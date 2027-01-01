@@ -10,7 +10,7 @@
 //!
 //! Диск при этом бывает и зависшим. Поэтому окно само не убирает ничего: оно просит ([`ProjectHome::chore`]), а делает это другой поток.
 use super::{
-    KeptCopy, Lifetime, PutAside, Reached, SafePlaces, Work,
+    KeptCopy, LeftCopy, Lifetime, PutAside, Reached, SafePlaces, Work,
     home::{Place, ProjectHome, whole},
 };
 use crate::{project_file::OwnFile, terminal::say};
@@ -28,18 +28,16 @@ use std::{
 pub(super) struct Confirmed {
     turn: ProjectTurn,
     saved: Moment,
-    file: Arc<OwnFile>,
-    kind: Kind,
+    place: Where,
 }
 
 /// Чем это место приходится проекту.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
+enum Where {
     /// Его собственный файл: сюда работу просили записать, и копии отслужили все.
-    OwnFile,
+    OwnFile(Arc<OwnFile>),
     /// Ещё одна копия, которая проживёт столько. Прежнюю свою она заменяет, а спасённую — нет: какой человек её открыл, такой она и лежит,
     /// пока он не сохранит проект.
-    Copy(Lifetime),
+    Copy(KeptCopy, Lifetime),
 }
 
 /// Что делать с копией, раз её работа есть и в другом месте.
@@ -58,34 +56,49 @@ impl Confirmed {
         Self {
             turn,
             saved,
-            file: Arc::clone(file),
-            kind: Kind::OwnFile,
+            place: Where::OwnFile(Arc::clone(file)),
         }
     }
 
     pub fn in_copy(work: &Work, copy: &KeptCopy, lives: Lifetime) -> Self {
         Self {
-            kind: Kind::Copy(lives),
-            ..Self::in_file(work.turn, work.at, copy.file())
+            turn: work.turn,
+            saved: work.at,
+            place: Where::Copy(copy.clone(), lives),
+        }
+    }
+
+    fn file(&self) -> &Arc<OwnFile> {
+        match &self.place {
+            Where::OwnFile(file) => file,
+            Where::Copy(copy, _) => copy.file(),
+        }
+    }
+
+    /// Сверяет место с диском. Копии мало лежать: прежнюю она заменит, только если и предложат потом её.
+    fn is_in_place(&self) -> bool {
+        match &self.place {
+            Where::OwnFile(file) => file.is_as_we_left(),
+            Where::Copy(copy, _) => copy.will_be_offered(),
         }
     }
 
     /// Что ждёт эту копию, если место и правда на месте. Спрашивает диск.
     fn fate_of(&self, copy: &KeptCopy, places: &SafePlaces) -> Fate {
-        if copy.file().real() == self.file.real() || !copy.is_covered_by(self.saved) {
+        if copy.file().real() == self.file().real() || !copy.is_covered_by(self.saved) {
             return Fate::Stays;
         }
-        match self.kind {
-            Kind::OwnFile if copy.is_rescued() => Fate::GoesWithAncestors,
-            Kind::OwnFile => Fate::Goes,
+        match self.place {
+            Where::OwnFile(_) if copy.is_rescued() => Fate::GoesWithAncestors,
+            Where::OwnFile(_) => Fate::Goes,
             // Ту, что лежит на диске, не заменит та, которую сотрёт перезагрузка.
-            Kind::Copy(Lifetime::UntilRestart)
+            Where::Copy(_, Lifetime::UntilRestart)
                 if places.lifetime_of(copy.path()) == Lifetime::Lasting =>
             {
                 Fate::Stays
             }
-            Kind::Copy(_) if copy.is_rescued() => Fate::StaysQuiet,
-            Kind::Copy(_) => Fate::Goes,
+            Where::Copy(..) if copy.is_rescued() => Fate::StaysQuiet,
+            Where::Copy(..) => Fate::Goes,
         }
     }
 }
@@ -185,6 +198,11 @@ impl ProjectHome {
             }
             place.copies.clone()
         };
+        // Убирает уже другой — не ждут: лишняя копия уйдёт со следующей записью. А убирать вдвоём нельзя: каждый успел бы увидеть чужую новую копию на
+        // месте и убрать её.
+        let Ok(_alone) = self.0.tidying.try_lock() else {
+            return;
+        };
         let gone = self.remove_spare(&copies, confirmed);
         // Диска к этому мигу уже не касаются.
         let mut place = whole(&self.0.place);
@@ -202,7 +220,7 @@ impl ProjectHome {
             .map(|copy| (copy, confirmed.fate_of(copy, &places)));
         let spare: Vec<_> = spare.filter(|(_, fate)| *fate != Fate::Stays).collect();
         // Место, где та же работа, читают и сверяют, только когда и правда есть что убирать.
-        if spare.is_empty() || !confirmed.file.is_as_we_left() {
+        if spare.is_empty() || !confirmed.is_in_place() {
             return Vec::new();
         }
         let gone = spare.into_iter().filter(|(copy, fate)| match fate {
@@ -243,7 +261,7 @@ impl ProjectHome {
             .iter()
             .filter(|copy| !copy.ancestors().is_empty())
             .peekable();
-        if heirs.peek().is_some() && confirmed.file.is_as_we_left() {
+        if heirs.peek().is_some() && confirmed.is_in_place() {
             // Помнить о них после этого некому: копия, где они названы, стала проектом.
             for copy in heirs.filter(|copy| !self.remove_ancestors(copy)) {
                 let path = copy.path().display();
@@ -263,17 +281,39 @@ impl ProjectHome {
             self.remove_spare(&former.copies, &confirmed)
         });
         // О той, что отложена, человеку ещё скажут: при следующем запуске.
+        if let Some(aside) = aside {
+            aside.copy().let_go();
+        }
         let mut done = gone.unwrap_or_default();
         done.extend(aside.map(|aside| aside.copy().clone()));
         let left = former.copies.iter();
         left.filter(|copy| !done.iter().any(|done| done.is_same(copy)))
-            .for_each(KeptCopy::leave);
+            .for_each(|copy| self.leave_copy(copy));
     }
 
     /// Человек расстаётся с проектом, не записав его. Копии с его работой остаются лежать.
     pub fn part_with_copies(&self) {
-        let copies = std::mem::take(&mut whole(&self.0.place).copies);
-        self.chore(move |_| copies.iter().for_each(KeptCopy::leave));
+        let copies = {
+            let mut place = whole(&self.0.place);
+            place.is_parted_with = true;
+            std::mem::take(&mut place.copies)
+        };
+        self.chore(move |home| copies.iter().for_each(|copy| home.leave_copy(copy)));
+    }
+
+    /// Копия остаётся лежать, а спрашивать о ней больше не станут, даже если папка её закрыта и записать это рядом с ней нельзя.
+    pub(super) fn leave_copy(&self, copy: &KeptCopy) {
+        if !copy.leave() {
+            self.safe_places().remembers_told(&copy.as_left());
+        }
+    }
+
+    /// Человек о найденной копии знает: ему её показали.
+    pub fn is_told_about(&self, copy: &LeftCopy) {
+        if let Err(error) = KeptCopy::is_told(&copy.path) {
+            say(format_args!("{}: {error}", copy.path.display()));
+            self.safe_places().remembers_told(copy);
+        }
     }
 
     /// Программа закрывается: файл отпускают, и другое окно сможет в него писать.

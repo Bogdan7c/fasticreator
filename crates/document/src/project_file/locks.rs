@@ -14,6 +14,9 @@ use std::{
 /// Сколько раз переспросить, когда замок занят, а рядом его берёт наш же поток: занял, возможно, он и просто не успел об этом сказать.
 /// Не настройка: между тем и другим нет ничего, кроме записи в память.
 const ASKS: u32 = 50;
+/// Столько раз из них переспрашивают о замке, который держит другая программа. Соседнее окно, когда ищет оставшиеся копии, берёт его на мгновение — узнать,
+/// свободен ли. Поверить этому мгновению — открыть проект «занятым», хотя его никто не держит.
+const ASKS_OTHERS: u32 = 10;
 const ASKS_EVERY: Duration = Duration::from_millis(1);
 
 /// Копия — о тех же замках.
@@ -54,7 +57,7 @@ impl Locks {
     /// помеха.
     pub(super) fn take(&self, real: &Path) -> Result<Arc<FileLock>, NoLock> {
         let _taker = self.begin_taking(real);
-        for _ in 0..ASKS {
+        for asked in 1..=ASKS {
             if let Whose::Ours(lock) = self.whose(real)
                 && lock.is_held()
             {
@@ -67,8 +70,8 @@ impl Locks {
             }
             match self.whose(real) {
                 Whose::Ours(lock) => return Ok(lock),
-                Whose::MaybeOurs => std::thread::sleep(ASKS_EVERY),
-                Whose::Theirs => break,
+                Whose::Theirs if asked >= ASKS_OTHERS => break,
+                Whose::MaybeOurs | Whose::Theirs => std::thread::sleep(ASKS_EVERY),
             }
         }
         Err(NoLock::Taken)
@@ -182,6 +185,26 @@ mod tests {
         assert!(matches!(ours.take(&film), Err(NoLock::Taken)));
         drop(elsewhere);
         assert!(ours.files().is_empty(), "о свободном не помнят");
+    }
+
+    /// Соседнее окно взяло замок на мгновение, чтобы узнать, свободен ли. Занятым файл от этого не считают.
+    #[test]
+    fn a_glance_of_a_stranger_is_not_taken_for_a_lock() {
+        let folder = TempDir::new("own-locks-glance");
+        let film = folder.file("film.fcreator");
+        let (ours, theirs) = (Locks::default(), Locks::default());
+        let waits_it_out = || {
+            let glance = theirs.take(&film).unwrap();
+            std::thread::scope(|scope| {
+                scope.spawn(move || {
+                    std::thread::sleep(Duration::from_millis(1));
+                    drop(glance);
+                });
+                ours.take(&film).is_ok()
+            })
+        };
+        // Занятая машина и мгновение растянет, но не всякий раз.
+        assert!((0..5).any(|_| waits_it_out()));
     }
 
     /// Много своих потоков берут замок в один миг. Чужим он не покажется ни одному.

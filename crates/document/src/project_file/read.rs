@@ -12,6 +12,7 @@ use super::effects::{Shelf, copies_of, effect_kind_of, effects_of};
 use super::keyframes::knob_animation_of;
 use super::knobs::knob_values_of;
 use super::luts::luts_of;
+use super::marks::WorkMarks;
 use super::masks::masks_of;
 use super::motions::motions_of;
 use super::music::{instruments_of, music_of, patterns_of, performance_of};
@@ -112,6 +113,8 @@ pub struct LoadedProject {
     pub identity: Option<ProjectIdentity>,
     /// Как на проект смотрели, когда его записывали.
     pub view: WindowView,
+    /// Какая работа в файле лежит.
+    pub marks: WorkMarks,
     // Время последней успешной записи файла: оно берётся у файла, а не у часов отрисовки.
     pub written_at: Option<SystemTime>,
     /// Источники, файлы которых недоступны, во всех ветках: из документа они не выбрасываются.
@@ -128,6 +131,7 @@ pub fn load_document(path: &Path) -> Result<LoadedProject, LoadError> {
         variants,
         identity,
         view,
+        marks,
         is_current_version: _,
     } = decoded;
     // Время сохранения берём у самого файла.
@@ -152,6 +156,7 @@ pub fn load_document(path: &Path) -> Result<LoadedProject, LoadError> {
         variants,
         identity,
         view,
+        marks,
         // Время записи файла.
         written_at,
         // Источники без доступного файла.
@@ -209,6 +214,7 @@ pub(super) struct Decoded {
     pub(super) variants: Variants,
     pub(super) identity: Option<ProjectIdentity>,
     pub(super) view: WindowView,
+    pub(super) marks: WorkMarks,
     /// Записан ли файл этой версией формата, а не прежней.
     pub(super) is_current_version: bool,
 }
@@ -260,6 +266,7 @@ fn decode_record(bytes: &[u8], reads: Reads) -> Result<Decoded, LoadError> {
         variants,
         identity,
         view: view.into(),
+        marks: envelope.marks,
         is_current_version: header.version == FORMAT_VERSION && header.format == FORMAT_NAME,
     })
 }

@@ -11,6 +11,7 @@ mod tests;
 
 use super::{
     error::WriteError,
+    marks::WorkMarks,
     schema::{FORMAT_NAME, FORMAT_VERSION, FileEnvelope},
     write::project_file,
 };
@@ -68,6 +69,7 @@ pub fn blank(document: &Project) -> Result<Blanked, WriteError> {
         version: FORMAT_VERSION,
         identity: None,
         view: None,
+        marks: WorkMarks::default(),
         project: project_file(document, None),
         variants: None,
     };

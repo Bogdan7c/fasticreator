@@ -903,6 +903,9 @@ impl EditorApp {
                 view: WindowView::USUAL,
                 written_at,
                 lost: Vec::new(),
+                seen: None,
+                marks: Default::default(),
+                is_older_than_its_file: false,
             })),
         };
         let parting = self.controller.host().parting_with_all();
@@ -1106,6 +1109,8 @@ impl EditorApp {
         self.follow_dropped_files(ui);
         // Применяем ответы фоновой записи до панелей: подпись сохранения уже свежая.
         self.pump_save();
+        // Место, где искали копии, могло ответить и позже. Ищет его не кадр.
+        self.follow_left_over();
         // Что вышло из просьбы об экспорте и о чём пора сказать. Двигает его не кадр.
         self.follow_exports();
         self.follow_black_box(ui.ctx());
@@ -1473,9 +1478,8 @@ impl EditorApp {
         // Разбираем события по одному.
         for event in events.drain(..) {
             let wanted = match &event {
-                SaveEvent::ProjectOpened { file, .. } => {
-                    Replacement::File(file.path.clone().into())
-                }
+                // Файл могли за это время и подменить, а открыть обещали тот, который выбрали.
+                SaveEvent::ProjectOpened { file, .. } => Replacement::File(file.wanted()),
                 _ => Replacement::New,
             };
             let kept = event.kept_copy().map(std::path::Path::to_owned);
@@ -1514,10 +1518,15 @@ impl EditorApp {
             // Прочитанный файл заменяет документ: он уже проверен целиком.
             SaveEvent::ProjectOpened { file, leaving } => {
                 let opened_from = file.path.clone();
+                let is_older_than_its_file = file.is_older_than_its_file;
                 self.replace_project(Next::File(file), leaving)?;
                 let rescued = self.controller.home().rescued_from();
                 let former = rescued.as_ref().and_then(KeptCopy::former);
-                let name = picker::project_name_from_path(former.unwrap_or(&opened_from));
+                let mut name = picker::project_name_from_path(former.unwrap_or(&opened_from));
+                if is_older_than_its_file {
+                    // Под этим именем лежит работа поновее: предложить его под сохранение — предложить её затереть.
+                    name = notices::rescued_name(&name);
+                }
                 if rescued.is_none() {
                     // Копия — не место для проекта: среди недавних её не держат.
                     self.workspace.remember_project(&opened_from);
@@ -1534,7 +1543,10 @@ impl EditorApp {
                     Some(FileTrouble::LockUnreadable) => Some(notices::LOCK_UNREADABLE_TITLE),
                     Some(FileTrouble::ChangedOutside { .. }) | None => None,
                 };
-                let rescued = rescued.map(|_| notices::RESCUED_HINT);
+                let rescued = rescued.map(|_| match is_older_than_its_file {
+                    true => notices::RESCUED_IS_OLDER_HINT,
+                    false => notices::RESCUED_HINT,
+                });
                 let news = elsewhere.into_iter().chain(rescued).map(str::to_owned);
                 let losses: Vec<_> = news.chain(fonts).chain(effects).collect();
                 if !losses.is_empty() {
