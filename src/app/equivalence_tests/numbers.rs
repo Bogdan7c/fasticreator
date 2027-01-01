@@ -6,11 +6,12 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 /// Имя поля и то, чьи в нём номера.
-const NUMBERED: [(&str, &str); 13] = [
+const NUMBERED: [(&str, &str); 14] = [
     ("revision", VERSION),
     ("operation", OPERATION),
     ("undone", OPERATION),
     ("waited", OPERATION),
+    ("repeats", OPERATION),
     ("client", CLIENT),
     ("of", CLIENT),
     ("to", CLIENT),
@@ -23,6 +24,8 @@ const NUMBERED: [(&str, &str); 13] = [
 ];
 /// Этими же именами зовут и другое: момент монтажа, вид новости. Номер там только число.
 const NUMBER_ONLY: [&str; 2] = ["at", "event"];
+/// А этим — и повтор узора в музыке. Номер там только ключ своей же просьбы.
+const OWN_KEY_ONLY: [&str; 1] = ["repeats"];
 const JOB: &str = "работа";
 const VERSION: &str = "версия";
 const OPERATION: &str = "операция";
@@ -84,7 +87,13 @@ impl Numbers {
                     fields.remove(clock);
                 }
                 for (name, value) in fields.iter_mut() {
-                    let is_number = value.is_u64() || !NUMBER_ONLY.contains(&name.as_str());
+                    let is_number = match name.as_str() {
+                        own if NUMBER_ONLY.contains(&own) => value.is_u64(),
+                        own if OWN_KEY_ONLY.contains(&own) => value
+                            .as_str()
+                            .is_some_and(|key| self.senders.requests.are_own(key)),
+                        _ => true,
+                    };
                     let known = NUMBERED.iter().filter(|_| is_number);
                     match known.into_iter().find(|(field, _)| field == name) {
                         Some((_, kind)) => self.number(kind, value),

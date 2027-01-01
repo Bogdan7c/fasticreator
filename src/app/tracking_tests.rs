@@ -155,6 +155,19 @@ pub(in crate::app) fn order_count(window: &mut Window) -> usize {
     window.app().state.track_tool.searches.len()
 }
 
+/// Ждёт, пока ищут ровно столько: о перемене монтажа служба узнаёт в своём потоке, и брошенный поиск виден ещё миг.
+pub(in crate::app) fn wait_for_orders(window: &mut Window, count: usize) {
+    window.wait_until(
+        "поисков столько, сколько нужно",
+        |window| {
+            let app = window.app();
+            app.is_looking_for_all()
+                && app.state.track_tool.searches.len() == count
+                && app.fake_tracker.state().orders.len() == count
+        },
+    );
+}
+
 /// Ждёт, пока трекер отпустит всё, что искал.
 pub(in crate::app) fn wait_for_rest(window: &mut Window) {
     window.wait_until("поиск брошен", |window| {

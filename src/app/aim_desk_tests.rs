@@ -3,7 +3,9 @@ use super::{
     super::{
         editing_tests::{PRIMARY, Window, seconds},
         object_desk::tests::ready,
-        tracking_desk::tests::{FRAMES, answer, objects, opened, order_count, ordered, sightings},
+        tracking_desk::tests::{
+            FRAMES, answer, objects, opened, order_count, ordered, sightings, wait_for_orders,
+        },
     },
     *,
 };
@@ -420,7 +422,7 @@ fn a_cut_before_the_window_hears_is_noticed_too() {
     sought_without_frames(&mut window);
     Fate::Cut.befalls(&mut window);
     wait_for_place(&mut window);
-    assert_eq!(order_count(&mut window), 0);
+    wait_for_orders(&mut window, 0);
     assert_eq!(window.app().state.last_notice.as_deref(), Some(WAS_CUT));
     let titles = window.clips(TrackKind::Text);
     assert!(titles.iter().all(|clip| clip.follow().is_none()));
@@ -499,7 +501,7 @@ fn a_cut_clip_gets_no_path_and_the_person_is_told() {
             }
             fate.befalls(&mut window);
             faces_are_seen(&mut window);
-            assert_eq!(order_count(&mut window), usize::from(follows), "{fate:?}");
+            wait_for_orders(&mut window, usize::from(follows));
             if follows {
                 finish(&mut window);
             }
