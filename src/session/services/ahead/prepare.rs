@@ -425,6 +425,8 @@ impl Craft for Prepare {
             kinds::SPEECH,
             &[kinds::ANSWERS],
         ];
-        proof::Stage::of(film, serde_json::json!({}), lacks).reading(Files::OfTheFilm)
+        proof::Stage::of(film, serde_json::json!({}), lacks)
+            .reading(Files::OfTheFilm)
+            .brought_by(super::trials::waits_for_room)
     }
 }

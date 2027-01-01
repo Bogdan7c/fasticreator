@@ -13,7 +13,10 @@ use crate::{
         project::{ClipPace, GapPolicy, LinkPolicy, Place, Project, Speed, TrackState},
         sound_mix::Volume,
     },
-    session::works::craft::{Craft, inputs_of},
+    session::works::{
+        craft::{Craft, inputs_of},
+        tools::Tools,
+    },
     test_support::TempDir,
 };
 use document::{
@@ -49,15 +52,26 @@ pub struct Midst {
     pub files: Option<Files>,
     /// Папки, где лежит всё, что служба вправе трогать: после брошенной работы в них не должно прибавиться ничего.
     pub watched: Vec<PathBuf>,
+    /// Что должно случиться, чтобы служба взялась за дело без просьбы. Не сказано — хватает и самого монтажа, или сама она не берётся никогда: проверка это видит.
+    pub brings: Option<Brings>,
     /// Папка, которую держит сам стенд.
     home: Option<TempDir>,
 }
+
+/// Готовит память служб и файлы открытого проекта к тому, чтобы нужная служба взялась за дело сама.
+pub type Brings = Arc<dyn Fn(&Tools, &Project) + Send + Sync>;
 
 impl Trial {
     /// Чем рука решает то же, что и работа. Случай у каждой правки свой.
     #[must_use]
     pub fn by_hand(self, edits: impl IntoIterator<Item = (Place, EditorCommand)>) -> Self {
         self.saying(|midst| midst.by_hand.extend(edits))
+    }
+
+    /// Что приводит службу к делу без просьбы.
+    #[must_use]
+    pub fn brought_by(self, brings: impl Fn(&Tools, &Project) + Send + Sync + 'static) -> Self {
+        self.saying(|midst| midst.brings = Some(Arc::new(brings)))
     }
 
     /// Поле, которое итог переписывает, а рукой его не решают: примета файла или счёт самой программы.

@@ -231,6 +231,12 @@ fn ended(swept: &Swept) -> Result<Map<String, Value>, Refusal> {
     }
 }
 
+/// Ещё ли нужна уборка. Спрашивают перед каждым файлом: стёртого не вернуть.
+fn is_called_off(underway: &Underway<'_>) -> bool {
+    underway.step();
+    underway.last_word().is_err()
+}
+
 /// Не тронули ничего: всё названное занято.
 fn all_taken(after_export: &[CacheKind], held: &[CacheKind]) -> Refusal {
     let refusal = Refusal::new(RefusalCode::NotAllowedHere).in_field(KINDS);
@@ -310,11 +316,10 @@ impl Craft for Clear {
 
     fn make(&self, input: &ClearInput, underway: &Underway<'_>) -> Result<Made, Refusal> {
         let tools = underway.tools();
-        let steps = underway.steps();
         let swept = tools
             .media
             .cache
-            .clear(&input.kinds, &|| steps.should_stop());
+            .clear(&input.kinds, &|| is_called_off(underway));
         // Стереть могли и половину, а потом остановиться: заново посчитают то, чего больше нет.
         tools.media.memory.cache.was_cleared();
         for kind in input.kinds.iter().filter(|kind| !swept.held.contains(kind)) {
@@ -422,10 +427,12 @@ impl Craft for Tidy {
 
     fn make(&self, errand: &TidyErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
         let tools = underway.tools();
-        let steps = underway.steps();
         let eras = || CacheKind::ALL.map(|kind| tools.media.cache.era(kind));
         let before = eras();
-        let swept = tools.media.cache.tidy(&errand.0, &|| steps.should_stop());
+        let swept = tools
+            .media
+            .cache
+            .tidy(&errand.0, &|| is_called_off(underway));
         let changed = CacheKind::ALL
             .into_iter()
             .zip(before.into_iter().zip(eras()));

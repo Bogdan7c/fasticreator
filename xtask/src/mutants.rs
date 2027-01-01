@@ -371,8 +371,8 @@ const MUTANTS: &[Mutant] = &[
         needs: Needs::App,
         changes: &[Change::Rename(
             "crates/media-engine/src/recording/unfinished.rs",
-            "if !is_shown {",
-            "if !is_shown && false {",
+            "LastWord::Go if !is_shown =>",
+            "LastWord::Go if !is_shown && false =>",
         )],
         caught: of_the_app("session::works::tests::meddling::a_swapped_file_stays_as_it_was_put"),
     },
@@ -380,13 +380,23 @@ const MUTANTS: &[Mutant] = &[
         title: "запись уводят из-под проекта, который взял её тем временем",
         needs: Needs::App,
         changes: &[Change::Rename(
-            "crates/media-engine/src/recording/unfinished.rs",
-            "if is_held(path) {",
-            "if is_held(path) && false {",
+            "src/session/services/media/unfinished.rs",
+            "if held.holds(own) {",
+            "if held.holds(own) && false {",
         )],
         caught: of_the_app(
             "session::works::tests::meddling::a_file_the_project_has_taken_is_not_touched",
         ),
+    },
+    Mutant {
+        title: "просьбу сняли, пока отвечал диск, а файл всё равно уходит",
+        needs: Needs::App,
+        changes: &[Change::Rename(
+            "src/session/services/media/unfinished.rs",
+            "Err(_) => LastWord::CalledOff,",
+            "Err(_) => LastWord::Go,",
+        )],
+        caught: of_the_app("session::works::tests::meddling::a_stopped_work_leaves_nothing"),
     },
 ];
 

@@ -3,11 +3,11 @@
 //! Место у неё не такое, как у файла человека: полка моделей одна на все проекты, ставит туда сама полка, а поставленное остаётся, чем бы работа ни кончилась. Поэтому и
 //! вид готового у неё свой.
 use super::{
-    drafts::{Draft, Placed, Ready},
+    drafts::{Draft, LastWord, Placed, Ready},
     known_models::ModelShelf,
 };
 use crate::engine::models::FetchedModel;
-use kernel::reasons;
+use kernel::{NotPublished, reasons};
 use model_store::{Model, Presence, StoreError};
 use protocol::{Refusal, RefusalCode};
 use std::{any::Any, sync::Arc};
@@ -22,20 +22,22 @@ struct ModelDraft {
 }
 
 impl Draft for ModelDraft {
-    fn publish(self: Box<Self>) -> Result<Placed, Refusal> {
+    fn publish(self: Box<Self>, last_word: &LastWord<'_>) -> Result<Placed, NotPublished> {
         let Self {
             model,
             fetched,
             shelf,
             _turn,
         } = *self;
+        last_word()?;
         let placed = fetched.publish();
-        placed.map_err(|error| not_fetched(&model, &error))?;
+        placed.map_err(|error| NotPublished::Refused(not_fetched(&model, &error)))?;
         // Все узнают о ней раньше, чем о конце работы.
         if shelf.look_at(&model) == Presence::Ready {
             return Ok(Placed::for_good());
         }
-        Err(failed(reasons::MODEL_NOT_STORED).with("model", model.id.as_str()))
+        let refusal = failed(reasons::MODEL_NOT_STORED).with("model", model.id.as_str());
+        Err(NotPublished::Refused(refusal))
     }
 }
 

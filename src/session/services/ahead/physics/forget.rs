@@ -198,7 +198,9 @@ impl Craft for Forget {
 
     #[cfg(test)]
     fn trial(&self) -> crate::session::works::proof::Trial {
-        super::recorder::fake::trial(json!({}))
+        // Проект записали: рядом с ним могло остаться лишнее.
+        let saved = super::recorder::fake::trial(json!({}));
+        saved.brought_by(|tools, _| tools.ahead.known.physics.is_saved())
     }
 }
 
@@ -420,6 +422,8 @@ fn remove(
         if !place.is_as_seen(held, evidence) {
             return Ok(Removal::Stale);
         }
+        // Диск отвечает и на это. Дальше — только само удаление.
+        underway.last_word()?;
         let gone = KeptShelf::remove(&[own]);
         removed.files += gone.map_err(|lost| not_removed(&lost))?;
     }

@@ -14,7 +14,7 @@ use crate::{
     ui::notices,
 };
 use egui_kittest::kittest::Queryable as _;
-use media_engine::recording::{leave_unfinished, restore};
+use media_engine::recording::leave_restored;
 use std::{
     path::{Path, PathBuf},
     time::Instant,
@@ -56,7 +56,7 @@ fn waits_unseen(app: &mut EditorApp, wanted: Closing) {
 }
 
 fn sound_in(folder: &TempDir) -> PathBuf {
-    restore(&leave_unfinished(&folder.file("sounds"), 1), &|_| false).unwrap()
+    leave_restored(&folder.file("sounds"), 1)
 }
 
 fn sounds(document: &Project) -> usize {

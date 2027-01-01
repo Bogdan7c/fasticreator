@@ -470,7 +470,7 @@ impl<'a> Lab<'a> {
         let inputs = inputs_of(service, &parcel.errand, (document, knowledge));
         let is_free = inputs.are_none();
         let order = parcel.order_of(&run);
-        let underway = Underway::new((&self.host, &run), &desk, (None, order), &now);
+        let underway = Underway::new((&self.host, &run), &desk, (None, order), &now, &|| Ok(()));
         let made = service.make(&parcel.errand, &underway);
         assert!(
             !underway.has_entered_late(),

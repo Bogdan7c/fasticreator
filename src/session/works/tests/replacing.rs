@@ -1,13 +1,16 @@
 //! Файл поверх прежнего: чьё нужно согласие, что с ним бывает и чем кончается замена.
 use super::{
-    drafts::{self, FileSeen, Replaced},
+    drafts::{self, FileSeen},
     drafts_kept::marks,
     endings::Place,
     *,
 };
 
-/// Чем кончилась замена, словами отказа.
-pub(super) fn told(outcome: Result<Replaced, kernel::NotPublished>) -> Result<Replaced, Refusal> {
+/// Готового всё ещё ждут.
+pub(super) const AWAITED: &drafts::LastWord<'static> = &|| Ok(());
+
+/// Чем кончился переезд, словами отказа.
+pub(super) fn told<T>(outcome: Result<T, kernel::NotPublished>) -> Result<T, Refusal> {
     outcome.map_err(|why| match why {
         kernel::NotPublished::Refused(refusal) => refusal,
         other => panic!("{other:?}"),
@@ -63,7 +66,7 @@ fn only_the_file_agreed_on_is_replaced() {
             if !is_waiting {
                 change();
             }
-            match drafts::publish_over(draft.seal().unwrap(), || Ok(())) {
+            match drafts::publish_over(draft.seal().unwrap(), || Ok(()), AWAITED) {
                 // Даже брошенный остаётся: прежнего не вернуть, и убрать его значило бы оставить человека ни с чем.
                 Ok(replaced) => {
                     assert!(meanwhile.is_none(), "случай {case}");

@@ -295,13 +295,16 @@ impl drafts::Draft for Lazy {
         self.0.place()
     }
 
-    fn publish(self: Box<Self>) -> Result<drafts::Placed, Refusal> {
+    fn publish(
+        self: Box<Self>,
+        last_word: &drafts::LastWord<'_>,
+    ) -> Result<drafts::Placed, kernel::NotPublished> {
         std::thread::sleep(self.1);
-        self.0.publish()
+        self.0.publish(last_word)
     }
 }
 
-/// Готовое, которое переезжает долго.
+/// Готовое, которое переезжает долго: стоит оно уже после последнего слова.
 struct Slow(drafts::Ready, Gate);
 
 impl drafts::Draft for Slow {
@@ -309,10 +312,16 @@ impl drafts::Draft for Slow {
         self.0.place()
     }
 
-    fn publish(self: Box<Self>) -> Result<drafts::Placed, Refusal> {
+    fn publish(
+        self: Box<Self>,
+        last_word: &drafts::LastWord<'_>,
+    ) -> Result<drafts::Placed, kernel::NotPublished> {
         let Self(draft, gate) = *self;
-        gate.pass();
-        draft.publish()
+        draft.publish(&|| {
+            last_word()?;
+            gate.pass();
+            Ok(())
+        })
     }
 }
 

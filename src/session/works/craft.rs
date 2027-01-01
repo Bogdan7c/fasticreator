@@ -548,6 +548,8 @@ pub trait Craft: Send + Sync + 'static {
     /// [`make`](Self::make) и сразу кончает.
     fn wanted<'a>(&'a self, now: &Situation<'a>) -> Vec<Wanted<'a, Self::Errand>> {
         let _ = now;
+        #[cfg(test)]
+        super::proof::halted::never_begins_itself();
         Vec::new()
     }
 
@@ -604,6 +606,10 @@ pub trait Craft: Send + Sync + 'static {
         let _ = memory;
         Err(Refusal::new(RefusalCode::UnknownOperation).with("got", asked.query))
     }
+
+    /// Исполнитель дошёл вот до этого места. Слушают это только ворота проверок ([`halted`](super::proof::halted)), а службе сказать здесь нечего.
+    #[cfg(test)]
+    fn passes(&self, _: super::proof::halted::Passing) {}
 
     /// На чём проверить, что [`inputs`](Self::inputs) назвали всё прочитанное. Проверку зовут сами, у каждой службы из `services::all`, а без этого
     /// метода служба не соберётся: забытый вход молча кладёт на монтаж посчитанное по прежнему.

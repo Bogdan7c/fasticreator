@@ -9,15 +9,15 @@ use crate::{
     model::{knowledge::Knowledge, project::Project},
     session::works::{
         craft::{About, Asking, Craft, Described, Inputs, Made, Occupation, Ordered, SignsOfLife},
-        underway::Underway,
+        underway::{Underway, left},
     },
 };
 use kernel::reasons;
 use media_engine::{
     error::EngineError,
     recording::{
-        self, Discarded, RecordingSign, Unfinished, discard, is_same_file, is_unfinished_name,
-        look_for_unfinished, restore, set_aside,
+        Discarded, LastWord, RecordingSign, Renamed, Unfinished, discard, is_same_file,
+        is_unfinished_name, look_for_unfinished, restore, set_aside,
     },
 };
 use operations::reasons::MEDIA_IN_USE;
@@ -247,9 +247,9 @@ impl Craft for Restore {
         underway.step();
         let real = underway.enter(Right::WriteFiles, &errand.file)?;
         underway.begin_for_good()?;
-        let is_held = |own: &Path| InUse::unfinished_now(underway).holds(own);
-        let restored = restore(real.as_path(), &is_held);
-        let told = json!(restored.map_err(|error| refused(&error))?.to_string_lossy());
+        let may_go = |own: &Path| last_word(&InUse::unfinished_now(underway), own, underway);
+        let restored = restore(real.as_path(), &may_go).map_err(|error| refused(&error))?;
+        let told = json!(placed(restored)?.to_string_lossy());
         Ok(Made::told(Map::from_iter([(FILE.to_owned(), told)])))
     }
 
@@ -323,11 +323,12 @@ impl Craft for Discard {
         let real = underway.enter(Right::WriteFiles, &errand.file)?;
         underway.begin_for_good()?;
         let bin = &underway.tools().media.bin;
-        let is_held = |own: &Path| InUse::unfinished_now(underway).holds(own);
-        let discarded = discard(real.as_path(), &errand.sign, &is_held, |path| bin(path));
+        let may_go = |own: &Path| last_word(&InUse::unfinished_now(underway), own, underway);
+        let discarded = discard(real.as_path(), &errand.sign, &may_go, |path| bin(path));
         match discarded.map_err(|error| refused(&error))? {
             Discarded::Away => Ok(Made::told(Map::new())),
             Discarded::InUse => Err(in_use()),
+            Discarded::CalledOff => Err(left()),
             Discarded::AnotherIsThere => {
                 let refusal = Refusal::new(RefusalCode::Conflict);
                 let refusal = refusal.because(reasons::VOICE_ANOTHER_RECORDING);
@@ -394,18 +395,35 @@ impl Craft for SetAside {
         underway.step();
         let real = underway.enter(Right::WriteFiles, &errand.file)?;
         underway.begin_for_good()?;
-        let is_held = |own: &Path| InUse::any_now(underway).holds(own);
-        let aside = set_aside(real.as_path(), &is_held).map_err(|error| refused(&error))?;
-        let recording::SetAside::At(aside) = aside else {
-            return Err(in_use());
-        };
-        let told = json!(aside.to_string_lossy());
+        let may_go = |own: &Path| last_word(&InUse::any_now(underway), own, underway);
+        let aside = set_aside(real.as_path(), &may_go).map_err(|error| refused(&error))?;
+        let told = json!(placed(aside)?.to_string_lossy());
         Ok(Made::told(Map::from_iter([(FILE.to_owned(), told)])))
     }
 
     #[cfg(test)]
     fn trial(&self) -> crate::session::works::proof::Trial {
         super::fake::trial_of_set_aside()
+    }
+}
+
+/// Сначала — не держит ли запись проект: ради этого ходят по ссылкам на диске. Потом — ждут ли ещё саму просьбу: этот вопрос последний.
+fn last_word(held: &InUse, own: &Path, underway: &Underway<'_>) -> LastWord {
+    if held.holds(own) {
+        return LastWord::InUse;
+    }
+    match underway.last_word() {
+        Ok(()) => LastWord::Go,
+        Err(_) => LastWord::CalledOff,
+    }
+}
+
+/// Где теперь лежит запись, которой меняли имя.
+fn placed(renamed: Renamed) -> Result<PathBuf, Refusal> {
+    match renamed {
+        Renamed::At(place) => Ok(place),
+        Renamed::InUse => Err(in_use()),
+        Renamed::CalledOff => Err(left()),
     }
 }
 
