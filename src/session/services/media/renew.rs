@@ -30,6 +30,7 @@ use crate::{
         },
     },
 };
+use document::model::media::MediaContentKey;
 use kernel::{Frozen, WhileInHand, reasons};
 use operations::{
     reasons::MEDIA_NOT_FOUND,
@@ -123,16 +124,22 @@ impl Renewal {
     pub fn media(&self) -> Option<MediaId> {
         MediaId::of_name(&self.media)
     }
+
+    /// Совсем ли это другой файл, насколько об этом можно судить без приметы.
+    pub(super) fn is_another_file(&self) -> bool {
+        let is_other_kind = self.problem.as_deref() == Some(reasons::MEDIA_OTHER_KIND);
+        self.length_is != LengthIs::Same || !self.lost.is_empty() || is_other_kind
+    }
 }
 
 /// Что прочли в файле.
-struct Read {
+pub(super) struct Read {
     content: Result<FileContent, String>,
     is_still: bool,
 }
 
 impl Read {
-    fn of(report: &SourceReport) -> Self {
+    pub(super) fn of(report: &SourceReport) -> Self {
         Self {
             // Файл без длины или без потоков прочитался, а материала в нём нет.
             content: report
@@ -143,7 +150,7 @@ impl Read {
     }
 
     /// Каким файл стал для этого источника и что об этом сказать.
-    fn about(
+    pub(super) fn about(
         &self,
         document: &Project,
         source: &MediaSource,
@@ -215,6 +222,38 @@ fn refused(reason: &str) -> Refusal {
     Refusal::new(RefusalCode::NotAllowedHere).because(reason)
 }
 
+/// Источник, у которого есть файл.
+pub(super) struct SourceFile<'a> {
+    pub frozen: &'a Frozen,
+    pub source: &'a MediaSource,
+    pub path: &'a Path,
+}
+
+impl<'a> SourceFile<'a> {
+    /// Какая запись библиотеки о каком файле говорит.
+    pub fn record(&self) -> (MediaContentKey, &'a Path) {
+        (self.source.content_key(), self.path)
+    }
+}
+
+/// Все источники с файлами во всех ветках. Сначала — той, на которую смотрят.
+pub(super) fn sources_of<'a>(now: &Situation<'a>) -> Vec<SourceFile<'a>> {
+    let mut documents: Vec<&Frozen> = now.open.documents.iter().collect();
+    documents.sort_by_key(|own| own.variant != now.open.shown);
+    let sources = documents.into_iter().flat_map(|frozen| {
+        let sources = frozen.document.media_sources().iter();
+        sources.filter_map(move |source| {
+            let path = Path::new(source.asset_path()?);
+            Some(SourceFile {
+                frozen,
+                source,
+                path,
+            })
+        })
+    });
+    sources.collect()
+}
+
 pub(super) struct Renew;
 
 impl Craft for Renew {
@@ -268,27 +307,18 @@ impl Craft for Renew {
 
     /// За каждую перемену берутся один раз. Пока файл пишут, он меняется без конца, и наблюдатель о нём молчит.
     fn wanted<'a>(&'a self, now: &Situation<'a>) -> Vec<Wanted<'a, RenewErrand>> {
-        let mut documents: Vec<&Frozen> = now.open.documents.iter().collect();
-        // Сначала — ветка, на которую смотрят.
-        documents.sort_by_key(|own| own.variant != now.open.shown);
-        let sources = documents.into_iter().flat_map(|frozen| {
-            let sources = frozen.document.media_sources().iter();
-            sources.filter_map(move |source| Some((frozen, source, source.asset_path()?)))
-        });
-        let sources: Vec<_> = sources.collect();
-        let paths = sources.iter().map(|(.., path)| PathBuf::from(path));
-        let paths: BTreeSet<PathBuf> = paths.collect();
+        let sources = sources_of(now);
+        let paths: BTreeSet<PathBuf> = sources.iter().map(|own| own.path.to_owned()).collect();
         let media = &now.memory.media;
         let every = now.settings.media.files_checked_every;
         media.pages.follow(RENEW, paths, every);
-        let records = sources.iter();
-        let records: Vec<_> = records
-            .map(|(_, source, path)| (source.content_key(), Path::new(*path)))
-            .collect();
+        let records: Vec<_> = sources.iter().map(SourceFile::record).collect();
         let stood = |path| media.pages.stood(path);
         let changed = media.files.changed(now.open.project, &records, stood);
         let wanted = sources.into_iter().zip(changed);
-        let wanted = wanted.filter_map(|((frozen, source, path), change)| {
+        let wanted = wanted.filter_map(|(own, change)| {
+            let SourceFile { frozen, source, .. } = own;
+            let path = source.asset_path()?;
             let (variant, media) = (frozen.variant.0, source.id());
             let key = format!("{variant}/{}/{}@{path}", media.name(), change?);
             Some(Wanted::new(key, move || {
@@ -337,6 +367,7 @@ impl Craft for Renew {
             kinds::PICTURE,
             kinds::NOTES,
             kinds::BESIDE_THE_FILM,
+            kinds::SWAPPED_FILE,
             kinds::DRESSED_CLIPS,
             kinds::SPEECH,
             &[kinds::ANSWERS],
@@ -415,6 +446,12 @@ fn edit(media: MediaId, (read, look): (Read, Option<FileLook>), seen: Seen) -> E
             let before = files.length_of(source.content_key());
             let before = before.unwrap_or_else(|| source.duration());
             let (found, renewal) = read.about(document, source, before);
+            // Каким файл был, проект не помнит, и отличий не видно: вернулся тот же. Примету дописывают раньше, чем сказать о чтении, иначе выйдет, что его подменили.
+            let is_unknown = source.content_mark().is_none() && !renewal.is_another_file();
+            let mark = found.as_ref().and_then(FileContent::mark);
+            if let Some(mark) = mark.filter(|_| is_unknown) {
+                batch.take(EditorCommand::RecognizeMediaSource { media, mark })?;
+            }
             batch.take(EditorCommand::RenewMediaSource { media, found })?;
             *laid.lock().unwrap_or_else(PoisonError::into_inner) = Some(renewal);
             Ok(())

@@ -393,6 +393,7 @@ impl Craft for Prepare {
             kinds::PICTURE,
             kinds::NOTES,
             kinds::BESIDE_THE_FILM,
+            kinds::SWAPPED_FILE,
             kinds::DRESSED_CLIPS,
             kinds::SPEECH,
             &[kinds::ANSWERS],

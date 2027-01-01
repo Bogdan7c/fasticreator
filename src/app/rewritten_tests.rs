@@ -4,8 +4,9 @@ use super::{
     sound_tests::add_sound,
 };
 use crate::{
-    model::{ids::MediaId, media::MediaSource},
-    project_file::LostFile,
+    editor::DocumentOrigin,
+    model::{ids::MediaId, media::MediaSource, project::Project},
+    project_file::{LostFile, encode, load_document},
     session::services::media::pages::followed::Whereabouts,
     test_support::{TempDir, tone},
 };
@@ -16,7 +17,7 @@ use std::path::PathBuf;
 struct Studio {
     window: Window,
     files: Vec<PathBuf>,
-    _folder: TempDir,
+    folder: TempDir,
 }
 
 impl Studio {
@@ -41,7 +42,7 @@ impl Studio {
         Self {
             window,
             files,
-            _folder: folder,
+            folder,
         }
     }
 
@@ -150,6 +151,31 @@ fn several_files_are_told_together() {
     ] {
         assert!(lines.contains(expected), "{lines}");
     }
+}
+
+/// Файл подменили, пока проект был закрыт. Открыли — и слова те же, что у открытого.
+#[test]
+fn a_file_swapped_while_the_project_was_closed_is_told_about() {
+    let mut studio = Studio::new(&["voice.wav"]);
+    studio.writes(0, 11.0);
+    studio.window.wait_until("первых слов", |window| {
+        let notice = window.app().state.last_notice.as_deref();
+        notice.is_some_and(|notice| notice.contains("0:11.0 instead of 0:12.0"))
+    });
+    let project = studio.folder.file("film.fcreator");
+    let app = studio.window.app();
+    std::fs::write(&project, encode(app.document()).unwrap()).unwrap();
+    app.replace_document(Project::new(Default::default()), DocumentOrigin::New);
+    studio.window.settle();
+    studio.writes(0, 3.0);
+    let opened = load_document(&project).unwrap().document;
+    let app = studio.window.app();
+    app.replace_document(opened, DocumentOrigin::New);
+    studio.window.wait_until("слов о файле", |window| {
+        let notice = window.app().state.last_notice.as_deref();
+        notice.is_some_and(|notice| notice.contains("0:03.0 instead of"))
+    });
+    assert!(studio.notice().contains("One clip reaches past its end"));
 }
 
 /// Файла не было на месте, когда проект открыли: подключили диск — и карточка снова обычная, без перезапуска и без поисков.

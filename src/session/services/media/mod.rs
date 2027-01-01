@@ -7,12 +7,14 @@
 //! | [`hear`] | `sound.hear`: волны, громкость и частоты файлов и инструментов |
 //! | [`import`] | `media.import`: файлы человека становятся материалом проекта |
 //! | [`renew`], [`known_files`] | `media.source.renew`: файл переписали под прежним именем, и проект узнаёт, что в нём теперь |
+//! | [`check`] | `media.source.check`: те ли ещё файлы, из которых собран проект |
 //! | [`clean_voices`], [`voice`] | `voice.clean`: голоса клипов чистятся от шума |
 //! | [`speech`] | `speech.transcribe`, `speech.stop`: речь монтажа текстом |
 //! | [`unfinished`] | `voice.find_unfinished`, `voice.restore`, `voice.discard`: записи голоса, которые никто не дописал |
 //! | [`pages`] | `drawing.*`, `table.*`: рисунки и таблицы из файлов и слежение за ними |
 pub mod cache;
 pub mod captions;
+pub mod check;
 pub mod clean_voices;
 #[cfg(test)]
 pub mod fake;
@@ -166,6 +168,7 @@ pub(super) fn all() -> Vec<Served> {
         Served::by(hear::Hear::default()),
         Served::by(import::Import::default()),
         Served::by(renew::Renew),
+        Served::by(check::Check),
         Served::by(Importing::<Drawings>::new()),
         Served::by(Refreshing::<Drawings>::new()),
         Served::by(Importing::<Tables>::new()),
