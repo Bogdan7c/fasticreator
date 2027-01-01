@@ -61,8 +61,10 @@ fn a_plate_dragged_below_the_titles_gets_its_own_track() {
 /// Выбирает в списке соседей строку `row`.
 fn stand_next_to(window: &mut Window, row: &str) {
     let list = |window: &Window, act: fn(&egui_kittest::Node<'_>)| {
-        let list = (Role::ComboBox, "Next to");
-        act(&window.harness.get_by_role_and_label(list.0, list.1));
+        let line = window.harness.get_by_label("Next to").rect().center().y;
+        let mut lists = window.harness.get_all_by_role(Role::ComboBox);
+        let list = lists.find(|list| list.rect().y_range().contains(line));
+        act(&list.expect("список соседей"));
     };
     list(window, |list| list.scroll_to_me());
     window.settle();
