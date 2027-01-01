@@ -361,6 +361,9 @@ pub struct ObjectSpec {
     /// Кадры файла, которые человек поправил или проверил сам, по порядку.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checked: Vec<SourceMoment>,
+    /// Клип, на котором предмет показали. Одно видео бывает в кадре дважды, и едут тогда за этой копией. Не назван — за ближайшей.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown_on: Option<ClipRef>,
 }
 
 impl Wire for ObjectSpec {
@@ -392,6 +395,7 @@ impl Wire for ObjectSpec {
             checked,
             // По какому видео это найдено, знает документ.
             made_from: None,
+            shown_on: field!(around, self.shown_on, "shown_on"),
         })
     }
 
@@ -405,6 +409,7 @@ impl Wire for ObjectSpec {
             path,
             checked,
             made_from: _,
+            shown_on,
         } = model;
         Self {
             name: name.clone(),
@@ -414,6 +419,7 @@ impl Wire for ObjectSpec {
             surface: surface_of(surface),
             path: Wire::write(path),
             checked: Wire::write(checked),
+            shown_on: Wire::write(shown_on),
         }
     }
 }

@@ -57,6 +57,9 @@ pub enum ResultIs {
 /// саму собой нельзя: она затёрла бы сделанное после просьбы.
 pub const REPLACED: &str = "replaced/";
 
+/// Отпечаток того, чего ещё никто не касался: новая дорожка звучит так, как её завели. Появилось оно уже после просьбы — заменить его повтор вправе, решения человека в нём нет.
+pub const AS_NEW: u64 = 0;
+
 /// Что из этих входов работа заменит.
 pub fn replaced_among(versions: &InputVersions) -> InputVersions {
     let own = versions.iter();
@@ -93,7 +96,7 @@ impl JobOrder {
     /// уже не заменяет, о том и спрашивать незачем: затирать там нечего.
     pub(crate) fn check_untouched(&self, first: &InputVersions) -> Result<(), Refusal> {
         let now = replaced_among(&self.versions).into_iter();
-        let changed = now.filter(|(name, print)| first.get(name) != Some(print));
+        let changed = now.filter(|(name, print)| first.get(name).unwrap_or(&AS_NEW) != print);
         let changed = changed.map(|(name, _)| name.trim_start_matches(REPLACED).to_owned());
         let changed: Vec<String> = changed.collect();
         if changed.is_empty() {

@@ -7,7 +7,7 @@
 //! больше не смотрят.
 use super::{
     super::{
-        firsts::{First, Firsts},
+        firsts::{First, Firsts, Stood},
         footage::{Footage, Witnessed, print_of},
         masks::showing::{clue_at, shown},
         search::{Followed, SearchInput, Subject},
@@ -26,8 +26,7 @@ use crate::{
         ids::{ClipId, EffectId, MaskId, MediaId},
         knowledge::Knowledge,
         mask::{ClueSide, MaskOwner, MaskTemplate, MaskVector},
-        media::MediaSource,
-        project::{ClipContent, Follower, MaskEdit, PictureSpot, Place, Project, TrackFor},
+        project::{Clip, ClipContent, Follower, MaskEdit, PictureSpot, Place, Project, TrackFor},
         time::Time,
         tracking::WhenHidden,
     },
@@ -45,7 +44,9 @@ use media_engine::cutouts::{Clue, Hint, Side};
 use model_store::Model;
 use operations::{
     Fault,
-    reasons::{CLIP_NOT_FOUND, EFFECT_NOT_FOUND, TRACK_LOCKED, VALUE_OUT_OF_RANGE},
+    reasons::{
+        CLIP_NOT_FOUND, EFFECT_NOT_FOUND, FOLLOW_REJECTED, TRACK_LOCKED, VALUE_OUT_OF_RANGE,
+    },
     wire::{
         Around, Wire as _,
         amounts::FramePoint,
@@ -100,9 +101,8 @@ pub struct Seen {
     media: Ref<MediaId>,
     /// Какой его кадр смотрели. Под точкой теперь другой файл или другой кадр — найденному не верят и смотрят заново.
     moment: Moment,
-    /// Каким тогда было содержимое файла: `content` из `media`. Не названо — за то, что файл не подменили, отвечаете вы.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    content: Option<WireMark>,
+    /// Каким тогда было содержимое файла: `content` из чтения медиа. Ещё не известно — не присылайте `seen` вовсе: неизвестный файл за прежний не считают.
+    content: WireMark,
     /// Углы на картинке файла, в долях её ширины от середины.
     corners: wire::Corners,
     /// Какое из прочтений сети это было. Нужно, только чтобы вырезать по предмету эффект.
@@ -231,7 +231,7 @@ impl AttachInput {
                 subject: own.subject,
                 media: Ref::write(&on.source),
                 moment: Moment::write(&on.moment),
-                content: on.content.as_ref().map(WireMark::write),
+                content: WireMark::write(&on.content),
                 corners: wire::Corners::write(&own.on_picture),
                 reading: own.reading,
             }),
@@ -248,32 +248,24 @@ pub struct SeenOn {
     source: MediaId,
     /// Кадр файла.
     moment: Time,
-    /// Содержимое файла, если его уже знали.
-    content: Option<ContentMark>,
+    /// Содержимое файла.
+    content: ContentMark,
 }
 
 impl SeenOn {
-    /// Та, что под точкой в этом документе.
-    pub fn under(document: &Project, spot: &PictureSpot) -> Self {
-        let source = document.media_source(spot.source);
-        Self {
+    /// Та, что под точкой в этом документе. `None` — каким файл был, ещё не узнали: сказать потом, тот ли он, будет нельзя.
+    pub fn under(document: &Project, spot: &PictureSpot) -> Option<Self> {
+        let source = document.media_source(spot.source)?;
+        Some(Self {
             source: spot.source,
             moment: spot.moment,
-            content: source.and_then(MediaSource::content_mark),
-        }
+            content: source.content_mark()?,
+        })
     }
 
-    /// Та же ли это картинка, что и `now`. О содержимом молчали — верят, но не повтору: между ним и первой просьбой файл и могли подменить.
-    fn is_still(&self, now: &Self, is_repeat: bool) -> bool {
-        let is_same_frame = (self.source, self.moment) == (now.source, now.moment);
-        let is_untold = self.content.is_none() && !is_repeat;
-        is_same_frame && (is_untold || self.content == now.content)
-    }
-
-    /// Не лежит ли в файле уже другое. Проект подмены на диске не замечает. Молчит и сам диск — верят найденному: почему файл не открылся, скажет тот, кто его откроет. Ходит на диск.
+    /// Лежит ли в файле то самое содержимое. Проект подмены на диске не замечает. Диск молчит — это не «да»: посмотрят заново, и почему файл не открылся, скажет тот, кто его откроет. Ходит на диск.
     fn is_in(&self, file: &Path) -> bool {
-        let now = ContentMark::at(file);
-        self.content.is_none() || now.is_none() || self.content == now
+        self.content.is_in(file) == Some(true)
     }
 }
 
@@ -328,7 +320,10 @@ pub struct AttachErrand {
     to: Wished,
     /// Что под точкой, и где это увидели. `None` — на кадр ещё предстоит посмотреть.
     seen: Option<(Target, SeenOn)>,
+    /// Как встать. Не сказано — решает содержимое клипа.
     stance: Option<Stance>,
+    /// Клип тем временем поставили рукой: он остаётся там, а за целью едет оттуда.
+    keeps_place: bool,
     completes: Option<PriorEdit>,
     spot: PictureSpot,
     still: Still,
@@ -366,6 +361,7 @@ impl Craft for AttachDropped {
                 EFFECT_NOT_FOUND,
                 VALUE_OUT_OF_RANGE,
                 TRACK_LOCKED,
+                FOLLOW_REJECTED,
                 reasons::TRACKING_CLIP_CUT,
                 operations::reasons::MEDIA_HAS_NO_PICTURE,
                 reasons::TRACKING_NOTHING_HERE,
@@ -424,33 +420,41 @@ impl Craft for AttachDropped {
                 on_picture,
                 reading: own.reading,
             };
-            let content = own.content;
-            let content = content.map(|own| input::field(own, &around, "seen.content"));
             let on = SeenOn {
                 source: input::field(own.media, &around, "seen.media")?,
                 moment: input::field(own.moment, &around, "seen.moment")?,
-                content: content.transpose()?,
+                content: input::field(own.content, &around, "seen.content")?,
             };
             Ok::<_, Refusal>((target, on))
         });
         let seen = seen.transpose()?;
         let spot = dropped.spot_under(&document, (at, point), &frozen.knowledge);
         let spot = spot.ok_or_else(|| nothing_here(input.to).in_field("at"))?;
+        if effect_of(dropped).is_none() {
+            // Отказала бы в этом и вторая работа, но клип к тому времени уже стоял бы на новом месте.
+            let may_follow = document.may_follow(clip, spot.source);
+            may_follow.map_err(|_| {
+                let refusal = Refusal::new(RefusalCode::NotAllowedHere);
+                refusal.because(FOLLOW_REJECTED).in_field("clip")
+            })?;
+        }
         let still = Still::of(&frozen.document, (spot.source, spot.moment), "at")?;
         // Под точкой уже другая картинка — цель на ней ищут заново: прежняя осталась на прежней.
         let under = SeenOn::under(&frozen.document, &spot);
-        let is_repeat = input.repeats.is_some();
-        let seen = seen.filter(|(_, on)| on.is_still(&under, is_repeat));
+        let seen = seen.filter(|(_, on)| Some(*on) == under);
         let asked = asking.asked;
         let former = input.repeats.as_ref();
         // О такой просьбе забыли — эта начинает сначала: сверять ей почти нечего, смотрят здесь на один кадр.
         let first = former.and_then(|former| self.0.of(asked, former));
         let first = first.unwrap_or_else(|| {
             let uncut = Uncut::of(&document, clip);
-            Arc::new(First::about(still.file().to_owned(), uncut))
+            let stood = document.clip(clip).map(Stood::of);
+            Arc::new(First::about(still.file().to_owned(), uncut).standing(stood))
         });
         // Разрежут — ставить возле цели нечего.
         first.check_uncut(&frozen.document)?;
+        // Место, выбранное рукой после броска, важнее найденного.
+        let keeps_place = document.clip(clip).is_some_and(|own| first.is_moved(own));
         self.0.remember(asked, &first);
         let choices = &asking.settings.objects;
         let catalogue = asking.models;
@@ -465,6 +469,7 @@ impl Craft for AttachDropped {
             to: input.to,
             seen,
             stance: input.stance,
+            keeps_place,
             completes: input.completes,
             spot,
             still,
@@ -477,12 +482,20 @@ impl Craft for AttachDropped {
         Ok(Ordered::about(frozen, errand))
     }
 
-    /// Картинка под точкой и то, что поставили. Вид самого клипа не вход: куда он встанет, считают по документу, в который правка выйдет.
+    /// Картинка под точкой и то, что поставили. Из вида самого клипа вход — только место, и то если его меняют: переставили рукой — решили позже броска.
     fn inputs(&self, errand: &AttachErrand, document: &Project, knowledge: &Knowledge) -> Inputs {
         let seen = document.seen_from(errand.place, knowledge).ok();
         let uncut = errand.first.uncut();
         let is_cut = uncut.is_some_and(|own| own.is_cut(document));
         let here = seen.filter(|seen| !is_cut && errand.dropped.is_here(seen));
+        let stands = here.as_ref().and_then(|seen| match errand.dropped {
+            Dropped::Clip(clip) => {
+                let own = seen.clip(clip);
+                let own = own.filter(|own| errand.is_to_move(seen, own))?;
+                Some(("stands".to_owned(), Stood::of(own).print()))
+            }
+            Dropped::Effect { .. } => None,
+        });
         let spot = here.and_then(|seen| {
             let under = (errand.at, errand.point);
             errand.dropped.spot_under(&seen, under, knowledge)
@@ -490,7 +503,8 @@ impl Craft for AttachDropped {
         let source = errand.spot.source;
         let picture = Footage::input(document, source);
         let spot = spot.map(|spot| ("spot".to_owned(), print_of(&format!("{spot:?}"))));
-        Inputs::of(picture.into_iter().chain(spot)).with_files(document.media_source(source))
+        let own = picture.into_iter().chain(spot).chain(stands);
+        Inputs::of(own).with_files(document.media_source(source))
     }
 
     fn make(&self, errand: &AttachErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
@@ -532,6 +546,13 @@ fn stance_of(document: &Project, content: &ClipContent) -> Stance {
 }
 
 impl AttachErrand {
+    /// Меняют ли клипу место. Стоит он там, где отпустили, — и переставлять его можно сколько угодно.
+    fn is_to_move(&self, document: &Project, own: &Clip) -> bool {
+        let stance = self.stance;
+        let stance = stance.unwrap_or_else(|| stance_of(document, own.content()));
+        !self.keeps_place && stance != Stance::Stays
+    }
+
     /// Смотрит на кадр.
     fn look(&self, underway: &Underway<'_>) -> Result<Target, Refusal> {
         let choices = &underway.settings().objects.aiming;
@@ -606,6 +627,8 @@ impl AttachErrand {
             under: (self.at, self.point),
             to: self.to,
             stance: self.stance,
+            keeps_place: self.keeps_place,
+            first: Arc::clone(&self.first),
             completes: self.completes,
             operation: self.operation.clone(),
             target,
@@ -640,7 +663,11 @@ struct Attaching {
     whose: (VariantId, Place),
     under: (Time, MaskVector),
     to: Wished,
+    /// Как встать. Не сказано — решает содержимое клипа.
     stance: Option<Stance>,
+    /// Клип тем временем поставили рукой: он остаётся там, а за целью едет оттуда.
+    keeps_place: bool,
+    first: Arc<First>,
     completes: Option<PriorEdit>,
     operation: OperationId,
     target: Target,
@@ -680,6 +707,7 @@ impl Attaching {
             Some(Follower::Mask { mask, .. }) => Some(mask.name()),
             _ => None,
         };
+        self.first.lays(is_changed, self.completes);
         // Предмет для эффекта вырезает другая служба, и пути ему не нужно.
         let is_cut_out = mask.is_some() && self.target.subject == Subject::Object;
         let follower = follower.filter(|_| !is_cut_out);
@@ -713,7 +741,7 @@ impl Attaching {
         }?;
         let (at, dropped) = self.under;
         let frame = document.settings().frame_size();
-        let own = document.clip(clip)?;
+        let own = document.clip(clip).filter(|_| !self.keeps_place)?;
         let style = own.style();
         let area = laid_area(document, clip, at, knowledge)?;
         let stance = self.stance;
@@ -758,7 +786,7 @@ impl Attaching {
         };
         let (at, _) = self.under;
         let input = SearchInput::of(self.whose, &Sought::from(&place), self.target.subject);
-        let input = input.repeating(self.operation.clone());
+        let input = input.repeating(self.operation.clone()).shown_on(spot.clip);
         Some(input.on_surface(surface).leading(Some(Followed {
             who: follower,
             at,

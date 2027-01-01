@@ -550,6 +550,9 @@ pub struct TrackedObjectView {
     pub checked: Vec<SourceMoment>,
     /// По какому видео найден путь.
     pub made_from: MadeFrom,
+    /// Клип, на котором предмет показали: из двух копий одного видео едут за этой. Его могли уже убрать — тогда за ближайшей.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shown_on: Option<ObjectId>,
 }
 
 /// Сколько в пути точек, где он начинается и кончается.
@@ -583,6 +586,7 @@ impl TrackedObjectView {
             },
             checked: object.checked().iter().map(|at| moment(*at)).collect(),
             made_from: project.path_made_from(object).into(),
+            shown_on: (object.shown_on()).map(|clip| object_name(DocumentObject::Clip(clip))),
         }
     }
 }

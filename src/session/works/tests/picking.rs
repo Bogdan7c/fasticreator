@@ -12,6 +12,7 @@ use crate::{
             MaskTemplate, ObjectEdge, ObjectFix, SeenCells,
         },
         project::MaskEdit,
+        time::TICKS_PER_SECOND,
     },
     session::services::objects::{
         aim::fake::FakeSight,
@@ -287,4 +288,51 @@ fn what_changed_meanwhile_is_not_overwritten() {
         assert_eq!(street.bench.document(), before, "{deed}");
         street.bench.quiet(CUT_OUT);
     }
+}
+
+/// Пока смотрели на кадр, человек закрасил другой кадр той же маски, а то и выбрал другой край. Точка ложится, а закрашенное и край остаются его: ответ меняет только то, о чём спрашивали.
+#[test]
+fn what_a_hand_painted_meanwhile_stays_under_a_new_point() {
+    for edge in [ObjectEdge::default(), ObjectEdge::Hair] {
+        let sight = sight();
+        let street = Street::seeing(&sight);
+        let told = street.picks(street.pointing(&[point(0.0, 0.0)]));
+        let painted = |cells: [u8; 4]| ObjectFix {
+            at: Time::from_ticks(TICKS_PER_SECOND * 2),
+            shape: SeenCells::new(2, cells.to_vec()).unwrap(),
+            strokes: vec![FixStroke {
+                action: FixAction::Add,
+                figure: FixFigure::Brush { reach: 0.05 },
+                points: vec![[0.5, 0.5]],
+            }],
+        };
+        let (mask, mut object) = street.picked().remove(0);
+        object.fixes = vec![painted([255, 255, 255, 255])];
+        street.edits_mask(MaskEdit::Object {
+            mask,
+            object: object.clone(),
+        });
+        let mut input = street.pointing(&[point(96.0, 0.0)]);
+        input["mask"] = told["mask"].clone();
+        sight.things.state().is_slow = true;
+        let job = street.bench.orders(street.bench.owner, PICK, input);
+        street.bench.wait(job, "взгляда", |_| sight.looks() == 2);
+        // Клеток столько же, а закрашены другие.
+        let now = painted([0, 255, 0, 255]);
+        object.fixes = vec![now.clone()];
+        object.edge = edge;
+        street.edits_mask(MaskEdit::Object { mask, object });
+        sight.things.state().is_slow = false;
+        let told = super::objects::told(street.bench.ended(job));
+        assert_eq!(told["mask"], named_mask(mask));
+        let (_, object) = street.picked().remove(0);
+        assert_eq!(object.fixes, [now], "закрашенное рукой пропало");
+        assert_eq!(object.edge, edge);
+        assert_eq!(object.clues.len(), 2, "новая точка на месте");
+        street.bench.quiet(CUT_OUT);
+    }
+}
+
+fn named_mask(mask: MaskId) -> Value {
+    json!(format!("mask:{}", mask.value()))
 }

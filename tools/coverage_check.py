@@ -44,6 +44,21 @@ OPTIONAL_ADAPTERS = {"client"}
 BYPASS_CLASSES = {"document", "files", "settings", "jobs", "session", "playback", "rule"}
 ID_SHAPE = re.compile(r"[a-z]+(\.[a-z0-9_]+)+")
 LINE_NUMBER = re.compile(r"\.rs:\d")
+
+# Что программа умеет сверх языка правок: файл собирает из кода `cargo xtask language`.
+PROGRAM = ROOT / "docs/core/program.json"
+PROGRAM_KINDS = ("actions", "jobs", "readings", "resources")
+
+# Строки `done`, у которых проверки ещё нет. Список только убывает: новая такая строка краснеет, а получившую проверку
+# отсюда убирают.
+DONE_WITHOUT_TEST = frozenset("""
+    clip.mask.coverage.show clip.mask.object.pick.begin clip.pins.tool.begin diagnostics.launch.fixture
+    diagnostics.folder.show motion.formula.name.bind playback.go_to_ends playback.range.go_to_edge
+    settings.edit.frame_snap.set settings.preview.original_check.set settings.smooth_motion.set settings.detail.set
+    settings.noise.set settings.storage.folder.reset settings.proxies.options.set settings.clients.set speech.gaps.seek
+    table.rows.picture.locate timeline.selection.all timeline.selection.at_point timeline.tool.exclusivity
+    window.help.shortcuts window.properties.empty
+""".split())
 DEFINITION = r"\b(?:fn|struct|enum|trait|const|static|type|mod|macro_rules!)\s+{}\b"
 
 # Настройки описаны там же, где поля: их имена проверка берёт прямо оттуда, и у каждой обязана быть строка инвентаря.
@@ -357,6 +372,27 @@ def check(rows: list[tuple[str, dict]], report: Report) -> None:
     for command in sorted(expected - mentioned):
         report.add(command, "вариант есть в коде, но ни одна строка инвентаря его не называет")
     check_settings(report, whole)
+    check_program(report, whole)
+    check_proven(report, whole)
+
+
+def check_program(report: Report, rows: list[dict]) -> None:
+    """Каждое действие, работу, чтение и ресурс программы называет хотя бы одна строка: новое без строки не проходит."""
+    described = json.loads(PROGRAM.read_text(encoding="utf-8"))
+    told = "\n".join(json.dumps(row, ensure_ascii=False) for row in rows)
+    for name in (own["id"] for kind in PROGRAM_KINDS for own in described[kind]):
+        # Имя целиком: `cache.clear` не считается названным внутри `cache.clear_all` или `voice.cache.clear`.
+        if not re.search(rf"(?<![\w.]){re.escape(name)}(?!\.?\w)", told):
+            report.add(name, f"программа это умеет ({PROGRAM.name}), а ни одна строка инвентаря не называет")
+
+
+def check_proven(report: Report, rows: list[dict]) -> None:
+    """Сделанное названо вместе с проверкой."""
+    bare = {row["id"] for row in rows if row["state"] == "done" and not row["tests"]}
+    for ident in sorted(bare - DONE_WITHOUT_TEST):
+        report.add(ident, "строка done, а проверка не названа")
+    for ident in sorted(DONE_WITHOUT_TEST - bare):
+        report.add(ident, "уберите из DONE_WITHOUT_TEST: проверка уже названа или строки такой нет")
 
 
 def summary(rows: list[tuple[str, dict]]) -> str:

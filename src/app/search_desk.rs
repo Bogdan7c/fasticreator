@@ -38,6 +38,7 @@ pub(super) const NO_FILE: &str = "The file of this clip is missing.";
 const CHANGED_MEANWHILE: &str = "This part of the path has changed meanwhile, so it was left alone. Press Track again to look for it anew.";
 const OTHER_VIDEO: &str = "The file holds another video now, so the tracking has stopped. Press Track here to look for the object in it, from the same box.";
 const FOLLOWER_LEFT: &str = "The object is tracked, but there is nothing to attach to it anymore.";
+const FOLLOWER_CUT: &str = "The object is tracked, but the clip was cut meanwhile, so no part of it follows. Select a part and choose the object in Follow.";
 
 /// Что ищут и ради чего.
 #[derive(Debug, Clone)]
@@ -323,6 +324,7 @@ impl EditorApp {
         });
         let input = SearchInput::of(place, &Sought::from(&quest.place), quest.called);
         let input = input.on_surface(quest.surface).leading(followed);
+        let input = input.shown_on(quest.place.clip);
         let pursuit = Pursuit {
             variant: seat.variant,
             former: Former::NamedIn(REPEATS),
@@ -356,7 +358,9 @@ impl EditorApp {
             seen_from,
             at: followed.at,
             place: TrackPlace {
-                clip: host.map_or(followed.who.clip(), |spot| spot.clip),
+                clip: (read.shown_on)
+                    .or(host.map(|spot| spot.clip))
+                    .unwrap_or_else(|| followed.who.clip()),
                 source: read.sought.source,
                 drawn_at: read.sought.drawn_at,
                 outline: read.sought.outline,
@@ -445,7 +449,10 @@ impl EditorApp {
             });
         }
         if found.is_attached == Some(false) {
-            self.state.notify(FOLLOWER_LEFT);
+            let document = self.controller.read_near(quest.seen_from);
+            let is_cut = document.is_ok_and(|document| !quest.has_lost_follower(&document));
+            let said = if is_cut { FOLLOWER_CUT } else { FOLLOWER_LEFT };
+            self.state.notify(said);
         }
     }
 

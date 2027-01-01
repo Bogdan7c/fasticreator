@@ -12,7 +12,7 @@ mod series;
 
 pub use errand::{Errand, Over, Taken};
 pub use order::{
-    InSeries, JobOrder, JobSeries, REPLACED, ResultIs, WhenClientLeaves, replaced_among,
+    AS_NEW, InSeries, JobOrder, JobSeries, REPLACED, ResultIs, WhenClientLeaves, replaced_among,
 };
 pub use overdue::{Overdue, Unawaited};
 pub use own::{Ending, OwnJob};
