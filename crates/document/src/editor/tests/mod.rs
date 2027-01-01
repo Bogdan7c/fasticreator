@@ -48,6 +48,7 @@ mod reverting;
 mod rules;
 mod several_hands;
 mod sharing;
+mod standing;
 mod starts;
 mod touched;
 mod touched_inside;
