@@ -68,6 +68,14 @@ impl WantedWorks {
         Some(own.ticket.clone())
     }
 
+    /// Просьбы, о конце которых окно ещё не слышало, и сколько их было всего.
+    #[cfg(test)]
+    pub fn known(&self) -> (Vec<Ticket>, u64) {
+        let all = self.all.borrow();
+        let tickets = all.iter().map(|own| own.ticket.clone());
+        (tickets.collect(), self.last.get())
+    }
+
     /// Что показать человеку. Кончившееся забывают: чем кончилось, говорит тот, кто просил.
     pub fn awaited(
         &self,

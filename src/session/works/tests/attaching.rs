@@ -17,6 +17,7 @@ use crate::{
         search::SEARCH,
     },
 };
+use crate::test_support::TempDir;
 use projection::Quad;
 
 /// Лицо правее и выше середины: угол и размер в долях сторон картинки.
@@ -365,4 +366,36 @@ fn it_neither_waits_for_a_search_nor_outlives_a_stop() {
     street.bench.quiet(ATTACH);
     session.cancel_job(owner, search).unwrap();
     street.bench.quiet(SEARCH);
+}
+
+/// Титр встал у лица, а ролик переехал раньше, чем за ним поехали. Путь ищут в том же ролике на новом месте, а в другом — нет: лицо видели не на нём.
+#[test]
+fn a_path_is_sought_in_the_film_the_face_was_seen_in() {
+    for is_other in [false, true] {
+        let street = Street::seeing(&sight());
+        let folder = TempDir::new("street-attached");
+        let moves_to = |name: &str, film: u8| {
+            let file = folder.file(name);
+            std::fs::write(&file, vec![film; 300_000]).unwrap();
+            street.bench.person(EditorCommand::RelinkMediaSource {
+                media: street.video,
+                path: file.to_str().unwrap().to_owned(),
+            });
+        };
+        moves_to("street.mp4", 1);
+        let (title, input) = street.drops(ON_FACE);
+        let search = search_of(&street.attaches(input));
+        moves_to("moved.mp4", if is_other { 2 } else { 1 });
+        if is_other {
+            let job = street.bench.orders(street.bench.owner, SEARCH, search);
+            let why = why(&street.bench.ended(job));
+            assert_eq!(why, "media.file_changed");
+            assert!(street.orders().is_empty());
+            continue;
+        }
+        let job = street.searches(search);
+        street.finds(240, Some(Ok(())));
+        assert_eq!(told(street.bench.ended(job))["attached"], true);
+        assert!(street.follows(title));
+    }
 }

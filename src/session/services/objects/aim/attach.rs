@@ -434,6 +434,7 @@ impl Craft for AttachDropped {
             Some(target) => target,
             None => errand.look(underway)?,
         };
+        errand.first.found_in(errand.still.file());
         file.is_same()?;
         let aiming = underway.settings().objects.aiming.clone();
         Ok(Made::edit(errand.edit(target, aiming, file)))

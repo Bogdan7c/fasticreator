@@ -372,6 +372,15 @@ const CASES: &[Case] = &[
         ],
     },
     Case {
+        title: "кадр окна взялся двигать ещё одно дело: у свёрнутого оно встанет",
+        changes: &[Change::After(
+            "src/app/mod.rs",
+            "        self.tell_screen();",
+            "        self.push_work_forward();",
+        )],
+        expected: &["compose_content зовёт `push_work_forward`"],
+    },
+    Case {
         title: "служба, которая ходит на диск мимо инструментов",
         changes: &[Change::Append(
             "src/session/services/relink.rs",

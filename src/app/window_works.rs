@@ -16,7 +16,7 @@ use crate::{
 use kernel::{ProjectTurn, reasons};
 use operations::wire::ids::Numbered;
 use protocol::{
-    Action, ClientId, JobId, JobState, OperationId, Refusal, RefusalCode, Request, RequestId,
+    Action, ClientId, Job, JobId, JobState, OperationId, Refusal, RefusalCode, Request, RequestId,
     ServerMessage, Value, VariantId,
 };
 use serde::Serialize;
@@ -228,17 +228,39 @@ impl WindowController {
     /// Часть новостей потерялась: окно за ними не успевало. О каких работах они были, уже не узнать, поэтому концом считают все, которые ядро
     /// ещё помнит: узнать о конце второй раз безвредно, а не узнать вовсе — нет.
     pub(super) fn recall_ended_works(&mut self) {
-        match self
-            .session
-            .handle(self.link, RequestId(0), Request::Situation)
-        {
-            ServerMessage::Situation { situation, .. } => {
-                self.wanted.hear_all(&situation.jobs);
-                let ended = situation.jobs.into_iter();
-                self.ended_works = ended.filter(|job| job.state.is_over()).collect();
-            }
-            other => eprintln!("Работы не перечитались: {other:?}"),
+        if let Some(jobs) = self.known_jobs() {
+            self.wanted.hear_all(&jobs);
+            let ended = jobs.into_iter();
+            self.ended_works = ended.filter(|job| job.state.is_over()).collect();
         }
+    }
+
+    /// Работы, которые ядро ещё помнит, чьи бы они ни были.
+    fn known_jobs(&self) -> Option<Vec<Job>> {
+        let asked = Request::Situation;
+        match self.session.handle(self.link, RequestId(0), asked) {
+            ServerMessage::Situation { situation, .. } => Some(situation.jobs),
+            other => {
+                eprintln!("Работы не перечитались: {other:?}");
+                None
+            }
+        }
+    }
+
+    /// Кончилось ли всё: и то, о чём просило окно, и то, за что службы взялись сами.
+    #[cfg(test)]
+    pub fn is_at_rest(&self) -> bool {
+        let (tickets, _) = self.wanted.known();
+        let mut tickets = tickets.iter();
+        let jobs = self.known_jobs().unwrap_or_default();
+        tickets.all(|own| self.work_state(own).is_over())
+            && jobs.iter().all(|job| job.state.is_over())
+    }
+
+    /// Сколько раз окно о чём-нибудь просило.
+    #[cfg(test)]
+    pub fn asked_times(&self) -> u64 {
+        self.wanted.known().1
     }
 }
 

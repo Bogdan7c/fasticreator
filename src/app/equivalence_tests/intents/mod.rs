@@ -180,12 +180,7 @@ pub(super) fn click_leftmost(window: &mut Window, label: &str) {
 
 /// Шагает окном, пока не станет так: ответы ядра и свои потоки окно разбирает по кадрам.
 pub(super) fn wait_until(window: &mut Window, what: &str, is_done: impl Fn(&mut Window) -> bool) {
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    while !is_done(window) {
-        assert!(std::time::Instant::now() < until, "не дождались: {what}");
-        std::thread::sleep(std::time::Duration::from_millis(2));
-        window.settle();
-    }
+    window.wait_until(what, is_done);
     window.settle();
 }
 

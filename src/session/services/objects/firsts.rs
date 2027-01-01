@@ -20,7 +20,7 @@ pub(super) struct First {
     uncut: Option<Uncut>,
     /// Где лежал ролик, в котором обводили.
     file: PathBuf,
-    /// Каким его увидела первая работа, которая его открыла.
+    /// Каким его увидели, когда впервые открыли.
     seen: Mutex<Option<ContentMark>>,
 }
 
@@ -46,11 +46,20 @@ impl First {
         Ok(())
     }
 
+    /// Предмет нашли на кадре этого файла: искать его дальше — в том же ролике, куда бы тот ни переехал. Ходит на диск.
+    pub fn found_in(&self, file: &Path) {
+        *self.seen() = ContentMark::at(file);
+    }
+
+    fn seen(&self) -> MutexGuard<'_, Option<ContentMark>> {
+        // Под замком одно значение: паника соседа его не портит.
+        self.seen.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Тот ли ролик лежит в этом файле. Ходит на диск.
     pub fn check_footage(&self, file: &Path, media: MediaId) -> Result<(), Refusal> {
         let mark = ContentMark::at(file);
-        // Под замком одно значение: паника соседа его не портит.
-        let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut seen = self.seen();
         match *seen {
             Some(_) if *seen == mark => Ok(()),
             // Ролика ещё никто не открывал. Лежит он там же — верят месту, а переехал — сказать, прежний ли он, некому.
