@@ -1,6 +1,8 @@
 //! Видеодорожка файла: кадр рисуется шейдером прямо в видеопамяти кодера.
 use super::{
-    Container, ExportSettings, PictureTrack, Step, VideoCodec, encode_error,
+    Container, ExportSettings, PictureTrack, VideoCodec,
+    coder::{FrameKind, PictureCoder, mark, nothing_to_repeat},
+    encode_error,
     muxer::{Muxer, drain},
 };
 use crate::{
@@ -64,6 +66,16 @@ pub(crate) struct VideoPlan {
     pub(crate) picture: EncoderPicture,
     pub(crate) bits: Bits,
     pub(crate) key_frames: KeyFrames,
+    pub(crate) looks_ahead: LooksAhead,
+}
+
+/// Вправе ли кадры опираться на те, что стоят после них.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LooksAhead {
+    /// Как умеет кодер.
+    IfItCan,
+    /// Пакеты выходят в том же порядке, что и кадры, и файл можно кончить на любом из них.
+    Never,
 }
 
 impl From<&ExportSettings> for VideoPlan {
@@ -76,6 +88,7 @@ impl From<&ExportSettings> for VideoPlan {
             picture: EncoderPicture::Eight,
             bits: Bits::Stream(settings.video_bit_rate),
             key_frames: KeyFrames::EverySeconds(KEYFRAME_SECONDS),
+            looks_ahead: LooksAhead::IfItCan,
         }
     }
 }
@@ -83,9 +96,14 @@ impl From<&ExportSettings> for VideoPlan {
 pub(crate) struct VideoTrack {
     encoder: encoder::Video,
     surfaces: EncoderSurfaces,
+    plan: VideoPlan,
     stream: usize,
     time_base: Rational,
-    /// Кодер получил признак конца и отдал всё, что начал.
+    /// Последний кадр: его могут повторить. Держат его только ради катушки и не дольше, чем до следующего.
+    last: Option<frame::Video>,
+    /// Кодеру сказали, что кадров больше не будет.
+    is_ending: bool,
+    /// После этого он отдал всё, что начал.
     drained: bool,
 }
 
@@ -114,9 +132,15 @@ impl ProResKind {
 
 impl VideoTrack {
     pub(crate) fn open(muxer: &mut Muxer, plan: &VideoPlan) -> Result<Self> {
-        let name = plan.codec.encoder_name();
-        let codec = encoder::find_by_name(name)
-            .ok_or_else(|| EngineError::Encode(format!("нет кодера {name}")))?;
+        let mut own = Self::start(plan)?;
+        own.join(muxer)?;
+        Ok(own)
+    }
+
+    /// Открывает кодер. Файла под ним ещё нет: его заводит [`join`](PictureCoder::join).
+    pub(crate) fn start(plan: &VideoPlan) -> Result<Self> {
+        let codec = encoder_of(plan.codec)?;
+        let name = codec.name();
         let rate = plan.frame_rate;
         let time_base = Rational::new(rate.denominator as i32, rate.numerator as i32);
         let surfaces = EncoderSurfaces::new(plan.size, plan.picture)?;
@@ -165,6 +189,9 @@ impl VideoTrack {
             KeyFrames::EveryFrames(frames) => frames,
             KeyFrames::Each => 1,
         });
+        if plan.looks_ahead == LooksAhead::Never {
+            context.set_max_b_frames(0);
+        }
         context.set_colorspace(color::Space::BT709);
         context.set_color_range(color::Range::MPEG);
         // SAFETY: контекст ещё не открыт; ссылкой на поверхности дальше владеет кодер.
@@ -174,29 +201,20 @@ impl VideoTrack {
             (*raw).color_trc = color::TransferCharacteristic::BT709.into();
             (*raw).hw_frames_ctx = surfaces.new_reference()?;
         }
-        if muxer.needs_global_header() {
+        if plan.container.needs_global_header() {
             context.set_flags(codec::flag::Flags::GLOBAL_HEADER);
         }
         let encoder = context
             .open_as_with(codec, options)
             .map_err(|error| EngineError::Encode(format!("{name}: {error}")))?;
-        let mut stream = muxer.add_stream(codec).map_err(encode_error)?;
-        stream.set_parameters(&encoder);
-        if plan.codec == PictureCodec::Delivery(VideoCodec::Hevc)
-            && plan.container != Container::Mkv
-        {
-            // С обычной для FFmpeg меткой `hev1` файл не открывают проигрыватели Apple.
-            // SAFETY: описание дорожки живо, пока открыт файл; поле — простое число.
-            unsafe { (*(*stream.as_mut_ptr()).codecpar).codec_tag = u32::from_le_bytes(*b"hvc1") }
-        }
-        stream.set_time_base(time_base);
-        stream.set_avg_frame_rate(time_base.invert());
-        let stream = stream.index();
         Ok(Self {
             encoder,
             surfaces,
-            stream,
+            plan: *plan,
+            stream: 0,
             time_base,
+            last: None,
+            is_ending: false,
             drained: false,
         })
     }
@@ -224,29 +242,88 @@ impl VideoTrack {
         mut surface: frame::Video,
         index: i64,
     ) -> Result<()> {
-        surface.set_pts(Some(index));
+        self.send(&mut surface, index, FrameKind::Any)?;
+        self.drain(muxer)
+    }
+
+    fn send(&mut self, surface: &mut frame::Video, index: i64, kind: FrameKind) -> Result<()> {
+        mark(surface, index, kind);
         surface.set_color_space(color::Space::BT709);
         surface.set_color_range(color::Range::MPEG);
         surface.set_color_primaries(color::Primaries::BT709);
         surface.set_color_transfer_characteristic(color::TransferCharacteristic::BT709);
-        self.encoder.send_frame(&surface).map_err(encode_error)?;
-        self.drain(muxer, &mut || Ok(()))
+        self.encoder.send_frame(surface).map_err(encode_error)
     }
 
-    /// Дописывает дорожку и после каждого кадра зовёт `step`.
-    pub(crate) fn finish_in_steps(&mut self, muxer: &mut Muxer, step: Step<'_>) -> Result<()> {
-        self.encoder.send_eof().map_err(encode_error)?;
-        self.drain(muxer, step)?;
-        self.drained = true;
+    /// Отдаёт готовое файлу.
+    fn drain(&mut self, muxer: &mut Muxer) -> Result<()> {
+        let (stream, time_base) = self.track();
+        self.take(&mut |packet| muxer.write_picture(packet, stream, time_base))
+    }
+}
+
+impl PictureCoder for VideoTrack {
+    fn join(&mut self, muxer: &mut Muxer) -> Result<()> {
+        let codec = encoder_of(self.plan.codec)?;
+        let mut stream = muxer.add_stream(codec).map_err(encode_error)?;
+        stream.set_parameters(&self.encoder);
+        if self.plan.codec == PictureCodec::Delivery(VideoCodec::Hevc)
+            && self.plan.container != Container::Mkv
+        {
+            // С обычной для FFmpeg меткой `hev1` файл не открывают проигрыватели Apple.
+            // SAFETY: описание дорожки живо, пока открыт файл; поле — простое число.
+            unsafe { (*(*stream.as_mut_ptr()).codecpar).codec_tag = u32::from_le_bytes(*b"hvc1") }
+        }
+        stream.set_time_base(self.time_base);
+        stream.set_avg_frame_rate(self.time_base.invert());
+        self.stream = stream.index();
         Ok(())
     }
 
-    fn drain(&mut self, muxer: &mut Muxer, step: Step<'_>) -> Result<()> {
-        drain(&mut self.encoder, |packet| {
-            muxer.write_picture(packet, self.stream, self.time_base)?;
-            step()
-        })
+    fn add(
+        &mut self,
+        renderer: &mut FrameRenderer,
+        picture: &gpu::Texture,
+        index: i64,
+        kind: FrameKind,
+    ) -> Result<()> {
+        // Поверхностей у кодера наперечёт: прежнюю отпускают раньше, чем берут новую.
+        self.last = None;
+        let mut surface = self.draw(renderer, picture)?;
+        self.send(&mut surface, index, kind)?;
+        self.last = Some(surface);
+        Ok(())
     }
+
+    fn repeat(&mut self, index: i64) -> Result<()> {
+        let mut surface = self.last.take().ok_or_else(nothing_to_repeat)?;
+        self.send(&mut surface, index, FrameKind::Any)?;
+        self.last = Some(surface);
+        Ok(())
+    }
+
+    fn end(&mut self) -> Result<()> {
+        self.last = None;
+        self.encoder.send_eof().map_err(encode_error)?;
+        self.is_ending = true;
+        Ok(())
+    }
+
+    fn take(&mut self, write: &mut dyn FnMut(Packet) -> Result<()>) -> Result<()> {
+        drain(&mut self.encoder, write)?;
+        // О конце сказали раньше, и забрали всё до последнего пакета. Сорвалось посередине — кодер ещё пишет, и дождаться его придётся при закрытии.
+        self.drained = self.is_ending;
+        Ok(())
+    }
+
+    fn track(&self) -> (usize, Rational) {
+        (self.stream, self.time_base)
+    }
+}
+
+fn encoder_of(codec: PictureCodec) -> Result<ffmpeg_next::Codec> {
+    let name = codec.encoder_name();
+    encoder::find_by_name(name).ok_or_else(|| EngineError::Encode(format!("нет кодера {name}")))
 }
 
 impl PictureTrack for VideoTrack {
@@ -270,7 +347,8 @@ impl PictureTrack for VideoTrack {
     }
 
     fn finish(&mut self, muxer: &mut Muxer) -> Result<()> {
-        self.finish_in_steps(muxer, &mut || Ok(()))
+        self.end()?;
+        self.drain(muxer)
     }
 }
 

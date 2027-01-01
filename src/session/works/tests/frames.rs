@@ -42,6 +42,12 @@ impl Lab {
     /// Три клипа по четыре секунды: четыре куска по три. Последний просит убрать шум. Копий файлам не нужно.
     fn with_three_clips() -> Self {
         let lab = Self::new();
+        lab.holds_three_clips();
+        lab
+    }
+
+    pub(super) fn holds_three_clips(&self) {
+        let lab = self;
         let mut film = Project::new(Default::default());
         let track = film.add_track(TrackKind::Video, "V1");
         let files = ["street.mp4", "yard.mp4", "night.mp4"];
@@ -73,7 +79,6 @@ impl Lab {
             }
             .rules();
         }
-        lab
     }
 
     fn gets_clean(&self, number: usize) {

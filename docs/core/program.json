@@ -4387,8 +4387,7 @@
                 },
                 {"const":"frames","description":"Готовые кадры монтажа.","type":"string"},
                 {"const":"originals","description":"Кадры для проверки по исходникам.","type":"string"},
-                {"const":"proxies","description":"Лёгкие копии тяжёлых файлов.","type":"string"},
-                {"const":"physics","description":"Физика, посчитанная впрок.","type":"string"}
+                {"const":"proxies","description":"Лёгкие копии тяжёлых файлов.","type":"string"}
               ]
             },
             "type": "array"
@@ -6168,6 +6167,185 @@
       ],
       "rights": ["network"],
       "summary": "Скачивает модели нейросетей на этот компьютер и сверяет их. Прерванное продолжается с того же места. Лицензию каждой ответ называет сразу: non_commercial значит, что на сделанном с этой моделью зарабатывать нельзя."
+    },
+    {
+      "acts_on": "one_variant",
+      "can_cancel": true,
+      "history": "none",
+      "id": "physics.forget",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "agreed": {
+            "description": "Согласие убрать и то, что нужно ещё кому-то: сюда кладут `question` из отказа `physics.needed_elsewhere`. Годится оно только на показанный вопрос: изменились с тех пор монтаж, файлы или\nте, кому они нужны, — спросят снова.",
+            "type": ["string","null"]
+          },
+          "format": {
+            "description": "Формат кадра проекта. Не назван — основной.",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": ["string","null"]
+          },
+          "look": {
+            "description": "Вид графики. Не назван — первый.",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": ["string","null"]
+          },
+          "sequence": {
+            "default": "root",
+            "description": "В каком монтаже действует правка.",
+            "oneOf": [
+              {"const":"root","description":"Главный монтаж проекта.","type":"string"},
+              {
+                "additionalProperties": false,
+                "description": "Внутренность составного клипа или графики.",
+                "properties": {"compound":{"format":"uint64","minimum":0,"type":"integer"}},
+                "required": ["compound"],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "Внутренность графики, которую создала бы проба: счёт тот же, что в её имени «compound:new-1».",
+                "properties": {"new":{"format":"uint64","minimum":0,"type":"integer"}},
+                "required": ["new"],
+                "type": "object"
+              }
+            ]
+          },
+          "variant": {
+            "description": "Ветка. Не названа — та, которую вы показываете.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": ["integer","null"]
+          },
+          "what": {
+            "default": "montage",
+            "description": "Что убрать.",
+            "oneOf": [
+              {
+                "const": "montage",
+                "description": "Физику названного монтажа: и верную, и устаревшую, и испорченную. Нужна она и другой ветке, формату, виду или соседнему проекту — отказ с вопросом.",
+                "type": "string"
+              },
+              {
+                "const": "unneeded",
+                "description": "Всё, на что больше не ссылается ни записанный проект, ни нынешняя работа, ни отмена. Так прибираются и сами после каждой записи проекта.",
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "kind": "job",
+      "output": {"properties":{"job":{"type":"integer"}},"required":["job"],"type":"object"},
+      "refusals": [
+        "project.not_named",
+        "file.open_elsewhere",
+        "file.not_read",
+        "physics.needed_elsewhere",
+        "physics.not_removed",
+        "kernel.crashed",
+        "project.replaced",
+        "works.stuck",
+        "session.closing",
+        "job.silent"
+      ],
+      "rights": ["save_project","write_files"],
+      "summary": "Удаляет с диска физику, сохранённую рядом с проектом: названного монтажа или всю лишнюю. Недописанное, брошенное прежними версиями, убирает тоже, а чужого в той папке не трогает."
+    },
+    {
+      "acts_on": "one_variant",
+      "can_cancel": true,
+      "history": "none",
+      "id": "physics.keep",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "format": {
+            "description": "Формат кадра проекта. Не назван — основной.",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": ["string","null"]
+          },
+          "look": {
+            "description": "Вид графики. Не назван — первый.",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": ["string","null"]
+          },
+          "sequence": {
+            "default": "root",
+            "description": "В каком монтаже действует правка.",
+            "oneOf": [
+              {"const":"root","description":"Главный монтаж проекта.","type":"string"},
+              {
+                "additionalProperties": false,
+                "description": "Внутренность составного клипа или графики.",
+                "properties": {"compound":{"format":"uint64","minimum":0,"type":"integer"}},
+                "required": ["compound"],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "Внутренность графики, которую создала бы проба: счёт тот же, что в её имени «compound:new-1».",
+                "properties": {"new":{"format":"uint64","minimum":0,"type":"integer"}},
+                "required": ["new"],
+                "type": "object"
+              }
+            ]
+          },
+          "variant": {
+            "description": "Ветка. Не названа — та, которую вы показываете.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": ["integer","null"]
+          }
+        },
+        "type": "object"
+      },
+      "kind": "job",
+      "output": {"properties":{"job":{"type":"integer"}},"required":["job"],"type":"object"},
+      "refusals": [
+        "physics.nothing",
+        "project.not_named",
+        "file.open_elsewhere",
+        "file.not_read",
+        "engine.failed",
+        "works.not_stored",
+        "card.not_opened",
+        "kernel.crashed",
+        "project.replaced",
+        "works.stuck",
+        "session.closing",
+        "job.silent"
+      ],
+      "rights": ["save_project","write_files"],
+      "summary": "Считает всю физику монтажа в качестве экспорта и кладёт её файлом рядом с проектом. Дальше показ и экспорт берут её готовой, а на другом компьютере всё падает точно так же. Лежит там такой же целый файл — сразу кончает. Прежние расчёты остаются: лишние уходят, когда проект записан и ни одной его ветке, ни отмене они не нужны."
+    },
+    {
+      "acts_on": "whole",
+      "can_cancel": true,
+      "history": "none",
+      "id": "physics.move",
+      "input": {"additionalProperties":false,"type":"object"},
+      "kind": "job",
+      "output": {"properties":{"job":{"type":"integer"}},"required":["job"],"type":"object"},
+      "refusals": [
+        "works.not_stored",
+        "physics.not_brought",
+        "project.not_named",
+        "file.open_elsewhere",
+        "file.not_read",
+        "kernel.crashed",
+        "project.replaced",
+        "works.stuck",
+        "session.closing",
+        "job.silent"
+      ],
+      "rights": ["save_project","write_files"],
+      "summary": "Копирует физику, сохранённую рядом с прежним файлом проекта, к новому: проект сохранили под другим именем. Начинается это само; просят об этом, если в прошлый раз не вышло или проект закрыли раньше. Прежнее место остаётся целым, а лежащего на новом не заменяет."
     },
     {
       "acts_on": "whole",
@@ -9961,6 +10139,43 @@
       },
       "rights": ["read_project"],
       "summary": "Что слышат движения клипа: отклик по времени и причина, если не слышно ничего."
+    },
+    {
+      "acts_on": "whole",
+      "can_cancel": false,
+      "history": "none",
+      "id": "physics.kept",
+      "input": {"additionalProperties":false,"properties":{},"type":"object"},
+      "kind": "query",
+      "output": {
+        "items": {
+          "properties": {
+            "beside_project_bytes": {"type":["integer","null"]},
+            "is_checked": {"description":"Нет — файлы ещё проверяют, и остальному верить рано.","type":"boolean"},
+            "is_for_former_look": {
+              "description": "Падение в файле то самое, но записали его, когда предметы выглядели или назывались иначе. Здесь он играет, а на другом компьютере физику посчитали бы заново. physics.keep перепишет его, ничего не считая.",
+              "type": "boolean"
+            },
+            "is_left_behind": {
+              "description": "Она осталась рядом с прежним файлом проекта. Привезёт её physics.move.",
+              "type": "boolean"
+            },
+            "is_outdated": {
+              "description": "Рядом с проектом лежит физика другого вида этого монтажа. Её не показывают.",
+              "type": "boolean"
+            },
+            "trouble": {
+              "description": "Почему файла с этим падением всё равно что нет. damaged — он испорчен; damaged_from_elsewhere — испорчен, а считали его на другом компьютере, и новый расчёт выйдет немного иначе; unreadable — диск его сейчас не отдаёт.",
+              "enum": [null,"damaged","damaged_from_elsewhere","unreadable"]
+            },
+            "writing": {"description":"Какая доля файла готова. Пусто — не пишут.","type":["number","null"]}
+          },
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "rights": ["read_project"],
+      "summary": "Физика монтажа, который показывает окно: лежит ли она файлом рядом с проектом, цела ли и нет ли рядом расчёта от другого вида тех же предметов. Пусто — в нём никто не падает или окна нет: тогда о готовом скажет сама physics.keep."
     },
     {
       "acts_on": "whole",

@@ -6,7 +6,9 @@ use super::recipe::{CONTAINERS, FilmRate, FilmRecipe};
 use crate::{
     error::{EngineError, Result},
     export::{
-        Container, Step, encode_error,
+        Container,
+        coder::{FrameKind, PictureCoder, mark, nothing_to_repeat},
+        encode_error,
         muxer::{Muxer, drain},
     },
     ff::hardware::{EncoderPicture, EncoderSurfaces},
@@ -17,7 +19,7 @@ use crate::{
     timeline::PixelSize,
 };
 use ffmpeg_next::{
-    Codec, Dictionary, Error, Rational, codec, color, encoder, ffi, format::Pixel, frame,
+    Codec, Dictionary, Error, Packet, Rational, codec, color, encoder, ffi, format::Pixel, frame,
     software::scaling,
 };
 use std::{ffi::CStr, ptr, sync::LazyLock};
@@ -164,14 +166,27 @@ fn picture_format(codec: *const ffi::AVCodec) -> Option<Pixel> {
 /// В чём процессор получает кадр от видеокарты.
 const SOURCE: Pixel = Pixel::P010LE;
 
+/// Как процессор получает картинку.
+enum Hands {
+    /// Через поверхность видеоблока: она уже в YUV.
+    Card(EncoderSurfaces),
+    /// Прямо из видеопамяти: у программной видеокарты проверок видеоблока нет.
+    #[cfg(any(test, feature = "test-support"))]
+    Plain,
+}
+
 pub(super) struct ProcessorTrack {
     encoder: encoder::Video,
-    surfaces: EncoderSurfaces,
-    scaler: scaling::Context,
+    hands: Hands,
+    /// Переводчик из формата, в котором картинку отдали. Формат у всех кадров один.
+    scaler: Option<(Pixel, scaling::Context)>,
     size: PixelSize,
     format: Pixel,
+    matrix: color::Space,
     stream: usize,
     time_base: Rational,
+    /// Последний кадр: его могут повторить.
+    last: Option<frame::Video>,
 }
 
 impl ProcessorTrack {
@@ -182,14 +197,39 @@ impl ProcessorTrack {
         Ok(container_for(unsafe { (*codec.as_ptr()).id }))
     }
 
-    pub(super) fn open(
-        muxer: &mut Muxer,
+    /// Открывает кодер. Файла под ним ещё нет: его заводит [`join`](PictureCoder::join).
+    pub(super) fn start(
         name: &str,
         recipe: &FilmRecipe,
         size: PixelSize,
         source_rate: f64,
         film_rate: FrameRate,
     ) -> Result<Self> {
+        let hands = Hands::Card(EncoderSurfaces::new(size, EncoderPicture::Ten)?);
+        Self::start_with(hands, name, recipe, size, (source_rate, film_rate))
+    }
+
+    /// То же для проверок: видеоблок им недоступен.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn start_plain(
+        name: &str,
+        recipe: &FilmRecipe,
+        size: PixelSize,
+        film_rate: FrameRate,
+    ) -> Result<Self> {
+        let source_rate = f64::from(film_rate.numerator) / f64::from(film_rate.denominator);
+        Self::start_with(Hands::Plain, name, recipe, size, (source_rate, film_rate))
+    }
+
+    /// `rates` — сколько кадров в секунде у исходника и у ролика.
+    fn start_with(
+        hands: Hands,
+        name: &str,
+        recipe: &FilmRecipe,
+        size: PixelSize,
+        rates: (f64, FrameRate),
+    ) -> Result<Self> {
+        let (source_rate, film_rate) = rates;
         let codec = find(name)?;
         let mut wanted = recipe
             .parsed_options()
@@ -215,8 +255,12 @@ impl ProcessorTrack {
         context.set_aspect_ratio(Rational::new(1, 1));
         context.set_gop(recipe.keys());
         context.set_max_b_frames(0);
-        context.set_colorspace(matrix_of(format));
+        let matrix = matrix_of(codec, format);
+        context.set_colorspace(matrix);
         context.set_color_range(range_of(format));
+        // MOV хранит матрицу, только если названы все трое. Без неё маленький кадр прочли бы как телевизионный прошлого века, в BT.601.
+        context.set_color_primaries(color::Primaries::BT709);
+        context.set_color_transfer_characteristic(color::TransferCharacteristic::BT709);
         let mut options = Dictionary::new();
         // Часть кодеров FFmpeg держит под замком «только по стандарту»: здесь файл читаем мы сами.
         options.set("strict", "experimental");
@@ -231,76 +275,147 @@ impl ProcessorTrack {
         for (key, value) in &wanted {
             options.set(key, value);
         }
-        if muxer.needs_global_header() {
+        if Self::container(name)?.needs_global_header() {
             context.set_flags(codec::flag::Flags::GLOBAL_HEADER);
         }
         let encoder = context
             .open_as_with(codec, options)
             .map_err(|error| EngineError::Encode(format!("{name}: {error}")))?;
-        let mut stream = muxer.add_stream(codec).map_err(encode_error)?;
-        stream.set_parameters(&encoder);
-        stream.set_time_base(time_base);
-        stream.set_avg_frame_rate(time_base.invert());
-        let stream = stream.index();
         Ok(Self {
             encoder,
-            surfaces: EncoderSurfaces::new(size, EncoderPicture::Ten)?,
-            scaler: scaler(size, format)?,
+            hands,
+            scaler: None,
             size,
             format,
-            stream,
+            matrix,
+            stream: 0,
             time_base,
+            last: None,
         })
     }
 
-    pub(super) fn add(
-        &mut self,
-        muxer: &mut Muxer,
-        renderer: &mut FrameRenderer,
-        picture: &gpu::Texture,
-        index: i64,
-    ) -> Result<()> {
-        let surface = self.surfaces.acquire()?;
-        let shared = SharedSurface::import(renderer.gpu(), &surface, gpu::SharedUse::Render)?;
-        // Возвращается, когда видеокарта кадр уже дописала.
-        renderer.picture_for_encoder(picture, &shared)?;
-        let mut taken = frame::Video::empty();
-        taken.set_format(SOURCE);
-        // SAFETY: приёмник пуст, источник — кадр видеокарты с живым пулом.
-        let status =
-            unsafe { ffi::av_hwframe_transfer_data(taken.as_mut_ptr(), surface.as_ptr(), 0) };
-        if status < 0 {
-            return Err(encode_error(Error::from(status)));
+    /// Картинка в памяти процессора.
+    fn taken(&self, renderer: &mut FrameRenderer, picture: &gpu::Texture) -> Result<frame::Video> {
+        match &self.hands {
+            Hands::Card(surfaces) => card_picture(surfaces, renderer, picture),
+            #[cfg(any(test, feature = "test-support"))]
+            Hands::Plain => plain_picture(renderer, picture),
         }
-        // NV12: полтора байта на точку. Прокси процессорным кодеком — разрешённый владельцем обход видеопамяти.
-        let bytes = u64::from(self.size.width) * u64::from(self.size.height) * 3 / 2;
-        renderer.gpu().note_transfer(
-            gpu::TransferDirection::FromCard,
-            gpu::TransferReason::Codec,
-            bytes,
-        );
+    }
+
+    /// Она же в формате кодера.
+    fn translated(&mut self, taken: &frame::Video) -> Result<frame::Video> {
+        let from = taken.format();
+        let scaler = match &mut self.scaler {
+            Some((known, scaler)) if *known == from => scaler,
+            other => {
+                let fresh = scaler(self.size, from, (self.format, self.matrix))?;
+                &mut other.insert((from, fresh)).1
+            }
+        };
         let mut ready = frame::Video::new(self.format, self.size.width, self.size.height);
-        self.scaler.run(&taken, &mut ready).map_err(encode_error)?;
-        ready.set_pts(Some(index));
-        ready.set_color_space(matrix_of(self.format));
+        scaler.run(taken, &mut ready).map_err(encode_error)?;
+        ready.set_color_space(self.matrix);
         ready.set_color_range(range_of(self.format));
         ready.set_color_primaries(color::Primaries::BT709);
         ready.set_color_transfer_characteristic(color::TransferCharacteristic::BT709);
+        Ok(ready)
+    }
+
+    fn send(&mut self, mut ready: frame::Video, index: i64, kind: FrameKind) -> Result<()> {
+        mark(&mut ready, index, kind);
         self.encoder.send_frame(&ready).map_err(encode_error)?;
-        self.drain(muxer, &mut || Ok(()))
+        self.last = Some(ready);
+        Ok(())
+    }
+}
+
+impl PictureCoder for ProcessorTrack {
+    fn join(&mut self, muxer: &mut Muxer) -> Result<()> {
+        let codec = self.encoder.codec().ok_or(Error::EncoderNotFound);
+        let mut stream = codec
+            .and_then(|codec| muxer.add_stream(codec))
+            .map_err(encode_error)?;
+        stream.set_parameters(&self.encoder);
+        stream.set_time_base(self.time_base);
+        stream.set_avg_frame_rate(self.time_base.invert());
+        self.stream = stream.index();
+        Ok(())
     }
 
-    pub(super) fn finish(&mut self, muxer: &mut Muxer, step: Step<'_>) -> Result<()> {
-        self.encoder.send_eof().map_err(encode_error)?;
-        self.drain(muxer, step)
+    fn add(
+        &mut self,
+        renderer: &mut FrameRenderer,
+        picture: &gpu::Texture,
+        index: i64,
+        kind: FrameKind,
+    ) -> Result<()> {
+        let taken = self.taken(renderer, picture)?;
+        let ready = self.translated(&taken)?;
+        self.send(ready, index, kind)
     }
 
-    fn drain(&mut self, muxer: &mut Muxer, step: Step<'_>) -> Result<()> {
-        drain(&mut self.encoder, |packet| {
-            muxer.write_picture(packet, self.stream, self.time_base)?;
-            step()
-        })
+    fn repeat(&mut self, index: i64) -> Result<()> {
+        let ready = self.last.take().ok_or_else(nothing_to_repeat)?;
+        self.send(ready, index, FrameKind::Any)
     }
+
+    fn end(&mut self) -> Result<()> {
+        self.encoder.send_eof().map_err(encode_error)
+    }
+
+    fn take(&mut self, write: &mut dyn FnMut(Packet) -> Result<()>) -> Result<()> {
+        drain(&mut self.encoder, write)
+    }
+
+    fn track(&self) -> (usize, Rational) {
+        (self.stream, self.time_base)
+    }
+}
+
+/// Та же картинка через поверхность видеоблока: в YUV её переводит видеокарта.
+fn card_picture(
+    surfaces: &EncoderSurfaces,
+    renderer: &mut FrameRenderer,
+    picture: &gpu::Texture,
+) -> Result<frame::Video> {
+    let surface = surfaces.acquire()?;
+    let shared = SharedSurface::import(renderer.gpu(), &surface, gpu::SharedUse::Render)?;
+    // Возвращается, когда видеокарта кадр уже дописала.
+    renderer.picture_for_encoder(picture, &shared)?;
+    let mut taken = frame::Video::empty();
+    taken.set_format(SOURCE);
+    // SAFETY: приёмник пуст, источник — кадр видеокарты с живым пулом.
+    let status = unsafe { ffi::av_hwframe_transfer_data(taken.as_mut_ptr(), surface.as_ptr(), 0) };
+    if status < 0 {
+        return Err(encode_error(Error::from(status)));
+    }
+    // P010: по два байта на яркость точки и ещё половина на цвет. Прокси процессорным кодеком — разрешённый владельцем обход видеопамяти.
+    let bytes = u64::from(taken.width()) * u64::from(taken.height()) * 3;
+    renderer.gpu().note_transfer(
+        gpu::TransferDirection::FromCard,
+        gpu::TransferReason::Codec,
+        bytes,
+    );
+    Ok(taken)
+}
+
+/// Картинка, прочитанная из видеопамяти как есть.
+#[cfg(any(test, feature = "test-support"))]
+fn plain_picture(renderer: &FrameRenderer, picture: &gpu::Texture) -> Result<frame::Video> {
+    let rows = renderer.gpu().read_texture(picture)?;
+    let format = match picture.format() {
+        gpu::Format::Rgba16Float => Pixel::RGBAF16LE,
+        _ => Pixel::RGBA,
+    };
+    let mut taken = frame::Video::new(format, rows.size.width, rows.size.height);
+    let stride = taken.stride(0);
+    let row = rows.bytes.len() / rows.size.height as usize;
+    let lines = taken.data_mut(0).chunks_mut(stride);
+    for (line, bytes) in lines.zip(rows.bytes.chunks(row)) {
+        line[..row].copy_from_slice(bytes);
+    }
+    Ok(taken)
 }
 
 fn find(name: &str) -> Result<Codec> {
@@ -316,9 +431,12 @@ fn is_rgb(format: Pixel) -> bool {
     }
 }
 
-fn matrix_of(format: Pixel) -> color::Space {
+fn matrix_of(codec: Codec, format: Pixel) -> color::Space {
     if is_rgb(format) {
         color::Space::RGB
+    } else if codec.id() == codec::Id::MJPEG {
+        // Матрица у JPEG одна, BT.601, и читают его по ней, что бы ни стояло в пометке.
+        color::Space::BT470BG
     } else {
         color::Space::BT709
     }
@@ -334,10 +452,14 @@ fn range_of(format: Pixel) -> color::Range {
     }
 }
 
-/// Перевод кадра в формат кодера. Матрица одна и та же, BT.709: сама библиотека взяла бы другую.
-fn scaler(size: PixelSize, format: Pixel) -> Result<scaling::Context> {
+/// Перевод кадра в формат и матрицу кодера. От видеокарты он приходит в BT.709, и сама библиотека об этом не знает.
+fn scaler(
+    size: PixelSize,
+    from: Pixel,
+    (format, matrix): (Pixel, color::Space),
+) -> Result<scaling::Context> {
     let mut scaler = scaling::Context::get(
-        SOURCE,
+        from,
         size.width,
         size.height,
         format,
@@ -348,14 +470,18 @@ fn scaler(size: PixelSize, format: Pixel) -> Result<scaling::Context> {
     .map_err(encode_error)?;
     // SAFETY: контекст жив; таблица коэффициентов статическая.
     unsafe {
-        let matrix = ffi::sws_getCoefficients(ffi::SWS_CS_ITU709);
+        let source = ffi::sws_getCoefficients(ffi::SWS_CS_ITU709);
+        let target = ffi::sws_getCoefficients(match matrix {
+            color::Space::BT470BG => ffi::SWS_CS_ITU601,
+            _ => ffi::SWS_CS_ITU709,
+        });
         // Из узкого диапазона — в тот, который ждёт формат. Для пары форматов без
         // перевода цвета настройка не нужна, и отказ значит только это.
         let _ = ffi::sws_setColorspaceDetails(
             scaler.as_mut_ptr(),
-            matrix,
+            source,
             0, /* srcRange */
-            matrix,
+            target,
             i32::from(range_of(format) == color::Range::JPEG),
             0,       /* brightness */
             1 << 16, /* contrast */

@@ -264,10 +264,10 @@ fn a_project_that_came_while_the_place_was_looked_at_is_not_written() {
         match saving {
             Ok(saving) => {
                 written += 1;
-                let saving::What::Project { begin, .. } = &saving.what else {
+                let saving::What::Project(own) = &saving.what else {
                     panic!("пишут проект");
                 };
-                assert_eq!(begin.snapshot.markers().len(), 1, "круг {round}");
+                assert_eq!(own.begin.snapshot.markers().len(), 1, "круг {round}");
             }
             Err(why) => {
                 refused += 1;

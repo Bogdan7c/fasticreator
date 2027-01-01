@@ -111,6 +111,7 @@ pub(super) fn live_kit(folder: &TempDir) -> Kit {
         prepared: Default::default(),
         trials: FormatTrials::within(folder.file("trials"), "test card"),
         overheard: Default::default(),
+        solids: None,
     }
 }
 

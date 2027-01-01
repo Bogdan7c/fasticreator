@@ -233,7 +233,8 @@ impl Watch {
                 HelperMessage::Progress(_)
                 | HelperMessage::Draft(_)
                 | HelperMessage::Unimproved(_)
-                | HelperMessage::Skipped(_),
+                | HelperMessage::Skipped(_)
+                | HelperMessage::Rests(_),
             )
             | None => self.after_a_crash(draft.as_ref(), &status),
         };

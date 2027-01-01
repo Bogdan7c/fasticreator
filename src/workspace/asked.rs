@@ -38,7 +38,7 @@ mod tests {
     use super::*;
     use crate::engine::{
         format_trials::FormatTrials,
-        ports::{LentCard, Workshop as _},
+        ports::{LentCard, WindowCard, Workshop as _},
         shelves::Shelves,
     };
     use std::time::Duration;
@@ -63,7 +63,12 @@ mod tests {
         let lent = Arc::<LentCard>::default();
         let shelves = Shelves::within("/nonexistent");
         let trials = FormatTrials::within("/nonexistent".into(), "test card");
-        lent.lend(Some((&gpu, &neural)), &shelves, &trials);
+        let window = WindowCard {
+            gpu: &gpu,
+            neural: &neural,
+            solids: None,
+        };
+        lent.lend(Some(window), &shelves, &trials);
         let home = SettingsHome::in_memory();
         let models = crate::session::works::fake::known_models();
         let shop = as_asked(&home, &models, lent, || None);

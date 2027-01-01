@@ -417,9 +417,14 @@ impl Printer {
         seen.as_ref().map_or(0, SeenFile::number)
     }
 
+    /// Файлы, по которым считали отпечаток, какими их увидели.
+    pub(super) fn seen_files(&self) -> impl Iterator<Item = &SeenFile> {
+        self.files.values().flatten()
+    }
+
     /// Те же ли ещё файлы, по которым считали отпечаток. Ходит на диск.
     pub(crate) fn check_files(&self) -> crate::error::Result<()> {
-        self.files.values().flatten().try_for_each(SeenFile::check)
+        self.seen_files().try_for_each(SeenFile::check)
     }
 
     /// Готовы ли на этом кадре вырезанные предметы: без них клип виден целиком.

@@ -586,6 +586,21 @@ fn services() -> Vec<Act> {
             apart: NOT_GRANTED,
             ..PLAIN
         },
+        // В монтаже никто не падает: закреплять, убирать и везти нечего.
+        Act {
+            name: "physics.keep",
+            ends: Ends::Refused("physics.nothing"),
+            ..PLAIN
+        },
+        Act {
+            name: "physics.forget",
+            apart: NO_CARD,
+            ..PLAIN
+        },
+        Act {
+            name: "physics.move",
+            ..PLAIN
+        },
         Act {
             name: "cache.forget",
             ends: Ends::Refused("cache.nothing_waits"),
