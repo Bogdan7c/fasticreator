@@ -89,6 +89,11 @@ impl KnownKept {
         }
     }
 
+    /// Открыли другой проект: виденное в прежнем не о нём. Монтаж нового назовёт окно, когда его покажет.
+    pub fn forget_project(&self) {
+        self.looking.forget();
+    }
+
     /// Показывает ли окно монтаж, в котором кто-то падает.
     pub fn is_asked(&self) -> bool {
         self.looking.asked().is_some()

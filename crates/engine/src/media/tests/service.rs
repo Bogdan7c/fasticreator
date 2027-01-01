@@ -68,25 +68,20 @@ fn queue_limit_refuses_requests_beyond_its_capacity() {
     assert_eq!(media_service.statistics().in_flight(), IN_FLIGHT_CAPACITY);
 }
 
-// Разбор источника не зависит от монтажа: смена документа его не отменяет.
+// Готовый ответ текущей сессии доходит до интерфейса и не считается устаревшим.
 #[test]
-fn analysis_reports_the_source() {
+fn a_thumbnail_is_answered_without_stale_responses() {
     // Собираем службу с обычным сценарием.
     let mut media_service = service(MockScenario::default());
-    // Называем версию документа на момент запроса.
-    // Заказываем разбор источника.
+    // Заказываем миниатюру.
     let _ = media_service
-        .submit(analyze(), clock(0.0))
-        .expect("запрос разбора помещается в очередь");
-    // Документ изменился: монтаж поменялся, а материал источника — нет.
+        .submit(thumbnail(2, 0.0), clock(0.0))
+        .expect("запрос миниатюры помещается в очередь");
     // Забираем события.
     let events = pump(&mut media_service, 1.0);
-    // Отчёт об источнике дошёл до интерфейса.
-    assert!(
-        matches!(events.as_slice(), [MediaEvent::SourceAnalyzed { .. }]),
-        "разбор источника не зависит от монтажа"
-    );
-    // Устаревших ответов нет: расчёт относится к источнику.
+    // Кадр дошёл до интерфейса.
+    assert!(matches!(events.as_slice(), [MediaEvent::FrameReady { .. }]));
+    // Устаревших ответов нет.
     assert_eq!(media_service.statistics().stale_responses(), 0);
 }
 
@@ -158,19 +153,19 @@ fn cancelling_an_unknown_request_is_refused() {
 // Отказ исполнителя доходит до интерфейса вместе с причиной.
 #[test]
 fn failure_names_the_reason_the_provider_reported() {
-    // Исполнитель объявляет, что разбор источника не удастся: материала нет.
+    // Исполнитель объявляет, что миниатюра не удастся: материала нет.
     let scenario = MockScenario::default().with_outcome(
         // Раздел, который отвечает отказом.
-        MediaFeature::SourceAnalysis,
+        MediaFeature::Thumbnails,
         // Причина отказа объявлена сценарием.
         MockOutcome::Failed(MediaFailure::SourceMissing),
     );
     // Собираем службу с таким сценарием.
     let mut media_service = service(scenario);
-    // Заказываем разбор источника.
+    // Заказываем миниатюру.
     let _ = media_service
-        .submit(analyze(), clock(0.0))
-        .expect("запрос разбора помещается в очередь");
+        .submit(thumbnail(2, 0.0), clock(0.0))
+        .expect("запрос миниатюры помещается в очередь");
     // Забираем события.
     let events = pump(&mut media_service, 1.0);
     // Отказ дошёл до интерфейса с той же причиной.

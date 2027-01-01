@@ -139,15 +139,19 @@ impl CleanVoices {
         self.known().asked.values().map(HashSet::len).sum()
     }
 
+    /// Открыт этот проект: неудачи и просьбы прежнего забыты.
+    pub(super) fn opens(&self, project: ProjectTurn) {
+        let mut known = self.known();
+        if known.project.is_none_or(|own| own < project) {
+            known.enter(project);
+        }
+    }
+
     /// Начинает разговор о проекте, где чистить велено эти голоса. Неудачи с остальными забывают, а с этими — когда очистку у какого-нибудь клипа включили заново.
     pub(super) fn turn_to(&self, project: ProjectTurn, asked: Asked) {
         let mut known = self.known();
         if known.project != Some(project) {
-            *known = Known {
-                project: Some(project),
-                era: known.era,
-                ..Known::default()
-            };
+            known.enter(project);
         }
         let Known {
             asked: former,
@@ -182,8 +186,18 @@ impl CleanVoices {
         minutes.iter().copied().filter(is_missing).collect()
     }
 
-    pub(super) fn is_at(&self, voice: &Voice, minute: u64, share: f32) {
-        self.known().current = Some(((voice.clone(), minute), share));
+    /// `project` — для которого чистят. Открыт уже другой — о нём эта доля не говорит.
+    pub(super) fn is_at(
+        &self,
+        project: Option<ProjectTurn>,
+        voice: &Voice,
+        minute: u64,
+        share: f32,
+    ) {
+        let mut known = self.known();
+        if !known.is_former(project) {
+            known.current = Some(((voice.clone(), minute), share));
+        }
     }
 
     /// Начатое бросили.
@@ -200,8 +214,17 @@ impl CleanVoices {
         known.ready.insert((voice.clone(), minute));
     }
 
-    pub(super) fn has_failed(&self, voice: &Voice, refusal: &Refusal) {
+    /// `project` — для которого чистили. Открыт уже другой — о нём эта неудача не говорит.
+    pub(super) fn has_failed(
+        &self,
+        project: Option<ProjectTurn>,
+        voice: &Voice,
+        refusal: &Refusal,
+    ) {
         let mut known = self.known();
+        if known.is_former(project) {
+            return;
+        }
         known.current.take_if(|((own, _), _)| own == voice);
         let failure = Failure {
             why: refusal.clone(),
@@ -219,11 +242,26 @@ impl CleanVoices {
                 .cloned()
                 .collect()
         };
-        lost.iter().for_each(|voice| self.has_failed(voice, why));
+        // Что просят, помнят только о нынешнем проекте.
+        lost.iter()
+            .for_each(|voice| self.has_failed(None, voice, why));
     }
 }
 
 impl Known {
+    fn enter(&mut self, project: ProjectTurn) {
+        *self = Self {
+            project: Some(project),
+            era: self.era,
+            ..Self::default()
+        };
+    }
+
+    fn is_former(&self, project: Option<ProjectTurn>) -> bool {
+        let known = self.project.zip(project);
+        known.is_some_and(|(known, own)| own < known)
+    }
+
     /// Забывает неудачи этих голосов: понадобятся — за них возьмутся снова.
     fn give_another_chance(&mut self, to: impl Fn(&Voice) -> bool) {
         let attempts = &mut self.attempts;

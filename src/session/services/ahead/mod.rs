@@ -53,7 +53,11 @@ use kernel::ProjectTurn;
 use media_engine::{films::FilmStyle, playback::Wake};
 use physics::{place::Homestead, recorder::Recorder};
 use protocol::{Place, Refusal};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+};
 
 pub(super) fn all() -> Vec<Served> {
     let urgent = turns::Urgent::default();
@@ -119,6 +123,8 @@ pub struct KnownAhead {
     pub postponed: postponed::Postponed,
     /// О каком проекте всё это.
     opened: Arc<Mutex<Option<ProjectTurn>>>,
+    /// Сколько раз переписали каждый файл, пока программа открыта.
+    replaced: Arc<Mutex<HashMap<PathBuf, u64>>>,
 }
 
 impl KnownAhead {
@@ -135,11 +141,12 @@ impl KnownAhead {
             physics: physics::known::KnownPhysics::default(),
             postponed: postponed::Postponed::default(),
             opened: Arc::default(),
+            replaced: Arc::default(),
         }
     }
 
     /// Открыт этот проект. Планы и неудачи прежнего забывают: его монтаж ничего больше не просит, а причину неудачи могли и устранить. Говорят об этом и окно, раньше чем показать
-    /// новый монтаж, и служба: окна может и не быть. Говорит и сама работа, прежде чем писать сюда: службу спрашивают не сразу.
+    /// новый монтаж, и службы: окна может и не быть ([`Memory::opens`](crate::session::works::tools::Memory)).
     pub fn opens(&self, project: ProjectTurn) {
         // Замок держат до конца: узнавший вторым не должен показать новый монтаж, пока первый забывает прежний.
         let mut opened = self.opened.lock().unwrap_or_else(PoisonError::into_inner);
@@ -154,7 +161,7 @@ impl KnownAhead {
             self.footage.forget_project();
             self.frames.forget_project();
             self.postponed.forget();
-            self.physics.forget_problem();
+            self.physics.forget_project();
         }
     }
 
@@ -194,6 +201,27 @@ impl KnownAhead {
         self.footage.calls(Arc::clone(wake));
         self.frames.calls(Arc::clone(wake));
         self.physics.calls(Arc::clone(wake));
+    }
+
+    /// Файл переписали под прежним именем: что посчитали и что не вышло по прежнему, к нему не относится. Планы составят заново.
+    pub(in crate::session) fn file_is_replaced(&self, file: &Path) {
+        // Раньше планов: дело, которое попросят по ним, обязано называться уже по-новому.
+        *self.replaced().entry(file.to_owned()).or_default() += 1;
+        self.edges.file_is_replaced(file);
+        self.proxies.file_is_replaced(file);
+        self.footage.file_is_replaced(file);
+    }
+
+    fn replaced(&self) -> MutexGuard<'_, HashMap<PathBuf, u64>> {
+        self.replaced.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Под каким именем помнят дело. По переписанному файлу оно другое: прежнее сделали или бросили, а за это ещё не брались.
+    fn key_of(&self, piece: &pieces::Piece) -> String {
+        let times = piece
+            .file()
+            .and_then(|file| self.replaced().get(file).copied());
+        times.map_or_else(|| piece.key(), |times| format!("{times}@{}", piece.key()))
     }
 
     /// С этой полки убрали лишнее: увиденному на ней больше не верят. Неудачи помнят дальше: места от них не убыло. Читает папку.

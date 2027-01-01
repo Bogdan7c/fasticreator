@@ -5,8 +5,9 @@ pub use folder::{folders_for, is_take};
 
 use media_engine::{
     playback::Wake,
-    recording::{LostSound, Recorder, RecordingPhase, RecordingRules, TakeFolders},
+    recording::{Cutoff, LostSound, Recorder, RecordingPhase, RecordingRules, TakeFolders},
 };
+use std::path::PathBuf;
 
 /// Идущая запись. Отпустили её — микрофон закроется, а файл допишется и останется на диске.
 pub trait VoiceRun {
@@ -15,12 +16,14 @@ pub trait VoiceRun {
     fn is_microphone_open(&self) -> bool;
     /// Сколько сказанного уже пропало.
     fn lost(&self) -> LostSound;
+    /// Файлы со сказанным, из которых дубля не вышло: они целы и ждут под рабочими именами. Известно, когда запись кончилась.
+    fn left(&self) -> Vec<PathBuf>;
     /// Столбики волны, начиная с номера `known`.
     fn peaks_after(&self, known: usize) -> Vec<f32>;
     /// Просит закончить; готовый дубль появится в `phase`.
     fn finish(&self);
-    /// Человек отменил запись: она уходит вместе с файлом, и ждать этого никого не просят.
-    fn abandon(self: Box<Self>);
+    /// Человек отменил запись: она уходит вместе с файлом, и ждать этого никого не просят. Микрофон при этом ещё может быть открыт: пока он не закрылся, запись держат.
+    fn abandon(&self);
 }
 
 /// Куда и как писать.
@@ -32,7 +35,8 @@ pub struct VoiceOrder {
 
 pub trait VoiceInput {
     /// Начинает писать в новый файл: папку заводит и имя выбирает поток записи. Отказ диска или микрофона приходит через [`VoiceRun::phase`].
-    fn start(&mut self, order: VoiceOrder) -> Box<dyn VoiceRun>;
+    /// `cutoff` поток микрофона спрашивает сам: по нему запись обрывают, не дожидаясь хозяина.
+    fn start(&mut self, order: VoiceOrder, cutoff: Cutoff) -> Box<dyn VoiceRun>;
 }
 
 /// Микрофон, выбранный в системе.
@@ -45,9 +49,9 @@ impl SystemMicrophone {
 }
 
 impl VoiceInput for SystemMicrophone {
-    fn start(&mut self, order: VoiceOrder) -> Box<dyn VoiceRun> {
+    fn start(&mut self, order: VoiceOrder, cutoff: Cutoff) -> Box<dyn VoiceRun> {
         let VoiceOrder { folders, rules } = order;
-        Box::new(Recorder::start(folders, rules, self.0.clone()))
+        Box::new(Recorder::start(folders, rules, cutoff, self.0.clone()))
     }
 }
 
@@ -64,6 +68,10 @@ impl VoiceRun for Recorder {
         Recorder::lost(self)
     }
 
+    fn left(&self) -> Vec<PathBuf> {
+        Recorder::left(self)
+    }
+
     fn peaks_after(&self, known: usize) -> Vec<f32> {
         Recorder::peaks_after(self, known)
     }
@@ -72,8 +80,8 @@ impl VoiceRun for Recorder {
         Recorder::finish(self);
     }
 
-    fn abandon(self: Box<Self>) {
-        Recorder::abandon(*self);
+    fn abandon(&self) {
+        Recorder::abandon(self);
     }
 }
 
@@ -83,10 +91,7 @@ pub mod fake {
     //! Микрофон, которым управляет тест.
     use super::*;
     use media_engine::error::EngineError;
-    use std::{
-        path::PathBuf,
-        sync::{Arc, Mutex, MutexGuard},
-    };
+    use std::sync::{Arc, Mutex, MutexGuard};
 
     pub struct FakeMicrophoneState {
         pub phase: RecordingPhase,
@@ -98,10 +103,14 @@ pub mod fake {
         /// Как просили писать последнюю.
         pub order: Option<VoiceOrder>,
         pub lost: LostSound,
+        /// Что осталось под рабочими именами.
+        pub left: Vec<PathBuf>,
         /// Устройство не отпускает: закрыть его велели, а оно ещё слушает.
         pub holds_on: bool,
         /// Закрыть микрофон велели.
         pub is_asked_to_close: bool,
+        /// Чем последнюю запись обрывают со стороны.
+        pub cutoff: Cutoff,
     }
 
     /// Копия указывает на тот же микрофон: одна у приложения, другая у теста.
@@ -117,8 +126,10 @@ pub mod fake {
                 started: Vec::new(),
                 order: None,
                 lost: LostSound::default(),
+                left: Vec::new(),
                 holds_on: false,
                 is_asked_to_close: false,
+                cutoff: Cutoff::never(),
             })))
         }
     }
@@ -130,10 +141,12 @@ pub mod fake {
     }
 
     impl VoiceInput for FakeMicrophone {
-        fn start(&mut self, order: VoiceOrder) -> Box<dyn VoiceRun> {
+        fn start(&mut self, order: VoiceOrder, cutoff: Cutoff) -> Box<dyn VoiceRun> {
             let mut state = self.state();
+            state.cutoff = cutoff;
             state.peaks.clear();
             state.lost = LostSound::default();
+            state.left.clear();
             state.is_asked_to_close = false;
             let folder = order.folders.usual.clone();
             let path = folder.join(format!("Voice {}.wav", state.started.len() + 1));
@@ -160,16 +173,23 @@ pub mod fake {
         }
 
         fn is_microphone_open(&self) -> bool {
+            // Настоящий спрашивает из своего потока; здесь спрашивают, когда смотрят, и без замка: ответ ходит в ядро.
+            let cutoff = self.state().cutoff.clone();
+            let is_cut = cutoff.is_due();
             let state = self.state();
             let is_going = matches!(
                 state.phase,
                 RecordingPhase::Opening | RecordingPhase::Recording
             );
-            state.holds_on || (is_going && !state.is_asked_to_close)
+            state.holds_on || (is_going && !state.is_asked_to_close && !is_cut)
         }
 
         fn lost(&self) -> LostSound {
             self.state().lost
+        }
+
+        fn left(&self) -> Vec<PathBuf> {
+            self.state().left.clone()
         }
 
         fn peaks_after(&self, known: usize) -> Vec<f32> {
@@ -185,8 +205,9 @@ pub mod fake {
             }
         }
 
-        fn abandon(self: Box<Self>) {
-            let state = self.state();
+        fn abandon(&self) {
+            let mut state = self.state();
+            state.is_asked_to_close = true;
             std::fs::remove_file(state.started.last().unwrap()).unwrap();
         }
     }

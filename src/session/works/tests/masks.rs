@@ -910,3 +910,21 @@ fn a_film_replaced_meanwhile_is_begun_anew_by_itself() {
         studio.until("готового", || state() == "ready");
     }
 }
+
+/// Маска вырезана, а накидка перед титром изучена.
+pub(super) fn forgets_the_former_project(switching: &mut switching::Switching) {
+    let studio = Studio::new();
+    studio.until("вырезания", || studio.is_cutting());
+    studio.makes(MakingProgress::Ready);
+    studio.is("ready");
+    let covered = "tracking.surface.progress";
+    studio.until("накидки", || {
+        studio.progress(covered, studio.title)[0]["state"] == "ready"
+    });
+    let mask = json!({ "clip": named(studio.clip) });
+    let cover = json!({ "clip": named(studio.title) });
+    let reads = [("masks.progress", mask), (covered, cover)];
+    for told in switching.switched(&studio.bench, reads) {
+        assert_ne!(told[0]["state"], "ready", "{told}");
+    }
+}

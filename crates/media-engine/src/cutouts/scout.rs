@@ -5,26 +5,25 @@
 use crate::{
     error::{EngineError, Result},
     facets::Study,
+    looking::{Watching, answered, still_wanted},
     render::study::{StudyDirection, StudyFit, StudyReader},
     time::MediaTime,
 };
 use color::Profile;
 use gpu::Gpu;
 use neural::{
-    Neural, NeuralError, Ticket, Urgency,
+    Neural, Urgency,
     follow::{Cutout, Hint, Reading, Silhouette, StudiedPicture},
 };
 use std::{
     path::PathBuf,
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
     thread::JoinHandle,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 /// Крупнее не нужно: сеть всё равно сжимает кадр в квадрат 1024 × 1024.
 const FIT: StudyFit = StudyFit::Shortest(1024);
-/// Как часто проверять, нужен ли ещё ответ, которого ждём.
-const GLANCE: Duration = Duration::from_millis(30);
 /// Дольше исправная видеокарта кадр не разглядывает, даже если занята другими заданиями.
 const PATIENCE: Duration = Duration::from_secs(120);
 /// Два ответа с такой общей частью — один и тот же предмет.
@@ -218,7 +217,10 @@ impl Worker<'_> {
     fn study(&mut self, order: Option<SceneOrder>) {
         // Прежний кадр больше не нужен, а новому понадобится его память.
         self.picture = None;
-        let outcome = order.as_ref().map(|order| self.studied(order));
+        let outcome = order.as_ref().map(|order| {
+            let is_wanted = |share| self.is_awaited(order, share);
+            studied(&self.gpu, &self.neural, order, &is_wanted)
+        });
         let mut state = self.shared.lock();
         if state.wanted != order {
             return;
@@ -237,71 +239,84 @@ impl Worker<'_> {
         };
     }
 
-    fn studied(&self, order: &SceneOrder) -> Result<StudiedPicture> {
-        let (file, direction) = (order.file.clone(), StudyDirection::Later);
-        let gpu = self.gpu.clone();
-        let opened = StudyReader::open(gpu, file, order.profile, direction, order.at, FIT)?;
-        let mut reader = opened.ok_or(EngineError::NothingToTrack)?;
-        let frame = reader.frame(order.at)?.ok_or(EngineError::NothingToTrack)?;
-        // Декодер держит свои кадры в видеопамяти, а дальше он не нужен.
-        drop(reader);
-        let ticket = StudiedPicture::study(
-            &self.gpu,
-            &self.neural,
-            order.follower.clone(),
-            Urgency::Interactive,
-            frame.picture,
-        );
-        self.awaited(&ticket, order)
+    /// Нужен ли ещё ответ об этом кадре. Заодно рассказывает окну, сколько готово.
+    fn is_awaited(&self, order: &SceneOrder, ready: f32) -> bool {
+        let mut state = self.shared.lock();
+        if !state.is_current(order) {
+            return false;
+        }
+        if let Study::Looking { share } = &mut state.view.study {
+            *share = share.max(ready);
+        }
+        drop(state);
+        (self.on_change)();
+        true
     }
 
     fn answer(&self, order: &SceneOrder, hint: Hint) {
         let Some(picture) = &self.picture else {
             return;
         };
-        let ticket = picture.ask(Urgency::Interactive, hint);
-        let outcome = self.awaited(&ticket, order);
+        let is_wanted = |share| self.is_awaited(order, share);
+        let outcome = answer_about(picture, hint, &is_wanted);
         let mut state = self.shared.lock();
         if !state.is_current(order) {
             return;
         }
         match outcome {
-            Ok(cutouts) => {
-                let (found, likely) = candidates(cutouts);
-                state.view.under = Some(Answer {
-                    hint,
-                    found,
-                    likely,
-                });
-            }
+            Ok(answer) => state.view.under = Some(answer),
             Err(error) => {
                 eprintln!("Предмет под мышью не найден: {error}");
                 state.view.study = Study::Failed(error);
             }
         }
     }
+}
 
-    /// Ждёт ответа сети, пока он нужен, и рассказывает, сколько готово.
-    fn awaited<T>(&self, ticket: &Ticket<T>, order: &SceneOrder) -> Result<T> {
-        let deadline = Instant::now() + PATIENCE;
-        loop {
-            if let Some(outcome) = ticket.wait(GLANCE) {
-                return Ok(outcome?);
-            }
-            let mut state = self.shared.lock();
-            if !state.is_current(order) {
-                return Err(EngineError::Cancelled);
-            }
-            if Instant::now() > deadline {
-                return Err(NeuralError::Stopped.into());
-            }
-            if let Study::Looking { share } = &mut state.view.study {
-                *share = share.max(ticket.progress());
-            }
-            drop(state);
-            (self.on_change)();
-        }
-    }
+/// Что показано одним вопросом на одном кадре, для того, кто ждёт сам.
+pub fn things_at(
+    gpu: &Gpu,
+    neural: &Neural,
+    order: &SceneOrder,
+    hint: Hint,
+    is_wanted: Watching<'_>,
+) -> Result<Answer> {
+    let picture = studied(gpu, neural, order, is_wanted)?;
+    answer_about(&picture, hint, is_wanted)
+}
+
+fn studied(
+    gpu: &Gpu,
+    neural: &Neural,
+    order: &SceneOrder,
+    is_wanted: Watching<'_>,
+) -> Result<StudiedPicture> {
+    still_wanted(is_wanted)?;
+    let (file, direction) = (order.file.clone(), StudyDirection::Later);
+    let opened = StudyReader::open(gpu.clone(), file, order.profile, direction, order.at, FIT)?;
+    let mut reader = opened.ok_or(EngineError::NothingToTrack)?;
+    let frame = reader.frame(order.at)?.ok_or(EngineError::NothingToTrack)?;
+    // Декодер держит свои кадры в видеопамяти, а дальше он не нужен.
+    drop(reader);
+    still_wanted(is_wanted)?;
+    let ticket = StudiedPicture::study(
+        gpu,
+        neural,
+        order.follower.clone(),
+        Urgency::Interactive,
+        frame.picture,
+    );
+    answered(&ticket, PATIENCE, is_wanted)
+}
+
+fn answer_about(picture: &StudiedPicture, hint: Hint, is_wanted: Watching<'_>) -> Result<Answer> {
+    let ticket = picture.ask(Urgency::Interactive, hint);
+    let (found, likely) = candidates(answered(&ticket, PATIENCE, is_wanted)?);
+    Ok(Answer {
+        hint,
+        found,
+        likely,
+    })
 }
 
 /// Разные предметы от маленького к большому и номер самого вероятного.
@@ -349,6 +364,7 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
     use crate::test_support::{gpu, quadrants, seconds, tiny_follow_model};
+    use std::time::Instant;
 
     const WAIT: Duration = Duration::from_secs(60);
 
@@ -386,7 +402,7 @@ mod tests {
         tiny_follow_model(&folder);
         let neural = Neural::start(gpu(), || {}).unwrap();
         let (tell, told) = std::sync::mpsc::channel();
-        let scout = ObjectScout::start(gpu(), neural, move || {
+        let scout = ObjectScout::start(gpu(), neural.clone(), move || {
             let _ = tell.send(());
         })
         .unwrap();
@@ -414,7 +430,14 @@ mod tests {
         scout.ask(hint);
         let view = until(&|view| view.under.is_some());
         assert_eq!(view.study, Study::Ready);
-        assert_eq!(view.under.unwrap().hint, hint);
+        let under = view.under.unwrap();
+        assert_eq!(under.hint, hint);
+        // Кто спросил об одной точке сам, слышит то же.
+        let asked_once = |is_wanted: crate::looking::Watching<'_>| {
+            things_at(&gpu(), &neural, &order(0.5), hint, is_wanted)
+        };
+        assert_eq!(asked_once(&|_| true).unwrap(), under);
+        assert_eq!(asked_once(&|_| false), Err(EngineError::Cancelled));
         scout.look(Some(order(1.0)));
         assert_eq!(scout.view().under, None);
         until(&|view| view.study == Study::Ready);

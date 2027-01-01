@@ -80,6 +80,30 @@ pub mod fake {
             state.found = found.collect();
             state.likely = likely;
         }
+
+        /// То же для того, кто спрашивает не из-под руки. `None` — кадр ещё смотрят.
+        pub fn answer_now(&self, hint: Hint) -> Option<Answer> {
+            let state = self.state();
+            (!state.is_slow).then(|| state.answer(hint))
+        }
+    }
+
+    impl FakeState {
+        /// На ясный вопрос сеть отвечает одним предметом, и прочтения у него нет.
+        fn answer(&self, hint: Hint) -> Answer {
+            let mut found = self.found.clone();
+            let mut likely = self.likely;
+            if !hint.is_vague() && !found.is_empty() {
+                found = vec![found.swap_remove(likely)];
+                found[0].reading = None;
+                likely = 0;
+            }
+            Answer {
+                hint,
+                found,
+                likely,
+            }
+        }
     }
 
     fn square(size: f64) -> Silhouette {
@@ -113,24 +137,9 @@ pub mod fake {
                 let study = Study::Looking { share: 0.4 };
                 return ObjectView { study, under: None };
             }
-            // На ясный вопрос сеть отвечает одним предметом, и прочтения у него нет.
-            let answer = |hint: Hint| {
-                let mut found = state.found.clone();
-                let mut likely = state.likely;
-                if !hint.is_vague() && !found.is_empty() {
-                    found = vec![found.swap_remove(likely)];
-                    found[0].reading = None;
-                    likely = 0;
-                }
-                Answer {
-                    hint,
-                    found,
-                    likely,
-                }
-            };
             ObjectView {
                 study: Study::Ready,
-                under: state.hint.map(answer),
+                under: state.hint.map(|hint| state.answer(hint)),
             }
         }
     }

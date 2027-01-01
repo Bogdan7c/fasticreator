@@ -84,6 +84,16 @@ impl EditorController {
         self.release_as(ready, signature, Entry::Last)
     }
 
+    /// Выпускает новую версию, а записи в истории не оставляет: файл на диске переписал не автор, и его `Ctrl+Z` прежнего файла не вернёт. Отменённое им раньше повторить
+    /// можно и после этого.
+    pub fn release_beside_history(
+        &mut self,
+        ready: Ready,
+        signature: &Signature,
+    ) -> Result<CommandOutcome, Outdated> {
+        self.release_as(ready, signature, Entry::Nowhere)
+    }
+
     fn release_as(
         &mut self,
         mut ready: Ready,

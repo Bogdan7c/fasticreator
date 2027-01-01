@@ -306,7 +306,7 @@ fn a_frame_of_a_file_is_studied_once_and_answers_about_points() {
         cutout: Some(cutout.0.clone()),
     };
     let neural = Neural::start(gpu(), || {}).unwrap();
-    let scout = FacetScout::start(gpu(), neural, || {}).unwrap();
+    let scout = FacetScout::start(gpu(), neural.clone(), || {}).unwrap();
     assert_eq!(scout.view(), FacetView::default());
     // Первый кадр бросили на полпути: отвечать должен второй.
     scout.look(Some(order(0.0)));
@@ -326,6 +326,13 @@ fn a_frame_of_a_file_is_studied_once_and_answers_about_points() {
     wait_for(&scout, asked([0.7, 0.6]));
     scout.point([0.3, 0.4]);
     assert_eq!(wait_for(&scout, asked([0.3, 0.4])), first);
+    // Кто спросил об одной точке сам, слышит то же.
+    let asked_once = |is_wanted: crate::looking::Watching<'_>| {
+        facets_at(&gpu(), &neural, &order(0.5), [0.3, 0.4], is_wanted)
+    };
+    let (_, seen) = first.under.unwrap();
+    assert_eq!(asked_once(&|_| true).unwrap(), seen);
+    assert_eq!(asked_once(&|_| false), Err(EngineError::Cancelled));
     scout.look(None);
     assert_eq!(scout.view(), FacetView::default());
 }

@@ -1,10 +1,10 @@
 //! Рабочий файл записи. Звук в него только дописывают в конец, а размеры в заголовке меняют отдельно и только по тому, что диск уже подтвердил: чем бы запись ни кончилась, обещанное
 //! заголовком в файле есть.
-use super::wav::{HEADER_BYTES, LARGEST_SAMPLES, SAMPLE_BYTES, header};
+use super::wav::{HEADER_BYTES, LARGEST_SAMPLES, SAMPLE_BYTES, after_mark, header, mark};
 use crate::error::{EngineError, Result};
 use free_place::FileIdentity;
 use std::{
-    fs::{File, OpenOptions},
+    fs::{File, OpenOptions, TryLockError},
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::Arc,
@@ -27,6 +27,10 @@ pub(super) trait DiskFile: Send {
     fn read(&mut self, at: u64, into: &mut [u8]) -> io::Result<()>;
     /// Ждёт, пока написанное окажется на самом накопителе.
     fn confirm(&mut self) -> io::Result<()>;
+    /// Сколько в нём байт на самом деле. Оборванная на полуслове запись тоже в счёт.
+    fn length(&mut self) -> io::Result<u64>;
+    /// Выбрасывает всё, что в файле есть.
+    fn clear(&mut self) -> io::Result<()>;
     /// Который это файл. `None` — система о нём не говорит.
     fn identity(&self) -> Option<FileIdentity>;
 }
@@ -47,10 +51,17 @@ impl Disk for RealDisk {
             .create_new(true)
             .open(path)?;
         let anywhere = OpenOptions::new().read(true).write(true).open(path)?;
-        if FileIdentity::of(&end) != FileIdentity::of(&anywhere) {
+        let own = FileIdentity::of(&end);
+        if own != FileIdentity::of(&anywhere) {
             return Err(io::Error::other("the file was replaced"));
         }
-        lock(&end);
+        if !lock(&end) {
+            // Звука здесь ещё нет, а писать под чужим замком нельзя: сосед счёл бы запись брошенной и забрал её на полуслове.
+            if own.is_some() && FileIdentity::at(path) == own {
+                remove(path);
+            }
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
         confirm_name(path);
         Ok(Box::new(RealFile { end, anywhere }))
     }
@@ -69,12 +80,21 @@ pub(super) fn confirm_name(path: &Path) {
 }
 
 /// Замок говорит соседям, что запись жива: незаконченной считают ту, которую никто не держит. С процессом он уходит сам, как бы тот ни кончился.
-fn lock(file: &File) {
+///
+/// `false` — файл уже держит кто-то другой: сосед искал брошенные записи и застал его в тот самый миг, когда он появился. Под этим именем не пишут.
+pub(super) fn lock(file: &File) -> bool {
     // На Windows замок не дал бы писать и нам самим, второй рукой. Там живую запись узнают по времени последней правки: `unfinished::is_alive`.
-    if cfg!(unix)
-        && let Err(error) = file.try_lock()
-    {
-        eprintln!("Файл записи голоса не заперт: {error}");
+    if !cfg!(unix) {
+        return true;
+    }
+    match file.try_lock() {
+        Ok(()) => true,
+        Err(TryLockError::WouldBlock) => false,
+        // Диск замков не умеет. Тогда и соседи судят о записи по времени правки, как на Windows.
+        Err(TryLockError::Error(error)) => {
+            eprintln!("Файл записи голоса не заперт: {error}");
+            true
+        }
     }
 }
 
@@ -95,6 +115,14 @@ impl DiskFile for RealFile {
 
     fn confirm(&mut self) -> io::Result<()> {
         self.end.sync_data()
+    }
+
+    fn length(&mut self) -> io::Result<u64> {
+        Ok(self.anywhere.metadata()?.len())
+    }
+
+    fn clear(&mut self) -> io::Result<()> {
+        self.anywhere.set_len(0)
     }
 
     fn identity(&self) -> Option<FileIdentity> {
@@ -132,21 +160,28 @@ pub(super) struct Draft {
 }
 
 impl Draft {
-    /// Занимает имя. Заголовка ещё нет: частоту звука узнают у микрофона, а включать его раньше, чем есть куда писать, нельзя.
+    /// Занимает имя и ставит примету. Заголовка ещё нет: частоту звука узнают у микрофона, а включать его раньше, чем есть куда писать, нельзя.
     pub(super) fn create(disk: &Arc<dyn Disk>, path: PathBuf) -> io::Result<Self> {
-        Ok(Self {
+        let mut own = Self {
             file: disk.create(&path)?,
             path,
             sample_rate: 0,
             written: 0,
             confirmed: 0,
             is_header_whole: false,
-        })
+        };
+        match own.file.append(&mark()) {
+            Ok(()) => Ok(own),
+            Err(error) => {
+                own.remove();
+                Err(error)
+            }
+        }
     }
 
     pub(super) fn begin(&mut self, sample_rate: u32) -> std::result::Result<(), Broken> {
         self.sample_rate = sample_rate;
-        let written = self.file.append(&header(sample_rate, 0));
+        let written = self.file.append(&after_mark(sample_rate));
         written.map_err(|error| Broken::Append(self.failure(error)))?;
         self.is_header_whole = true;
         Ok(())
@@ -257,8 +292,68 @@ impl Draft {
         Ok(())
     }
 
+    /// Докуда в файле есть сказанное: и подтверждённое, и то, что диск принял, но не подтвердил. Тишина на месте пропавшего в самом конце — не сказанное, возвращать из-за неё нечего.
+    /// Не ответил диск — считают, что дальше что-то есть.
+    pub(super) fn said(&mut self) -> u64 {
+        const BYTES: u64 = SAMPLE_BYTES as u64;
+        let Ok(bytes) = self.file.length() else {
+            return u64::MAX;
+        };
+        let mut end = bytes.saturating_sub(u64::from(HEADER_BYTES)) / BYTES;
+        while end > self.confirmed {
+            let from = end.saturating_sub(COPY_SAMPLES).max(self.confirmed);
+            let mut sound = vec![0; ((end - from) * BYTES) as usize];
+            let at = u64::from(HEADER_BYTES) + from * BYTES;
+            if self.file.read(at, &mut sound).is_err() {
+                return u64::MAX;
+            }
+            let (sound, _) = sound.as_chunks::<4>();
+            if let Some(last) = sound.iter().rposition(|sample| *sample != [0; 4]) {
+                return from + last as u64 + 1;
+            }
+            end = from;
+        }
+        self.confirmed
+    }
+
+    /// Лежит ли в этом файле всё подтверждённое, что есть в `other`, до последнего отсчёта. Сверяют прочитанное с диска, а не счёт: по ответу исходник стирают.
+    pub(super) fn holds_confirmed_of(&mut self, other: &mut Self) -> bool {
+        if other.confirmed > self.confirmed {
+            return false;
+        }
+        let bytes = other.confirmed * u64::from(SAMPLE_BYTES);
+        let mut at = 0;
+        while at < bytes {
+            let piece = (bytes - at).min(COPY_SAMPLES * u64::from(SAMPLE_BYTES)) as usize;
+            let read = |own: &mut Self| {
+                let mut sound = vec![0; piece];
+                let is_read = own.file.read(u64::from(HEADER_BYTES) + at, &mut sound);
+                is_read.is_ok().then_some(sound)
+            };
+            let (own, theirs) = (read(self), read(other));
+            if own.is_none() || own != theirs {
+                return false;
+            }
+            at += piece as u64;
+        }
+        true
+    }
+
+    /// Весь звук отсюда лежит в другом файле, и его сверили: этот уходит. Папка бывает закрыта для правок, и имя в ней не убрать. Тогда файл пустеет, и возвращать из него нечего.
+    pub(super) fn retire(&mut self) {
+        self.remove();
+        if self.is_at(&self.path)
+            && let Err(error) = self.file.clear()
+        {
+            eprintln!(
+                "Лишняя копия записи осталась в {}: {error}",
+                self.path.display()
+            );
+        }
+    }
+
     /// Убирает файл, если под этим именем всё ещё он.
-    pub(super) fn remove(self) {
+    pub(super) fn remove(&self) {
         if self.is_at(&self.path) {
             remove(&self.path);
         }

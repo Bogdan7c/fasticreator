@@ -83,6 +83,17 @@ impl Piece {
         }
     }
 
+    /// Из какого одного файла его делают. `None` — из монтажа: в имя такого дела приметы файлов входят сами.
+    pub fn file(&self) -> Option<&Path> {
+        match self {
+            Self::Edges(part, _) => Some(&part.source),
+            Self::Footage(job, _) => Some(job.source()),
+            Self::Proxy(ProxyJob::Weigh { source, .. }) => Some(source),
+            Self::Proxy(ProxyJob::Make { part, .. }) => Some(&part.source),
+            Self::Frames(_) | Self::UnseenFrames(_) => None,
+        }
+    }
+
     /// Задание помощнику. Кадрам нужен весь монтаж, и отказ — о нём: его не записать.
     pub fn task(&self, from: &Materials<'_>) -> Result<CacheTask, String> {
         Ok(match self {

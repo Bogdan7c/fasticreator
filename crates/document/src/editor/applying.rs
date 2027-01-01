@@ -162,6 +162,10 @@ fn run_command(
             .relink_media_source(media, &path)
             .map(|outcome| edited(outcome, DocumentChange::MediaSourceRelinked { media }))
             .map_err(CommandError::Media),
+        EditorCommand::RenewMediaSource { media, found } => document
+            .renew_media_source(media, found)
+            .map(|outcome| edited(outcome, DocumentChange::MediaSourceRenewed { media }))
+            .map_err(CommandError::Media),
         EditorCommand::SetSourceColor { sources, color } => document
             .set_source_color(&sources, color)
             .map(|outcome| edited(outcome, DocumentChange::SourceColorSet { sources }))

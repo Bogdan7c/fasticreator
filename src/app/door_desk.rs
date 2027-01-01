@@ -317,7 +317,9 @@ impl EditorApp {
         let every = self.config.background.diagnostics_interval;
         ui.ctx().request_repaint_after(every);
         let allow_for = self.workspace.settings().door.allow_for();
-        let answered = connections::show_question(ui, &self.config, &questions, allow_for);
+        let variants = self.controller.variants();
+        let answered =
+            connections::show_question(ui, &self.config, &questions, variants, allow_for);
         if let Some((question, answer)) = answered {
             let asked = self.door.carry_out(DoorAction::Answer { question, answer });
             // Пока человек читал, срок мог выйти: программа спросит снова.

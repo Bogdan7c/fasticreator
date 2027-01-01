@@ -39,17 +39,29 @@ enum KeptAside {
 }
 
 impl EditorApp {
+    /// Запись не нужна. Слушать устройство перестаёт не сразу, и до тех пор она уходит той же дорогой, что и остановленная: индикатор горит, а второй рядом не начать.
+    pub(super) fn let_voice_go(&mut self, mut voice: VoiceRecording) {
+        voice.abandon();
+        if voice.is_microphone_open() {
+            self.leaving_voices.push(voice);
+        }
+    }
+
     /// Записи, которых окно не дождалось: файл дописался — дубль встаёт на место, как встал бы и сразу.
     pub(super) fn follow_leaving_voices(&mut self, context: &Context) {
         if self.leaving_voices.is_empty() {
             return;
         }
         context.request_repaint_after(ASKED_EVERY);
+        // Отменённой место не нужно: её держат ради микрофона, и жест ей не помеха.
+        let is_gone = |voice: &VoiceRecording| voice.is_cancelled() && !voice.is_microphone_open();
+        self.leaving_voices.retain(|voice| !is_gone(voice));
         if self.controller.gesture_active() {
             return;
         }
         for voice in std::mem::take(&mut self.leaving_voices) {
             match voice.phase() {
+                _ if voice.is_cancelled() => self.leaving_voices.push(voice),
                 RecordingPhase::Finished(take) => self.place_voice_take(&take, voice),
                 RecordingPhase::Failed(error) => self.report_voice_failure(&error, &voice),
                 RecordingPhase::Opening | RecordingPhase::Recording => {
@@ -59,24 +71,31 @@ impl EditorApp {
         }
     }
 
-    /// Ничего не сохранено. Если что-то успели сказать, человек узнаёт сколько.
+    /// Дубля нет. Если что-то успели сказать, человек узнаёт, сколько пропало и где лежит остальное.
     pub(super) fn report_voice_failure(&mut self, error: &EngineError, voice: &VoiceRecording) {
         eprintln!("Запись голоса: {error}");
         self.voice_lost = voice.lost();
         self.voice_end = Some(VoiceRecordingEnd::Failed {
             refusal: engine_failed(error),
         });
-        let mut said = match error {
+        let left = voice.left();
+        let mut said = match (error, left.first()) {
+            (error, Some(file)) => {
+                let folder = file.parent().unwrap_or(file);
+                notices::voice_cut_off(&notices::engine_error_text(error), folder)
+            }
             // Не записано ничего: диск не дал завести файл.
-            EngineError::Output { reason, .. } => notices::no_place_for_voice(reason),
-            error => notices::engine_error_text(error),
+            (EngineError::Output { reason, .. }, None) => notices::no_place_for_voice(reason),
+            (error, None) => notices::engine_error_text(error),
         };
         said.push_str(&notices::voice_lost(voice.lost()));
         self.state.notify(said);
+        self.offer_what_is_left(&left);
     }
 
     pub(super) fn place_voice_take(&mut self, take: &Take, voice: VoiceRecording) {
         self.voice_lost = take.lost;
+        self.offer_what_is_left(&voice.left());
         if voice.project() != self.controller.project_turn() {
             return self.keep_aside(take, &take.parts, KeptAside::ProjectClosed);
         }
@@ -162,7 +181,7 @@ impl EditorApp {
             return self.tell_where_it_is(&take.parts, &why);
         }
         // Файл уберут в стороне: диск бывает медленным.
-        voice.abandon();
+        self.let_voice_go(voice);
         self.voice_end = Some(VoiceRecordingEnd::NothingSaid);
         self.state.notify(notices::NOTHING_RECORDED);
     }

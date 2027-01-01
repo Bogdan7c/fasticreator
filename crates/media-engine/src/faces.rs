@@ -3,12 +3,13 @@
 use crate::{
     error::{EngineError, Result},
     facets::Study,
+    looking::{Watching, answered, still_wanted},
     render::study::{StudyDirection, StudyFit, StudyReader},
     time::MediaTime,
 };
 use color::Profile;
 use gpu::Gpu;
-use neural::{Neural, NeuralError, Urgency, faces::FaceFinder};
+use neural::{Neural, Urgency, faces::FaceFinder};
 use std::{
     path::PathBuf,
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
@@ -121,7 +122,9 @@ impl Drop for FaceScout {
 
 fn run(shared: &Shared, gpu: &Gpu, finder: &FaceFinder, on_change: &dyn Fn()) {
     while let Some(order) = next(shared) {
-        let outcome = order.as_ref().map(|order| faces_of(gpu, finder, order));
+        let outcome = order
+            .as_ref()
+            .map(|order| faces_of(gpu, finder, order, &|_| true));
         let mut state = shared.lock();
         // Пока смотрели, могли попросить другой кадр: этот ответ уже ни о чём.
         if state.wanted != order {
@@ -162,14 +165,30 @@ fn next(shared: &Shared) -> Option<Option<FaceOrder>> {
     }
 }
 
-fn faces_of(gpu: &Gpu, finder: &FaceFinder, order: &FaceOrder) -> Result<Vec<Face>> {
+/// Лица на одном кадре, для того, кто ждёт сам. Самые уверенные первыми.
+pub fn faces_in(
+    gpu: &Gpu,
+    neural: &Neural,
+    order: &FaceOrder,
+    is_wanted: Watching<'_>,
+) -> Result<Vec<Face>> {
+    faces_of(gpu, &FaceFinder::new(neural.clone()), order, is_wanted)
+}
+
+fn faces_of(
+    gpu: &Gpu,
+    finder: &FaceFinder,
+    order: &FaceOrder,
+    is_wanted: Watching<'_>,
+) -> Result<Vec<Face>> {
+    still_wanted(is_wanted)?;
     let (file, direction) = (order.file.clone(), StudyDirection::Later);
     let opened = StudyReader::open(gpu.clone(), file, order.profile, direction, order.at, FIT)?;
     let mut reader = opened.ok_or(EngineError::NothingToTrack)?;
     let frame = reader.frame(order.at)?.ok_or(EngineError::NothingToTrack)?;
+    still_wanted(is_wanted)?;
     let search = finder.find(Urgency::Interactive, &frame.picture, order.least_sure);
-    let found = search.wait(PATIENCE);
-    Ok(found.unwrap_or(Err(NeuralError::Stopped))?)
+    answered(&search, PATIENCE, is_wanted)
 }
 
 #[cfg(test)]
@@ -211,12 +230,12 @@ gblur=1.2 -c:v ffv1 -g 1 -color_range tv -colorspace bt709"
         )
     }
 
-    /// Весь путь: файл → кадр → сеть → лицо на своём месте, а новый кадр забывает прежний.
+    /// Весь путь: файл → кадр → сеть → лицо на своём месте, а новый кадр забывает прежний. Кто спросил об одном кадре сам, слышит то же.
     #[test]
     fn a_drawn_face_is_found_in_a_file() {
         let neural = Neural::start(gpu(), || {}).unwrap();
         let (tell, told) = std::sync::mpsc::channel();
-        let scout = FaceScout::start(gpu(), neural, move || {
+        let scout = FaceScout::start(gpu(), neural.clone(), move || {
             let _ = tell.send(());
         })
         .unwrap();
@@ -250,6 +269,11 @@ gblur=1.2 -c:v ffv1 -g 1 -color_range tv -colorspace bt709"
             (middle[0] - 0.625).abs() < 0.03 && (middle[1] - 0.5).abs() < 0.08,
             "{face:?}"
         );
+        let asked_once = |is_wanted: crate::looking::Watching<'_>| {
+            faces_in(&gpu(), &neural, &order(portrait()), is_wanted)
+        };
+        assert_eq!(asked_once(&|_| true).unwrap(), view.faces);
+        assert_eq!(asked_once(&|_| false), Err(EngineError::Cancelled));
         let empty = media(
             "nobody.nut",
             "-f lavfi -i color=gray:s=640x360:r=30:d=1,format=yuv444p -c:v ffv1 -g 1 -color_range tv -colorspace bt709",

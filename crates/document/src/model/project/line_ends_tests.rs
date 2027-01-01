@@ -1,8 +1,11 @@
 //! Конец линии, который едет за предметом.
 use super::*;
 use crate::model::{
+    clip_style::ClipStyle,
     mask::MaskVector,
-    shape::{LineEnd, ShapeEdit, ShapeKnob},
+    project::{ClipSpec, TrackKind},
+    shape::{LineEnd, ShapeEdit, ShapeKind, ShapeKnob},
+    time::TimeRange,
     tracking::scene::{Scene, WIDTH, pose, seconds},
 };
 
@@ -136,4 +139,51 @@ fn only_a_line_has_ends_to_tie() {
         scene.project.edit_tracking(edit, &Knowledge::default()),
         Err(ClipOpError::ShapeExpected)
     );
+}
+
+/// Линия с концом на предмете стоит в ряду за соседом. Мерить её по уведённому концу нельзя: где он, видно, только когда она уже встала, и окно
+/// раньше на этом падало.
+#[test]
+fn a_line_with_a_tied_end_stands_beside_another_clip() {
+    let mut scene = Scene::new();
+    let line = scene.add_arrow();
+    scene.hold_end(line, LineEnd::Finish, 1.0);
+    let range = TimeRange::new(seconds(0.0), seconds(10.0)).unwrap();
+    // Поодаль: лежащие внахлёст встали бы вплотную.
+    let away = ClipStyle {
+        pos_x: 700.0,
+        pos_y: -400.0,
+        ..ClipStyle::default()
+    };
+    let plate = ClipSpec::shape(Shape::new(ShapeKind::Rectangle), range).with_style(away);
+    let track = scene.project.add_track(TrackKind::Text, "Plates");
+    let plate = scene.project.add_clip(track, plate).unwrap();
+    let free = scene.end_at(line, LineEnd::Start, 1.0);
+    let tied = scene.end_at(line, LineEnd::Finish, 1.0);
+    let now = scene
+        .project
+        .beside_now(line, plate, seconds(1.0), &scene.knowledge);
+    let placed = scene
+        .project
+        .set_clip_beside(line, now, seconds(1.0), &scene.knowledge);
+    assert_eq!(placed, Ok(EditOutcome::Changed));
+    let ends = |scene: &Scene| LineEnd::BOTH.map(|end| scene.end_at(line, end, 1.0));
+    let stood = ends(&scene);
+    for (now, before) in stood.into_iter().zip([free, tied]) {
+        // Просвет помнят целым числом точек.
+        let jump = now.minus(before);
+        assert!(jump.length() <= 1.0, "линия прыгнула на {jump:?}");
+    }
+    // Сосед ушёл, и линия идёт за ним.
+    let mut style = scene.project.clip(plate).unwrap().style().clone();
+    style.pos_x += 40.0;
+    style.pos_y += 40.0;
+    scene
+        .project
+        .set_clip_style(plate, style, &scene.knowledge)
+        .unwrap();
+    for (now, before) in ends(&scene).into_iter().zip(stood) {
+        let went = now.minus(before);
+        assert!(went.length() > 30.0, "за соседом не пошла: {went:?}");
+    }
 }

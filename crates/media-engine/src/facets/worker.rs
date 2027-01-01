@@ -11,11 +11,12 @@ use super::{
 };
 use crate::{
     error::{EngineError, Result},
+    looking::{Watching, answered, still_wanted},
     render::study::{StudyDirection, StudyFit, StudyReader},
 };
 use gpu::{Gpu, Texture};
 use neural::{
-    Neural, NeuralError, Ticket, Urgency,
+    Neural, Urgency,
     follow::{Hint, StudiedPicture},
     relief::{Relief, Surveyor},
 };
@@ -23,13 +24,11 @@ use projection::{Point, Quad};
 use std::{
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
     thread::JoinHandle,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 /// Крупнее кадр не разбираем: углы уже точнее десятой доли пикселя.
 const LONGEST_SIDE: u32 = 1920;
-/// Как часто проверять, нужен ли ещё ответ, которого ждём.
-const GLANCE: Duration = Duration::from_millis(30);
 /// Дольше исправная видеокарта кадр не разглядывает, даже если занята другими заданиями.
 const PATIENCE: Duration = Duration::from_secs(120);
 
@@ -219,7 +218,10 @@ impl Worker<'_> {
     fn study(&mut self, order: Option<FacetOrder>) {
         // Прежний кадр больше не нужен, а новому понадобится его память.
         self.frame = None;
-        let outcome = order.as_ref().map(|order| self.studied(order));
+        let outcome = order.as_ref().map(|order| {
+            let is_wanted = |share| self.is_awaited(order, share);
+            StudiedFrame::of(&self.gpu, &self.neural, order, &is_wanted)
+        });
         let mut state = self.shared.lock();
         if state.wanted != order {
             return;
@@ -238,66 +240,28 @@ impl Worker<'_> {
         };
     }
 
-    fn studied(&self, order: &FacetOrder) -> Result<StudiedFrame> {
-        let opened = StudyReader::open(
-            self.gpu.clone(),
-            order.file.clone(),
-            order.profile,
-            StudyDirection::Later,
-            order.at,
-            StudyFit::Longest(LONGEST_SIDE),
-        )?;
-        let mut reader = opened.ok_or(EngineError::NothingToTrack)?;
-        let frame = reader.frame(order.at)?.ok_or(EngineError::NothingToTrack)?;
-        // Декодер держит свои кадры в видеопамяти, а дальше он не нужен.
-        drop(reader);
-        let picture = frame.picture;
-        let things = order.cutout.as_ref().map(|folder| {
-            StudiedPicture::study(
-                &self.gpu,
-                &self.neural,
-                folder.clone(),
-                Urgency::Interactive,
-                picture.clone(),
-            )
-        });
-        let surveyor = Surveyor::new(self.gpu.clone(), self.neural.clone(), order.relief.clone());
-        let relief = surveyor.survey(Urgency::Interactive, &picture)?;
-        let relief: Relief = self.awaited(&relief, order)?;
-        let things = things.map(|things| self.awaited(&things, order));
-        let size = picture.size();
-        let aspect = f64::from(size.height) / f64::from(size.width);
-        Ok(StudiedFrame {
-            scene: Scene::new(&relief, aspect),
-            things: things.transpose()?,
-            picture,
-        })
-    }
-
-    /// Ждёт ответа сети, пока он нужен, и рассказывает, сколько готово.
-    fn awaited<T>(&self, ticket: &Ticket<T>, order: &FacetOrder) -> Result<T> {
-        let deadline = Instant::now() + PATIENCE;
-        loop {
-            if let Some(outcome) = ticket.wait(GLANCE) {
-                return Ok(outcome?);
-            }
-            let mut state = self.shared.lock();
-            if !state.is_current(order) {
-                return Err(EngineError::Cancelled);
-            }
-            if Instant::now() > deadline {
-                return Err(NeuralError::Stopped.into());
-            }
-            if let Study::Looking { share } = &mut state.view.study {
-                *share = share.max(ticket.progress());
-            }
-            drop(state);
-            (self.on_change)();
+    /// Нужен ли ещё ответ об этом кадре. Заодно рассказывает окну, сколько готово.
+    fn is_awaited(&self, order: &FacetOrder, ready: f32) -> bool {
+        let mut state = self.shared.lock();
+        if !state.is_current(order) {
+            return false;
         }
+        if let Study::Looking { share } = &mut state.view.study {
+            *share = share.max(ready);
+        }
+        drop(state);
+        (self.on_change)();
+        true
     }
 
     fn answer(&mut self, order: &FacetOrder, at: Point) {
-        let outcome = self.facets(order, at);
+        let mut edges = self.edges.take();
+        let is_wanted = |share| self.is_awaited(order, share);
+        let outcome = match &self.frame {
+            Some(frame) => frame.facets(&self.gpu, &mut edges, at, &is_wanted),
+            None => Ok(Facets::default()),
+        };
+        self.edges = edges;
         let mut state = self.shared.lock();
         if !state.is_current(order) {
             return;
@@ -310,32 +274,74 @@ impl Worker<'_> {
             }
         }
     }
+}
 
-    fn facets(&mut self, order: &FacetOrder, at: Point) -> Result<Facets> {
-        let Some(frame) = &self.frame else {
-            return Ok(Facets::default());
-        };
-        let Some(scene) = &frame.scene else {
+impl StudiedFrame {
+    fn of(gpu: &Gpu, neural: &Neural, order: &FacetOrder, is_wanted: Watching<'_>) -> Result<Self> {
+        still_wanted(is_wanted)?;
+        let opened = StudyReader::open(
+            gpu.clone(),
+            order.file.clone(),
+            order.profile,
+            StudyDirection::Later,
+            order.at,
+            StudyFit::Longest(LONGEST_SIDE),
+        )?;
+        let mut reader = opened.ok_or(EngineError::NothingToTrack)?;
+        let frame = reader.frame(order.at)?.ok_or(EngineError::NothingToTrack)?;
+        // Декодер держит свои кадры в видеопамяти, а дальше он не нужен.
+        drop(reader);
+        still_wanted(is_wanted)?;
+        let picture = frame.picture;
+        let things = order.cutout.as_ref().map(|folder| {
+            StudiedPicture::study(
+                gpu,
+                neural,
+                folder.clone(),
+                Urgency::Interactive,
+                picture.clone(),
+            )
+        });
+        let surveyor = Surveyor::new(gpu.clone(), neural.clone(), order.relief.clone());
+        let relief = surveyor.survey(Urgency::Interactive, &picture)?;
+        let relief: Relief = answered(&relief, PATIENCE, is_wanted)?;
+        let things = things.map(|things| answered(&things, PATIENCE, is_wanted));
+        let size = picture.size();
+        let aspect = f64::from(size.height) / f64::from(size.width);
+        Ok(Self {
+            scene: Scene::new(&relief, aspect),
+            things: things.transpose()?,
+            picture,
+        })
+    }
+
+    /// `edges` собирают при первой надобности и держат для следующей точки.
+    fn facets(
+        &self,
+        gpu: &Gpu,
+        edges: &mut Option<Edges>,
+        at: Point,
+        is_wanted: Watching<'_>,
+    ) -> Result<Facets> {
+        let Some(scene) = &self.scene else {
             return Ok(Facets::default());
         };
         let at = shared(at, scene.aspect);
-        let cutouts = match &frame.things {
+        let cutouts = match &self.things {
             Some(things) => {
-                let ticket = things.ask(
-                    Urgency::Interactive,
-                    Hint::point(at.map(|share| share as f32)),
-                );
-                self.awaited(&ticket, order)?
+                let hint = Hint::point(at.map(|share| share as f32));
+                let ticket = things.ask(Urgency::Interactive, hint);
+                answered(&ticket, PATIENCE, is_wanted)?
             }
             None => Vec::new(),
         };
         let mut found = guesses(scene, at, &cutouts);
-        let edges = match &mut self.edges {
+        let edges = match edges {
             Some(edges) => edges,
-            none => none.insert(Edges::new(self.gpu.clone())?),
+            none => none.insert(Edges::new(gpu.clone())?),
         };
         let mut corners: Vec<Quad> = found.iter().map(|facet| facet.corners).collect();
-        let clarity = edges.snap(&frame.picture, &mut corners)?;
+        let clarity = edges.snap(&self.picture, &mut corners)?;
         for (facet, corners) in found.iter_mut().zip(corners) {
             facet.corners = corners;
         }
@@ -344,4 +350,16 @@ impl Worker<'_> {
             found,
         })
     }
+}
+
+/// Что плоское лежит под одной точкой кадра, для того, кто ждёт сам. Отсчёт точки тот же, что у ответа: доли ширины от середины.
+pub fn facets_at(
+    gpu: &Gpu,
+    neural: &Neural,
+    order: &FacetOrder,
+    at: Point,
+    is_wanted: Watching<'_>,
+) -> Result<Facets> {
+    let frame = StudiedFrame::of(gpu, neural, order, is_wanted)?;
+    frame.facets(gpu, &mut None, at, is_wanted)
 }

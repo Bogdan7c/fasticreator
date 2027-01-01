@@ -33,6 +33,7 @@ pub(super) const fn pace_of(piece: &Piece, obstacles: Obstacles, calm: Duration)
     }
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct Choice<'a> {
     pub known: &'a KnownAhead,
     pub rules: AheadRules,
@@ -48,6 +49,14 @@ pub(super) struct Choice<'a> {
 }
 
 impl Choice<'_> {
+    /// Ушёл ли человек от куска, который выбрали, глядя на `chosen_at`: тогда первым был он, а теперь другой. Не бывший первым и тогда (впереди стоящее не
+    /// выходит) не уступает, иначе его заказывали бы и бросали без конца.
+    pub fn has_left(&self, piece: &Piece, chosen_at: MediaTime) -> bool {
+        let first = |playhead| Choice { playhead, ..*self }.pieces().into_iter().next();
+        let now = first(self.playhead);
+        now.is_some_and(|other| other != *piece) && first(chosen_at).as_ref() == Some(piece)
+    }
+
     /// Доделывать ли начатое.
     pub fn keeps(&self, begun: &Piece) -> bool {
         let known = self.known;

@@ -5,6 +5,7 @@
 mod drawings;
 mod effects;
 mod kept_work;
+mod rewritten;
 mod speech;
 mod tables;
 mod templates;
@@ -14,6 +15,7 @@ pub(crate) use crate::shelves::words::lut_error as lut_error_text;
 pub(crate) use drawings::*;
 pub(crate) use effects::*;
 pub(crate) use kept_work::*;
+pub(crate) use rewritten::*;
 pub(crate) use speech::*;
 pub(crate) use tables::*;
 pub(crate) use templates::*;
@@ -319,6 +321,14 @@ pub(crate) fn recording_started_by(name: &str) -> String {
 /// Дубля на монтаже нет, а записанное цело: человек знает, где его искать.
 pub(crate) fn voice_kept_aside(names: &str, folder: &Path, why: &str) -> String {
     format!("{why} {names} is kept in {}.", folder.display())
+}
+
+/// Дубля не вышло, а сказанное на диске цело. Вопрос, вернуть ли его, задают следом.
+pub(crate) fn voice_cut_off(why: &str, folder: &Path) -> String {
+    format!(
+        "The recording was cut off: {why} What was said is kept in {}.",
+        folder.display()
+    )
 }
 
 /// Сколько сказанного пропало и почему. Пусто — не пропало ничего.

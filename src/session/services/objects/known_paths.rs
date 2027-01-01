@@ -3,7 +3,7 @@
 //! Доля говорит, сколько осталось, а человеку важно другое: туда ли поехала рамка. Поэтому найденное видно до конца поиска. Лежит оно в памяти: спросить о нём
 //! можно в каждом кадре, ни диска, ни замка ядра за этим нет. Путь держит сама работа, и кончилась она — помнить нечего.
 use crate::model::tracking::{MotionPath, PathPoint, Pose};
-use kernel::Waker;
+use kernel::{ProjectTurn, Waker};
 use protocol::{JobId, VariantId};
 use std::{
     sync::{
@@ -34,11 +34,13 @@ struct Memory {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Repaired(pub Pose);
 
-/// Кто ищет: работа и ветка, для которой она это делает.
+/// Кто ищет: работа, ветка и проект, для которых она это делает. Спрашивающий о другом проекте её не найдёт, хотя бы поток поиска ещё и не ушёл.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Seeker {
     pub job: JobId,
     pub variant: VariantId,
+    /// `None` — работа не о проекте; у поиска такой не бывает.
+    pub project: Option<ProjectTurn>,
 }
 
 struct Growing {
@@ -274,6 +276,7 @@ mod tests {
         let of = |job| Seeker {
             job,
             variant: VariantId::MAIN,
+            project: Some(ProjectTurn::FIRST),
         };
         let own = known.begin(of(job));
         let other = known.begin(of(neighbour));
@@ -294,6 +297,11 @@ mod tests {
             ..of(job)
         };
         assert_eq!(known.found_by(elsewhere, 0, 100), None, "ветка другая");
+        let later = Seeker {
+            project: None,
+            ..of(job)
+        };
+        assert_eq!(known.found_by(later, 0, 100), None, "проект другой");
         drop(own);
         assert_eq!(known.path_of(job), None);
         assert_eq!(known.found_by(of(job), 0, 100), None);
@@ -307,6 +315,7 @@ mod tests {
         let own = known.begin(Seeker {
             job: JobId(1),
             variant: VariantId::MAIN,
+            project: Some(ProjectTurn::FIRST),
         });
         own.tell();
         assert_eq!(known.version(), 0, "рассказывать нечего");

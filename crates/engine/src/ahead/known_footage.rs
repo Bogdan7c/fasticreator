@@ -13,7 +13,10 @@ use media_engine::{
     time::{MediaRange, MediaTime},
     timeline::Timeline,
 };
-use std::sync::{Arc, mpsc::Receiver};
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, mpsc::Receiver},
+};
 
 /// Копия указывает на ту же память.
 #[derive(Clone)]
@@ -92,6 +95,11 @@ impl KnownFootage {
         self.0.ask_once(question)
     }
 
+    /// Что вышло по [`plan_of`](Self::plan_of): без окна чтения рассказывают об этом. Зовут, убедившись, что проект тот же.
+    pub fn planned(&self, plan: &Arc<FootagePlan>) {
+        self.0.shows_unasked(plan);
+    }
+
     /// Готовое легло на диск: пишет его другой процесс, и полки о нём ещё не знают. `shelves` — те, для которых делали; у окна они могли уже смениться.
     pub fn arrived(&self, job: &FootageJob, shelves: &Shelves) {
         let shown = self.0.asked().map(|asked| asked.shelves);
@@ -119,6 +127,12 @@ impl KnownFootage {
             format,
             is_about_file: is_about_file(why),
         })));
+    }
+
+    /// Файл переписали под прежним именем: ни готовое, ни неудачи прежнего к нему не относятся.
+    pub fn file_is_replaced(&self, source: &Path) {
+        self.look_again();
+        self.0.tell(News::Replaced(source.to_owned()));
     }
 
     /// Кеш чистили: и увиденное на полках, и неудачи забываются.
@@ -206,6 +220,8 @@ impl PartialEq for Question {
 
 enum News {
     Lost(Box<Lost>),
+    /// Под этим именем теперь другой файл.
+    Replaced(PathBuf),
     /// Кеш чистили.
     Afresh,
     /// Проект закрыли.
@@ -238,6 +254,7 @@ impl Planning for Planner {
         match news {
             News::Lost(lost) if lost.is_about_file => self.hopeless.add_file(&lost.job),
             News::Lost(lost) => self.hopeless.add(lost.job, lost.format),
+            News::Replaced(source) => self.hopeless.forget_file(&source),
             // Причину могли и устранить: в другом проекте с тем же файлом пробуют снова.
             News::Afresh | News::Closed => self.hopeless = Hopeless::default(),
         }

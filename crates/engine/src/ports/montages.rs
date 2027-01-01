@@ -182,9 +182,7 @@ impl Montages {
         if views.any(|(_, montage)| montage.has_broken_physics()) {
             self.solids = None;
         }
-        kit.shelves.smooth.look_again();
-        kit.shelves.clean.look_again();
-        kit.shelves.detail.look_again();
+        kit.shelves.forget_files();
     }
 
     pub fn rest(&mut self) {

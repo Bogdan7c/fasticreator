@@ -10,6 +10,7 @@ use crate::{
 use document::file_stamp::{ContentMark, FileStamp};
 use kernel::reasons;
 use operations::{
+    Fault,
     reasons::{MEDIA_HAS_NO_PICTURE, VALUE_OUT_OF_RANGE},
     wire::{Around, Wire as _, ids::Numbered as _, time::SourceMoment},
 };
@@ -37,6 +38,11 @@ impl Part {
             start: SourceMoment::write(&span.start()),
             end: SourceMoment::write(&span.end()),
         }
+    }
+
+    pub(super) fn read(self, around: &Around<'_>) -> Result<TimeSpan, Fault> {
+        let (start, end) = (self.start.read(around)?, self.end.read(around)?);
+        Ok(TimeSpan::new(start, end))
     }
 }
 

@@ -57,7 +57,7 @@ pub(super) struct Before {
 
 pub(super) fn run(way: Way, intent: &Intent, start: &Start, look: Look) -> (Seen, Before) {
     let mut stage = Stage::new(way, start);
-    if let Ends::Told { lacks, .. } = intent.ends {
+    if let Ends::Told { lacks, .. } | Ends::Done { lacks, .. } = intent.ends {
         stage.may_lack(lacks);
     }
     stage.dress(look);
@@ -112,7 +112,7 @@ pub(super) fn run(way: Way, intent: &Intent, start: &Start, look: Look) -> (Seen
     let sounds = ids().map(|own| stage.sound(own)).collect();
     let undone = match intent.ends {
         // Отказанное отменять нечего: разницу в отказах назовёт сравнение.
-        Ends::Done { undo_in } if refusal.is_none() => {
+        Ends::Done { undo_in, .. } if refusal.is_none() => {
             stage.undo(undo_in);
             let mut events = stage.events(&["undone"]);
             let mut histories: Vec<Vec<Value>> = ids().map(|own| stage.history(own)).collect();
@@ -330,6 +330,15 @@ fn short(value: &Value) -> String {
     value.to_string().chars().take(SHOWN).collect()
 }
 
+/// Не хватило ровно того, о чём предупредили: появится исполнитель — слово уберут.
+fn lacks_as_told(intent: &Intent, hand: &Seen, lacks: &[&str]) {
+    let frames = || hand.frames.iter().flatten();
+    for own in lacks {
+        let is_so = frames().any(|(_, frame)| frame.lacking.iter().any(|it| it == own));
+        assert!(is_so, "{}: {own} есть на всех кадрах", intent.name);
+    }
+}
+
 /// Исполняет намерение всеми четырьмя путями и сравнивает увиденное с тем, что вышло у руки.
 pub(super) fn all_ways_agree(intent: &Intent) {
     let start = (intent.start)();
@@ -355,7 +364,8 @@ pub(super) fn all_ways_agree(intent: &Intent) {
     }
     // Четверо могли согласиться и на пустом месте: намерение обязано сделать то, что названо.
     match intent.ends {
-        Ends::Done { undo_in } => {
+        Ends::Done { undo_in, lacks } => {
+            lacks_as_told(intent, &hand, lacks);
             assert_eq!(hand.refusal, None, "{}: рука получила отказ", intent.name);
             let at = hand.variants.iter().position(|own| own.0 == undo_in);
             let after = &hand.documents[at.unwrap()];
@@ -393,11 +403,7 @@ pub(super) fn all_ways_agree(intent: &Intent) {
         }
         Ends::Told { lacks, .. } => {
             assert_eq!(hand.refusal, None, "{}: рука получила отказ", intent.name);
-            let frames = || hand.frames.iter().flatten();
-            for own in lacks {
-                let is_so = frames().any(|(_, frame)| frame.lacking.iter().any(|it| it == own));
-                assert!(is_so, "{}: {own} есть на всех кадрах", intent.name);
-            }
+            lacks_as_told(intent, &hand, lacks);
             assert_eq!(
                 hand.documents[0], before,
                 "{}: документ не трогают",

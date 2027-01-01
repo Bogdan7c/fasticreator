@@ -48,7 +48,7 @@ use std::{
 /// Дольше этого ничего здесь не ждут: проверка обязана упасть, а не зависнуть.
 const PATIENCE: Duration = Duration::from_secs(60);
 /// Плашка, на которой программа просит о правке.
-const CHANGES: &str = "Helper wants to change the project";
+const CHANGES: &str = "Helper wants to change your variant “Main”";
 
 pub(super) struct Bench {
     folder: TempDir,

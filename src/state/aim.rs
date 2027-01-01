@@ -49,27 +49,6 @@ pub struct FoundFace {
     pub on_picture: Corners,
 }
 
-impl FoundFace {
-    /// Лежит ли точка в овале, который вписан в рамку лица.
-    fn contains(&self, at: MaskVector) -> bool {
-        let [first, second, third, fourth] = self.on_frame.0;
-        let middle = first.plus(third).times(0.5);
-        let across = second.minus(first).times(0.5);
-        let down = fourth.minus(first).times(0.5);
-        let away = at.minus(middle);
-        let share = |axis: MaskVector| {
-            let length = axis.x * axis.x + axis.y * axis.y;
-            (away.x * axis.x + away.y * axis.y) / length.max(f32::MIN_POSITIVE)
-        };
-        share(across).hypot(share(down)) <= 1.0
-    }
-
-    fn area(&self) -> f32 {
-        let [first, second, _, fourth] = self.on_frame.0;
-        second.minus(first).length() * fourth.minus(first).length()
-    }
-}
-
 /// За чем поедет брошенное.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Target<'a> {
@@ -130,8 +109,8 @@ impl AimTool {
 
     /// Самое маленькое лицо под точкой: в обнимку рамки перекрываются.
     pub fn face_at(&self, at: MaskVector) -> Option<&FoundFace> {
-        let under = self.faces.iter().filter(|face| face.contains(at));
-        under.min_by(|a, b| a.area().total_cmp(&b.area()))
+        let faces = self.faces.iter().map(|face| (face, face.on_frame));
+        Corners::smallest_around(faces, at)
     }
 
     /// То, что сейчас подсвечено.

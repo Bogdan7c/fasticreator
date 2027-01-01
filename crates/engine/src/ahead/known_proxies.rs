@@ -142,6 +142,11 @@ impl KnownProxies {
         self.planned.ask_once(self.question(montage, rules))
     }
 
+    /// Что вышло по [`plan_of`](Self::plan_of): без окна чтения рассказывают об этом. Зовут, убедившись, что проект тот же.
+    pub fn planned(&self, plan: &Arc<ProxyPlan>) {
+        self.planned.shows_unasked(plan);
+    }
+
     fn question(&self, montage: Arc<Timeline>, rules: &ProxyRules) -> Question {
         let mut kept = self.kept();
         if kept.shelf.look() != rules.scale {
@@ -199,6 +204,12 @@ impl KnownProxies {
             .asks_again(|asked| asked.edition = asked.shelf.edition());
     }
 
+    /// Файл переписали под прежним именем: копии, замер и неудачи прежнего к нему не относятся.
+    pub fn file_is_replaced(&self, source: &Path) {
+        self.look_again();
+        self.planned.tell(News::Replaced(source.to_owned()));
+    }
+
     /// Кеш чистили: и копии, и неудачи забываются.
     pub fn look_at_disk(&self) {
         self.shelf().look_again();
@@ -245,6 +256,8 @@ enum News {
     /// Файл померили: ответ на диске, или его не будет.
     Weighed(PathBuf),
     Lost(ProxyPart, FilmRecipe),
+    /// Под этим именем теперь другой файл.
+    Replaced(PathBuf),
     /// Кеш чистили.
     Afresh,
     /// Проект закрыли.
@@ -306,6 +319,12 @@ impl Planning for Planner {
                 }
             }
             News::Lost(part, recipe) => self.troubles.lost(part, recipe),
+            News::Replaced(source) => {
+                self.troubles.forget_file(&source);
+                if let Some(card) = &mut self.card {
+                    card.paces.refresh(&source);
+                }
+            }
             // Причину могли и устранить: в другом проекте с тем же файлом пробуют снова.
             News::Closed => self.troubles = Troubles::default(),
             News::Afresh => {
@@ -522,6 +541,43 @@ mod tests {
         bench.until("чистого кеша", |plan| plan.progress().is_some());
     }
 
+    /// Файл переписали под прежним именем: его меряют и копируют заново, даже если прежний не дался, а готовая копия прежнего ему не подходит.
+    #[test]
+    fn a_rewritten_file_starts_over() {
+        let bench = Bench::new("rewritten-proxies");
+        bench.known.seek(Some(&bench.montage()), &rules());
+        bench.until("плана", |plan| *plan != ProxyPlan::default());
+        bench.weigh();
+        bench.until("замера", |plan| plan.progress().is_some());
+        let [ProxyJob::Make { part, recipe }] = &bench.jobs()[..] else {
+            panic!("ждали одной копии");
+        };
+        bench.known.shelf().keep_unmade(part).unwrap();
+        bench.known.arrived(part);
+        bench.until("готового", |plan| {
+            plan.in_order(MediaTime::ZERO).is_empty()
+        });
+        let is_weighed_again = |plan: &ProxyPlan| {
+            let jobs = plan.in_order(MediaTime::ZERO);
+            matches!(jobs[..], [ProxyJob::Weigh { .. }])
+        };
+        std::fs::write(&bench.file, "another video").unwrap();
+        bench.known.file_is_replaced(&bench.file);
+        bench.until("нового замера", is_weighed_again);
+        // Теперь не дался и он: о следующем это не говорит ничего.
+        bench.known.weighed(&bench.file);
+        bench.until("отказа", |plan| *plan == ProxyPlan::default());
+        let why = HelperFailure::from("Broken".to_owned());
+        bench.known.lost(part.clone(), recipe.clone(), why);
+        std::fs::write(&bench.file, "the third video").unwrap();
+        bench.known.file_is_replaced(&bench.file);
+        bench.until("третьего замера", is_weighed_again);
+        bench.weigh();
+        bench.until("третьей копии", |plan| {
+            matches!(plan.in_order(MediaTime::ZERO)[..], [ProxyJob::Make { .. }])
+        });
+    }
+
     /// Открыли другой проект — прежний монтаж ничего больше не просит, даже если его как раз считали. Копии выключили — и диск никто не трогает.
     #[test]
     fn a_closed_project_asks_for_nothing() {
@@ -576,6 +632,11 @@ mod tests {
         };
         let alone = ask();
         assert!(alone.has_work());
+        assert!(
+            !bench.known.plan().has_work(),
+            "сам ответ ничего не показывает"
+        );
+        bench.known.planned(&alone);
         assert_eq!(bench.known.plan(), alone, "больше рассказать не о чем");
         assert_eq!(bench.known.of_shown(), None, "и сами за неё не берутся");
         let empty = Arc::new(

@@ -24,6 +24,8 @@ use crate::media::request::RequestId;
 use crate::media::request::MediaIntent;
 // Импортируем путь материала: разбор идёт по файлу, а не по идентификатору источника.
 use crate::media::request::MediaPath;
+// Импортируем снимок источника: без него миниатюру не попросить.
+use crate::media::request::ResolvedMediaSource;
 // Импортируем границу очереди: по ней проверяется, что очередь не растёт бесконечно.
 use crate::media::service::IN_FLIGHT_CAPACITY;
 // Импортируем идентификатор набора данных: он даёт второй документ для проверки смены проекта.
@@ -57,19 +59,20 @@ fn content_of(app: &EditorApp, media: MediaId) -> PictureKey {
         .picture_key()
 }
 
-// Собираем намерение «разобрать файл материала».
-fn analyze() -> MediaIntent {
-    // Номер файла в тесте не важен: правило синтетики живёт в имени.
-    analyze_path(0)
+// Миниатюра, о которой не просили панели: номером различаются запросы.
+fn own_thumbnail(index: usize) -> MediaIntent {
+    // Мок файл не читает, поэтому путь задаётся прямо.
+    let path = MediaPath::new("/media/clip.mp4").expect("путь теста не пустой");
+    MediaIntent::Thumbnail {
+        source: ResolvedMediaSource::new(MediaId::from_value(1)).with_asset_path(path),
+        at: own_time(index),
+        size: FrameSize::new(32, 18).expect("размер тестового кадра положителен"),
+    }
 }
 
-// Собираем намерение «разобрать такой-то файл»: тестам нужны разные пути.
-fn analyze_path(index: usize) -> MediaIntent {
-    // Мок файл не читает, поэтому путь задаётся прямо.
-    MediaIntent::AnalyzeSource {
-        // Путь файла, который нужно разобрать.
-        path: MediaPath::new(&format!("/media/clip-{index}.mp4")).expect("путь теста не пустой"),
-    }
+// Время своих миниатюр далеко от начала файла: панели таких не просят.
+fn own_time(index: usize) -> Time {
+    Time::try_from_secs_f64(1000.0 + index as f64).expect("тестовое время конечно")
 }
 
 // Подаём запрос от имени интерфейса: служебные поля ставит служба.
@@ -145,12 +148,12 @@ fn click_toolbar(context: &Context, app: &mut EditorApp, icon: TimelineIconKind,
 fn media_failure_is_explained_in_the_status_bar() {
     // Открываем приложение с эталонным набором данных.
     let mut app = EditorApp::for_tests(AppConfig::default());
-    // Мок отвечает отказом на разбор источника: материала нет.
+    // Мок отвечает отказом на миниатюры: материала нет.
     attach_scenario(
         &mut app,
         MockScenario::default().with_outcome(
             // Раздел, который отвечает отказом.
-            MediaFeature::SourceAnalysis,
+            MediaFeature::Thumbnails,
             // Причина отказа объявлена сценарием.
             MockOutcome::Failed(MediaFailure::SourceMissing),
         ),
@@ -159,8 +162,8 @@ fn media_failure_is_explained_in_the_status_bar() {
     let context = Context::default();
     // Первый кадр синхронизирует версию документа и часы.
     let _ = run_frame(&context, &mut app, Vec::new(), 0.0);
-    // Заказываем разбор источника.
-    submit(&mut app, analyze());
+    // Заказываем свою миниатюру: отказы карточкам библиотеки показывают они сами.
+    submit(&mut app, own_thumbnail(0));
     // События разбираются на следующем кадре.
     let texts = run_frame(&context, &mut app, Vec::new(), 0.5);
     // Причина отказа видна в служебной полосе.
@@ -189,7 +192,7 @@ fn cancellation_is_explained_in_the_status_bar() {
     // Первый кадр синхронизирует версию документа и часы.
     let _ = run_frame(&context, &mut app, Vec::new(), 0.0);
     // Заказываем кадр и сразу просим его отменить.
-    let intent = analyze();
+    let intent = own_thumbnail(0);
     // Запрос уходит в очередь.
     let request = submit(&mut app, intent);
     // Отмена идёт тем же путём, что и нажатие кнопки отмены.
@@ -253,12 +256,10 @@ fn event_of_the_previous_project_does_not_change_the_new_one() {
 fn ui_keeps_working_while_requests_are_pending() {
     // Открываем приложение с эталонным набором данных.
     let mut app = EditorApp::for_tests(AppConfig::default());
-    // Мок не отвечает ни на кадры превью, ни на разбор источника.
+    // Мок не отвечает на миниатюры.
     attach_scenario(
         &mut app,
-        MockScenario::default()
-            // Разбор источника тоже остаётся в работе.
-            .with_outcome(MediaFeature::SourceAnalysis, MockOutcome::PendingForever),
+        MockScenario::default().with_outcome(MediaFeature::Thumbnails, MockOutcome::PendingForever),
     );
     // Контекст один на все кадры.
     let context = Context::default();
@@ -269,8 +270,8 @@ fn ui_keeps_working_while_requests_are_pending() {
     // Подаём несколько запросов, по которым ответа не будет.
     // Заполняем только свободные места очереди: library flow уже владеет частью capacity.
     for index in 0..IN_FLIGHT_CAPACITY - initially_in_flight {
-        // Запрос разбора файла: такие запросы не вытесняют друг друга.
-        let _ = submit(&mut app, analyze_path(index));
+        // Миниатюры не вытесняют друг друга.
+        let _ = submit(&mut app, own_thumbnail(index));
     }
     // Кадры окна идут дальше, хотя ответов нет.
     let texts = run_frame(&context, &mut app, Vec::new(), 1.0);
@@ -284,7 +285,7 @@ fn ui_keeps_working_while_requests_are_pending() {
     click_toolbar(&context, &mut app, TimelineIconKind::Delete, 1.1);
     // Документ изменился, пока запросы висели без ответа.
     assert!(app.document().clip(video_clip).is_none());
-    // Finite анализ не блокирует отдельный continuous stream.
+    // Висящие запросы не блокируют отдельный continuous stream.
     assert!(app.frames.current().is_some());
     // Очередь не превышает contract capacity; смена документа могла отменить устаревший preview request.
     assert!(app.media.statistics().in_flight() <= IN_FLIGHT_CAPACITY);
@@ -298,9 +299,9 @@ fn media_events_do_not_touch_the_document() {
     // Мок отвечает кадром и отказом: оба события обязаны пройти мимо документа.
     attach_scenario(
         &mut app,
-        MockScenario::default().with_outcome(
-            // Раздел, который отвечает отказом.
-            MediaFeature::SourceAnalysis,
+        MockScenario::default().with_outcome_at(
+            // Отказ получает только своя миниатюра: карточки библиотеки получают кадры.
+            own_time(0),
             // Причина отказа.
             MockOutcome::Failed(MediaFailure::ProviderUnavailable),
         ),
@@ -310,7 +311,7 @@ fn media_events_do_not_touch_the_document() {
     // Первый кадр синхронизирует версию документа и часы.
     let _ = run_frame(&context, &mut app, Vec::new(), 0.0);
     // Единственный pipeline preview уже запрошен первым UI-кадром.
-    let _ = submit(&mut app, analyze());
+    let _ = submit(&mut app, own_thumbnail(0));
     // Запоминаем документ и ревизию до прокачки событий.
     let document_before = app.document().clone();
     // Ревизия документа до прокачки событий.

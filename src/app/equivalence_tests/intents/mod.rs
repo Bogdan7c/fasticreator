@@ -56,7 +56,11 @@ pub(super) fn all() -> impl Iterator<Item = &'static Intent> {
 #[derive(Clone, Copy)]
 pub(super) enum Ends {
     /// Сделано; одна отмена в этой ветке возвращает всё.
-    Done { undo_in: VariantId },
+    Done {
+        undo_in: VariantId,
+        /// Чего кадрам не хватит и у руки: подставной исполнитель на диск ничего не кладёт.
+        lacks: &'static [&'static str],
+    },
     /// Сделано, но истории это не касается: настройки и полки отменой не возвращают.
     Kept,
     /// Сделано вне проекта и вне настроек. След — файл, например — сверяет само намерение.
@@ -74,6 +78,7 @@ pub(super) enum Ends {
 
 const DONE: Ends = Ends::Done {
     undo_in: VariantId::MAIN,
+    lacks: &[],
 };
 
 pub(super) struct Intent {

@@ -73,6 +73,16 @@ impl Bench {
     }
 }
 
+/// Показывает волну этого файла и отвечает, до чего она достаёт.
+pub(super) fn shown_wave(bench: &Bench, file: MediaContentKey) -> f32 {
+    bench.shows(&[file]);
+    bench.until_so("волны", || bench.is_drawn(file));
+    let hearing = bench.engine.heard().in_project(bench.project());
+    let wave = hearing.wave(file).unwrap();
+    let peaks = wave.peaks().iter().map(|peak| peak.max());
+    peaks.fold(0.0, f32::max)
+}
+
 /// Файл библиотеки: этот монтаж его не играет.
 fn with_file(project: &mut Project, path: &str) -> MediaContentKey {
     let streams = MediaStreams::only(MediaKind::Audio);

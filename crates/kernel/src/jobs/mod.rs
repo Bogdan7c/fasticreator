@@ -29,6 +29,7 @@ use crate::{
     limits::QueueLimits,
     reasons,
     rights::Permit,
+    session::Requester,
 };
 use calls::Calls;
 use customer::Load;
@@ -544,8 +545,20 @@ impl Jobs {
         self.entry_of(run)?.permit.clone()
     }
 
-    pub(crate) fn customer_of(&mut self, run: &JobRun) -> Option<ClientId> {
-        self.entry_of(run)?.owner()
+    /// Для кого идёт эта работа: заказчик или программа, по чьей прежней просьбе служба продолжает сама. Заказчика ядро могло уже забыть, а кем он был, работа помнит.
+    /// `None` — служба взялась сама, или работы уже нет.
+    pub(crate) fn customer_of(&mut self, run: &JobRun) -> Option<(ClientId, Requester)> {
+        let entry = self.entry_of(run)?;
+        if let Some(customer) = &entry.customer {
+            let requester = match customer.standing {
+                Standing::Owner => Requester::Owner,
+                Standing::Guest(_) => Requester::Program,
+            };
+            return Some((customer.client, requester));
+        }
+        // Заказчика нет, а право есть: разрешение дела бывает только у программы, своё у хозяина не отбирают.
+        let permit = entry.permit.as_ref()?;
+        Some((permit.client(), Requester::Program))
     }
 
     pub fn cancel(&mut self, id: JobId, now: Duration) -> Result<(), Refusal> {

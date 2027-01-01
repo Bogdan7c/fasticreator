@@ -1,13 +1,16 @@
 //! Папки записей: имена дублей, место готового и место спасённого.
 //!
 //! Пока человек говорит, файл носит рабочее имя: «Voice 3 (unfinished).wav» рядом с будущим «Voice 3.wav». По нему незаконченную запись узнаёт и человек, и следующий запуск.
-use super::draft::{Disk, Draft, confirm_name};
+use super::{
+    draft::{Disk, Draft, confirm_name},
+    wav::HEADER_BYTES,
+};
 use crate::error::{EngineError, Result};
 use free_place::FileIdentity;
 use std::{
     io,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex, PoisonError},
 };
 
 const NAME: &str = "Voice";
@@ -35,14 +38,73 @@ pub(super) struct Placed {
     pub samples: u64,
 }
 
+/// Чем кончились поиски места для файла.
+pub(super) struct Settled {
+    pub placed: Result<Placed>,
+    /// Файлы с тем же звуком, которые так и лежат под рабочими именами. Чей звук целиком оказался в постоянных, те не нужны: следующий запуск предлагал бы вернуть уже возвращённое.
+    /// Видно это, когда улягутся все файлы записи.
+    pub spare: Vec<Draft>,
+}
+
+impl Settled {
+    const fn at(placed: Placed, spare: Vec<Draft>) -> Self {
+        Self {
+            placed: Ok(placed),
+            spare,
+        }
+    }
+
+    const fn nowhere(why: EngineError, spare: Vec<Draft>) -> Self {
+        Self {
+            placed: Err(why),
+            spare,
+        }
+    }
+}
+
 pub(super) struct Shelf {
     folders: TakeFolders,
     disk: Arc<dyn Disk>,
+    begun: Begun,
+}
+
+/// Все рабочие файлы этой записи. Копия — та же самая память: о них спрашивают и тогда, когда поток записи упал.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Begun(Arc<Mutex<Vec<BegunFile>>>);
+
+/// Имя и сам файл: под тем же именем потом может лежать уже другой.
+type BegunFile = (PathBuf, Option<FileIdentity>);
+
+impl Begun {
+    fn note(&self, draft: &Draft) {
+        // Под замком только список: упавший сосед его не портит.
+        let mut begun = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        begun.push((draft.path().to_owned(), draft.identity()));
+    }
+
+    /// Что из них так и лежит под рабочим именем со звуком внутри. Ходит на диск.
+    pub(super) fn left(&self) -> Vec<PathBuf> {
+        let begun = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let left = begun.iter().filter(|(path, identity)| {
+            let has_sound =
+                std::fs::metadata(path).is_ok_and(|about| about.len() > u64::from(HEADER_BYTES));
+            identity.is_some() && FileIdentity::at(path) == *identity && has_sound
+        });
+        left.map(|(path, _)| path.clone()).collect()
+    }
 }
 
 impl Shelf {
-    pub(super) const fn new(folders: TakeFolders, disk: Arc<dyn Disk>) -> Self {
-        Self { folders, disk }
+    pub(super) fn new(folders: TakeFolders, disk: Arc<dyn Disk>) -> Self {
+        Self {
+            folders,
+            disk,
+            begun: Begun::default(),
+        }
+    }
+
+    pub(super) fn begun(&self) -> Begun {
+        self.begun.clone()
     }
 
     /// Все папки по порядку: сперва своя, потом запасная.
@@ -62,7 +124,10 @@ impl Shelf {
             match Draft::create(&self.disk, folder.join(working_name(number))) {
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(error) => return Err(refused(error)),
-                Ok(draft) => return Ok(draft),
+                Ok(draft) => {
+                    self.begun.note(&draft);
+                    return Ok(draft);
+                }
             }
         }
         Err(refused(io::ErrorKind::AlreadyExists.into()))
@@ -70,28 +135,53 @@ impl Shelf {
 
     /// Даёт готовому файлу постоянное имя. Под рабочим именем уже не он, папки нет или имя сменить не вышло — всё сказанное переписывают в папку спасённого. Не вышло и там —
     /// файл остаётся под рабочим именем, если он всё ещё под ним, а нет — остаётся то, что успели переписать.
-    pub(super) fn settle(&self, draft: &mut Draft) -> Result<Placed> {
+    pub(super) fn settle(&self, mut draft: Draft) -> Settled {
         let own = draft.path().to_owned();
         if draft.is_whole()
             && draft.is_at(&own)
             && let Ok(path) = give_name(&own)
             && draft.is_at(&path)
         {
-            return Ok(self.placed(path, draft));
+            return Settled::at(self.placed(path, &draft), Vec::new());
         }
+        let (copies, why) = self.copies_of(&mut draft);
+        let mut spare = copies;
+        let fullest = spare.iter().enumerate();
+        let fullest = fullest.max_by_key(|(_, copy)| copy.confirmed());
+        let best = fullest.map(|(at, _)| at).map(|at| spare.swap_remove(at));
+        let copied = best.as_ref().map_or(0, Draft::confirmed);
+        if copied < draft.confirmed() && draft.is_whole() && draft.is_at(&own) {
+            spare.extend(best);
+            return Settled::at(self.placed(own, &draft), spare);
+        }
+        let failed = |why: &str| draft.failure(why);
+        let nowhere = why.unwrap_or_else(|| failed("the copy is broken"));
+        let Some(mut copy) = best else {
+            spare.push(draft);
+            return Settled::nowhere(nowhere, spare);
+        };
+        if copied == 0 || !copy.is_whole() {
+            spare.extend([copy, draft]);
+            return Settled::nowhere(nowhere, spare);
+        }
+        let working = copy.path().to_owned();
+        let path = give_name(&working).unwrap_or(working);
+        // Исходник уйдёт лишь после сверки: разошлось прочитанное — верить можно только ему, и он остаётся.
+        if copy.is_at(&path) && copy.holds_confirmed_of(&mut draft) {
+            spare.push(draft);
+        }
+        Settled::at(self.placed(path, &copy), spare)
+    }
+
+    /// Переписывает весь звук туда, где для него есть место. Копия — начало того же звука, и бывает их две: первая папка отказала на полпути. Ещё — почему отказала она.
+    fn copies_of(&self, draft: &mut Draft) -> (Vec<Draft>, Option<EngineError>) {
         let mut why = None;
-        let mut best: Option<Draft> = None;
+        let mut copies = Vec::new();
         // Спасённое кладут отдельно, чтобы его не искали среди обычного. Своя папка — последняя надежда.
         for folder in self.folders().into_iter().rev() {
             let copied = self.begin_in(&folder).and_then(|mut copy| {
                 let copied = draft.copy_into(&mut copy);
-                if copied.is_ok()
-                    || best
-                        .as_ref()
-                        .is_none_or(|own| own.confirmed() < copy.confirmed())
-                {
-                    best = Some(copy);
-                }
+                copies.push(copy);
                 copied
             });
             match copied {
@@ -99,20 +189,7 @@ impl Shelf {
                 Err(error) => why = why.or(Some(error)),
             }
         }
-        let is_copied = best
-            .as_ref()
-            .is_some_and(|copy| copy.confirmed() == draft.confirmed());
-        if !is_copied && draft.is_whole() && draft.is_at(&own) {
-            return Ok(self.placed(own, draft));
-        }
-        let copied =
-            best.and_then(|mut copy| (copy.is_whole() && copy.confirmed() > 0).then_some(copy));
-        let Some(copy) = copied else {
-            return Err(why.unwrap_or_else(|| draft.failure("the file is gone")));
-        };
-        let working = copy.path().to_owned();
-        let path = give_name(&working).unwrap_or(working);
-        Ok(self.placed(path, &copy))
+        (copies, why)
     }
 
     fn placed(&self, path: PathBuf, draft: &Draft) -> Placed {
@@ -151,8 +228,8 @@ fn working_name(number: u32) -> String {
     format!("{NAME} {number} {UNFINISHED}.{EXTENSION}")
 }
 
-/// Рабочее ли это имя.
-pub(super) fn is_working(path: &Path) -> bool {
+/// Рабочее ли это имя. Под ним запись либо ещё пишут, либо её никто не дописал.
+pub fn is_working(path: &Path) -> bool {
     let is_sound = path.extension().is_some_and(|end| end == EXTENSION);
     let stem = path.file_stem().and_then(|stem| stem.to_str());
     is_sound && number_of(path).is_some() && stem.is_some_and(|stem| stem.ends_with(UNFINISHED))
@@ -177,26 +254,43 @@ fn first_free_number(folder: &Path) -> io::Result<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::recording::{draft::RealDisk, tests::scratch};
+    use crate::recording::tests::{scratch, shelf, sound_in, spoken};
 
-    fn shelf(folder: &Path) -> Shelf {
-        let folders = TakeFolders {
-            usual: folder.join("usual"),
-            rescued: Some(folder.join("rescued")),
+    /// Соседнее окно ищет брошенные записи и на миг запирает каждый файл, какой увидит. Имя, которое оно застало в этот миг, не берут: под чужим замком запись сочли бы брошенной.
+    #[cfg(unix)]
+    #[test]
+    fn a_neighbour_looking_around_never_takes_the_lock_away() {
+        use crate::recording::{draft::lock, unfinished_in};
+        use std::{
+            fs::File,
+            sync::atomic::{AtomicBool, Ordering},
         };
-        Shelf::new(folders, Arc::new(RealDisk))
-    }
-
-    fn spoken(shelf: &Shelf, samples: &[f32]) -> Draft {
-        let mut draft = shelf.begin_in(&shelf.folders.usual).unwrap();
-        draft.begin(1000).unwrap();
-        draft.append(samples).unwrap();
-        draft.finish().unwrap();
-        draft
-    }
-
-    fn sound_in(path: &Path) -> Vec<u8> {
-        std::fs::read(path).unwrap()[56..].to_vec()
+        let home = scratch("shelf-locks");
+        let shelf = shelf(&home);
+        let usual = shelf.folders.usual.clone();
+        let is_held = |path: &Path| File::open(path).unwrap().try_lock().is_err();
+        let first = shelf.begin_in(&usual).unwrap();
+        let second = File::open(first.path()).unwrap();
+        assert!(is_held(first.path()) && !lock(&second), "замок один");
+        let is_over = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            for _ in 0..3 {
+                scope.spawn(|| {
+                    while !is_over.load(Ordering::Relaxed) {
+                        let _ = unfinished_in(&usual);
+                    }
+                });
+            }
+            for _ in 0..300 {
+                let draft = shelf.begin_in(&usual).unwrap();
+                let is_own = is_held(draft.path());
+                draft.remove();
+                is_over.store(!is_own, Ordering::Relaxed);
+                assert!(is_own, "{} пишут без замка", draft.path().display());
+            }
+            is_over.store(true, Ordering::Relaxed);
+        });
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
@@ -204,19 +298,19 @@ mod tests {
         let folder = scratch("shelf-names");
         let shelf = shelf(&folder);
         let usual = shelf.folders.usual.clone();
-        let mut first = spoken(&shelf, &[0.1; 4]);
+        let first = spoken(&shelf, &[0.1; 4]);
         assert_eq!(first.path(), usual.join("Voice 1 (unfinished).wav"));
         assert!(is_working(first.path()));
         // Второе окно пишет в ту же папку в то же время.
-        let mut second = spoken(&shelf, &[0.2; 4]);
+        let second = spoken(&shelf, &[0.2; 4]);
         assert_eq!(second.path(), usual.join("Voice 2 (unfinished).wav"));
         // Имя, на которое рассчитывал первый, занял кто-то ещё.
         std::fs::write(usual.join("Voice 1.wav"), b"someone").unwrap();
-        let first = shelf.settle(&mut first).unwrap();
+        let first = shelf.settle(first).placed.unwrap();
         assert_eq!(first.path, usual.join("Voice 2.wav"));
         assert!(!first.is_rescued && !is_working(&first.path));
         assert_eq!(
-            shelf.settle(&mut second).unwrap().path,
+            shelf.settle(second).placed.unwrap().path,
             usual.join("Voice 3.wav")
         );
         assert_eq!(
@@ -248,10 +342,10 @@ mod tests {
         for (what, harm) in harms {
             let folder = scratch("shelf-rescue");
             let shelf = shelf(&folder);
-            let mut draft = spoken(&shelf, &[0.25; 9]);
+            let draft = spoken(&shelf, &[0.25; 9]);
             let working = draft.path().to_owned();
             harm(&working);
-            let placed = shelf.settle(&mut draft).unwrap();
+            let placed = shelf.settle(draft).placed.unwrap();
             assert!(placed.is_rescued, "{what}");
             assert_eq!(
                 placed.path,

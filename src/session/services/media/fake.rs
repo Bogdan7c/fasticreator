@@ -362,6 +362,16 @@ struct Cleaning {
     asked: Vec<(PathBuf, u64)>,
 }
 
+/// Корзина проверок: выброшенное лежит рядом с прежним местом, под именем с «.thrown».
+pub fn bin() -> super::Bin {
+    Arc::new(|file| std::fs::rename(file, thrown(file)))
+}
+
+/// Где искать выброшенное.
+pub fn thrown(file: &std::path::Path) -> PathBuf {
+    file.with_added_extension("thrown")
+}
+
 impl Default for FakeVoices {
     fn default() -> Self {
         Self(Arc::new(Mutex::new(Cleaning {
