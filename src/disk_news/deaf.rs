@@ -44,7 +44,7 @@ fn folders() -> MutexGuard<'static, Vec<(PathBuf, Why)>> {
     FOLDERS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-pub(super) fn is_remote(folder: &Path) -> bool {
+pub(crate) fn is_remote(folder: &Path) -> bool {
     let known = folders();
     let mut remote = known.iter().filter(|(_, why)| *why == Why::Remote);
     remote.any(|(own, _)| folder.starts_with(own))
