@@ -15,7 +15,7 @@ use crate::terminal::say;
 use crate::ui::notices;
 use egui::{Context, Key, Modifiers};
 use media_engine::recording::TakeFolders;
-use protocol::window::VoiceRecordingEnd;
+use protocol::{Refusal, window::VoiceRecordingEnd};
 use std::time::{Duration, Instant};
 
 /// Столько окно вправе простоять, чтобы дубль встал сразу: обычному диску хватает с избытком, а человек задержки не видит. Не настройка: дубль не пропадёт при любом ответе.
@@ -196,7 +196,33 @@ impl EditorApp {
         is_asked
     }
 
+    /// Что отняло у программы право на эту запись. `None` — запись в силе или она человека.
+    pub(super) fn lapse_of(&self, voice: &VoiceRecording) -> Option<Refusal> {
+        let allowed = voice.started_by().warrant()?;
+        self.controller.host().lapse_of(allowed)
+    }
+
+    /// Программа лишилась права: микрофон выключают сразу. Отсчёт отменяют, а сказанное дописывают в файл, но на монтаж от её
+    /// имени оно не встанет.
+    fn halt_voice_without_right(&mut self) {
+        match &self.voice {
+            Some(voice) if voice.is_rolling() => self.finish_voice_recording(),
+            Some(voice) if !voice.is_finishing() => {
+                self.cancel_voice_recording();
+                self.state.notify(notices::RECORDING_RIGHT_TAKEN);
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn follow_voice_recording(&mut self, context: &Context) {
+        if self
+            .voice
+            .as_ref()
+            .is_some_and(|voice| self.lapse_of(voice).is_some())
+        {
+            self.halt_voice_without_right();
+        }
         self.follow_leaving_voices(context);
         self.advance_voice(context);
         // Один признак на всё окно, и берут его у самого устройства.

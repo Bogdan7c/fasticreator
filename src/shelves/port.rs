@@ -516,6 +516,20 @@ fn refusal(shelf: ShelfName, why: NotDone) -> Refusal {
     }
 }
 
+/// Права, которых сверх права на полку может потребовать вход этого действия: их спрашивает [`ShelvesPort::access`].
+fn rights_of_input(id: &str) -> Vec<Right> {
+    match id {
+        PUT => vec![
+            Right::ReadProject,
+            Right::ReadContent,
+            Right::CompileShaders,
+        ],
+        IMPORT => vec![Right::ReadFiles, Right::CompileShaders],
+        EXPORT => vec![Right::WriteFiles, Right::ReadContent],
+        _ => Vec::new(),
+    }
+}
+
 fn capability(
     id: &str,
     summary: &str,
@@ -530,6 +544,7 @@ fn capability(
         input,
         output: told::output_of(id),
         rights: vec![right],
+        rights_by_input: rights_of_input(id),
         // Полка одна на все ветки, а взять вещь можно и из монтажа одной.
         acts_on: match id {
             PUT | EXPORT => ActsOn::OneVariant,

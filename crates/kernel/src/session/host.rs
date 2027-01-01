@@ -22,7 +22,7 @@ use crate::{
     },
     limits::{HubLimits, SessionLimits},
     reasons, record,
-    rights::{RealPath, Rights},
+    rights::{RealPath, Rights, Ruling},
     time::Now,
 };
 use document::{
@@ -428,6 +428,12 @@ impl Host {
             .within(|inside, now| inside.hub.load_rights(connector, rights, now))
     }
 
+    /// Что выходит коннектору по каждому праву: то же решение, по которому ядро отвечает на его просьбы.
+    pub fn rulings(&self, connector: &ConnectorId, rights: Rights) -> Vec<Ruling> {
+        self.0
+            .within(|inside, _| inside.hub.rulings(connector, rights))
+    }
+
     /// Права коннектора с этого мига. То, что держалось на отобранном, обрывается сразу.
     pub fn set_rights(&self, connector: &ConnectorId, rights: Rights) {
         self.0.within(|inside, now| {
@@ -550,7 +556,8 @@ impl Host {
 
     /// Файлов несколько, и один уже на месте: можно ли ставить следующий. Спрашивают перед каждым: терпение смотрителя на каждый своё.
     pub fn begin_next_file(&self, run: &JobRun) -> Result<(), NotPublished> {
-        self.0.within(|inside, _| inside.hub.begin_next_file(run))
+        self.0
+            .within(|inside, now| inside.hub.begin_next_file(run, now))
     }
 
     /// Эта часть готового на месте. Работа продолжается, а если тем временем велели остановиться — останавливается.

@@ -2,7 +2,7 @@
 use crate::{
     model::{fixtures::FixtureId, project::Project, time::Time},
     project_file::{
-        AtomicProjectWriter, Consent, CounterError, FilePrint, FileTrouble, NotStored, Over,
+        AtomicProjectWriter, Consent, CounterError, FilePrint, FileTrouble, Locks, NotStored, Over,
         OwnFile, PreparedFile, ProjectRecord, ProjectWriter, Removal, SavedVariant, Variants,
         WriteError, encode, load_document, save_document,
     },
@@ -37,7 +37,12 @@ fn written(folder: &TempDir, project: &Project) -> PathBuf {
 }
 
 fn opened(path: &Path) -> OwnFile {
-    OwnFile::read(path, None).unwrap().1
+    OwnFile::read(path, &Locks::default()).unwrap().1
+}
+
+/// Место, куда пишет ещё одна программа.
+fn place(path: &Path) -> OwnFile {
+    OwnFile::at(path, &Locks::default())
 }
 
 fn save(file: &OwnFile, project: &Project) -> Result<(), NotStored> {
@@ -259,8 +264,9 @@ fn a_free_place_goes_to_one_of_two() {
 fn a_program_is_not_a_stranger_to_itself() {
     let folder = TempDir::new("own-file-again");
     let path = written(&folder, &film(0));
-    let former = opened(&path);
-    let (_, again) = OwnFile::read(&path, Some(&former)).unwrap();
+    let locks = Locks::default();
+    let (_, former) = OwnFile::read(&path, &locks).unwrap();
+    let (_, again) = OwnFile::read(&path, &locks).unwrap();
     former.let_go();
     drop(former);
     assert_eq!(again.trouble(), None);
@@ -276,7 +282,7 @@ fn a_program_is_not_a_stranger_to_itself() {
 fn a_free_place_is_not_taken_from_anyone() {
     let folder = TempDir::new("own-file-free");
     let path = folder.file("new.fcreator");
-    let file = OwnFile::at(&path);
+    let file = place(&path);
     let put = |consent| file.save(&prepared(&film(1)), consent, &WRITER);
     fs::write(&path, "someone's work").unwrap();
     let refused = put(Consent::FreePlace).unwrap_err();
@@ -291,7 +297,7 @@ fn a_free_place_is_not_taken_from_anyone() {
     drop(file);
     let elsewhere = opened(&path);
     let seen = FilePrint::on_disk(&path).unwrap().unwrap();
-    let taken = OwnFile::at(&path).save(&prepared(&film(2)), Consent::Seen(seen), &WRITER);
+    let taken = place(&path).save(&prepared(&film(2)), Consent::Seen(seen), &WRITER);
     assert_eq!(taken, Err(NotStored::OpenElsewhere));
     drop(elsewhere);
 }
@@ -493,8 +499,8 @@ fn only_a_blank_nobody_took_is_removed() {
     let folder = TempDir::new("own-file-blank");
     let path = folder.file("film.fcreator");
     fs::write(&path, "").unwrap();
-    let ours = OwnFile::at(&path);
-    let neighbour = OwnFile::at(&path);
+    let ours = place(&path);
+    let neighbour = place(&path);
     let seen = Consent::Seen(FilePrint::of(&[]));
     neighbour.save(&prepared(&film(1)), seen, &WRITER).unwrap();
     assert_eq!(ours.remove_blank(), Removal::NotOurs, "в нём проект");
@@ -514,8 +520,9 @@ fn a_file_opened_again_here_is_not_removed() {
     let folder = TempDir::new("own-file-again");
     let path = folder.file("film.fcreator");
     save_document(&film(1), &path, &WRITER).unwrap();
-    let (_, ours) = OwnFile::read(&path, None).unwrap();
-    let (_, again) = OwnFile::read(&path, Some(&ours)).unwrap();
+    let locks = Locks::default();
+    let (_, ours) = OwnFile::read(&path, &locks).unwrap();
+    let (_, again) = OwnFile::read(&path, &locks).unwrap();
     assert_eq!(ours.remove(), Removal::NotOurs);
     assert!(path.exists());
     assert_eq!(again.trouble(), None);
@@ -544,6 +551,6 @@ fn only_our_own_untouched_file_is_removed() {
     assert!(folder.entries().is_empty(), "{:?}", folder.entries());
     // В своём же файле может лежать и то, чего мы никогда не видели.
     fs::write(&path, "someone's work").unwrap();
-    assert_eq!(OwnFile::at(&path).remove(), Removal::NotOurs);
+    assert_eq!(place(&path).remove(), Removal::NotOurs);
     assert!(path.exists());
 }

@@ -8,10 +8,12 @@
 //! спрашивает, пока система не убьёт его сама.
 use super::{EditorApp, close::CloseState};
 use crate::{
-    ending::{AtTheEnd, DISK_ANSWERS_WITHIN, Kept, LastSave, NotSafe, Stop},
+    ending::{
+        AtTheEnd, DISK_ANSWERS_WITHIN, HURRIED_PLACE_ANSWERS_WITHIN, Kept, LastSave, NotSafe, Stop,
+    },
     export::ExportDesk,
     refusal_words::not_kept_text,
-    session::project::{LOOKS_EVERY, ProjectHome},
+    session::project::{LOOKS_EVERY, PLACE_ANSWERS_WITHIN, ProjectHome},
     shelves::ShelvesHome,
     terminal::say,
     workspace::SettingsHome,
@@ -252,6 +254,10 @@ impl LastWork {
         self.exports.queue().stop_all(Duration::ZERO);
         self.exports.queue().advance();
         self.home.let_go();
+        self.home.finish_chores(match signs.is_hurried() {
+            true => HURRIED_PLACE_ANSWERS_WITHIN,
+            false => PLACE_ANSWERS_WITHIN,
+        });
         std::process::exit(i32::from(!is_kept));
     }
 }

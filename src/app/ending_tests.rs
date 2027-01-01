@@ -405,7 +405,8 @@ fn work_without_a_file_is_offered_at_the_next_start() {
     let [copy] = &copies_in(&folder)[..] else {
         panic!("копия одна: {:?}", copies_in(&folder));
     };
-    assert_eq!(copy.file_name().unwrap(), "Untitled.fcreator");
+    let name = copy.file_name().unwrap().to_str().unwrap();
+    assert!(name.starts_with("Untitled"), "{name}");
     assert_eq!(markers_in(copy), 3, "и то, что вышло, пока окно прощалось");
 
     let mut next = app_in(folder.path());
@@ -517,7 +518,9 @@ fn a_file_saved_by_hand_is_left_alone() {
     assert_eq!(std::fs::read(&film).unwrap(), before);
     let copies = copies_in(&folder);
     assert_eq!(copies.len(), 1);
-    assert_eq!(copies[0].file_name().unwrap(), "film.fcreator");
+    // Последняя правка вышла, когда копия уже лежала: та, что с ней, легла рядом, а прежняя убрана.
+    let name = copies[0].file_name().unwrap().to_str().unwrap();
+    assert!(name.starts_with("film"), "{name}");
     assert_eq!(markers_in(&copies[0]), 3);
 }
 
@@ -673,6 +676,7 @@ fn work_that_fits_nowhere_waits_for_the_person() {
     let named = |text: &String| text.starts_with("\u{201c}film\u{201d}: ");
     assert!(texts.iter().any(named), "{texts:?}");
     next.lost_work_is_told();
+    next.controller.home().wait_until_tidy();
     assert!(SafePlaces::within(folder.path()).lost().is_empty());
 }
 

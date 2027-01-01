@@ -1,0 +1,78 @@
+//! Срок и папки программы. Они принадлежат коннектору, поэтому видны и при ступенях, и при роли.
+use super::{ConnectionsAction, FIELD_WIDTH, HOUR, aligned, button, words, wrapped_row};
+use crate::{
+    config::AppConfig,
+    session::door::ConnectorView,
+    ui::settings::rows::{hint, row},
+};
+use egui::{ComboBox, Ui};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Сколько программа работает. `until` — секунды от начала 1970 года, `None` — пока не отключат.
+pub(super) fn works(ui: &mut Ui, config: &AppConfig, until: &mut Option<u64>) {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    row(ui, config, "Works", |knob| {
+        aligned(knob);
+        let chosen = until.map_or_else(
+            || "Until I turn it off".to_owned(),
+            |until| words::left(until, now),
+        );
+        let list = ComboBox::from_id_salt("works_until")
+            .selected_text(chosen)
+            .width(FIELD_WIDTH);
+        list.show_ui(knob, |list| {
+            for (label, length) in [
+                ("Until I turn it off", None),
+                ("1 hour", Some(HOUR)),
+                ("1 day", Some(24 * HOUR)),
+                ("7 days", Some(7 * 24 * HOUR)),
+            ] {
+                if list.selectable_label(false, label).clicked() {
+                    *until = length.map(|length| now + length);
+                }
+            }
+        });
+    });
+}
+
+/// Папки, где программе можно читать и писать. Просьбу выбрать новую исполняет приложение.
+pub(super) fn files(
+    ui: &mut Ui,
+    config: &AppConfig,
+    view: &ConnectorView,
+    folders: &mut Vec<String>,
+    asked: &mut Vec<ConnectionsAction>,
+) {
+    row(ui, config, "Files", |knob| {
+        if button(knob, config, "Add folder…") {
+            asked.push(ConnectionsAction::ChooseFolder(view.connector.id.clone()));
+        }
+    });
+    if folders.is_empty() {
+        hint(ui, config, words::NO_FOLDERS);
+    }
+    let mut dropped = None;
+    for (number, folder) in folders.iter().enumerate() {
+        ui.push_id(number, |ui| {
+            wrapped_row(ui, config, "", |line| {
+                if button(line, config, "Remove") {
+                    dropped = Some(number);
+                }
+                line.colored_label(config.theme.text_secondary, folder);
+            });
+        });
+    }
+    if let Some(number) = dropped {
+        folders.remove(number);
+    }
+    for problem in &view.problems {
+        hint(
+            ui,
+            config,
+            &format!("{} is not allowed: {}", problem.folder, problem.problem),
+        );
+    }
+}

@@ -5,14 +5,17 @@ use crate::{
     events::{Cause, News},
     owner::Answer,
     reasons, record,
-    rights::{Basis, Because, Closed, Found, Need, Permit, Rights, Verdict, forbidden},
+    rights::{
+        Basis, Because, Closed, Effective, Found, Need, Permit, Personal, Rights, Ruling, Spending,
+        Verdict, Warrant, forbidden,
+    },
     time::Now,
 };
 use protocol::{
-    ClientId, ConnectorId, Decision, EventBody, GestureId, Grant, JobState, Question, QuestionId,
-    Refusal, RefusalCode,
+    ClientId, ClientRule, ConnectorId, Decision, EventBody, GestureId, Grant, JobState, Question,
+    QuestionId, Refusal, RefusalCode, Right, RuledRight,
 };
-use std::time::Duration;
+use std::{collections::BTreeSet, time::Duration};
 
 impl Hub {
     /// Пробует действие на право. Если владелец просил спрашивать, задаёт ему вопрос и отвечает
@@ -21,13 +24,17 @@ impl Hub {
         let now = self.advance(now);
         let client = self.clients.here_mut(link)?;
         let account = self.accounts.of(&client.standing);
-        let rights = &account.rights;
+        let rights = Effective {
+            rights: &account.rights,
+            personal: &client.personal,
+        };
         let verdict = rights.judge(need, now.unix_seconds, &account.spending);
         let basis = match verdict.decision {
             Decision::Allow => Ok(Basis::Grant),
             Decision::Deny => Err(verdict.refusal(need)),
             Decision::Ask => match client.questions.take(need, now.running) {
-                Found::AllowedOnce | Found::AllowedForNow => Ok(Basis::Answer),
+                Found::AllowedOnce => Ok(Basis::Answer),
+                Found::AllowedForNow(id) => Ok(Basis::Lasting(id)),
                 Found::Refused => Err(forbidden(need, reasons::OWNER_SAID_NO)),
                 Found::Waiting { id, until } => {
                     return Err(needs_confirmation(need, id, until, now.running));
@@ -72,7 +79,7 @@ impl Hub {
         }
         let client = self.clients.here(link)?;
         let found = client.questions.look(need, self.now.running);
-        Ok(matches!(found, Found::AllowedForNow))
+        Ok(matches!(found, Found::AllowedForNow(_)))
     }
 
     /// Что ядро ответило бы и почему. Прав не тратит и владельца не спрашивает: «можно» здесь — это и согласие «один раз»,
@@ -81,13 +88,15 @@ impl Hub {
         self.advance(now);
         let client = self.clients.here(link)?;
         let account = self.accounts.of(&client.standing);
-        let rights = &account.rights;
+        let rights = self.accounts.effective(client);
         let verdict = rights.judge(need, self.now.unix_seconds, &account.spending);
         if verdict.decision != Decision::Ask {
             return Ok(verdict);
         }
         let (decision, because) = match client.questions.look(need, self.now.running) {
-            Found::AllowedOnce | Found::AllowedForNow => (Decision::Allow, Because::OwnerAnswered),
+            Found::AllowedOnce | Found::AllowedForNow(_) => {
+                (Decision::Allow, Because::OwnerAnswered)
+            }
             Found::Refused => (Decision::Deny, Because::OwnerAnswered),
             Found::Waiting { .. } | Found::Nothing => (Decision::Ask, Because::MustAsk),
         };
@@ -98,12 +107,11 @@ impl Hub {
         })
     }
 
-    /// Можно ли это клиенту прямо сейчас. Как и [`explain`](Self::explain), прав не тратит и владельца не спрашивает; ушедшему
-    /// нельзя ничего.
+    /// Открыто ли это клиенту прямо сейчас, без вопросов: [`is_open`](Self::is_open). Согласие «один раз» сюда не входит, а
+    /// ушедшему нельзя ничего.
     pub fn lets(&mut self, client: ClientId, need: &Need, now: Now) -> bool {
         let link = self.clients.get(client).map(Client::link);
-        let verdict = link.map(|link| self.explain(link, need, now));
-        verdict.is_some_and(|told| told.is_ok_and(|told| told.decision == Decision::Allow))
+        link.is_some_and(|link| self.is_open(link, need, now).unwrap_or(false))
     }
 
     /// Владелец меняет права коннектора: всех, кто через него подключён, и тех, кто ещё придёт. Отдельного
@@ -158,15 +166,106 @@ impl Hub {
     /// У коннектора новые права: они действуют на всех, кто через него пришёл.
     fn apply_rights(&mut self, connector: &ConnectorId, cause: &Cause) {
         for id in self.clients.of(&Standing::Guest(connector.clone())) {
-            let client = self.clients.get_mut(id);
-            let closed = client.map(|client| client.questions.clear());
-            for closed in closed.into_iter().flatten() {
-                self.announce_closed(closed, id, cause.clone());
-            }
-            self.announce_rights(id, cause.clone());
-            self.cut_unpermitted(id);
+            self.apply_to(id, cause);
         }
         self.settle_up();
+    }
+
+    /// Права одного клиента переменились: прежние ответы на вопросы забыты, ему рассказано, лишнее оборвано.
+    pub(super) fn apply_to(&mut self, id: ClientId, cause: &Cause) {
+        let client = self.clients.get_mut(id);
+        let closed = client.map(|client| client.questions.clear());
+        for closed in closed.into_iter().flatten() {
+            self.announce_closed(closed, id, cause.clone());
+        }
+        self.reconsider(id, cause.clone());
+    }
+
+    /// Дорога отзыва, одна на все случаи: права коннектора или подключения поменял владелец, кончилось разрешённое до
+    /// отключения, вышел срок, вернулся урезанный. Клиенту говорят, что ему теперь можно, и обрывают лишнее.
+    pub(super) fn reconsider(&mut self, id: ClientId, cause: Cause) {
+        self.announce_rights(id, cause);
+        self.cut_unpermitted(id);
+    }
+
+    /// Владелец решает об одном подключении: урезает его или разрешает, пока оно не отключится. Соседей того же
+    /// коннектора это не задевает. Урезание достаётся и тем, кто придёт через этот коннектор позже.
+    pub fn set_client_rule(
+        &mut self,
+        by: Link,
+        client: ClientId,
+        right: Right,
+        rule: ClientRule,
+        now: Now,
+    ) -> Result<(), Refusal> {
+        self.advance(now);
+        self.clients.owner(by)?;
+        let missing = || Refusal::new(RefusalCode::NotFound).with("client", client.0);
+        let target = self.clients.get_mut(client).ok_or_else(missing)?;
+        let Standing::Guest(connector) = target.standing.clone() else {
+            // Владельца не урезают: окно не может запереться от самого себя.
+            return Err(Refusal::new(RefusalCode::NotAllowedHere).because(reasons::OWNER_ONLY));
+        };
+        if rule == ClientRule::AllowWhileHere && !target.is_here() {
+            return Err(
+                Refusal::new(RefusalCode::NotAllowedHere).because(reasons::CONNECTION_CLOSED)
+            );
+        }
+        target.personal.set(right, rule);
+        let cap = target.personal.cap(right);
+        self.accounts.tighten_newcomers(&connector, right, cap);
+        self.apply_to(client, &Cause::client(by.client));
+        self.settle_up();
+        Ok(())
+    }
+
+    /// Ответ по каждому праву о коннекторе, с учётом уже отданного. `rights` — сложенные из списка владельца: коннектор
+    /// может быть и выключен, и тогда в ядре у него прав нет, а показать их всё равно надо.
+    pub fn rulings(&self, connector: &ConnectorId, mut rights: Rights) -> Vec<Ruling> {
+        rights.act_in(self.accounts.here());
+        let account = self.accounts.of(&Standing::Guest(connector.clone()));
+        let effective = Effective {
+            rights: &rights,
+            personal: &Personal::default(),
+        };
+        rulings_of(effective, self.now.unix_seconds, &account.spending)
+    }
+
+    /// То же о подключённой программе: с решениями о ней самой.
+    pub fn client_rulings(&self, by: Link, client: ClientId) -> Result<Vec<Ruling>, Refusal> {
+        self.clients.owner(by)?;
+        let missing = || Refusal::new(RefusalCode::NotFound).with("client", client.0);
+        let client = self.clients.get(client).ok_or_else(missing)?;
+        let account = self.accounts.of(&client.standing);
+        let effective = self.accounts.effective(client);
+        Ok(rulings_of(
+            effective,
+            self.now.unix_seconds,
+            &account.spending,
+        ))
+    }
+
+    /// Чем урезаны новые подключения коннектора.
+    pub fn newcomer_rules(
+        &self,
+        by: Link,
+        connector: &ConnectorId,
+    ) -> Result<Vec<RuledRight>, Refusal> {
+        self.clients.owner(by)?;
+        Ok(self.accounts.newcomer_rules(connector))
+    }
+
+    /// Владелец снимает урезание с будущих подключений. Нынешние остаются при своём.
+    pub fn lift_newcomers(
+        &mut self,
+        by: Link,
+        connector: &ConnectorId,
+        now: Now,
+    ) -> Result<(), Refusal> {
+        self.advance(now);
+        self.clients.owner(by)?;
+        self.accounts.lift_newcomers(connector);
+        Ok(())
     }
 
     /// Ответ владельца. Разрешение действует ровно на то, о чём спросили.
@@ -314,7 +413,7 @@ impl Hub {
         let Some(client) = self.clients.get(of) else {
             return;
         };
-        let rights = &self.accounts.of(&client.standing).rights;
+        let rights = self.accounts.effective(client);
         let grants = rights.grants(self.now.unix_seconds);
         record::rights_changed(of);
         self.post(News::new(cause, EventBody::RightsChanged { of, grants }));
@@ -324,8 +423,7 @@ impl Hub {
     pub(super) fn close_changed_rights(&mut self) {
         for standing in self.accounts.take_changed(self.now) {
             for client in self.clients.of(&standing) {
-                self.announce_rights(client, Cause::kernel());
-                self.cut_unpermitted(client);
+                self.reconsider(client, Cause::kernel());
             }
         }
     }
@@ -338,19 +436,38 @@ impl Hub {
             closed.into_iter().map(move |closed| (closed, id))
         });
         let overdue: Vec<(Closed, ClientId)> = overdue.collect();
+        let mut ended = BTreeSet::new();
         for (closed, client) in overdue {
+            if matches!(closed, Closed::Ended(_)) {
+                ended.insert(client);
+            }
             self.announce_closed(closed, client, Cause::kernel());
+        }
+        // Вышел срок ответа — это отзыв: то, что на нём держалось, обрывается той же дорогой. Выдачи не менялись, поэтому о них
+        // не рассказывают: весть о конце ответа уже ушла.
+        for client in ended {
+            self.cut_unpermitted(client);
         }
     }
 
-    /// Обрывает всё, на что у клиента больше нет права.
-    pub(super) fn cut_unpermitted(&mut self, id: ClientId) {
+    /// Обрывает всё, на что у клиента больше нет права: подписку с непрочитанным, жесты, аренды и работы.
+    fn cut_unpermitted(&mut self, id: ClientId) {
         let now = self.now;
         let Some(client) = self.clients.get_mut(id) else {
             return;
         };
-        let rights = &self.accounts.of(&client.standing).rights;
-        let honours = |permit: &Permit| rights.honours(permit, now.unix_seconds);
+        if let Some(mut mailbox) = client.mailbox.take() {
+            let eyes = client.eyes(self.accounts.effective(client), now);
+            self.spent.leave_all(mailbox.revoke(&eyes));
+            client.mailbox = Some(mailbox);
+        }
+        let account = self.accounts.of(&client.standing);
+        let rights = Effective {
+            rights: &account.rights,
+            personal: &client.personal,
+        };
+        let questions = &client.questions;
+        let honours = |permit: &Permit| rights.holds(permit, questions, now);
         let dropped = client
             .gestures
             .extract_if(.., |_, permit| honours(permit).is_err());
@@ -358,12 +475,24 @@ impl Hub {
             .extend(dropped.map(|(gesture, _)| (id, gesture)));
         self.leases
             .end_without_right(id, |permit| honours(permit).is_ok());
+        for warrant in &client.warrants {
+            if honours(warrant.permit()).is_err() {
+                warrant.void();
+            }
+        }
+        client.warrants.retain(Warrant::is_held);
+        // Работа держится на праве того, кто о ней просил, заказывал ли он её сам или служба продолжает за него.
         self.jobs.stop_where(now.running, |job| {
-            let permit = job.permit.filter(|_| job.owner == Some(id))?;
+            let permit = job.permit.filter(|permit| permit.client == id)?;
             let refusal = honours(permit).err()?;
             Some(JobState::Failed { refusal })
         });
     }
+}
+
+fn rulings_of(effective: Effective<'_>, unix_seconds: u64, spent: &Spending) -> Vec<Ruling> {
+    let of_right = |right: &Right| effective.ruling(*right, unix_seconds, spent);
+    Right::ALL.iter().map(of_right).collect()
 }
 
 fn describe(
@@ -378,6 +507,7 @@ fn describe(
         id,
         client,
         right: need.right,
+        action: need.deed.as_ref().map(|deed| deed.name().to_owned()),
         variant: need.variant,
         path: path.map(|path| path.as_path().display().to_string()),
         bytes: need.bytes,

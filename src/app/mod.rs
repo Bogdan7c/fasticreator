@@ -243,8 +243,8 @@ use crate::session::{
     EnginePorts, Keeper,
     door::{DoorDesk, OwnerIs},
     project::{
-        Errands, KeptCopy, Next, ProjectActions, ProjectHome, Replacement, SafePlaces, SaveEvent,
-        UnsavedChoice,
+        Errands, KeptCopy, Leaving, Next, ProjectActions, ProjectHome, Replacement, SafePlaces,
+        SaveEvent, UnsavedChoice,
     },
     screen::ScreenPort,
     services::ahead::Ahead,
@@ -253,7 +253,7 @@ use crate::session::{
     window::WindowPort,
     works::{Afresh, ModelShelf, Tools, attention::Attention},
 };
-use kernel::{Opened, Parting, Refused};
+use kernel::{Opened, Refused};
 use lettering::Fonts;
 use protocol::Refusal;
 use std::{
@@ -629,6 +629,8 @@ impl EditorApp {
             &workspace.settings().black_box,
         ));
         let home = ProjectHome::default();
+        // Поток окна диска не ждёт: прибирают за проектом в стороне.
+        home.does_chores_aside();
         // Документ монтажа вместе с ревизией живёт у контроллера.
         let clients = workspace.settings().clients;
         let errands = Arc::<Errands>::default();
@@ -897,7 +899,12 @@ impl EditorApp {
             } => Next::File(Box::new(crate::session::project::ProjectFile {
                 // Записать сюда нельзя: такой папки нет.
                 path: "/no-such-folder/opened.fcreator".into(),
-                place: OwnFile::at("/no-such-folder/opened.fcreator".as_ref()).into(),
+                place: OwnFile::at(
+                    "/no-such-folder/opened.fcreator".as_ref(),
+                    &Default::default(),
+                )
+                .into(),
+                copy: None,
                 document: document.into(),
                 identity,
                 view: WindowView::USUAL,
@@ -911,12 +918,12 @@ impl EditorApp {
 
     /// Открывает другой проект: документ, история и медиасессия начинаются заново. Документ заменяется целиком или не
     /// заменяется вовсе, и пока ядро не согласилось, в окне не меняется ничего.
-    fn replace_project(&mut self, next: Next, parting: Parting) -> Result<(), Refusal> {
+    fn replace_project(&mut self, next: Next, leaving: impl Into<Leaving>) -> Result<(), Refusal> {
         let lost = match &next {
             Next::File(file) => file.lost.clone(),
             Next::New(_) => Vec::new(),
         };
-        self.controller.replace_project(next, parting)?;
+        self.controller.replace_project(next, leaving.into())?;
         self.save.is_settled(&self.controller, lost);
         // Всё, что человек выбрал и открыл, было в прежнем проекте.
         self.state.forget_project();
@@ -1473,9 +1480,12 @@ impl EditorApp {
         // Разбираем события по одному.
         for event in events.drain(..) {
             let wanted = match &event {
-                SaveEvent::ProjectOpened { file, .. } => Replacement::File(file.path.clone()),
+                SaveEvent::ProjectOpened { file, .. } => {
+                    Replacement::File(file.path.clone().into())
+                }
                 _ => Replacement::New,
             };
+            let kept = event.kept_copy().map(std::path::Path::to_owned);
             let Err(refusal) = self.apply_save_event(event) else {
                 continue;
             };
@@ -1484,6 +1494,8 @@ impl EditorApp {
             if !(self.save).is_refused(wanted, &refusal, controller, &mut later) {
                 self.state.notify(notices::core_refusal_text(&refusal));
             }
+            // Проект прежний, а копию ради него уже отложили.
+            later.extend(kept.map(|copy| SaveEvent::CopyStays { copy }));
         }
         events.append(&mut later);
         if events.is_empty() {
@@ -1493,14 +1505,23 @@ impl EditorApp {
 
     /// Отказать может только замена проекта: тогда в окне всё по-прежнему.
     fn apply_save_event(&mut self, event: SaveEvent) -> Result<(), Refusal> {
+        let kept = event.kept_copy().map(std::path::Path::to_owned);
+        self.carry_out_save_event(event)?;
+        // Открыт уже другой проект, а где прежняя работа, человек должен знать, кто бы об этом ни просил.
+        kept.map_or(Ok(()), |copy| {
+            self.carry_out_save_event(SaveEvent::VersionKept { copy })
+        })
+    }
+
+    fn carry_out_save_event(&mut self, event: SaveEvent) -> Result<(), Refusal> {
         // Текст готовим до переноса полей: он зависит от пути и числа недоступных источников.
         let text = notices::save_event_text(&event);
         // Часть событий меняет документ целиком.
         match event {
             // Прочитанный файл заменяет документ: он уже проверен целиком.
-            SaveEvent::ProjectOpened { file, parting } => {
+            SaveEvent::ProjectOpened { file, leaving } => {
                 let opened_from = file.path.clone();
-                self.replace_project(Next::File(file), parting)?;
+                self.replace_project(Next::File(file), leaving)?;
                 let rescued = self.controller.home().rescued_from();
                 let former = rescued.as_ref().and_then(KeptCopy::former);
                 let name = picker::project_name_from_path(former.unwrap_or(&opened_from));
@@ -1533,9 +1554,9 @@ impl EditorApp {
                 }
             }
             // Новый проект тоже заменяет документ: файла у него нет.
-            SaveEvent::ProjectCreated { document, parting } => {
+            SaveEvent::ProjectCreated { document, leaving } => {
                 // Документ появляется с настройками по умолчанию.
-                self.replace_project(Next::New(document), parting)?;
+                self.replace_project(Next::New(document), leaving)?;
                 // У нового проекта имени файла нет: возвращаем название по умолчанию.
                 self.state
                     .set_project_name(self.config.copy.project_name.clone());
@@ -1547,7 +1568,11 @@ impl EditorApp {
                 self.state
                     .set_project_name(picker::project_name_from_path(&path));
             }
-            SaveEvent::VersionKept { copy } => {
+            SaveEvent::VersionKept { copy }
+            | SaveEvent::CopyStays { copy }
+            | SaveEvent::OpenFailed {
+                kept: Some(copy), ..
+            } => {
                 if let Some(text) = text {
                     // Путь бывает длиннее самой полосы.
                     let path = copy.display().to_string();

@@ -208,7 +208,7 @@ impl EditorApp {
         let name = opening.path.file_name().unwrap_or(opening.path.as_os_str());
         let name = name.to_string_lossy().into_owned();
         if confirm::show_opening(ui, &self.config, &name) {
-            self.save.stop_opening();
+            self.save.stop_opening(&mut self.save_events);
         }
     }
 }

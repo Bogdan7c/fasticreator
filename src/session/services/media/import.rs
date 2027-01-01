@@ -30,7 +30,7 @@ use crate::{
         },
     },
 };
-use kernel::{Reading, ReadingAsked, RealPath, WhileInHand, reasons};
+use kernel::{Over, Reading, ReadingAsked, RealPath, WhileInHand, reasons};
 use operations::{
     reasons::{CLIP_NOT_FOUND, MEDIA_PATH_EMPTY},
     wire::{
@@ -215,6 +215,10 @@ impl Craft for Import {
             track,
         };
         Ok(Ordered::about(frozen, errand))
+    }
+
+    fn marked_when_over(&self, errand: &ImportErrand) -> Option<Over> {
+        Some(errand.track.over())
     }
 
     /// Сам файл ни до чего в документе не касается: есть ли он уже в проекте, смотрят, когда он ложится. А частицы, которым нужна картинка, обязаны дожить.

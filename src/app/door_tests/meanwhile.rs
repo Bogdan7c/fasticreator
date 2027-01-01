@@ -149,7 +149,8 @@ fn a_program_waits_while_the_person_opens_a_project() {
         assert_eq!(mark(&helper, "1s").unwrap_err().reason(), busy);
         let anew = bench.act(&helper, "project.new", json!({}));
         assert_eq!(anew.unwrap_err().reason(), busy);
-        bench.window.app().save.stop_opening();
+        let app = bench.window.app();
+        app.save.stop_opening(&mut app.save_events);
         bench.window.harness.step();
         mark(&helper, "1s").unwrap();
     });

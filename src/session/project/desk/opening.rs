@@ -3,14 +3,13 @@
 use super::{Person, ProjectDesk, SaveEvent};
 use crate::{
     project_file::LoadError,
-    session::project::{KeptCopy, ProjectFile, ProjectHome},
+    session::project::{Leaving, ProjectFile, ProjectHome, PutAside, Wanted},
 };
-use kernel::{NoEdits, Parting};
+use kernel::NoEdits;
 use std::{
     io::{Error, ErrorKind},
     path::{Path, PathBuf},
     sync::mpsc::{Receiver, TryRecvError, sync_channel},
-    thread::JoinHandle,
     time::Instant,
 };
 
@@ -21,23 +20,21 @@ pub struct Opening<'a> {
     pub since: Instant,
 }
 
+type Answer = Result<ProjectFile, LoadError>;
+
 /// Файл, который читают.
 struct Reading {
     path: PathBuf,
     since: Instant,
     /// С чем согласились расстаться, когда попросили его открыть. Всё, что появится за время чтения, в согласие не входит.
-    parting: Parting,
-    /// Своя версия, которую ради этого файла отложили копией.
-    kept: Option<KeptCopy>,
-    answer: Receiver<Result<ProjectFile, LoadError>>,
+    leaving: Leaving,
+    answer: Receiver<Answer>,
 }
 
 /// Тот, кто читает.
 #[derive(Default)]
 pub(super) struct Reader {
     now: Option<Reading>,
-    /// Потоки, которые ещё читают, в том числе и то, что больше не нужно.
-    threads: Vec<(PathBuf, JoinHandle<()>)>,
 }
 
 impl Reader {
@@ -46,45 +43,29 @@ impl Reader {
     }
 
     /// Проекта, вместо которого открывали, больше нет: опоздавшее прочитанное никуда не пойдёт.
-    pub fn is_not_needed(&mut self) {
-        self.now = None;
+    pub fn is_not_needed(&mut self, home: &ProjectHome) {
+        self.give_up(home);
     }
 
-    /// Начинает читать. Прежнее чтение больше никому не нужно, чем бы оно ни кончилось.
-    fn begin(
-        &mut self,
-        home: ProjectHome,
-        path: PathBuf,
-        parting: Parting,
-        kept: Option<KeptCopy>,
-    ) -> Result<(), Error> {
-        self.now = None;
-        self.threads.retain(|(_, thread)| !thread.is_finished());
-        // Прочитанный файл сразу наш, и брошенное чтение отпустит его, только когда кончится. Не дождись его — и человеку сказали бы, что
-        // файл открыт в другом окне.
-        let same_file = self.threads.extract_if(.., |(other, _)| *other == path);
-        let former: Vec<_> = same_file.map(|(_, thread)| thread).collect();
+    /// Бросает чтение. Прочитанное могло уже прийти, а отпустить его файл — тоже дело диска, и делают это в стороне.
+    fn give_up(&mut self, home: &ProjectHome) -> Option<Leaving> {
+        let Reading {
+            leaving, answer, ..
+        } = self.now.take()?;
+        home.chore(move |_| drop(answer));
+        Some(leaving)
+    }
+
+    /// Начинает читать. Прежнее чтение больше никому не нужно, чем бы оно ни кончилось, и ждать его незачем, даже если файл тот же: зависший поток
+    /// держит только себя, а замок у них общий ([`ProjectHome::read`]).
+    fn begin(&mut self, home: ProjectHome, wanted: Wanted) -> Result<Receiver<Answer>, Error> {
+        self.give_up(&home);
         let (tell, answer) = sync_channel(1);
-        let asked = path.clone();
-        let thread = std::thread::Builder::new()
+        std::thread::Builder::new()
             .name("project-reader".to_owned())
-            .spawn(move || {
-                for thread in former {
-                    // Сорвалось прежнее чтение или нет, это уже не важно.
-                    let _ = thread.join();
-                }
-                // Передумали — рассказывать некому, и файл здесь же отпустят.
-                drop(tell.send(home.read(asked)));
-            })?;
-        self.threads.push((path.clone(), thread));
-        self.now = Some(Reading {
-            path,
-            since: Instant::now(),
-            parting,
-            kept,
-            answer,
-        });
-        Ok(())
+            // Передумали — рассказывать некому, и файл здесь же отпустят.
+            .spawn(move || drop(tell.send(home.read(wanted))))?;
+        Ok(answer)
     }
 }
 
@@ -98,39 +79,50 @@ impl ProjectDesk {
     }
 
     /// Человек передумал открывать: проект остаётся прежним, а его работа — при нём.
-    pub fn stop_opening(&mut self) {
-        if let Some(reading) = self.reader.now.take() {
-            self.is_not_opened(reading.parting, reading.kept);
+    pub fn stop_opening(&mut self, events: &mut Vec<SaveEvent>) {
+        if let Some(leaving) = self.reader.give_up(&self.home) {
+            let copy = self.is_not_opened(&leaving);
+            events.extend(copy.map(|copy| SaveEvent::CopyStays { copy }));
         }
     }
 
     /// Читает проект, чтобы открыть его. Не прочитается — открыт останется нынешний.
-    pub fn read(&mut self, path: PathBuf, person: &dyn Person, events: &mut Vec<SaveEvent>) {
-        self.read_having_kept(None, path, person, events);
+    pub fn read(&mut self, wanted: Wanted, person: &dyn Person, events: &mut Vec<SaveEvent>) {
+        let agreed = self.agreed(person);
+        self.read_leaving(agreed.into(), wanted, events);
     }
 
     /// То же, а своя версия уже лежит в стороне.
     pub(super) fn read_having_kept(
         &mut self,
-        kept: Option<KeptCopy>,
-        path: PathBuf,
-        person: &dyn Person,
+        aside: PutAside,
+        wanted: Wanted,
         events: &mut Vec<SaveEvent>,
     ) {
+        self.read_leaving(aside.into(), wanted, events);
+    }
+
+    fn read_leaving(&mut self, leaving: Leaving, wanted: Wanted, events: &mut Vec<SaveEvent>) {
         // Пока файл читают, правка чужой программы заставила бы начинать заново.
         self.host.refuse_edits(NoEdits::Parting);
-        let parting = self.agreed(person);
-        let begun = self
-            .reader
-            .begin(self.home.clone(), path.clone(), parting, kept.clone());
-        if let Err(error) = begun {
-            let kind = error.kind();
-            let error = LoadError::Read {
-                path: path.clone(),
-                kind,
-            };
-            events.push(SaveEvent::OpenFailed { path, error });
-            self.is_not_opened(parting, kept);
+        let path = wanted.path.clone();
+        match self.reader.begin(self.home.clone(), wanted) {
+            Ok(answer) => {
+                self.reader.now = Some(Reading {
+                    path,
+                    since: Instant::now(),
+                    leaving,
+                    answer,
+                });
+            }
+            Err(error) => {
+                let (path, kind) = (path.clone(), error.kind());
+                let error = LoadError::Read {
+                    path: path.clone(),
+                    kind,
+                };
+                self.has_not_read(path, error, &leaving, events);
+            }
         }
     }
 
@@ -143,13 +135,7 @@ impl ProjectDesk {
             // Чтение сорвалось: проект внутри такой, что программа с ним не справилась.
             Some(Err(TryRecvError::Disconnected)) => None,
         };
-        let Some(Reading {
-            path,
-            parting,
-            kept,
-            ..
-        }) = self.reader.now.take()
-        else {
+        let Some(Reading { path, leaving, .. }) = self.reader.now.take() else {
             return;
         };
         let broken = || LoadError::Read {
@@ -157,28 +143,31 @@ impl ProjectDesk {
             kind: ErrorKind::InvalidData,
         };
         match read.unwrap_or_else(|| Err(broken())) {
-            Ok(file) => {
-                events.push(SaveEvent::ProjectOpened {
-                    file: Box::new(file),
-                    parting,
-                });
-                let copy = kept.map(|copy| copy.path().to_owned());
-                events.extend(copy.map(|copy| SaveEvent::VersionKept { copy }));
-            }
-            Err(error) => {
-                events.push(SaveEvent::OpenFailed { path, error });
-                self.is_not_opened(parting, kept);
-            }
+            Ok(file) => events.push(SaveEvent::ProjectOpened {
+                file: Box::new(file),
+                leaving,
+            }),
+            Err(error) => self.has_not_read(path, error, &leaving, events),
         }
     }
 
-    /// Согласие расстаться с работой давали ради этого файла, и вместе с ним оно кончилось. Работа осталась при человеке, поэтому её
-    /// копия — уже не то, с чем расстались: её приберут, когда работа ляжет в свой файл.
-    fn is_not_opened(&mut self, parting: Parting, kept: Option<KeptCopy>) {
+    /// Человеку говорят оба итога: что открыть не вышло и что стало с его работой, если её успели отложить.
+    fn has_not_read(
+        &mut self,
+        path: PathBuf,
+        error: LoadError,
+        leaving: &Leaving,
+        events: &mut Vec<SaveEvent>,
+    ) {
+        let kept = self.is_not_opened(leaving);
+        events.push(SaveEvent::OpenFailed { path, error, kept });
+    }
+
+    /// Согласие расстаться с работой давали ради этого файла, и вместе с ним оно кончилось. Работа осталась при человеке, а её копия — при проекте:
+    /// её приберут, когда работа ляжет в свой файл. Отдаёт путь этой копии.
+    fn is_not_opened(&mut self, leaving: &Leaving) -> Option<PathBuf> {
         self.parted_at = None;
         self.has_refused_to_save = false;
-        if let Some(copy) = kept {
-            self.home.is_kept_in(copy, parting.project);
-        }
+        leaving.kept_copy().map(Path::to_owned)
     }
 }

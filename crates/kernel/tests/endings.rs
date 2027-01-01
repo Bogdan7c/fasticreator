@@ -691,6 +691,7 @@ struct Everywhere(Arc<std::sync::Mutex<Vec<Vec<VariantId>>>>);
 impl Actions for Everywhere {
     fn list(&self) -> Vec<Capability> {
         let whole = |id| Capability {
+            rights_by_input: Vec::new(),
             acts_on: ActsOn::Whole,
             ..capability(id, CapabilityKind::Job, vec![Right::ReadProject])
         };

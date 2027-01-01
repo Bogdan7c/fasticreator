@@ -104,7 +104,8 @@ fn a_person_who_changed_their_mind_keeps_the_project_and_its_work() {
     assert_eq!(app.controller.stored_document().markers().len(), 3);
 }
 
-/// Брошенное чтение держит файл, пока не кончится. Открыли его снова — он свой, а не «открыт в другом окне».
+/// Брошенное чтение держит файл, пока не кончится. Открыли его снова, не дожидаясь, — он свой, а не «открыт в другом окне», и остаётся своим, когда
+/// кончится и брошенное.
 #[test]
 fn the_same_file_is_opened_again_as_ones_own() {
     let folder = TempDir::new("opening-again");
@@ -112,13 +113,15 @@ fn the_same_file_is_opened_again_as_ones_own() {
     let (mut app, _) = about_to_open(&folder, &film.path);
     save(&mut app);
     app.apply_file_choice(FileMenuChoice::Open);
-    film.while_it_is_read(|| {
-        app.save.stop_opening();
-        app.apply_file_choice(FileMenuChoice::Open);
-        assert!(is_opening(&app, &film.path));
-    });
+    let abandoned = film.hold();
+    app.save.stop_opening(&mut app.save_events);
+    film.becomes_usual();
+    app.apply_file_choice(FileMenuChoice::Open);
+    assert!(is_opening(&app, &film.path));
     app.wait_for_opening();
     assert_eq!(app.save.location(), Some(&*film.path));
+    drop(abandoned);
+    app.controller.home().wait_until_tidy();
     assert_eq!(app.controller.home().trouble(), None);
     edit_document(&mut app, 90.0);
     save(&mut app);
@@ -183,7 +186,7 @@ fn a_copy_made_for_nothing_is_cleared_away() {
         }
         app.pump_save();
         if is_given_up {
-            app.save.stop_opening();
+            app.save.stop_opening(&mut app.save_events);
         }
         app.wait_for_opening();
         assert_eq!(app.document().markers().len(), 2, "своё на месте");

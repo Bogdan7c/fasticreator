@@ -693,6 +693,10 @@ pub struct Stock {
     /// Берётся за дело для самой новой ветки, а не для главной.
     pub is_for_newest: AtomicBool,
     pub asked: AtomicUsize,
+    /// Пока ворота закрыты, поток служб стоит у неё и до следующего круга не доходит.
+    pub stalls: Mutex<Option<Gate>>,
+    /// Сколько кругов дошло до неё. Готовые кадры впрок (`cache.prepare`) спрашивают в круге раньше.
+    pub rounds: AtomicUsize,
     /// О какой версии документа её спрашивали в последний раз.
     pub seen: AtomicU64,
     /// За что бралась, по порядку.
@@ -747,6 +751,11 @@ impl craft::Craft for Stocking {
 
     fn wanted<'a>(&'a self, now: &standing::Situation<'a>) -> Vec<craft::Wanted<'a, StockErrand>> {
         let stock = &self.0;
+        let stalls = stock.stalls.lock().unwrap().clone();
+        if let Some(gate) = stalls {
+            gate.pass();
+        }
+        stock.rounds.fetch_add(1, Ordering::SeqCst);
         if !stock.is_open.load(Ordering::SeqCst) {
             return Vec::new();
         }

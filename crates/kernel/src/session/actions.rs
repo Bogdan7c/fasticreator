@@ -1,7 +1,7 @@
 //! Действия вне документа и ресурсы на время. Делает их программа, а права, повторы и работы ведёт сессия.
 use super::{
     Session,
-    files::Demands,
+    files::{Demands, Purpose},
     host::ProjectTurn,
     lock::shielded,
     package::{Case, Halt},
@@ -18,7 +18,7 @@ use crate::{
     leases::Reserved,
     operations::{Fingerprint, Kept},
     reasons, record,
-    rights::{Need, Permit},
+    rights::{Deed, Need, Permit},
     time::Now,
 };
 use operations::Access;
@@ -48,6 +48,7 @@ pub fn own_actions() -> Vec<Capability> {
         output: json!({"type": "null"}),
         rights: Vec::new(),
         // Работа принадлежит тому, кто её заказал, а не ветке.
+        rights_by_input: Vec::new(),
         acts_on: ActsOn::Whole,
         history: HistoryEffect::None,
         can_cancel: false,
@@ -80,6 +81,14 @@ struct Admission {
     world: u64,
     /// Сколько работ возьмут из одной просьбы.
     jobs_at_most: usize,
+}
+
+impl Admission {
+    /// Какие права выданы на это дело.
+    fn rights(&self) -> Vec<Right> {
+        let needs = self.permits.iter().flat_map(Permit::needs);
+        needs.map(|need| need.right).collect()
+    }
 }
 
 /// Чем действие кончилось. Составлено снаружи: ответ бывает велик.
@@ -131,8 +140,7 @@ impl Inside {
             let underway = Refusal::new(RefusalCode::Busy).because(reasons::OPERATION_UNDERWAY);
             return Err(Halt::Told(underway));
         }
-        let operation = Some(&case.operation);
-        let permits = self.permit(link, demands, operation, EditMode::Apply, now)?;
+        let permits = self.permit(link, demands, Purpose::of(case), EditMode::Apply, now)?;
         self.underway.insert(key);
         Ok(Admission {
             permits,
@@ -371,7 +379,7 @@ pub struct Placing(Rest);
 enum Rest {
     Compose {
         session: Session,
-        case: Case,
+        case: Box<Case>,
         action: Action,
         begun: Box<Begun>,
         stop: StopFlag,
@@ -426,7 +434,7 @@ impl Session {
         let rest = match self.concluded(&case, begun) {
             Ok(begun) => Rest::Compose {
                 session: self.clone(),
-                case,
+                case: Box::new(case),
                 action,
                 begun: Box::new(begun),
                 stop,
@@ -564,7 +572,16 @@ impl Session {
         } = begun;
         let id = action.action.as_str();
         let port = &self.0.ports.actions;
-        let more = shielded(|| port.access(id, &action.input))??;
+        let client = case.link.client();
+        let more = shielded(|| port.access_for(client, id, &action.input))??;
+        // Право, которого нет в описании, человек не видит, выдавая права, и матрица его не проверяет.
+        debug_assert!(
+            more.iter().all(|access| {
+                capability.rights.contains(&access.right)
+                    || capability.rights_by_input.contains(&access.right)
+            }),
+            "{id} спрашивает права, которых нет в его описании: {more:?}"
+        );
         let rights = capability.rights.iter();
         let mut demands =
             self.demands_of(ground, rights.map(|right| Access::from(*right)).chain(more))?;
@@ -587,6 +604,8 @@ impl Session {
             frozen,
             remembered,
             files: demands.files,
+            rights: admission.rights(),
+            permit: Permit::of_all(admission.permits.clone()),
             jobs_at_most: admission.jobs_at_most,
         };
         let acted = shielded(|| port.perform(&asked, id, &action.input));
@@ -638,6 +657,7 @@ impl Session {
             Some(ActsOn::Whole) => Need::new(right),
             Some(ActsOn::OneVariant) | None => Need::new(right).in_variant(place.variant),
         };
+        let need = need.for_deed(&Deed::of(resource, &(&place, input)));
         // Рисовать кадр ради того, кому его не отдадут, незачем.
         let (deliveries, frozen) = self.within(|inside, now| {
             let needs = std::slice::from_ref(&need);

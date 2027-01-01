@@ -175,6 +175,11 @@ impl PreparedFile {
     pub(super) fn bytes(&self) -> &[u8] {
         &self.0
     }
+
+    /// Каким будет отпечаток файла, когда это в него ляжет.
+    pub fn print(&self) -> super::FilePrint {
+        super::FilePrint::of(&self.0)
+    }
 }
 
 impl std::fmt::Debug for PreparedFile {

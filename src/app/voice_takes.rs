@@ -34,6 +34,8 @@ enum KeptAside {
     PlaceGone,
     /// Правку не приняли: причина уже сказана человеку.
     Refused,
+    /// Программа, которая записывала, лишилась права: вот чем отказано.
+    RightTaken(Refusal),
 }
 
 impl EditorApp {
@@ -103,6 +105,10 @@ impl EditorApp {
         let places = voice.places(take, document.settings().frame_rate());
         if places.is_empty() {
             return self.keep_or_forget(take, voice);
+        }
+        // Право сверяют в миг результата: пока файл дописывался, его могли отобрать.
+        if let Some(refusal) = self.lapse_of(&voice) {
+            return self.keep_aside(take, &take.parts, KeptAside::RightTaken(refusal));
         }
         let still_sounds = places
             .iter()
@@ -181,11 +187,15 @@ impl EditorApp {
     }
 
     fn keep_aside(&mut self, take: &Take, parts: &[TakePart], why: KeptAside) {
-        let refusal = Refusal::new(RefusalCode::NotAllowedHere);
-        self.voice_end = Some(VoiceRecordingEnd::Failed {
-            refusal: refusal.because(reasons::VOICE_NOT_PLACED),
-        });
+        let not_placed =
+            || Refusal::new(RefusalCode::NotAllowedHere).because(reasons::VOICE_NOT_PLACED);
+        let refusal = match &why {
+            KeptAside::RightTaken(refusal) => refusal.clone(),
+            KeptAside::ProjectClosed | KeptAside::PlaceGone | KeptAside::Refused => not_placed(),
+        };
+        self.voice_end = Some(VoiceRecordingEnd::Failed { refusal });
         let mut said = match why {
+            KeptAside::RightTaken(_) => notices::RECORDING_RIGHT_TAKEN.to_owned(),
             KeptAside::ProjectClosed => notices::VOICE_PROJECT_CLOSED.to_owned(),
             KeptAside::PlaceGone => notices::VOICE_PLACE_GONE.to_owned(),
             KeptAside::Refused => self.state.last_notice.clone().unwrap_or_default(),

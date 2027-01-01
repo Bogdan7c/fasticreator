@@ -229,6 +229,7 @@ pub(super) fn described(limits: &ServingLimits) -> Capability {
         input: input::schema_of::<FrameInput>(),
         output: serde_json::json!({ "type": "null" }),
         rights: vec![Right::ReadFrames],
+        rights_by_input: Vec::new(),
         acts_on: ActsOn::OneVariant,
         history: HistoryEffect::None,
         can_cancel: false,

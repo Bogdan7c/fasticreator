@@ -72,6 +72,7 @@ impl Actions for Falls {
                 input: json!({}),
                 output: json!({}),
                 rights: vec![Right::Export],
+                rights_by_input: Vec::new(),
                 acts_on: ActsOn::OneVariant,
                 history: HistoryEffect::None,
                 can_cancel: false,

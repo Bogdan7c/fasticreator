@@ -23,7 +23,7 @@ pub use person::{Choice, Person};
 pub use told::{FileChoice, PendingIntent, SaveEvent, UnsavedChoice};
 pub use trouble::Urgency;
 
-use super::{ChosenFile, Next, ProjectHome, Scribe, Told, has_nothing_to_lose};
+use super::{ChosenFile, Leaving, Next, ProjectHome, Scribe, Told, Wanted, has_nothing_to_lose};
 use crate::{
     model::{project::Project, settings::ProjectSettings},
     project_file::ProjectWriter,
@@ -62,7 +62,7 @@ pub struct ProjectDesk {
     /// Действие, которое ждёт конца записи.
     after_write: Option<Waiting>,
     /// Проект, который откроют, когда несохранённое будет в безопасности. `None` — файл спросят у человека.
-    to_open: Option<PathBuf>,
+    to_open: Option<Wanted>,
     /// Читает проект, который открывают.
     reader: Reader,
     /// Разрешение закрыть окно: его забирает приложение.
@@ -160,11 +160,11 @@ impl ProjectDesk {
     /// Открывает уже выбранный проект: из списка недавних, оставшуюся копию или файл из диалога, который успел ответить.
     pub fn open_file(
         &mut self,
-        path: PathBuf,
+        wanted: Wanted,
         person: &mut dyn Person,
         events: &mut Vec<SaveEvent>,
     ) {
-        self.to_open = Some(path);
+        self.to_open = Some(wanted);
         self.request(PendingIntent::OpenProject, person, events);
     }
 
@@ -195,10 +195,8 @@ impl ProjectDesk {
             self.chosen = self.home.chosen();
             match told {
                 Told::Ended(ended) => self.follow_ended(ended, events),
-                Told::Stuck(trouble, reason) => self.is_stuck(trouble, reason),
-                Told::PutAside { parting, copy } => {
-                    self.follow_put_aside(parting, copy, person, events)
-                }
+                Told::Stuck(spot, trouble, reason) => self.is_stuck(spot, trouble, reason),
+                Told::PutAside(aside) => self.follow_put_aside(aside, events),
             }
         }
         if !is_writing {
@@ -231,10 +229,11 @@ impl ProjectDesk {
             Some(Choice::NoPlace) => self.return_to_question(),
             Some(Choice::Project(path)) => {
                 self.host.refuse_edits(NoEdits::Parting);
+                let wanted = Wanted::from(path);
                 if self.has_new_work() {
-                    self.open_file(path, person, events);
+                    self.open_file(wanted, person, events);
                 } else {
-                    self.read(path, person, events);
+                    self.read(wanted, person, events);
                 }
             }
             Some(Choice::NoProject) => self.has_refused_to_save = false,
@@ -242,8 +241,8 @@ impl ProjectDesk {
     }
 
     fn pick_and_open(&mut self, person: &mut dyn Person, events: &mut Vec<SaveEvent>) {
-        if let Some(path) = self.to_open.take() {
-            self.read(path, person, events);
+        if let Some(wanted) = self.to_open.take() {
+            self.read(wanted, person, events);
             return;
         }
         // Файл человек выбирает сколько угодно.
@@ -255,14 +254,14 @@ impl ProjectDesk {
     fn create_new(&self, person: &dyn Person, events: &mut Vec<SaveEvent>) {
         events.push(SaveEvent::ProjectCreated {
             document: Box::new(blank()),
-            parting: self.agreed(person),
+            leaving: self.agreed(person).into(),
         });
     }
 
     /// Проект сменился: место нового известно, а всё, что относилось к прежнему, забыто.
     pub fn is_settled(&mut self) {
         self.location = self.home.path();
-        self.reader.is_not_needed();
+        self.reader.is_not_needed(&self.home);
         self.chosen = None;
         self.late = None;
         self.stuck = None;
@@ -287,7 +286,7 @@ impl ProjectDesk {
         if was_not_asked {
             match wanted {
                 Replacement::New => self.start_new(person, events),
-                Replacement::File(path) => self.open_file(path, person, events),
+                Replacement::File(wanted) => self.open_file(wanted, person, events),
             }
         }
         was_not_asked
@@ -300,9 +299,10 @@ pub(super) fn blank() -> Project {
 }
 
 /// Проект, на который пора сменить нынешний. Сменится ли он, решит ядро: пока его читали, могла выйти правка.
-pub fn coming(next: Next, parting: Parting) -> SaveEvent {
+pub fn coming(next: Next, leaving: impl Into<Leaving>) -> SaveEvent {
+    let leaving = leaving.into();
     match next {
-        Next::File(file) => SaveEvent::ProjectOpened { file, parting },
-        Next::New(document) => SaveEvent::ProjectCreated { document, parting },
+        Next::File(file) => SaveEvent::ProjectOpened { file, leaving },
+        Next::New(document) => SaveEvent::ProjectCreated { document, leaving },
     }
 }

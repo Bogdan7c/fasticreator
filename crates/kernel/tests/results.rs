@@ -153,7 +153,7 @@ fn settled(finished: Finished) -> Settled {
 
 fn waiting(finished: Finished) -> JobRun {
     match finished {
-        Finished::NotNow(run) => run,
+        Finished::NotNow(run) => *run,
         Finished::Settled(settled) => panic!("работа уже кончилась: {settled:?}"),
     }
 }

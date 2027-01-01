@@ -9,7 +9,7 @@ use crate::{
     model::project::Project,
     session::{
         door::{DoorAction, DoorAnswer, DoorView},
-        project::{Errand, Next, SaveEvent, Wish, coming},
+        project::{Errand, Leaving, Next, Wish, coming},
         window::busy_with,
     },
     state::connections::{ConnectorPast, NewSecret, StandingEdit},
@@ -20,7 +20,6 @@ use crate::{
     },
 };
 use egui::Context;
-use kernel::Parting;
 use protocol::{
     ClientId, ConnectorId, EditMode, NamedObject, ObjectId, PastEdit, Place, Reach, Refusal,
     RevertWork, Revision, Unit, VariantId,
@@ -70,12 +69,11 @@ impl EditorApp {
         }
         while let Some(Errand { wish, answer }) = self.errands.take() {
             let done = match wish {
-                Wish::Project { next, parting } => {
-                    let done = self.change_project(next, parting, context);
+                Wish::Project { next, leaving } => {
+                    let done = self.change_project(next, leaving, context);
                     self.tell_window(context);
                     done
                 }
-                Wish::TellKept(copy) => self.apply_save_event(SaveEvent::VersionKept { copy }),
                 Wish::Window { wish, by } => {
                     let done = self.fulfil(*wish, &by, context);
                     self.tell_window_after(context, &by);
@@ -255,8 +253,13 @@ impl EditorApp {
 
     /// Просьба владельца. Секрет в ответе показывают один раз, а отказ остаётся на странице, пока не удастся следующая.
     fn ask_door(&mut self, action: DoorAction) {
-        let answer = self.door.carry_out(action);
+        let seen = self.state.settings.connections.seen;
+        let answer = self.door.carry_out_seen(action, seen);
         let page = &mut self.state.settings.connections;
+        // Своя прошедшая правка сменила номер: следующая просьба этого же кадра — уже по новому списку.
+        if answer.is_ok() {
+            page.seen = seen.map(|_| self.door.revision());
+        }
         page.problem = answer.as_ref().err().map(ToString::to_string);
         if let Ok(DoorAnswer::Secret { connector, secret }) = answer {
             page.open = Some(connector.clone());
@@ -267,15 +270,32 @@ impl EditorApp {
     /// Добавляет папку к правам программы. Права, составленные по-своему, не трогает: ступенью их не выразить.
     pub(super) fn open_folder_to(&mut self, connector: &ConnectorId, folder: &Path) {
         let view = self.door.view();
-        let known = view.connectors.into_iter();
-        let mut known = known.filter(|known| known.connector.id == *connector);
-        let Some(mut access) = known.next().and_then(|known| known.access) else {
+        // Папки берут из только что прочитанного списка, а не из того, что был на странице до выбора.
+        self.state.settings.connections.seen = Some(view.revision);
+        let mut known = view.connectors.into_iter();
+        let Some(known) = known.find(|known| known.connector.id == *connector) else {
             return;
         };
         let folder = folder.display().to_string();
-        if !access.folders.contains(&folder) {
-            access.folders.push(folder);
+        let with_folder = |mut folders: Vec<String>| {
+            if !folders.contains(&folder) {
+                folders.push(folder.clone());
+            }
+            folders
+        };
+        // У программы с ролью ступени нет: папку записывают на неё саму.
+        if known.connector.role.is_some() {
+            let folders = with_folder(known.connector.folders);
+            self.ask_door(DoorAction::SetFolders {
+                connector: connector.clone(),
+                folders,
+            });
+            return;
         }
+        let Some(mut access) = known.access else {
+            return;
+        };
+        access.folders = with_folder(std::mem::take(&mut access.folders));
         self.ask_door(DoorAction::SetGrants {
             connector: connector.clone(),
             grants: access.grants(),
@@ -306,12 +326,12 @@ impl EditorApp {
     fn change_project(
         &mut self,
         next: Next,
-        parting: Parting,
+        leaving: Leaving,
         context: &Context,
     ) -> Result<(), Refusal> {
         if let Some(busy) = self.busy_with(context) {
             return Err(busy_with(busy));
         }
-        self.apply_save_event(coming(next, parting))
+        self.apply_save_event(coming(next, leaving))
     }
 }

@@ -141,14 +141,16 @@ fn an_opened_project_names_its_missing_effects_once() {
     app.apply_save_events(&mut vec![SaveEvent::ProjectOpened {
         file: Box::new(ProjectFile {
             path: "film.fcreator".into(),
-            place: crate::project_file::OwnFile::at("film.fcreator".as_ref()).into(),
+            place: crate::project_file::OwnFile::at("film.fcreator".as_ref(), &Default::default())
+                .into(),
+            copy: None,
             document: document.into(),
             identity: None,
             view: Default::default(),
             written_at: None,
             lost: Vec::new(),
         }),
-        parting,
+        leaving: parting.into(),
     }]);
     let notice = app.state.last_notice.clone().unwrap();
     assert!(
