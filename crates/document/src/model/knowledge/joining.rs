@@ -4,7 +4,11 @@ use super::{
     Hearings, Knowledge,
     world::{KnownWorld, Worlds},
 };
-use crate::model::{ear::HeardSounds, project::Place, steadiness::SteadyPictures};
+use crate::model::{
+    ear::HeardSounds,
+    project::{Place, Sighted},
+    steadiness::SteadyPictures,
+};
 use std::sync::Arc;
 
 /// Ответы под своими вопросами: нынешние, те, что служба видела, и те, что она принесла.
@@ -92,6 +96,7 @@ impl Knowledge {
             worlds,
             reading: self.reading.clone(),
             layouts: self.layouts.clone(),
+            sighted: Sighted::default(),
         }
     }
 }

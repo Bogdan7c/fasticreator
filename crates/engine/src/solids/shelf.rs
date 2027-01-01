@@ -10,7 +10,7 @@ use super::{
     rig::Layout,
 };
 use crate::{
-    model::ids::ClipId,
+    model::{ids::ClipId, project::describe_together},
     plan::{Purpose, World},
 };
 use essence::{Essence as _, Words};
@@ -43,7 +43,7 @@ pub(super) fn key_of(world: &World) -> Key {
     let mut sink = |word: &str| mark.update(word.as_bytes());
     let mut words = Words::new(&mut sink);
     words.plain(COMPOSITION);
-    world.tell(&mut words);
+    describe_together(|| world.tell(&mut words));
     mark.finalize().into()
 }
 

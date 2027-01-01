@@ -9,7 +9,7 @@ use crate::model::{
     project::{GapPolicy, LinkPolicy, MaskEdit, TrackKind},
     shape::{Shape, ShapeKind},
     simulation::ParticlePreset,
-    test_support_bodies::TellsRide,
+    test_support_bodies::{StillCounted, TellsRide},
 };
 use property::KnobValue;
 use std::sync::Arc;
@@ -55,6 +55,37 @@ fn fallen(project: &Project) -> Knowledge {
     };
     let bodies = TellsRide(Told::Exact(Some(ride)));
     Knowledge::default().with_bodies(project, Some(Arc::new(bodies)))
+}
+
+/// Титр едет на плашке, которая ещё падает. Место чужого клипа помнят, но расчёт тем временем уходит вперёд, и титр едет вместе с ним: взгляд у него всё тот же.
+#[test]
+fn a_clip_on_a_falling_one_hears_the_newest_answer() {
+    let mut project = Project::new(Default::default());
+    let plate = boxed(&mut project);
+    let title = put(&mut project, ClipSpec::text("T", "Title", range(1.0, 5.0)));
+    project
+        .set_clip_parent(title, Some(plate), seconds(1.0), &Knowledge::default())
+        .unwrap();
+    let down = |down: f32| {
+        Told::Exact(Some(Ride {
+            start: MaskVector::ZERO,
+            place: MaskVector::new(0.0, down),
+            turn: 0.0,
+        }))
+    };
+    let counted = Arc::new(StillCounted::new(down(100.0)));
+    let bodies: Arc<dyn Bodies> = counted.clone();
+    let knowledge = Knowledge::default().with_bodies(&project, Some(bodies));
+    let sights = project.sights_of(title, &knowledge);
+    let clip = project.clip(title).unwrap();
+    let place = || clip.posed_look_at(seconds(2.0), &sights).middle.y;
+    let before = place();
+    counted.tell(down(250.0));
+    assert!(
+        (place() - before - 150.0).abs() < 1.0,
+        "{before} и {}",
+        place()
+    );
 }
 
 /// Отпускают тело, когда оно появилось, и всегда на границе шага расчёта.

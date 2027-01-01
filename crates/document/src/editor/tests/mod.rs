@@ -35,6 +35,7 @@ mod heavy;
 mod history;
 mod labels;
 mod leans;
+mod long_chains;
 mod look_numbers;
 mod looks;
 pub(crate) mod merging;

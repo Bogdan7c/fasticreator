@@ -67,16 +67,11 @@ impl PlaybackClip {
     /// Клип с инструментом отдельно от своего монтажа. `None` — такого клипа там нет.
     pub(crate) fn player_in(project: &Project, sequence: SequenceId, clip: ClipId) -> Option<Self> {
         let montage = project.montage(sequence)?;
-        let tracks = montage.tracks();
-        tracks.iter().find_map(|track| {
+        let knowledge = Knowledge::default();
+        let views = project.lookout(montage.tracks(), &knowledge);
+        montage.tracks().iter().find_map(|track| {
             let own = track.clips().iter().find(|own| own.id() == clip)?;
-            Some(Self::alone(
-                project,
-                track,
-                tracks,
-                own,
-                &Knowledge::default(),
-            ))
+            Some(Self::alone(&views, track, own))
         })
     }
 }
