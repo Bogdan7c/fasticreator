@@ -18,6 +18,7 @@
 //! | [`diagnostics`] | Чтения журнала, происшествий, памяти и кеша |
 //! | `chains` | Путь от просьбы до показа |
 //! | `reports` | Отчёт о происшествии: состав и запись |
+//! | `rows` | Что выйдет из строк таблицы, если наполнить ими графику |
 //! | `captures` | Глубокий захват: снять кадры изнутри и отдать снятое |
 //!
 //! **Путь просмотра сюда не заходит.** Окно рисует своим проигрывателем и своим рисовальщиком, без просьб и очередей. Порт
@@ -37,6 +38,7 @@ mod montages;
 mod noted;
 mod pictures;
 mod reports;
+mod rows;
 mod shots;
 mod sound_works;
 mod sounds;
@@ -48,6 +50,7 @@ mod workshop;
 pub use findings::Findings;
 pub use frames::SharedFrame;
 pub use montages::names_of_lacks;
+pub use rows::Rows;
 pub use shots::{ShotAsk, ShotPainter, ShotTones};
 pub use workshop::{
     AsAsked, Asked, Card, ForFile, Kit, LentCard, OnHand, Overheard, OwnCard, WindowCard, Workshop,

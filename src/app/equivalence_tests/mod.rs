@@ -44,3 +44,15 @@ mod start;
 mod ux;
 
 use intents::{Ends, Intent};
+
+/// Файл проекта без отметок работы. У каждого открытия они свои, а о монтаже ничего не говорят; всё остальное остаётся байт в байт.
+#[cfg(unix)]
+fn without_marks(file: &str) -> String {
+    const START: &str = "  \"marks\": [\n";
+    const END: &str = "\n  ],\n";
+    let Some((before, after)) = file.split_once(START) else {
+        return file.to_owned();
+    };
+    let (_, after) = after.split_once(END).expect("конец отметок");
+    format!("{before}{after}")
+}

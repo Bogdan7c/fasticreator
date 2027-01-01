@@ -139,7 +139,7 @@ fn person_undoes(life: &mut Life) {
     life.has_edited();
 }
 
-/// Человек сохраняет, и если места у проекта ещё нет, называет его тут же. О занятом имени системный диалог спрашивает сам.
+/// Места у проекта ещё нет, и человек называет его тут же. О занятом имени системный диалог спрашивает сам.
 fn names_a_place(life: &mut Life) {
     let path = life.file();
     life.gives_up(&path);
@@ -147,8 +147,14 @@ fn names_a_place(life: &mut Life) {
     life.aimed = Some(path);
 }
 
-fn person_saves(life: &mut Life) {
+/// Человек велел сохранить. Диск занят прежней записью — просьба ждёт и берёт то, что открыто, когда до неё дойдёт очередь.
+fn is_asked_to_save(life: &mut Life) {
     life.ledger.is_asked_to_save(&life.open);
+    life.is_saving_everything |= life.app.save.is_writing();
+}
+
+fn person_saves(life: &mut Life) {
+    is_asked_to_save(life);
     if life.app.save.location().is_none() {
         names_a_place(life);
     }
@@ -156,7 +162,7 @@ fn person_saves(life: &mut Life) {
 }
 
 fn person_saves_as(life: &mut Life) {
-    life.ledger.is_asked_to_save(&life.open);
+    is_asked_to_save(life);
     names_a_place(life);
     life.app.apply_file_choice(FileMenuChoice::SaveAs);
 }

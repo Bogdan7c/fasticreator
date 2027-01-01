@@ -3,7 +3,7 @@
 use crate::{
     error::{EngineError, Result},
     facets::Study,
-    looking::{Watching, answered},
+    looking::{Watching, answered, still_wanted},
     render::study::{StudyDirection, StudyFit, StudyReader},
     time::MediaTime,
 };
@@ -181,10 +181,12 @@ fn faces_of(
     order: &FaceOrder,
     is_wanted: Watching<'_>,
 ) -> Result<Vec<Face>> {
+    still_wanted(is_wanted)?;
     let (file, direction) = (order.file.clone(), StudyDirection::Later);
     let opened = StudyReader::open(gpu.clone(), file, order.profile, direction, order.at, FIT)?;
     let mut reader = opened.ok_or(EngineError::NothingToTrack)?;
     let frame = reader.frame(order.at)?.ok_or(EngineError::NothingToTrack)?;
+    still_wanted(is_wanted)?;
     let search = finder.find(Urgency::Interactive, &frame.picture, order.least_sure);
     answered(&search, PATIENCE, is_wanted)
 }

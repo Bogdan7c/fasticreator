@@ -1,5 +1,8 @@
 //! «По одному на строку» глазами человека: графика, таблица рядом, строка в плеере, клипы и набор видео.
-use super::editing_tests::{Window, seconds};
+use super::{
+    door_tests::Bench,
+    editing_tests::{Window, seconds},
+};
 use crate::{
     editor::{CompoundEdit, EditorCommand},
     model::{
@@ -14,8 +17,11 @@ use crate::{
     test_support::TempDir,
     ui::{inspector::LivePreview, tables::RowAction},
 };
+use client::Client;
 use egui::Vec2;
 use egui_kittest::kittest::Queryable as _;
+use protocol::{Place, VariantId};
+use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
 const CITIES: &str = "City\tPhoto\nKyiv\t\nOdesa\t\nLviv\t";
@@ -329,4 +335,77 @@ fn a_redirected_link_is_another_picture() {
     std::fs::remove_file(&link).unwrap();
     std::os::unix::fs::symlink(folder.file("new.png"), &link).unwrap();
     waits_for(&mut studio, 0, Some("outside photo.png"));
+}
+
+/// Что программа слышит о строках единственной таблицы.
+fn rows_told(bench: &mut Bench, client: &Client, graphic: ClipId) -> Value {
+    let table = bench.window.app().document().tables().iter().next();
+    let table = table.unwrap().id().value();
+    let input = json!({
+        "table": format!("table:{table}"),
+        "clip": format!("clip:{}", graphic.value()),
+    });
+    let place = Place::root(VariantId::MAIN);
+    let page = bench.while_it_lives(|| client.pages("graphic.rows", input, place).next());
+    page.unwrap().unwrap().items
+}
+
+/// Панель и программа судят о строках одинаково, и подставить прочитанное можно как есть.
+#[test]
+fn a_program_places_the_rows_it_has_read() {
+    let mut studio = Studio::new("City\tPhoto\nKyiv\t1\n\t2\nLviv\t3");
+    let plan = studio.window.app().rows.plan().unwrap();
+    let ready: Vec<bool> = plan.rows.iter().map(|row| row.is_ready()).collect();
+    let mut bench = Bench::around(studio.window);
+    let helper = bench.helper();
+    let told = rows_told(&mut bench, &helper, studio.graphic);
+    assert_eq!(told["knobs"][0]["column"], "City");
+    let rows = told["rows"].as_array().unwrap();
+    let told_ready: Vec<bool> = rows.iter().map(|row| row["is_ready"] == true).collect();
+    assert_eq!(told_ready, ready);
+    assert_eq!(rows[1]["troubles"][0]["trouble"], "empty");
+
+    let values: Vec<&Value> = rows.iter().map(|row| &row["values"]).collect();
+    let input = json!({ "clip": format!("clip:{}", studio.graphic.value()), "rows": values });
+    bench.while_it_lives(|| {
+        let revision = helper.situation().unwrap().revision;
+        let edit = helper.edit(Place::root(VariantId::MAIN), revision);
+        edit.command("graphic.place_rows", input).send().unwrap();
+    });
+    studio.window = bench.window;
+    studio.window.settle();
+    assert_eq!(studio.words(), ["Kyiv", "", "Lviv"]);
+}
+
+/// Лежит ли картинка на диске, знает только тот, кому это место открыто. Остальным говорят, что об этом не скажут, а не что её нет.
+#[test]
+fn a_program_hears_of_files_only_where_it_may_look() {
+    let folder = TempDir::new("row-closed");
+    std::fs::write(folder.file("kyiv.png"), "picture").unwrap();
+    let mut studio = Studio::with_pictures("Photo\nkyiv.png\nodesa.png", &folder);
+    waits_for(&mut studio, 0, Some("outside kyiv.png"));
+    let mut bench = Bench::around(studio.window);
+    let open = bench.helper_in(folder.path());
+    let closed = bench.helper();
+    let troubles = |told: &Value| -> Vec<Value> {
+        let rows = told["rows"].as_array().unwrap().iter();
+        rows.map(|row| row["troubles"][0].clone()).collect()
+    };
+    let told = rows_told(&mut bench, &open, studio.graphic);
+    let file = folder.file("kyiv.png").display().to_string();
+    assert_eq!(
+        troubles(&told),
+        [
+            json!({ "trouble": "picture_outside", "file": file }),
+            json!({ "trouble": "picture_missing", "picture": "odesa.png" }),
+        ]
+    );
+    let told = rows_told(&mut bench, &closed, studio.graphic);
+    assert_eq!(
+        troubles(&told),
+        [
+            json!({ "trouble": "picture_unseen", "picture": "kyiv.png" }),
+            json!({ "trouble": "picture_unseen", "picture": "odesa.png" }),
+        ]
+    );
 }

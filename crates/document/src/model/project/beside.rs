@@ -78,7 +78,7 @@ impl Clip {
             } else {
                 self.area_beneath(&neighbour.clip, at, &neighbour.sights, sights)?
             };
-            Some(beside.shift(&their, &self.area_with(own, at, sights)?))
+            Some(beside.shift(&their, &self.area_to_line_up(own, at, sights)?))
         };
         // Соседа не видно или мерить нечего: клип стоит там, где его поставили.
         shift().unwrap_or(MaskVector::ZERO)
@@ -132,6 +132,28 @@ impl Clip {
         let at = self.nearest_moment(at);
         let style = self.lined_up(self.evaluated_style_at(at), at, sights);
         self.area_with(&style, at, sights)
+    }
+
+    /// Место самого клипа, которым он равняется на соседа: см. [`area_to_line_up`](Self::area_to_line_up).
+    fn own_place_in_line(&self, at: Time, sights: &ClipSights) -> Option<LaidArea> {
+        let at = self.nearest_moment(at);
+        let style = self.lined_up(self.evaluated_style_at(at), at, sights);
+        self.area_to_line_up(&style, at, sights)
+    }
+
+    /// Рамка, по которой клип сам встаёт в ряд. Концы линии берут там, где их нарисовали: куда их уведёт предмет или верёвка, видно, только когда клип уже
+    /// встал, и мерить по уведённым значило бы ждать самого себя.
+    fn area_to_line_up(
+        &self,
+        style: &ClipStyle,
+        at: Time,
+        sights: &ClipSights,
+    ) -> Option<LaidArea> {
+        if !self.has_led_ends() {
+            return self.area_with(style, at, sights);
+        }
+        let area = self.area_before_ends_are_led(self.nearest_moment(at))?;
+        LaidArea::around(area.corners().map(|corner| style.on_frame(corner)))
     }
 
     fn area_with(&self, style: &ClipStyle, at: Time, sights: &ClipSights) -> Option<LaidArea> {
@@ -194,11 +216,9 @@ impl Project {
         at: Time,
         knowledge: &Knowledge,
     ) -> Option<Beside> {
-        let seen = |id| {
-            self.clip(id)?
-                .area_in_line(at, &self.sights_of(id, knowledge))
-        };
-        let (mine, their) = (seen(clip)?, seen(neighbour)?);
+        let sights = |id| self.sights_of(id, knowledge);
+        let mine = self.clip(clip)?.own_place_in_line(at, &sights(clip))?;
+        let their = self.clip(neighbour)?.area_in_line(at, &sights(neighbour))?;
         let gaps = Side::ALL.map(|side| (side, side.gap_between(&their, &mine)));
         let (side, gap) = gaps
             .into_iter()
@@ -256,37 +276,51 @@ impl Project {
         at: Time,
         knowledge: &Knowledge,
     ) -> Result<EditOutcome, ClipOpError> {
-        let mut placed: Vec<(ClipId, LaidArea)> = Vec::new();
+        /// Клип ряда: где его видят соседи и чем он равняется на них сам.
+        struct Placed {
+            id: ClipId,
+            shown: LaidArea,
+            own: LaidArea,
+        }
+        let mut placed: Vec<Placed> = Vec::new();
         for id in clips {
             // Прежние связи не в счёт: важно, где клип видят сейчас.
             let clip = self.clip(*id).ok_or(ClipOpError::ClipNotFound)?;
-            let area = clip.area_in_line(at, &self.sights_of(*id, knowledge));
-            placed.push((*id, area.ok_or(ClipOpError::ParentRejected)?));
+            let sights = self.sights_of(*id, knowledge);
+            let places = clip
+                .area_in_line(at, &sights)
+                .zip(clip.own_place_in_line(at, &sights));
+            let (shown, own) = places.ok_or(ClipOpError::ParentRejected)?;
+            placed.push(Placed {
+                id: *id,
+                shown,
+                own,
+            });
         }
         if placed.len() < 2 {
             return Err(ClipOpError::ParentRejected);
         }
-        placed.sort_by(|(_, one), (_, other)| {
-            let (one, other) = (way.along(one.center), way.along(other.center));
+        placed.sort_by(|one, other| {
+            let (one, other) = (way.along(one.shown.center), way.along(other.shown.center));
             one.total_cmp(&other)
         });
         let pairs = placed.windows(2);
-        let gaps = pairs.map(|pair| way.side().gap_between(&pair[0].1, &pair[1].1));
+        let gaps = pairs.map(|pair| way.side().gap_between(&pair[0].shown, &pair[1].own));
         // Клипы, лежавшие друг на друге, встают вплотную, а не внахлёст.
         let gap = (gaps.sum::<f32>() / (placed.len() - 1) as f32).round();
         let gap = gap.clamp(0.0, GAP_LIMIT);
         let mut outcome = EditOutcome::Unchanged;
         // Старые связи внутри набора могли идти в обратную сторону: сначала все отпускают.
-        for (id, _) in &placed {
+        for Placed { id, .. } in &placed {
             outcome = outcome.or(self.set_clip_beside(*id, None, at, knowledge)?);
         }
         for pair in placed.windows(2) {
             let beside = Beside {
-                pieces: vec![pair[0].0],
+                pieces: vec![pair[0].id],
                 side: way.side(),
                 gap,
             };
-            outcome = outcome.or(self.set_clip_beside(pair[1].0, Some(beside), at, knowledge)?);
+            outcome = outcome.or(self.set_clip_beside(pair[1].id, Some(beside), at, knowledge)?);
         }
         Ok(outcome)
     }
