@@ -4,6 +4,7 @@ use super::super::{
     process::{PATIENCE, Served, connector},
     speaker::{Direct, Speaker},
     stand::{Bare, bare_kernel_at, direct},
+    without_marks,
 };
 use super::beside::{film_of, first_identity};
 use crate::{model::project::Project, serve::Headless, test_support::TempDir};
@@ -294,9 +295,9 @@ impl Road {
         wrote
     }
 
-    /// Файл проекта. Кто завёл ветку, у каждой дороги записано её именем, а личность, которую дают копии и новому проекту, случайна.
+    /// Файл проекта. Кто завёл ветку, у каждой дороги записано её именем, отметки работы у неё свои, а личность, которую дают копии и новому проекту, случайна.
     pub(super) fn written(&self) -> String {
-        let text = std::fs::read_to_string(&self.file).unwrap();
+        let text = without_marks(&std::fs::read_to_string(&self.file).unwrap());
         let own = format!("\"made_by\": \"{}\"", self.author);
         let text = text.replace(&own, &format!("\"made_by\": \"{AUTHOR}\""));
         let file: Value = serde_json::from_str(&text).unwrap();
