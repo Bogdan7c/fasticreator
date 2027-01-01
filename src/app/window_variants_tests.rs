@@ -360,14 +360,14 @@ fn branches_and_the_shown_one_survive_the_file() {
         every: std::time::Duration::MAX,
     };
     app.save.save_itself(off);
-    let save = |window: &mut Window, to: Destination<'_>| {
+    let save = |window: &mut Window, to: Destination| {
         let controller = &mut window.app().controller;
         let saving = controller.begin_save(to).ok().unwrap();
         let writer = AtomicProjectWriter::new();
         saving.carry_out(controller.host(), &writer).unwrap();
         controller.look();
     };
-    save(&mut window, Destination::FreeFile(&path));
+    save(&mut window, Destination::free(&path));
     assert!(!window.app().controller.home().has_unkept_view());
     window.app().controller.show_variant(made).unwrap();
     assert!(window.app().controller.home().has_unkept_view());

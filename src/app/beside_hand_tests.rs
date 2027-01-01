@@ -220,7 +220,7 @@ fn saving_under_a_moving_hand_writes_what_is_settled() {
     fade(&mut window, clip, 40.0);
     let controller = &mut window.app().controller;
     let saving = controller
-        .begin_save(Destination::FreeFile(&path))
+        .begin_save(Destination::free(&path))
         .ok()
         .unwrap();
     let host = controller.host().clone();
