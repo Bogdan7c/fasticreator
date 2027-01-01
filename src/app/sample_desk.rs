@@ -204,8 +204,8 @@ fn shot_at(document: &Project, at: Time) -> Option<&Clip> {
 }
 
 impl EditorApp {
-    /// Исполняет просьбы сравнения и готовит картинку для шторки.
-    pub(super) fn follow_compare(&mut self, context: &egui::Context) {
+    /// Отдаёт то, что нажали в сравнении, а закрытому сравнению — кончает начатое.
+    pub(super) fn send_compare_wish(&mut self) {
         if !self.state.compare.is_open {
             if let Some(Work::Matching(own)) = self.samples.work.take() {
                 self.controller.stop_work(&own.work);
@@ -217,6 +217,13 @@ impl EditorApp {
         }
         if let Some(wish) = self.state.compare.wish.take() {
             self.start_compare_work(wish);
+        }
+    }
+
+    /// Раз в кадр: двигает взятие образца и готовит картинку для шторки.
+    pub(super) fn follow_compare(&mut self, context: &egui::Context) {
+        if !self.state.compare.is_open {
+            return;
         }
         let document = self.controller.document();
         let name_of = |clip| {

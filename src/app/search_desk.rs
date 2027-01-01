@@ -136,11 +136,15 @@ impl SearchDesk {
 }
 
 impl EditorApp {
-    /// Раз в кадр: заказывает обведённое, обновляет ход поисков и показывает найденное.
-    pub(super) fn follow_searches(&mut self) {
+    /// Заказывает поиск того, что обвели рамкой.
+    pub(super) fn search_drawn_box(&mut self) {
         if let Some((subject, drawn)) = self.state.track_tool.take_drawn() {
             self.search_in_box(subject, drawn);
         }
+    }
+
+    /// Раз в кадр: обновляет ход поисков и показывает найденное.
+    pub(super) fn follow_searches(&mut self) {
         self.stop_undone_drops();
         let version = self.engine_ports.objects().paths().version();
         let has_news = std::mem::replace(&mut self.searches.seen, version) != version;

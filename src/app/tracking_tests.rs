@@ -70,6 +70,12 @@ pub(in crate::app) fn titled() -> (Window, ClipId) {
 }
 
 pub(in crate::app) fn drag(window: &mut Window, from: Pos2, by: Vec2) {
+    drag_and_minimize(window, from, by);
+    window.settle();
+}
+
+/// То же перетаскивание, но последний его кадр — тот, где отпустили кнопку.
+fn drag_and_minimize(window: &mut Window, from: Pos2, by: Vec2) {
     let button = |window: &mut Window, pos, pressed| {
         window.harness.event(Event::PointerButton {
             pos,
@@ -87,7 +93,6 @@ pub(in crate::app) fn drag(window: &mut Window, from: Pos2, by: Vec2) {
         window.harness.step();
     }
     button(window, from + by, false);
-    window.settle();
 }
 
 pub(in crate::app) const NOTHING: &str = "Nothing";
@@ -217,6 +222,19 @@ fn title_x(window: &Window, title: ClipId, at: f64) -> f32 {
     let sights = document.sights_of(title, document.knowledge());
     let title = document.clip(title).unwrap();
     title.shown_style_at(seconds(at), &sights).pos_x
+}
+
+/// Рамку отпустили и тут же свернули окно: поиск заказан тем же кадром.
+#[test]
+fn a_box_drawn_by_the_last_frame_is_searched() {
+    let (mut window, _) = opened();
+    window.click("Track an object");
+    let frame = window.harness.get_by_label("Object on the frame").rect();
+    let size = Vec2::new(80.0, 40.0);
+    drag_and_minimize(&mut window, frame.center() - size / 2.0, size);
+    window.wait_while_minimized("заказа поиска", |app| {
+        !app.fake_tracker.state().orders.is_empty()
+    });
 }
 
 #[test]
