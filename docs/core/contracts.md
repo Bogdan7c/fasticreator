@@ -639,7 +639,6 @@ impl Craft for Beats {
 | `merge`, `read_project` | принять ветку | `variant.accept` |
 | `save_project` | сохранить | `project.save` |
 | `save_project`, `write_files` | сохранить как | `project.save_as` |
-| `save_project`, `write_files` | физика файлом рядом с проектом: сохранить, убрать, перевезти | `physics.keep`, `physics.forget`, `physics.move` |
 | `export`, `write_files` | вывести видео | `export.video`, `export.retry` |
 | `read_content`, `write_files` | вывести субтитры | `captions.export` |
 | `read_deep`, `engineering` | снять эпизод | `diagnostics.capture` |
