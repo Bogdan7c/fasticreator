@@ -46,7 +46,7 @@ pub(super) fn show(
         return;
     }
     ui.horizontal_wrapped(|row| {
-        let mut button = |text: &str, hint: &str, when: Availability, request| {
+        let mut button = |text: &str, hint: &str, when: Availability, request: EditorActionRequest| {
             let button = labelled_button(row, None, text, ButtonLook::Raised, when, config);
             let button = button.leads_to(request.leads_to());
             if button.on_hover_text(hint).clicked() {

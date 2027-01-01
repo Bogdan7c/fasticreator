@@ -190,7 +190,9 @@ fn started<'scope>(
     scope: &'scope Scope<'scope, '_>,
     work: impl FnOnce() + Send + 'scope,
 ) -> ScopedJoinHandle<'scope, ()> {
-    let hand = Builder::new().stack_size(STACK);
+    let hand = Builder::new()
+        .name("рука обхода".to_owned())
+        .stack_size(STACK);
     hand.spawn_scoped(scope, work).expect("поток обхода")
 }
 

@@ -527,7 +527,7 @@ fn with_clips_in_hand(project: &Project) -> Vec<State> {
     states.push(State::new(
         "надет другой формат",
         move |window| {
-            window.app().wear_format(format.clone());
+            window.app().wear_format(format);
             choose(window, &[one]);
         },
     ));

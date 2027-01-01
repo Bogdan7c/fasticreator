@@ -39,6 +39,7 @@ particles.use_media	app::particle_meeting_tests::a_particle_takes_the_picture_of
 path.mark	app::path_tests::a_double_click_adds_a_point_and_changes_nothing
 path.pull	app::path_tests::whiskers_bend_the_line_and_part_with_alt
 path.shift	app::path_tests::the_line_carries_the_whole_path
+physics.move	app::physics_desk::tests::what_stayed_behind_is_brought_by_a_button
 physics.set_matter_object	app::matter_tests::a_vessel_is_taken_at_once_and_a_crumbled_object_is_hidden
 physics.toggle_name	app::particle_meeting_tests::neighbours_are_picked_by_a_click_on_the_picture
 pin.clear	app::delete_tests::elsewhere::delete_leaves_alone_what_took_the_place_of_the_chosen
