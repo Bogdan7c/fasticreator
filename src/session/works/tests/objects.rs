@@ -720,7 +720,8 @@ fn points_put_by_hand_meanwhile_are_not_covered_by_a_repair() {
 #[test]
 fn a_file_replaced_on_the_disk_meanwhile_gives_no_object() {
     let folder = TempDir::new("street-replaced");
-    let file = folder.file("street.mp4");
+    // Слежение тоже видит подмену и узнало бы о ней раньше поиска. Такой файл читают, пока не остановят, и проект остаётся при прежнем.
+    let file = folder.file(&format!("{}.mp4", fake::ENDLESS));
     std::fs::write(&file, b"one film").unwrap();
     let street = Street::over(&file);
     let job = street.searches(street.input());
@@ -746,7 +747,8 @@ fn a_file_replaced_on_the_disk_meanwhile_gives_no_object() {
 #[test]
 fn a_file_replaced_while_the_result_waits_is_noticed_too() {
     let folder = TempDir::new("street-waits");
-    let file = folder.file("street.mp4");
+    // Слежение тоже видит подмену и узнало бы о ней раньше поиска. Такой файл читают, пока не остановят, и проект остаётся при прежнем.
+    let file = folder.file(&format!("{}.mp4", fake::ENDLESS));
     std::fs::write(&file, b"one film").unwrap();
     let street = Street::over(&file);
     let session = street.bench.host.session();
