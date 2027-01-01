@@ -42,6 +42,10 @@ const fn guard(file: &'static str, text: &'static str) -> Required {
     }
 }
 
+const fn meddling(text: &'static str) -> Required {
+    guard("src/session/works/tests/meddling.rs", text)
+}
+
 const REQUIRED: &[Required] = &[
     step("whole", "static_checks(root)?;"),
     step("whole", "selftest::run(root)?;"),
@@ -78,6 +82,19 @@ const REQUIRED: &[Required] = &[
     ),
     guard("src/app/equivalence_tests/mod.rs", "mod compare_tests;"),
     guard("src/app/equivalence_tests/mod.rs", "mod process;"),
+    // Мир меняется посреди работы каждой службы реестра.
+    meddling("fn every_service_names_all_it_rewrites()"),
+    meddling("fn a_newer_edit_of_the_same_thing_wins()"),
+    meddling("fn an_edit_beside_is_kept_and_does_no_harm()"),
+    meddling("fn what_was_undone_does_not_come_back()"),
+    meddling("fn another_variant_is_left_alone()"),
+    meddling("fn another_project_is_left_alone()"),
+    meddling("fn a_swapped_file_stays_as_it_was_put()"),
+    meddling("fn a_removed_file_does_not_hang_the_work()"),
+    meddling("fn a_file_the_project_has_taken_is_not_touched()"),
+    meddling("fn a_right_taken_back_ends_the_work()"),
+    meddling("fn a_stopped_work_leaves_nothing()"),
+    meddling("fn edits_without_a_pause_do_not_hold_the_work_for_ever()"),
 ];
 
 pub fn check(root: &Path, problems: &mut Vec<Problem>) -> Result<()> {

@@ -99,10 +99,22 @@ impl MediaProvider for EngineMediaProvider {
 
     fn drain(&mut self, _now: MediaClock, out: &mut Vec<MediaEvent>) {
         out.append(&mut self.immediate);
-        for event in self.results.try_iter() {
-            // Ответ отменённого запроса опоздал: об отмене уже сообщено.
-            if self.active.remove(&event.request()).is_some() {
-                out.push(event);
+        loop {
+            match self.results.try_recv() {
+                // Ответ отменённого запроса опоздал: об отмене уже сообщено.
+                Ok(event) => {
+                    out.extend((self.active.remove(&event.request()).is_some()).then_some(event))
+                }
+                Err(mpsc::TryRecvError::Empty) => return,
+                // Поток упал посреди работы: тех, кто ещё ждёт, не дождётся никто. Слова паники уже в журнале.
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    let left = self.active.drain();
+                    out.extend(left.map(|(request, _)| MediaEvent::Failed {
+                        request,
+                        error: MediaFailure::ProviderUnavailable,
+                    }));
+                    return;
+                }
             }
         }
     }

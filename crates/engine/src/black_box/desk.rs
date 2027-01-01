@@ -89,6 +89,17 @@ impl Desk {
         })
     }
 
+    /// Стол, чей поток уже упал.
+    #[cfg(test)]
+    pub fn fallen() -> Self {
+        Self {
+            jobs: Some(mpsc::channel().0),
+            answers: mpsc::channel().1,
+            finished: mpsc::channel().1,
+            cancel: Cancel::new(),
+        }
+    }
+
     /// `false` — поток уже не работает, и ответа не будет.
     pub fn ask(&self, job: Job) -> bool {
         self.jobs

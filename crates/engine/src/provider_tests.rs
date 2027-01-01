@@ -65,6 +65,26 @@ fn silent_video_is_reported_without_sound() {
     assert!((report.duration().as_secs_f64() - 6.0).abs() < 0.05);
 }
 
+/// Поток миниатюр упал, пока ответа ждали. Ждущему отказывают один раз: закрытый канал — не «ещё не готово».
+#[test]
+fn a_fallen_thread_leaves_nobody_waiting() {
+    let awaited = RequestId::from_value(7);
+    let mut provider = EngineMediaProvider {
+        thumbnails: mpsc::channel().0,
+        results: mpsc::channel().1,
+        active: HashMap::from([(awaited, Arc::default())]),
+        immediate: Vec::new(),
+    };
+    let mut told = Vec::new();
+    provider.drain(MediaClock::ZERO, &mut told);
+    provider.drain(MediaClock::ZERO, &mut told);
+    let refused = MediaEvent::Failed {
+        request: awaited,
+        error: MediaFailure::ProviderUnavailable,
+    };
+    assert_eq!(told, [refused]);
+}
+
 /// Чтение файла с медленного диска бросили: следующий файл его не ждёт.
 #[cfg(unix)]
 #[test]

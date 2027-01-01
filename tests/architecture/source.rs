@@ -2,7 +2,10 @@
 //! только в тестах, в том числе за признаком `test-support`.
 //! Правила направлений и обходов смотрят на это дерево, а не на файлы на диске: файл без `mod` не часть программы.
 
-use super::lexer::{Tree, lex};
+use super::{
+    crates::Workspace,
+    lexer::{Tree, lex},
+};
 use anyhow::{Context, Result};
 use std::{
     fs,
@@ -23,19 +26,44 @@ pub struct SourceFile {
 /// Признак крейта, за которым лежат средства тестов: в обычную сборку они не входят.
 const TEST_SUPPORT: &str = "test-support";
 
+const PROGRAM: &str = "src";
+const DOCUMENT: &str = "crates/document/src";
+const ENGINE: &str = "crates/engine/src";
+/// Крейты, которые запускает разработчик, а не человек.
+const TOOLS: &[&str] = &["xtask"];
+
 /// Читает программу начиная с `src/main.rs`.
 pub fn load_program(root: &Path) -> Result<Vec<SourceFile>> {
-    load_crate(root, "src", "main.rs")
+    load_crate(root, PROGRAM, "main.rs")
 }
 
 /// Читает крейт документа.
 pub fn load_document(root: &Path) -> Result<Vec<SourceFile>> {
-    load_crate(root, "crates/document/src", "lib.rs")
+    load_crate(root, DOCUMENT, "lib.rs")
 }
 
 /// Читает крейт движка.
 pub fn load_engine(root: &Path) -> Result<Vec<SourceFile>> {
-    load_crate(root, "crates/engine/src", "lib.rs")
+    load_crate(root, ENGINE, "lib.rs")
+}
+
+/// Читает остальные крейты репозитория, какие бы ни прибавились. Инструменты проверки ([`TOOLS`]) программой не бывают.
+pub fn load_the_rest(workspace: &Workspace) -> Result<Vec<SourceFile>> {
+    let mut files = Vec::new();
+    for member in &workspace.members {
+        let folder = relative(&workspace.root, &member.folder.join("src"));
+        let is_known = [PROGRAM, DOCUMENT, ENGINE].contains(&folder.as_str());
+        if is_known || TOOLS.contains(&member.name.as_str()) {
+            continue;
+        }
+        // У крейта бывает и библиотека, и программа: смотрят обе.
+        for entry in ["lib.rs", "main.rs"] {
+            if workspace.root.join(&folder).join(entry).is_file() {
+                files.extend(load_crate(&workspace.root, &folder, entry)?);
+            }
+        }
+    }
+    Ok(files)
 }
 
 fn load_crate(root: &Path, folder: &str, entry: &str) -> Result<Vec<SourceFile>> {
