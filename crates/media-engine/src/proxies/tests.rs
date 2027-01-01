@@ -335,6 +335,8 @@ scale=out_color_matrix=bt709:out_range=tv,format=yuv444p \
         ("mjpeg", "pix_fmt=yuvj444p"),
         ("dnxhd", "profile=dnxhr_hq:pix_fmt=yuv422p"),
         ("speedhq", ""),
+        // Его кадры лежат снизу вверх.
+        ("amv", ""),
         ("cfhd", ""),
         ("ffv1", ""),
         ("utvideo", "pix_fmt=gbrp"),
