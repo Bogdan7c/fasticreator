@@ -9,9 +9,10 @@ use crate::model::project::Project;
 use crate::model::settings::{FrameRate, FrameSize, ProjectSettings};
 use crate::model::time::{Time, TimeRange};
 use crate::widgets::number_field::parse_value;
+use kernel::ProjectTurn;
 use media_engine::reshape::SpareSpace;
 use property::Id;
-use protocol::window::ExportForm;
+use protocol::{VariantId, window::ExportForm};
 use std::path::{Path, PathBuf};
 
 /// Поле времени в секундах. В тексте только тысячные, поэтому нетронутое поле отдаёт
@@ -61,6 +62,13 @@ pub struct RowFile {
     pub fill: FilledRow,
 }
 
+/// Что открыто в редакторе, когда зовут форму: по этому решают, что из прежнего выбора ещё годится.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OpenedFrom {
+    pub project: ProjectTurn,
+    pub variant: VariantId,
+}
+
 #[derive(Debug, Clone)]
 pub(super) struct ExportDraft {
     /// Кадры проекта. Пока он один, выбирать не из чего.
@@ -80,6 +88,19 @@ pub(super) struct ExportDraft {
     pub(super) include_audio: bool,
     /// По видео на строку таблицы. Пусто — выводится сам монтаж, и `output` — его файл; иначе это папка.
     pub(super) rows: Vec<RowFile>,
+    /// С чем форму открывали в прошлый раз. `None` — ещё не открывали.
+    former: Option<Former>,
+}
+
+#[derive(Debug, Clone)]
+struct Former {
+    from: OpenedFrom,
+    /// Предложенный тогда файл, без расширения.
+    suggested: PathBuf,
+    /// Формат кадра, который был на экране.
+    shown: Option<Id>,
+    /// Частота кадров проекта.
+    frame_rate: FrameRate,
 }
 
 impl Default for ExportDraft {
@@ -98,22 +119,75 @@ impl Default for ExportDraft {
             quality: ExportQuality::Standard,
             include_audio: true,
             rows: Vec::new(),
+            former: None,
         }
     }
 }
 
 impl ExportDraft {
-    /// Начинает с настроек документа. Формат, качество и звук остаются от прошлого экспорта.
-    pub(super) fn fill(&mut self, project: &Project, target: &Path, range: Option<TimeRange>) {
-        let settings = project.settings();
+    /// Начинает с настроек документа. Формат, качество и звук остаются от прошлого экспорта, а в том же проекте — и место, кадры, размер и частота: окно закрывают и посреди дела.
+    pub(super) fn fill(
+        &mut self,
+        project: &Project,
+        from: OpenedFrom,
+        target: &Path,
+        range: Option<TimeRange>,
+    ) {
+        let former = self.former.take();
+        let former = former.filter(|own| own.from.project == from.project);
+        let output = former
+            .as_ref()
+            .map(|own| self.kept_place(own, from, target));
         self.rows.clear();
-        self.set_output(target);
+        self.set_output(output.as_deref().unwrap_or(target));
         self.start = SecondsField::new(range.map_or(Time::ZERO, TimeRange::start));
         self.end = SecondsField::new(range.map_or(project.content_duration(), TimeRange::end));
-        self.frame_rate = settings.frame_rate();
-        // Выводят то, что сейчас на экране; остальные форматы добавляют сами.
+        let settings = project.settings();
+        if former
+            .as_ref()
+            .is_none_or(|own| own.frame_rate != settings.frame_rate())
+        {
+            self.frame_rate = settings.frame_rate();
+        }
+        self.take_frames(project, former.as_ref());
+        self.former = Some(Former {
+            from,
+            suggested: target.to_owned(),
+            shown: project.place().format,
+            frame_rate: settings.frame_rate(),
+        });
+    }
+
+    /// Куда предложить в этот раз. Нетронутое предложение следует за проектом: его могли записать под другим именем. У другой ветки имя снова своё, иначе она легла бы поверх первой.
+    fn kept_place(&self, former: &Former, from: OpenedFrom, target: &Path) -> PathBuf {
+        let output = Path::new(self.output.trim());
+        let (folder, name) = if self.rows.is_empty() {
+            (output.parent().unwrap_or(output), output.file_stem())
+        } else {
+            (output, None)
+        };
+        let is_untouched =
+            folder.as_os_str().is_empty() || Some(folder) == former.suggested.parent();
+        let folder = if is_untouched {
+            target.parent().unwrap_or(folder)
+        } else {
+            folder
+        };
+        // Имя у предложенного без расширения, и точка в нём — часть имени.
+        let own = name.filter(|name| {
+            former.from.variant == from.variant && Some(*name) != former.suggested.file_name()
+        });
+        let own = own.and_then(|_| output.file_name());
+        folder.join(own.or(target.file_name()).unwrap_or_default())
+    }
+
+    /// Выводят то, что сейчас на экране; остальные форматы добавляют сами. Выбранное прежде остаётся, пока на экране тот же формат.
+    fn take_frames(&mut self, project: &Project, former: Option<&Former>) {
         let shown = project.place().format;
-        let main = std::iter::once((None, None, settings.material_frame()));
+        let kept = former.filter(|own| own.shown == shown);
+        let before = std::mem::take(&mut self.frames);
+        let was = |id: Option<Id>| before.iter().find(|own| own.id == id);
+        let main = std::iter::once((None, None, project.settings().material_frame()));
         let others = project.formats().iter();
         let others = others.map(|format| (Some(format.id()), Some(format.name()), format.size()));
         self.frames = main
@@ -122,10 +196,25 @@ impl ExportDraft {
                 id,
                 name: name.map_or_else(|| size.aspect_label(), str::to_owned),
                 size,
-                is_chosen: id == shown,
+                is_chosen: match kept {
+                    Some(_) => was(id).is_some_and(|own| own.is_chosen),
+                    None => id == shown,
+                },
             })
             .collect();
-        self.take_size();
+        if self.chosen().is_empty() {
+            // Выбранные форматы удалили.
+            for frame in &mut self.frames {
+                frame.is_chosen = frame.id == shown;
+            }
+        }
+        let is_same_size = kept.is_some()
+            && self.chosen().iter().all(|frame| {
+                was(frame.id).is_some_and(|own| own.size == frame.size && own.is_chosen)
+            });
+        if !is_same_size {
+            self.take_size();
+        }
     }
 
     /// Ставит в поля размер единственного выбранного кадра.
@@ -355,11 +444,22 @@ pub(super) fn refusal_text(error: ExportValidationError) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::editor::{EditorCommand, EditorController};
     use crate::model::fixtures::{Fixture, FixtureId};
+    use crate::model::{
+        ids::ClipId,
+        knowledge::Knowledge,
+        project::{FrameEdit, Place},
+    };
+
+    const FIRST: OpenedFrom = OpenedFrom {
+        project: ProjectTurn::FIRST,
+        variant: VariantId::MAIN,
+    };
 
     fn draft(project: &Project) -> ExportDraft {
         let mut draft = ExportDraft::default();
-        draft.fill(project, Path::new("/videos/My film"), None);
+        draft.fill(project, FIRST, Path::new("/videos/My film"), None);
         draft
     }
 
@@ -397,7 +497,7 @@ mod tests {
         let second = |value| Time::try_from_secs_f64(value).unwrap();
         let range = TimeRange::new(second(1.0), second(2.0)).unwrap();
         let mut draft = ExportDraft::default();
-        draft.fill(&project, Path::new("/videos/film"), Some(range));
+        draft.fill(&project, FIRST, Path::new("/videos/film"), Some(range));
         let mkv = ExportFormat::ALL
             .into_iter()
             .find(|format| format.label() == "MKV · AV1")
@@ -424,5 +524,92 @@ mod tests {
         let empty = Fixture::load(FixtureId::EmptyProject).into_project();
         let refusal = self::draft(&empty).requests(&empty).unwrap_err();
         assert!(refusal.contains("empty"));
+    }
+
+    /// Монтаж в двух форматах: основной и вертикальный.
+    fn in_two_formats() -> Project {
+        let project = Fixture::load(FixtureId::Demo).into_project();
+        let mut editor = EditorController::new(project);
+        let size = FrameSize::new(1080, 1920).unwrap();
+        let name = "Reels".to_owned();
+        let add = FrameEdit::Add { size, name };
+        editor
+            .apply(Place::MAIN, EditorCommand::Frames(add))
+            .unwrap();
+        shown_in(editor.document(), None)
+    }
+
+    /// Тот же монтаж, когда на экране этот формат.
+    fn shown_in(project: &Project, format: Option<Id>) -> Project {
+        let place = Place {
+            format,
+            ..project.place()
+        };
+        project.seen_from(place, &Knowledge::default()).unwrap()
+    }
+
+    /// Окно закрыли и открыли снова: место, имя, кадры и размер те же, что выбрал человек.
+    #[test]
+    fn the_form_remembers_what_was_chosen() {
+        let project = in_two_formats();
+        let mut draft = draft(&project);
+        draft.set_output(Path::new("/clips/best.mp4"));
+        draft.toggle(1);
+        let again = |draft: &mut ExportDraft, project: &Project, from| {
+            draft.fill(project, from, Path::new("/videos/My film"), None);
+        };
+        let chosen = |draft: &ExportDraft| -> Vec<bool> {
+            draft.frames.iter().map(|own| own.is_chosen).collect()
+        };
+        again(&mut draft, &project, FIRST);
+        assert_eq!(draft.output, "/clips/best.mp4");
+        assert_eq!(chosen(&draft), [true, true]);
+        draft.toggle(1);
+        (draft.width, draft.height) = ("1280".to_owned(), "720".to_owned());
+        draft.frame_rate = FrameRate::whole(24).unwrap();
+        again(&mut draft, &project, FIRST);
+        assert_eq!((&*draft.width, &*draft.height), ("1280", "720"));
+        assert_eq!(draft.frame_rate, FrameRate::whole(24).unwrap());
+
+        // Показывают другую ветку: место прежнее, а имя снова своё — иначе она легла бы поверх первой.
+        let other = OpenedFrom {
+            variant: VariantId(2),
+            ..FIRST
+        };
+        again(&mut draft, &project, other);
+        assert_eq!(draft.output, "/clips/My film.mp4");
+        assert_eq!(&*draft.width, "1280");
+    }
+
+    /// Предложенного человек не трогал, а проект тем временем записали под другим именем: предлагают новое. И формат, который он открыл на экране с тех пор, важнее прежнего выбора.
+    #[test]
+    fn an_untouched_form_follows_the_project() {
+        let project = in_two_formats();
+        let mut draft = draft(&project);
+        draft.fill(&project, FIRST, Path::new("/films/Renamed"), None);
+        assert_eq!(draft.output, "/films/Renamed.mp4");
+        let reels = project.formats().iter().next().unwrap().id();
+        let project = shown_in(&project, Some(reels));
+        draft.fill(&project, FIRST, Path::new("/films/Renamed"), None);
+        assert_eq!((&*draft.width, &*draft.height), ("1080", "1920"));
+        assert_eq!(draft.chosen().len(), 1);
+    }
+
+    /// После набора видео по таблице форма одного видео помнит его папку, но не принимает её за имя файла.
+    #[test]
+    fn a_folder_of_many_videos_is_not_taken_for_a_name() {
+        let project = in_two_formats();
+        let mut draft = draft(&project);
+        draft.take_rows(vec![RowFile {
+            row: 0,
+            name: "first".to_owned(),
+            fill: FilledRow {
+                clip: ClipId::from_value(1),
+                values: Vec::new(),
+            },
+        }]);
+        draft.output = "/clips/all".to_owned();
+        draft.fill(&project, FIRST, Path::new("/videos/My film"), None);
+        assert_eq!(draft.output, "/clips/all/My film.mp4");
     }
 }

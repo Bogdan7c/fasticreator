@@ -9,7 +9,7 @@ use crate::{
     model::project::SequenceId,
     session::works::Ticket,
     ui::{
-        export::{self as export_ui, Asker, ExportUiAction, Taken},
+        export::{self as export_ui, Asker, ExportUiAction, OpenedFrom, Taken},
         left_library::LibraryAction,
         notices,
     },
@@ -59,6 +59,10 @@ impl EditorApp {
             .unwrap_or_default();
         self.export_ui.open(
             self.controller.document(),
+            OpenedFrom {
+                project: self.controller.project_turn(),
+                variant: self.controller.variant(),
+            },
             // Косая черта в названии проекта не должна превратиться в папку.
             &folder.join(self.state.project_name.trim().replace('/', "-")),
             self.selected_range(),
