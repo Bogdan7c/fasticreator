@@ -39,6 +39,7 @@ mod long_chains;
 mod look_numbers;
 mod looks;
 pub(crate) mod merging;
+mod modulators;
 mod music;
 mod numbers;
 mod pairs;
