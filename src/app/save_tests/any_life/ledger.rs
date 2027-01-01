@@ -176,6 +176,12 @@ impl Ledger {
         }
     }
 
+    /// То же, а работа с тех пор ушла вперёд и вернулась: в копию её взяли позже всего, что просили записать, и прежней такой же тут мало.
+    pub fn owes_anew(&mut self, line: Line, work: &Work) {
+        self.is_settled(line);
+        self.owes(line, work);
+    }
+
     pub fn is_late(&mut self, line: Line, work: &Work) -> Late {
         self.clock += 1;
         let (work, at) = (work.clone(), self.clock);

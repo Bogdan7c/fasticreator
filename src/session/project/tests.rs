@@ -479,7 +479,7 @@ fn a_copy_made_by_hand_and_a_saved_copy_are_ordinary_projects() {
     desk.act(SAVE_AS, json!({ "path": film })).unwrap();
     assert!(!copy.exists() && by_hand.exists());
     desk.home.let_go();
-    let untold = desk.home.safe_places().untold(&[film.clone()]);
+    let untold = desk.home.safe_places().untold(std::slice::from_ref(&film));
     assert!(untold.is_empty(), "{untold:?}");
     for (path, marks) in [(film, marks), (by_hand, marks - 1)] {
         let next = Next::File(Box::new(desk.home.read(path.clone()).unwrap()));

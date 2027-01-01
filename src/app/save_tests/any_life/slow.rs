@@ -43,7 +43,7 @@ pub(super) fn edits_while_saving(life: &mut Life) {
     life.settle();
     if matches!(kept, Some(Ok(_))) {
         life.told.push("  копия легла раньше файла".to_owned());
-        life.ledger.owes(life.line, &life.open);
+        life.ledger.owes_anew(life.line, &life.open);
         let own = life.app.controller.home().path();
         if own.and_then(|own| life.work_at(&own)).as_ref() == Some(&life.open) {
             // Человек отменил и вернул: в файле лежит то же самое, но место у копии новее. Судят по местам, и о ней вправе спросить лишний раз.

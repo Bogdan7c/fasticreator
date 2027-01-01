@@ -99,6 +99,8 @@ pub(super) fn saves_over_an_expired_copy(life: &mut Life) {
             life.fails("сохранённый проект убрали как копию", &life.found());
         }
         life.ledger.is_given_up(&life.open);
+        // Заменить прежнюю копию согласились.
+        life.ledger.is_given_up(&stale.work);
         life.follow_the_file();
         life.begins_again();
     }

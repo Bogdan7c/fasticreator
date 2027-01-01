@@ -561,7 +561,11 @@ impl Life {
     fn needs_no_copies(&mut self) -> bool {
         let home = self.app.controller.home();
         let has_work = home.has_work(self.app.controller.host());
-        if !has_work && home.path().is_some() {
+        if let Some(own) = home.path().filter(|_| !has_work) {
+            if self.work_at(&own).as_ref() != Some(&self.open) {
+                // В файле уже чужое, и копия — последнее, что есть: о ней спросят.
+                self.ledger.may_be_asked_again(self.line);
+            }
             self.is_settled(Settled::Saved);
         }
         !has_work
