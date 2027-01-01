@@ -431,7 +431,7 @@ pub fn trial_of_media_import() -> Trial {
     drop(clips);
     let path = "/pictures/leaf.mp4".to_owned();
     let input = MediaImportInput::of(vec![path], Some(cloud), VariantId::MAIN);
-    let lacks = lacks(&[], kinds::NOTES);
+    let lacks = lacks(&["sources/frame_size"], kinds::NOTES);
     // Картинку выбрали и рукой: другой файл той же библиотеки.
     let edit = ParticlesEdit::Media(petal);
     let by_hand = EditorCommand::EditParticles { clip: cloud, edit };

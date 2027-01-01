@@ -133,6 +133,23 @@ impl World<'_> {
                 "решённое рукой переписали: {own:?} стало {lost:?}"
             );
         }
+        if is_done && ended.change != Change::Project {
+            self.does_the_rest(told, &touched);
+        }
+    }
+
+    /// «Готово» — значит, сделано всё, чего рука не решала. Уступить ей и молча бросить остальное нельзя.
+    fn does_the_rest(&self, told: &Told, touched: &[Changed]) {
+        let usual = self.own.facts.usual.as_deref().unwrap_or_default();
+        let is_decided = |own: &Changed| {
+            let mut by_hand = told.by_hand.iter();
+            by_hand.any(|hand| is_same_place(&hand.field, &own.field))
+        };
+        let left = undone(usual, touched, is_decided);
+        assert!(
+            left.is_empty(),
+            "работа «готова», а этого не сделала: {left:?}"
+        );
     }
 
     /// Пометки о черновиках стирают в стороне, поэтому следов ждут, пока их не станет.

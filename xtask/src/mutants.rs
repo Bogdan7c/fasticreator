@@ -341,7 +341,7 @@ const MUTANTS: &[Mutant] = &[
             ".by_hand([(Place::MAIN, other)])",
             "",
         )],
-        caught: meddling(
+        caught: of_the_app(
             "session::works::tests::meddling::every_service_says_how_a_hand_decides_the_same",
         ),
     },
@@ -353,7 +353,18 @@ const MUTANTS: &[Mutant] = &[
             "Replaced::of(\"correction\", &own)",
             "Replaced::of(\"correction\", &own.is_some())",
         )],
-        caught: meddling("session::works::tests::meddling::a_newer_edit_of_the_same_thing_wins"),
+        caught: of_the_app("session::works::tests::meddling::a_newer_edit_of_the_same_thing_wins"),
+    },
+    Mutant {
+        title: "решение руки цело, а остальное молча не сделано",
+        needs: Needs::App,
+        changes: &[Change::Rename(
+            "src/session/services/objects/search.rs",
+            "let change = batch.take(EditorCommand::EditTracking(edit))?;",
+            "if still.is_some() && to_lay.is_none() { return Ok(()); }\n\
+             let change = batch.take(EditorCommand::EditTracking(edit))?;",
+        )],
+        caught: of_the_app("session::works::tests::reads::every_service_names_all_it_reads"),
     },
     Mutant {
         title: "в корзину уходит запись, которой не показывали",
@@ -363,7 +374,7 @@ const MUTANTS: &[Mutant] = &[
             "if !is_shown {",
             "if !is_shown && false {",
         )],
-        caught: meddling("session::works::tests::meddling::a_swapped_file_stays_as_it_was_put"),
+        caught: of_the_app("session::works::tests::meddling::a_swapped_file_stays_as_it_was_put"),
     },
     Mutant {
         title: "запись уводят из-под проекта, который взял её тем временем",
@@ -373,14 +384,14 @@ const MUTANTS: &[Mutant] = &[
             "if is_held(path) {",
             "if is_held(path) && false {",
         )],
-        caught: meddling(
+        caught: of_the_app(
             "session::works::tests::meddling::a_file_the_project_has_taken_is_not_touched",
         ),
     },
 ];
 
-/// Проверка, где мир меняется посреди работы каждой службы.
-const fn meddling(name: &'static str) -> Caught {
+/// Проверка собранного приложения.
+const fn of_the_app(name: &'static str) -> Caught {
     Caught::Test {
         package: "fasticreator",
         target: &["--bin", "fasticreator"],

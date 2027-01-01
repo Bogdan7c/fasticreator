@@ -198,6 +198,11 @@ impl Craft for Relink {
         let found = crate::session::works::fake::voice()
             .to_string_lossy()
             .into_owned();
+        // Прежнего места больше нет: иначе искать было бы нечего, и замена ничего бы не меняла.
+        let former = film.media_source(media).and_then(|own| own.asset_path());
+        let former = former.expect("у голоса есть файл").to_owned();
+        let moved = [(former, "/lost/voice.wav".to_owned())].into();
+        let film = document::project_file::relocated(&film, &moved).unwrap();
         let input = RelinkInput::of(media, found, VariantId::MAIN);
         // Замену мерят по длине и потокам клипов, а клипы ищут и в составных: их тут нет.
         let lacks = [

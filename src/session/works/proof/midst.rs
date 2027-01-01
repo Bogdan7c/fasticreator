@@ -18,7 +18,7 @@ use crate::{
 };
 use document::{
     editor::Rehearsal,
-    project_file::{How, changed, relocated},
+    project_file::{Changed, How, changed, relocated},
 };
 use kernel::replaced_among;
 use protocol::InputVersions;
@@ -113,6 +113,8 @@ pub type Nudge = Arc<dyn Fn(u32) -> (Place, EditorCommand) + Send + Sync>;
 pub struct Facts {
     /// Что из лежавшего в монтаже переписал итог.
     pub rewritten: Vec<String>,
+    /// Весь её обычный итог: что меняет в монтаже первая работа просьбы, когда ей никто не мешает.
+    pub usual: Option<Vec<Changed>>,
     /// Читает ли она файлы библиотеки или названные заказчиком.
     pub reads_files: bool,
     /// Чем меняют её вход, не трогая того, что перепишет итог. Пусто — такого у неё нет.
@@ -153,9 +155,12 @@ pub fn facts_of<Own: Craft>(service: &Own) -> Facts {
         let laid =
             laid.unwrap_or_else(|why| panic!("{}: на своём стенде не удалось: {why:?}", own.id));
         // Прибавленное не в счёт: до него этого места не было, и решать рукой было нечего.
-        let changes = changed(film, &laid.document).unwrap().into_iter();
-        let changes = changes.filter(|own| own.how != How::Added);
-        facts.rewritten.extend(changes.map(|own| own.field));
+        let changes = changed(film, &laid.document).unwrap();
+        let rewritten = changes.iter().filter(|own| own.how != How::Added);
+        facts
+            .rewritten
+            .extend(rewritten.map(|own| own.field.clone()));
+        facts.usual.get_or_insert(changes);
     }
     prove_the_words(own.id, &stage.midst, film, &facts);
     facts.nudge = nudge_of(service, (film, first), &facts.rewritten);
