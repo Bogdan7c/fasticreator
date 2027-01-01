@@ -283,3 +283,80 @@ fn the_clip_and_the_export_window_warn_too() {
         !window.app().exports.queue().jobs().is_empty()
     });
 }
+
+impl Street {
+    /// Просит найти путь заново и ждёт, пока его начнут искать. Ответ — номер поиска у подставного трекера.
+    fn tracks_again(&mut self) -> u64 {
+        self.window.app().take_notice_offer();
+        self.window.wait_until("поиска", |window| {
+            !window.app().fake_tracker.state().orders.is_empty()
+        });
+        let state = self.window.app().fake_tracker.state();
+        *state.orders.keys().next().unwrap()
+    }
+
+    /// Трекер ответил на всё, а окна для этого не нужно.
+    fn is_found(&mut self) {
+        let mut state = self.window.app().fake_tracker.state();
+        let number = *state.orders.keys().next().unwrap();
+        let found = TrackingProgress {
+            sightings: sightings(60),
+            share: 1.0,
+            outcome: Some(Ok(())),
+        };
+        state.progress.insert(number, found);
+    }
+}
+
+/// Окно свернули, и кадров у него нет, а видео подменили ещё раз. Просили найти путь по тому, что в файле теперь, и ищут его дальше в самом новом.
+#[test]
+fn a_minimized_window_tracks_again_in_the_newest_video() {
+    let mut street = Street::new();
+    street.is_replaced_by("smptebars");
+    let former = street.tracks_again();
+    put(&film("rgbtestsrc"), &street.file);
+    street
+        .window
+        .wait_while_minimized("поиска в новом видео", |app| {
+            let state = app.fake_tracker.state();
+            state.orders.len() == 1 && !state.orders.contains_key(&former)
+        });
+    street.is_found();
+    let object = street.object;
+    street.window.wait_while_minimized("нового пути", |app| {
+        let document = app.controller.stored_document();
+        let known = document.tracked_objects().get(object).unwrap();
+        document.path_made_from(known) == MadeFrom::Current
+    });
+    street.window.settle();
+    assert!(!street.is_marked());
+    assert!(street.window.app().state.track_tool.searches.is_empty());
+}
+
+/// Путь поправили рукой, пока его искали заново: сделанное рукой важнее. Само окно за него больше не берётся, говорит об этом, и пометка ждёт человека.
+#[test]
+fn a_path_put_right_by_hand_is_not_tracked_over() {
+    let mut street = Street::new();
+    street.is_replaced_by("smptebars");
+    street.tracks_again();
+    let object = street.object;
+    let path = |street: &mut Street| {
+        let objects = street.window.app().document().tracked_objects();
+        objects.get(object).unwrap().path().clone()
+    };
+    let mended = EditorCommand::EditTracking(TrackingEdit::Mend {
+        object,
+        path: path(&mut street),
+        checked: Some(seconds(1.0)),
+    });
+    street.window.app().apply_command(mended);
+    let own = path(&mut street);
+    street.window.wait_until("конца поиска", |window| {
+        window.app().state.track_tool.searches.is_empty()
+    });
+    assert_eq!(street.orders(), 0, "искать снова никто не просил");
+    assert_eq!(path(&mut street), own);
+    let notice = street.notice();
+    assert!(notice.contains("changed meanwhile"), "{notice}");
+    assert!(street.is_marked());
+}

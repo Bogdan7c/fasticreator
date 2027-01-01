@@ -6,6 +6,7 @@
 //! До сдачи в документе лежит прежний путь: маска на нём может закрывать лицо, и без неё его увидят. Новый ложится вместо него одной правкой, привязанное при этом никто не трогает.
 use super::{
     claims::{Claim, Claims},
+    firsts::Firsts,
     footage::{Footage, Part, Witnessed, out_of_range, print_of},
     known_paths::{OwnPath, Seeker},
     networks::{Called, NetworkInput},
@@ -41,7 +42,7 @@ use operations::{
         ids::{Numbered as _, Ref},
     },
 };
-use protocol::{ActsOn, HistoryEffect, Refusal, RefusalCode, Right, VariantId};
+use protocol::{ActsOn, HistoryEffect, OperationId, Refusal, RefusalCode, Right, VariantId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, json};
@@ -62,6 +63,9 @@ pub struct TrackAgainInput {
     /// Нейросеть в помощь. Не названа — как просил человек в настройках.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     network: Option<NetworkInput>,
+    /// Ключ прежней такой же просьбы, которую повторяют, потому что она устарела. Путь с тех пор поправили — повтор не возьмут: поставленное рукой важнее найденного.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    repeats: Option<OperationId>,
 }
 
 impl TrackAgainInput {
@@ -72,6 +76,7 @@ impl TrackAgainInput {
             object: Ref::write(&object),
             within: None,
             network: None,
+            repeats: None,
         }
     }
 }
@@ -91,6 +96,8 @@ pub struct TrackAgainErrand {
 
 pub(super) struct TrackAgain {
     claims: Claims,
+    /// Отпечаток пути, какой он был, когда о нём попросили впервые.
+    paths: Firsts<u64>,
 }
 
 impl TrackAgain {
@@ -98,6 +105,7 @@ impl TrackAgain {
     pub fn sharing(claims: &Claims) -> Self {
         Self {
             claims: claims.clone(),
+            paths: Firsts::default(),
         }
     }
 }
@@ -129,6 +137,7 @@ impl Craft for TrackAgain {
                 reasons::TRACKING_MODEL_ABSENT,
                 reasons::TRACKING_REPAIRING,
                 reasons::TRACKING_FRAME_GONE,
+                reasons::TRACKING_PATH_CHANGED,
                 reasons::ENGINE_NOT_HERE,
                 reasons::ENGINE_FAILED,
             ],
@@ -149,6 +158,7 @@ impl Craft for TrackAgain {
         let around = Around::new(&frozen.document, &names, &frozen.knowledge);
         let object = input::field(input.object, &around, "object")?;
         let known = known_object(&frozen.document, object)?;
+        let path = self.path_asked_about(&frozen.document, object, (input.repeats, asking))?;
         let drawn_at = known.drawn_at();
         let footage = Footage::of(&frozen.document, known.source(), "object")?;
         let is_part_named = input.within.is_some();
@@ -172,6 +182,7 @@ impl Craft for TrackAgain {
         }
         // Последним: просьбе, которую не приняли, предмет ни к чему.
         let claim = self.claims.take((frozen.project, frozen.variant, object));
+        self.paths.remember(asking.asked, &path);
         let errand = TrackAgainErrand {
             object,
             sought,
@@ -209,6 +220,27 @@ impl Craft for TrackAgain {
     #[cfg(test)]
     fn trial(&self) -> crate::session::works::proof::Trial {
         super::trials::track_again()
+    }
+}
+
+impl TrackAgain {
+    /// Каким был весь путь, когда о нём попросили впервые. Повторяют просьбу по своей воле, а не по воле человека, поэтому поправленный им путь она не тронет.
+    fn path_asked_about(
+        &self,
+        document: &Project,
+        object: ObjectId,
+        (repeats, asking): (Option<OperationId>, &Asking<'_>),
+    ) -> Result<Arc<u64>, Refusal> {
+        let now = print_of(&document.replaced_whole(object));
+        let Some(former) = repeats else {
+            return Ok(Arc::new(now));
+        };
+        let first = self.paths.of(asking.asked, &former);
+        first.filter(|first| **first == now).ok_or_else(|| {
+            let refusal = Refusal::new(RefusalCode::Conflict);
+            let refusal = refusal.because(reasons::TRACKING_PATH_CHANGED);
+            refusal.with("object", object.name()).in_field("repeats")
+        })
     }
 }
 

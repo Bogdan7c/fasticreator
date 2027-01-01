@@ -19,6 +19,7 @@ use crate::{
     widgets::{
         button::{ButtonLook, labelled_button},
         control::Availability,
+        deed::LeadsTo as _,
     },
 };
 use egui::{Align, Layout, Ui, Vec2};
@@ -58,7 +59,11 @@ pub(super) fn former_path(
         ui.colored_label(config.theme.text_secondary, text);
         return;
     }
-    let taken = warning(ui, config, (PATH_HINT, true), availability);
+    let deeds = Deeds {
+        track_again: Some("tracking.object.track_again"),
+        looks_right: "tracking.looks_right",
+    };
+    let taken = warning(ui, config, (PATH_HINT, deeds), availability);
     match taken {
         Some(Answer::TrackAgain) => edits.track = Some(TrackRequest::TrackAgain(object)),
         Some(Answer::LooksRight) => {
@@ -87,7 +92,12 @@ pub(super) fn former_mask(
     if panel.document.cut_out_made_from(clip, mask) != Some(MadeFrom::Former) {
         return;
     }
-    if warning(ui, config, (CUT_OUT_HINT, false), availability).is_some() {
+    // Искать заново нечего: вырезают предмет по новому видео и без просьбы.
+    let deeds = Deeds {
+        track_again: None,
+        looks_right: "mask.looks_right",
+    };
+    if warning(ui, config, (CUT_OUT_HINT, deeds), availability).is_some() {
         edits.commands.push(looks_right(clip.id(), mask));
     }
 }
@@ -102,11 +112,17 @@ enum Answer {
     LooksRight,
 }
 
-/// Слова и кнопки под ними. `tracks` — есть ли что искать заново: вырезают предмет по новому видео и без просьбы.
+/// Имена языка, до которых доводят кнопки под предупреждением. `None` — такой кнопки нет.
+struct Deeds {
+    track_again: Option<&'static str>,
+    looks_right: &'static str,
+}
+
+/// Слова и кнопки под ними.
 fn warning(
     ui: &mut Ui,
     config: &AppConfig,
-    (hint, tracks): (&str, bool),
+    (hint, deeds): (&str, Deeds),
     availability: Availability,
 ) -> Option<Answer> {
     ui.colored_label(config.theme.conflict, FROM_FORMER_VIDEO)
@@ -114,13 +130,15 @@ fn warning(
     let size = Vec2::new(ui.available_width(), TALL_ROW_HEIGHT);
     let line = Layout::left_to_right(Align::Center);
     let row = ui.allocate_ui_with_layout(size, line, |row| {
-        let mut button = |label, hint| {
+        let mut button = |label, hint, deed| {
             labelled_button(row, None, label, ButtonLook::Raised, availability, config)
+                .leads_to(&[deed])
                 .on_hover_text(hint)
                 .clicked()
         };
-        let again = tracks && button("Track again", TRACK_AGAIN_HINT);
-        let right = button("Looks right", LOOKS_RIGHT_HINT);
+        let again = deeds.track_again;
+        let again = again.is_some_and(|deed| button("Track again", TRACK_AGAIN_HINT, deed));
+        let right = button("Looks right", LOOKS_RIGHT_HINT, deeds.looks_right);
         if again {
             Some(Answer::TrackAgain)
         } else {

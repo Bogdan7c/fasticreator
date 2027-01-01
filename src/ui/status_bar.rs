@@ -9,6 +9,7 @@ use super::{program_notes, works_strip};
 use crate::config::AppConfig;
 use crate::model::project::Project;
 use crate::state::{UiState, pointing::NoteWish, proxies::ProxyProgress, works::AwaitedNumber};
+use crate::widgets::deed::LeadsTo as _;
 
 const TEXT_SIZE: f32 = 11.0;
 /// Подписи стоят на одной линии с содержимым панелей над ними.
@@ -138,7 +139,8 @@ fn notice(ui: &mut Ui, state: &UiState, config: &AppConfig) -> Option<StatusWish
         );
         let line = Layout::left_to_right(Align::Center);
         let label = ui.allocate_ui_with_layout(words, line, |place| place.add(shown));
-        let button = ui.button(button).on_hover_text(offer.hint());
+        let button = ui.button(button).leads_to(offer.leads_to());
+        let button = button.on_hover_text(offer.hint());
         is_taken = button.clicked();
         label.inner
     } else if leads_to_exports {

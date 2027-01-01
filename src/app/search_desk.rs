@@ -30,6 +30,7 @@ use crate::{
     },
 };
 use kernel::{ProjectTurn, reasons};
+use operations::reasons::TRACKED_OBJECT_NOT_FOUND;
 use protocol::{JobState, Refusal, Value, VariantId};
 
 const NO_PICTURE: &str = "There is no video under the box. Draw it on the picture.";
@@ -158,9 +159,12 @@ impl EditorApp {
                     Wish::Find(quest) if is_other_video(&refusal) => {
                         self.ask_about_video(awaited.number, quest);
                     }
+                    Wish::Mend(mending) if is_left_to_hand(&refusal) => {
+                        self.leave_as_put(&mending);
+                    }
                     _ => self.state.notify(self.controller.refusal_text(&refusal)),
                 },
-                // Поиск повторяется сам, а починка — нет.
+                // Поиски повторяются сами, а починка куска — нет.
                 JobState::Outdated => {
                     if let Wish::Mend(mending) = &awaited.wish {
                         self.leave_as_put(mending);
@@ -557,7 +561,12 @@ impl EditorApp {
         });
         let path = known.path().clone();
         let input = TrackAgainInput::of(variant, known.id());
-        let work = self.controller.order(TRACK_AGAIN, &input);
+        // Просили найти путь по тому, что в файле теперь: подменят его ещё раз — ищут в самом новом. Поправленный рукой путь служба при этом не тронет.
+        let pursuit = Pursuit {
+            variant,
+            former: Former::NamedIn(REPEATS),
+        };
+        let work = self.controller.pursue(TRACK_AGAIN, &input, pursuit);
         let number = self.searches.next_number();
         self.await_search(number, work, wish, Some(path));
     }
@@ -588,6 +597,12 @@ impl EditorApp {
             tool.forget_moved_box();
         }
     }
+}
+
+/// Отказала ли служба потому, что путь с тех пор поправили рукой или предмет убрали.
+fn is_left_to_hand(refusal: &Refusal) -> bool {
+    let reason = refusal.reason.as_deref();
+    reason == Some(reasons::TRACKING_PATH_CHANGED) || reason == Some(TRACKED_OBJECT_NOT_FOUND)
 }
 
 /// Отказала ли служба потому, что в файле уже не то видео.

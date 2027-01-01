@@ -72,24 +72,35 @@ impl First {
     }
 }
 
-/// Просьба, чья она, и первая в её цепочке.
-type Known = ((ClientId, OperationId), Arc<First>);
+/// Просьба, чья она, и то, что было верно при первой в её цепочке.
+type Known<T> = ((ClientId, OperationId), Arc<T>);
 
-/// Последние просьбы. Копия — та же память.
-#[derive(Clone, Default)]
-pub(super) struct Firsts(Arc<Mutex<VecDeque<Known>>>);
+/// Последние просьбы одной службы и то, с чем сверяют их повтор. Копия — та же память.
+pub(super) struct Firsts<T>(Arc<Mutex<VecDeque<Known<T>>>>);
 
-impl Firsts {
+impl<T> Clone for Firsts<T> {
+    fn clone(&self) -> Self {
+        Self(Arc::clone(&self.0))
+    }
+}
+
+impl<T> Default for Firsts<T> {
+    fn default() -> Self {
+        Self(Arc::default())
+    }
+}
+
+impl<T> Firsts<T> {
     /// Не настройка: повторяют просьбу сразу за прежней, а строка здесь стоит сотню байт.
     const REMEMBERED: usize = 64;
 
-    fn list(&self) -> MutexGuard<'_, VecDeque<Known>> {
+    fn list(&self) -> MutexGuard<'_, VecDeque<Known<T>>> {
         // Под замком только список: паника соседа его не портит.
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Просьба `repeats` того же клиента. `None` — такой не было, или о ней уже забыли.
-    pub fn of(&self, asked: &Asked, repeats: &OperationId) -> Option<Arc<First>> {
+    pub fn of(&self, asked: &Asked, repeats: &OperationId) -> Option<Arc<T>> {
         let list = self.list();
         let mut known = list.iter();
         let found =
@@ -98,7 +109,7 @@ impl Firsts {
     }
 
     /// Запоминает просьбу: повторить могут и её.
-    pub fn remember(&self, asked: &Asked, first: &Arc<First>) {
+    pub fn remember(&self, asked: &Asked, first: &Arc<T>) {
         let key = (asked.client, asked.operation.clone());
         let mut list = self.list();
         if list.len() == Self::REMEMBERED {
