@@ -422,13 +422,14 @@ impl<Own: Craft> Service for Of<Own> {
         let inputs = |document: &Project, knowledge: &Knowledge| {
             inputs_of(&self.0, &parcel.errand, (document, knowledge)).versions()
         };
-        let (made, is_outdated) = {
+        let (made, is_outdated, is_for_good) = {
             let order = (parcel.about, parcel.order_of(&run));
             let underway = Underway::new((host, &run), desk, order, &inputs);
             let making = AssertUnwindSafe(|| self.0.make(&parcel.errand, &underway));
             // Слова паники уже в потоке ошибок.
             let made = catch_unwind(making).unwrap_or_else(|_| Err(crashed()));
-            (made, underway.is_outdated())
+            let is_for_good = underway.is_for_good();
+            (made, underway.is_outdated() && !is_for_good, is_for_good)
         };
         if is_outdated {
             // Досчитали бы — всё равно не приняли бы: вход уже другой.
@@ -510,8 +511,8 @@ impl<Own: Craft> Service for Of<Own> {
                 (told, Some(learned))
             }
         };
-        if placed.is_empty() && run.should_stop() {
-            // Всё посчитанное — в ответе, и отменённому он ни к чему.
+        if placed.is_empty() && !is_for_good && run.should_stop() {
+            // Всё посчитанное — в ответе, и отменённому он ни к чему. А о сделанном навсегда говорят как есть.
             finish_as(host, run, Outcome::Stopped);
             return None;
         }

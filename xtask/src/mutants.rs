@@ -324,8 +324,8 @@ const MUTANTS: &[Mutant] = &[
         needs: Needs::Portable,
         changes: &[Change::Rename(
             "crates/document/src/atomic_file.rs",
-            "match is_still_claimed(path, &ours) {\n            true",
-            "match is_still_claimed(path, &ours) {\n            _ if true",
+            "match is_still_claimed(path, &ours) {",
+            "match is_still_claimed(path, &ours) || true {",
         )],
         caught: Caught::Test {
             package: "document",
@@ -334,32 +334,24 @@ const MUTANTS: &[Mutant] = &[
         },
     },
     Mutant {
-        title: "служба не говорит, что заменит прежнюю подгонку цвета",
+        title: "служба не сказала проверке, чем рука решает то же самое",
+        needs: Needs::App,
+        changes: &[Change::Rename(
+            "src/session/services/relink.rs",
+            ".by_hand([(Place::MAIN, other)])",
+            "",
+        )],
+        caught: meddling("session::works::tests::meddling::every_service_names_all_it_rewrites"),
+    },
+    Mutant {
+        title: "итог службы ложится поверх решённого рукой",
         needs: Needs::App,
         changes: &[Change::Rename(
             "src/session/services/objects/matching.rs",
-            "vec![Replaced::of(\"correction\", &own)]",
-            "vec![Replaced::of(\"correction\", &own.is_some())]",
+            "Replaced::of(\"correction\", &own)",
+            "Replaced::of(\"correction\", &own.is_some())",
         )],
-        caught: Caught::Test {
-            package: "fasticreator",
-            target: &["--bin", "fasticreator"],
-            name: "session::works::tests::meddling::every_service_names_all_it_rewrites",
-        },
-    },
-    Mutant {
-        title: "повтор просьбы затирает решённое рукой",
-        needs: Needs::App,
-        changes: &[Change::Rename(
-            "src/session/works/clerk/lasting.rs",
-            "            over: self.over.clone(),\n",
-            "",
-        )],
-        caught: Caught::Test {
-            package: "fasticreator",
-            target: &["--bin", "fasticreator"],
-            name: "session::works::tests::meddling::a_newer_edit_of_the_same_thing_wins",
-        },
+        caught: meddling("session::works::tests::meddling::a_newer_edit_of_the_same_thing_wins"),
     },
     Mutant {
         title: "в корзину уходит запись, которой не показывали",
@@ -369,13 +361,30 @@ const MUTANTS: &[Mutant] = &[
             "if !is_shown {",
             "if !is_shown && false {",
         )],
-        caught: Caught::Test {
-            package: "fasticreator",
-            target: &["--bin", "fasticreator"],
-            name: "session::works::tests::meddling::a_swapped_file_stays_as_it_was_put",
-        },
+        caught: meddling("session::works::tests::meddling::a_swapped_file_stays_as_it_was_put"),
+    },
+    Mutant {
+        title: "запись уводят из-под проекта, который взял её тем временем",
+        needs: Needs::App,
+        changes: &[Change::Rename(
+            "crates/media-engine/src/recording/unfinished.rs",
+            "if is_held(path) {",
+            "if is_held(path) && false {",
+        )],
+        caught: meddling(
+            "session::works::tests::meddling::a_file_the_project_has_taken_is_not_touched",
+        ),
     },
 ];
+
+/// Проверка, где мир меняется посреди работы каждой службы.
+const fn meddling(name: &'static str) -> Caught {
+    Caught::Test {
+        package: "fasticreator",
+        target: &["--bin", "fasticreator"],
+        name,
+    }
+}
 
 /// Где собирать копию: рядом с обычной сборкой, чтобы зависимости не компилировались каждый раз заново.
 struct Workplace {

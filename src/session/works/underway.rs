@@ -11,8 +11,8 @@ use crate::{
     model::{knowledge::Knowledge, project::Project},
 };
 use kernel::{
-    Ear, Host, JobRun, NotPublished, ProjectTurn, Pulse, RealPath, Report, Requester, StopFlag,
-    Waker, Warrant, reasons,
+    Ear, Frozen, Host, JobRun, NotPublished, ProjectTurn, Pulse, RealPath, Report, Requester,
+    StopFlag, Waker, Warrant, reasons,
 };
 use protocol::{ClientId, InputVersions, JobId, Refusal, RefusalCode, Revision, Right, VariantId};
 use std::{
@@ -86,6 +86,7 @@ pub struct Underway<'a> {
     inputs: &'a Inputs<'a>,
     looked: Mutex<Looked>,
     is_outdated: AtomicBool,
+    is_for_good: AtomicBool,
     /// На паузу ставит одно ожидание, а снимает иногда другое.
     is_paused: AtomicBool,
     /// Слышат только об этой работе. У каждого её потока ухо своё: с общим спящий держал бы его под замком, и второй проспал бы «Стоп».
@@ -145,12 +146,18 @@ impl<'a> Underway<'a> {
                 revision: run.input().map_or(Revision(0), |input| input.revision),
             }),
             is_outdated: AtomicBool::new(false),
+            is_for_good: AtomicBool::new(false),
             is_paused: AtomicBool::new(false),
         }
     }
 
     pub const fn tools(&self) -> &Tools {
         self.desk.tools
+    }
+
+    /// Все ветки открытого проекта в этот самый миг. Для дела с файлом, которого вернуть нельзя: держит ли его проект, спрашивают вплотную к делу, а не в миг просьбы ([`About::BesideOpen`](super::craft::About::BesideOpen)).
+    pub fn open_documents(&self) -> Vec<Frozen> {
+        self.host.everywhere().documents
     }
 
     /// Настройки, какими они были в миг просьбы. Сменили их, пока работа ждала очереди или шла, — это уже для следующей.
@@ -321,6 +328,21 @@ impl<'a> Underway<'a> {
         }
     }
 
+    /// Дальше дело, которого назад не взять, и делает его сама служба: переименует файл, отдаст его в корзину. Право, входы и отмену ядро сверяет сейчас, под одним замком, а с этого
+    /// мига конец у работы тот, который она назовёт сама. Без этого просьба, снятая под самый конец, звалась бы отменённой, хотя файла уже нет.
+    pub fn begin_for_good(&self) -> Result<(), Refusal> {
+        let begun = self.host.begin_publishing(self.run, self.inputs);
+        self.is_for_good.store(begun.is_ok(), Ordering::Release);
+        begun.map_err(|refused| match refused {
+            NotPublished::Outdated => {
+                self.leave_outdated();
+                left()
+            }
+            NotPublished::Stopped => left(),
+            NotPublished::Refused(why) => why,
+        })
+    }
+
     /// Сделана такая доля, от нуля до единицы. Заодно смотрит, не устарел ли вход: досчитывать ненужное незачем.
     pub fn report(&self, share: f32) {
         let report = Report {
@@ -452,6 +474,11 @@ impl<'a> Underway<'a> {
         let was_paused = self.is_paused.swap(false, Ordering::AcqRel);
         let is_ours = !was_paused || self.host.resume_job(self.run).is_ok();
         is_ours && !self.should_stop()
+    }
+
+    /// Взялась ли служба за дело, которого назад не взять.
+    pub(super) fn is_for_good(&self) -> bool {
+        self.is_for_good.load(Ordering::Acquire)
     }
 
     pub(super) fn is_outdated(&self) -> bool {

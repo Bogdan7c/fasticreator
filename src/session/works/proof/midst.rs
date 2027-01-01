@@ -43,6 +43,8 @@ pub struct Midst {
     beyond_hand: Vec<(&'static str, &'static str)>,
     /// Почему итог только прибавляет.
     pub only_adds: Option<&'static str>,
+    /// Почему работу вправе назвать отменённой, хотя часть её дела уже сделана.
+    pub may_stop_halfway: Option<&'static str>,
     /// Не сказано — решает то, что служба сделала: открыла названный файл или назвала его входом, значит, это файлы монтажа.
     pub files: Option<Files>,
     /// Папки, где лежит всё, что служба вправе трогать: после брошенной работы в них не должно прибавиться ничего.
@@ -68,6 +70,12 @@ impl Trial {
     #[must_use]
     pub fn only_adds(self, why: &'static str) -> Self {
         self.saying(|midst| midst.only_adds = Some(why))
+    }
+
+    /// Брошенная на полпути работа оставляет часть сделанного, и это не потеря.
+    #[must_use]
+    pub fn may_stop_halfway(self, why: &'static str) -> Self {
+        self.saying(|midst| midst.may_stop_halfway = Some(why))
     }
 
     #[must_use]

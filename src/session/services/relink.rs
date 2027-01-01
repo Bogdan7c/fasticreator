@@ -4,7 +4,8 @@
 //! меняет путь не глядя.
 use crate::session::works::{
     craft::{
-        About, Asking, Craft, Described, Edit, Inputs, Made, Occupation, Ordered, SignsOfLife,
+        About, Asking, Craft, Described, Edit, Inputs, Made, Occupation, Ordered, Replaced,
+        SignsOfLife,
     },
     tools::Examined,
     underway::Underway,
@@ -137,6 +138,13 @@ impl Craft for Relink {
     /// Источник убрали или ему уже нашли другой файл — эта замена опоздала.
     fn inputs(&self, errand: &RelinkErrand, document: &Project, _: &Knowledge) -> Inputs {
         Inputs::default().with_files(document.media_source(errand.media))
+    }
+
+    /// Какой файл у источника сейчас. Тем временем его нашли рукой — этот выбор позже просьбы, и повтор его не меняет.
+    fn replaces(&self, errand: &RelinkErrand, document: &Project, _: &Knowledge) -> Vec<Replaced> {
+        let source = document.media_source(errand.media);
+        let file = source.map(|own| Replaced::of("file", &own.asset_path()));
+        file.into_iter().collect()
     }
 
     fn make(&self, errand: &RelinkErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {

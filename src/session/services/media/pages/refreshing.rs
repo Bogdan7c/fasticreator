@@ -7,8 +7,8 @@ use crate::{
     model::{knowledge::Knowledge, project::Project},
     session::works::{
         craft::{
-            About, Asking, Craft, Described, Inputs, Made, Occupation, Ordered, SignsOfLife,
-            Telling, Wanted,
+            About, Asking, Craft, Described, Inputs, Made, Occupation, Ordered, Replaced,
+            SignsOfLife, Telling, Wanted,
         },
         standing::Situation,
         tools::Memory,
@@ -142,6 +142,13 @@ impl<Kind: Page> Craft for Refreshing<Kind> {
         let mut print = DefaultHasher::new();
         file_of::<Kind>(document, errand.thing).hash(&mut print);
         Inputs::of([("file".to_owned(), print.finish())])
+    }
+
+    /// За каким файлом вещь идёт и идёт ли. Велели тем временем не следить — дальше её правят рукой, и повтор принёс бы поверх содержимое файла. А правленное рукой внутри графики обновление бережёт само.
+    fn replaces(&self, errand: &Self::Errand, document: &Project, _: &Knowledge) -> Vec<Replaced> {
+        let file = file_of::<Kind>(document, errand.thing);
+        let file = file.map(|own| Replaced::of("file", &own));
+        file.into_iter().collect()
     }
 
     fn make(&self, errand: &Self::Errand, underway: &Underway<'_>) -> Result<Made, Refusal> {

@@ -479,7 +479,7 @@ fn services() -> Vec<Act> {
             name: "voice.set_aside",
             input: |_, scene| {
                 let file = leave_unfinished(&scene.out(VOICES), 1);
-                json!({ "file": media_engine::recording::restore(&file).unwrap() })
+                json!({ "file": media_engine::recording::restore(&file, &|_| false).unwrap() })
             },
             apart: NOT_GRANTED,
             ..PLAIN

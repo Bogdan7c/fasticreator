@@ -6,7 +6,7 @@ use super::{
     hear::{Ears, HearInput, path_of},
     import::MediaImportInput,
     speech::Speech,
-    unfinished::{FindInput, FoundVoice, UnwantedVoice, VoiceFile},
+    unfinished::{FindInput, FoundVoice, RestoredFile, UnwantedVoice, VoiceFile},
     voice::VoiceInput,
 };
 use crate::{
@@ -40,7 +40,7 @@ use crate::{
 use document::editor::Rehearsal;
 use media_engine::{
     error::EngineError,
-    recording::{leave_unfinished, look_for_unfinished},
+    recording::{leave_unfinished, look_for_unfinished, restore},
     transcript::SpeechProgress,
 };
 use model_store::Presence;
@@ -352,6 +352,17 @@ pub fn trial_of_discard() -> Trial {
     trial_of_cut_off(|_, found| json!(UnwantedVoice::of(found.clone())))
 }
 
+/// Запись вернули, а в проект её так и не взяли.
+pub fn trial_of_set_aside() -> Trial {
+    let folder = TempDir::new("set-aside-trial");
+    let file = leave_unfinished(&folder.file("Voice recordings"), 1);
+    let file = restore(&file, &|_| false).unwrap();
+    let input = RestoredFile::of(file.to_string_lossy().into_owned());
+    Stage::beside(json!(input), |_| ())
+        .reading(Files::These(vec![file]))
+        .within(folder)
+}
+
 /// Кеш в своей папке, и в нём одна плёнка.
 pub fn trial_of_cache(input: Value) -> Trial {
     let folder = TempDir::new("cache-trial");
@@ -368,6 +379,7 @@ pub fn trial_of_cache(input: Value) -> Trial {
         .reading(Files::None(
             "в кеше только то, что посчитала сама программа",
         ))
+        .may_stop_halfway("всё стёртое посчитают снова, когда оно понадобится")
         .within(folder)
 }
 
