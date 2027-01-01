@@ -1,7 +1,8 @@
 //! Начатая запись проекта: снимок и место, взятые вместе. Файл пишет тот поток, которому её отдали: у окна свой, чтобы оно не
 //! замирало, у чужой просьбы — тот, что её принёс.
 use super::{
-    home::{Destination, NotBegun, ProjectHome},
+    home::{NotBegun, ProjectHome},
+    names::{Destination, Spot},
     queue::SnapshotNumber,
 };
 use crate::{
@@ -24,6 +25,8 @@ pub struct Saving {
     pub(super) home: ProjectHome,
     /// Которому проекту принадлежит снимок.
     pub(super) turn: ProjectTurn,
+    /// Пишут туда, где проект жил, когда запись начиналась, а не в новое место.
+    pub(super) is_at_home: bool,
     pub(super) number: SnapshotNumber,
     /// Имя, под которым файл знает человек.
     pub(super) path: PathBuf,
@@ -64,8 +67,13 @@ impl Saving {
         matches!(self.what, What::Counter(_))
     }
 
-    pub fn path(&self) -> &std::path::Path {
-        &self.path
+    /// Куда пишут.
+    pub fn spot(&self) -> Spot {
+        Spot::known(self.path.clone(), self.file.real().to_owned())
+    }
+
+    pub const fn is_at_home(&self) -> bool {
+        self.is_at_home
     }
 
     /// Собирает файл в памяти. Диска не касается: кто ждёт его не дольше срока, зовёт это раньше, чем начинает ждать.
@@ -175,7 +183,7 @@ impl From<StoreError> for NotWritten {
 pub fn write(
     host: &Host,
     home: &ProjectHome,
-    to: Destination<'_>,
+    to: Destination,
     about: ProjectTurn,
     cause: Cause,
 ) -> Result<(), NotWritten> {

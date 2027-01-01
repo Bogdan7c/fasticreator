@@ -120,6 +120,8 @@ pub struct SavePoint {
     baseline: Arc<Project>,
     // Есть ли у документа файл: записан в этой сессии или прочитан из файла.
     written: bool,
+    /// Это спасённая работа: документ лежит в копии, и пока его не записали в файл, он не сохранён, с чем бы ни совпал.
+    is_rescued: bool,
     // Кэш сравнения: текущий документ отличается от эталона.
     dirty: bool,
     /// Сверен ли документ с файлом. Нет — признак выше стоит на всякий случай, и сверка ждёт своей очереди.
@@ -152,6 +154,7 @@ impl SavePoint {
             baseline: Arc::new(document.clone()),
             // Файла ещё нет: состояние «никогда не сохранялся».
             written: false,
+            is_rescued: false,
             // Правок ещё не было.
             dirty: false,
             is_compared: true,
@@ -170,11 +173,11 @@ impl SavePoint {
         }
     }
 
-    /// Открывает точку над спасённой работой: файла у неё нет, а сохранять есть что.
+    /// Открывает точку над спасённой работой: файла у неё нет, а сохранять есть что. Правки и отмены этого не меняют: «таким его открыли» ещё не
+    /// значит «он сохранён».
     pub fn rescued(document: &Project) -> Self {
         Self {
-            // Сравнивают с пустым проектом: опустеет и этот — терять станет нечего.
-            baseline: Arc::new(Project::new(document.settings())),
+            is_rescued: true,
             dirty: true,
             ..Self::new(document)
         }
@@ -188,6 +191,7 @@ impl SavePoint {
             baseline: Arc::new(document.clone()),
             // Документ пришёл из файла: файл у него есть.
             written: true,
+            is_rescued: false,
             // Прочитанный документ совпадает с файлом по определению.
             dirty: false,
             is_compared: true,
@@ -354,6 +358,11 @@ impl SavePoint {
     /// То же, но сверять документы здесь не станут: это обход. Ответ приносят готовым, а нет его или он о другом файле —
     /// документ пока считают несохранённым, и [`Self::waiting_to_compare`] попросит сверить.
     pub(super) fn refresh_knowing(&mut self, document: &Project, known: Option<&IsSaved>) {
+        if self.is_rescued && !self.written {
+            // Сверять не с чем: файла нет.
+            (self.dirty, self.is_compared) = (true, true);
+            return;
+        }
         let known = known.and_then(|known| known.about(&self.baseline));
         let known = known.or_else(|| document.is_same(&self.baseline).then_some(true));
         self.dirty = known != Some(true);
@@ -531,6 +540,27 @@ mod tests {
         assert_eq!(point.state(), SaveState::Saved);
         // Время взято у файла.
         assert_eq!(point.saved_at(), Some(written_at));
+    }
+
+    /// Спасённая работа лежит в копии, а не в файле. С чем бы она ни совпала — с тем, как её открыли, или с пустым проектом, — сохранённой её делает
+    /// только запись.
+    #[test]
+    fn rescued_work_is_saved_only_by_a_write() {
+        let mut document = empty_project();
+        let mut point = SavePoint::rescued(&document);
+        assert_eq!(point.state(), SaveState::Dirty);
+        point.refresh(&document);
+        assert_eq!(point.state(), SaveState::Dirty);
+        assert!(point.waiting_to_compare().is_none(), "сверять не с чем");
+        let begin = point.begin_write(&document, None);
+        assert!(point.fail_write(begin.ticket, &document));
+        assert_eq!(point.state(), SaveState::SaveFailed);
+        let begin = point.begin_write(&document, None);
+        assert!(point.complete_write(begin.ticket, SystemTime::UNIX_EPOCH, &document));
+        assert_eq!(point.state(), SaveState::Saved);
+        document.add_track(TrackKind::Video, "V1");
+        point.refresh(&document);
+        assert_eq!(point.state(), SaveState::Dirty);
     }
 
     // Проверяем, что запись отмечает сохранённым именно записанный снимок.

@@ -9,7 +9,7 @@ use crate::{
     model::project::Project,
     session::{
         door::{DoorAction, DoorAnswer, DoorView},
-        project::{Errand, Next, SaveEvent, Wish, coming},
+        project::{Errand, Leaving, Next, Wish, coming},
         window::busy_with,
     },
     state::connections::{ConnectorPast, NewSecret, StandingEdit},
@@ -20,7 +20,6 @@ use crate::{
     },
 };
 use egui::Context;
-use kernel::Parting;
 use protocol::{
     ClientId, ConnectorId, EditMode, NamedObject, ObjectId, PastEdit, Place, Reach, Refusal,
     RevertWork, Revision, Unit, VariantId,
@@ -70,12 +69,11 @@ impl EditorApp {
         }
         while let Some(Errand { wish, answer }) = self.errands.take() {
             let done = match wish {
-                Wish::Project { next, parting } => {
-                    let done = self.change_project(next, parting, context);
+                Wish::Project { next, leaving } => {
+                    let done = self.change_project(next, leaving, context);
                     self.tell_window(context);
                     done
                 }
-                Wish::TellKept(copy) => self.apply_save_event(SaveEvent::VersionKept { copy }),
                 Wish::Window { wish, by } => {
                     let done = self.fulfil(*wish, &by, context);
                     self.tell_window_after(context, &by);
@@ -328,12 +326,12 @@ impl EditorApp {
     fn change_project(
         &mut self,
         next: Next,
-        parting: Parting,
+        leaving: Leaving,
         context: &Context,
     ) -> Result<(), Refusal> {
         if let Some(busy) = self.busy_with(context) {
             return Err(busy_with(busy));
         }
-        self.apply_save_event(coming(next, parting))
+        self.apply_save_event(coming(next, leaving))
     }
 }

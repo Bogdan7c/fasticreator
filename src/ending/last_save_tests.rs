@@ -20,6 +20,9 @@ use crate::{
 };
 use kernel::{Opened, Whole};
 
+/// Диск исправен, и торопить его незачем.
+const PATIENT: Duration = Duration::from_secs(30);
+
 /// Столько веток у большого проекта.
 const VARIANTS: u64 = 32;
 
@@ -108,14 +111,15 @@ fn a_big_project_is_kept_even_in_a_hurry() {
     };
     let loaded = load_document(&copy).unwrap();
     assert_eq!(loaded.variants.list.len() as u64, VARIANTS);
-    // Система передумала, работа пошла дальше, и просят снова: новое ложится в ту же копию.
+    // Система передумала, работа пошла дальше, и просят снова: новое ложится рядом, и только потом прежняя копия лишняя.
     desk.mark(0.0);
-    let again = desk.last_save().keep(Duration::ZERO, &|| true);
-    assert!(
-        matches!(&again, Ok(Kept::Aside { copy: same, .. }) if *same == copy),
-        "{again:?}"
-    );
-    let loaded = load_document(&copy).unwrap();
+    let again = desk.last_save().keep(PATIENT, &|| false);
+    let Ok(Kept::Aside { copy: again, .. }) = again else {
+        panic!("работа осталась в одной памяти: {again:?}");
+    };
+    assert_ne!(again, copy);
+    assert!(!copy.exists());
+    let loaded = load_document(&again).unwrap();
     assert_eq!(loaded.document, desk.host.work().0.document);
 }
 
@@ -124,7 +128,7 @@ fn a_big_project_is_kept_even_in_a_hurry() {
 fn the_disk_is_not_blamed_for_a_big_file() {
     let desk = Desk::new();
     let film = desk.folder.file("film.fcreator");
-    let to = Destination::FreeFile(&film);
+    let to = Destination::free(&film);
     write(
         &desk.host,
         &desk.home,
@@ -212,7 +216,7 @@ fn a_copy_the_disk_would_not_give_up_is_removed_later() {
     let allow = |mode| std::fs::set_permissions(folder, Permissions::from_mode(mode)).unwrap();
     let film = desk.folder.file("film.fcreator");
     allow(0o500);
-    let to = Destination::FreeFile(&film);
+    let to = Destination::free(&film);
     write(
         &desk.host,
         &desk.home,
@@ -233,6 +237,44 @@ fn a_copy_the_disk_would_not_give_up_is_removed_later() {
     )
     .unwrap();
     assert!(!copy.exists(), "о ней забыли");
+}
+
+/// Спасли проект, в котором меняли одни настройки. Его открыли, поставили метку и отменили: он снова такой, каким его открыли, а своего файла у
+/// него как не было, так и нет. Сеанс кончается — копия остаётся: кроме неё, этой работы нет нигде.
+#[test]
+fn equal_to_the_rescued_is_not_saved() {
+    use crate::{
+        model::{
+            project::Project,
+            settings::{FrameSize, ProjectSettings},
+        },
+        session::project::Work,
+    };
+    let usual = ProjectSettings::default();
+    let size = FrameSize::new(1000, 500).unwrap();
+    let settings = ProjectSettings::new(size, usual.frame_rate(), usual.audio());
+    let desk = Desk::holding(Project::new(settings).into());
+    let places = desk.home.safe_places();
+    let copy = places.keep_calmly(Work::of(&desk.host, &desk.home));
+    let copy = copy.unwrap().path().to_owned();
+    let next = Next::File(Box::new(desk.home.read(copy.clone()).unwrap()));
+    let agreed = desk.host.parting_with_all();
+    desk.home.replace(&desk.host, next, agreed).unwrap();
+    let session = desk.host.session();
+    let owner = connect_window(&session).unwrap().link;
+    let at = Time::try_from_secs_f64(1.0).unwrap();
+    let marker = EditorCommand::AddMarker { at };
+    session.apply(owner, Place::MAIN, marker).unwrap();
+    session.undo(owner).unwrap();
+    assert_eq!(desk.host.file_state(), FileState::Unsaved);
+
+    let kept = desk.last_save().keep(DISK_ANSWERS_WITHIN, &|| false);
+    let Ok(Kept::Aside { copy: kept, .. }) = kept else {
+        panic!("файла у проекта нет: {kept:?}");
+    };
+    let loaded = load_document(&kept).unwrap();
+    assert_eq!(loaded.document.settings().frame_size(), size);
+    assert!(copy.exists() || kept != copy, "единственную копию убрали");
 }
 
 /// Диск, который завис: кто спросил его в это время, ждёт, пока он не проснётся, а кто спросит потом, получит ответ сразу.
@@ -288,26 +330,28 @@ fn a_write_that_woke_up_late_does_not_cover_the_rescued_work() {
     let Ok(Kept::Aside { copy, .. }) = keep() else {
         panic!("диск ещё здоров");
     };
+    let former = markers(&copy);
     desk.mark(2.0);
     hung_disk::hang();
     let lost = keep();
     assert!(matches!(lost, Err(NotSafe::Nowhere(_))), "{lost:?}");
     hung_disk::answer_the_next();
+    assert_eq!(markers(&copy), former, "прежняя копия цела");
     desk.mark(3.0);
     let kept = keep();
-    assert!(
-        matches!(&kept, Ok(Kept::Aside { copy: same, .. }) if *same == copy),
-        "{kept:?}"
-    );
-    let fresh = markers(&copy);
+    let Ok(Kept::Aside { copy: kept, .. }) = kept else {
+        panic!("диск ожил: {kept:?}");
+    };
+    let fresh = markers(&kept);
+    assert_eq!(fresh, former + 2);
     assert!(hung_disk::wake() > 1, "ждали обе дороги");
     // Проснувшиеся записи идут мимо нас: смотрят дольше, чем они длятся.
     let until = Instant::now() + Duration::from_millis(500);
     while Instant::now() < until {
-        assert_eq!(markers(&copy), fresh, "свежую работу накрыла прежняя");
+        assert_eq!(markers(&kept), fresh, "свежую работу накрыла прежняя");
         std::thread::sleep(Duration::from_millis(5));
     }
     // Программа ушла, и следующий запуск видит одну копию.
     desk.home.let_go();
-    assert_eq!(places.untold(&[]), [copy]);
+    assert_eq!(places.untold(&[]), [kept]);
 }

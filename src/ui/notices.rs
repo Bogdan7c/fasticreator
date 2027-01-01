@@ -507,6 +507,10 @@ pub fn elapsed_text(
 
 // Переводим событие работы с файлом в текст для служебной полосы.
 // Молчание допустимо только там, где пользователю сообщать нечего.
+/// Своя версия открыта, а копия её уже лежит: что с ней станет дальше.
+const COPY_STAYS: &str =
+    "Your version is still open. A copy of it is kept until you save the project.";
+
 pub fn save_event_text(
     // Событие потока работы с файлом.
     event: &SaveEvent,
@@ -539,18 +543,26 @@ pub fn save_event_text(
         // Открытый проект называет файл и, если нужно, число недоступных источников.
         SaveEvent::ProjectOpened { file, .. } => Some(open_notice(&file.path, file.lost.len())),
         SaveEvent::VersionKept { .. } => Some("Your version is kept as a copy.".to_string()),
+        SaveEvent::CopyStays { .. } => Some(COPY_STAYS.to_string()),
         SaveEvent::VersionNotKept { why } => Some(format!(
             "Your version could not be kept as a copy: {}. Nothing was changed.",
             not_kept_text(why)
         )),
         // Отказ чтения называет путь и причину.
-        SaveEvent::OpenFailed { path, error } => Some(format!(
-            "Could not open {}: {}",
-            // Путь, по которому читали файл.
-            path.display(),
-            // Причина отказа словами.
-            load_error_text(error)
-        )),
+        SaveEvent::OpenFailed { path, error, kept } => {
+            let failure = format!(
+                "Could not open {}: {}",
+                // Путь, по которому читали файл.
+                path.display(),
+                // Причина отказа словами.
+                load_error_text(error)
+            );
+            // Своя версия открыта по-прежнему, но её успели отложить: о копии говорят тут же, вторым сообщением первое бы стёрли.
+            Some(match kept {
+                Some(_) => format!("{}. {COPY_STAYS}", failure.trim_end_matches('.')),
+                None => failure,
+            })
+        }
         // Новый проект готов к работе.
         SaveEvent::ProjectCreated { .. } => Some("New project.".to_string()),
     }

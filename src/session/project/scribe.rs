@@ -3,8 +3,10 @@
 //! Срок считает он сам, а не кадр окна. Свёрнутому и закрытому другим окну рабочий стол кадров не заказывает, и всё, что ждёт
 //! кадра, в нём стоит; а работа человека обязана дойти до файла и тогда. У окна и у службы писарь один и тот же.
 use super::{
-    copies::{KeptCopy, NotKept, Work},
+    aside::PutAside,
+    copies::{NotKept, Work},
     home::ProjectHome,
+    names::Spot,
     saving::{Saving, StoreError},
 };
 use crate::{
@@ -12,9 +14,8 @@ use crate::{
     project_file::{FileTrouble, ProjectWriter},
     saving::{Autosaving, SaveReason},
 };
-use kernel::{Host, Parting, ProjectTurn};
+use kernel::{Host, ProjectTurn};
 use std::{
-    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -28,21 +29,20 @@ use std::{
 #[derive(Debug)]
 pub enum Told {
     Ended(Ended),
-    /// В файл нельзя. Вышел срок — об одной беде говорят один раз и пробуют дальше: она может пройти сама. Спросил человек —
+    /// В файл проекта, который назван здесь, нельзя. Вышел срок — об одной беде говорят один раз и пробуют дальше: она может пройти сама. Спросил человек —
     /// отвечают каждый раз.
-    Stuck(FileTrouble, SaveReason),
-    /// Работу положили в сторону. `parting` — согласие расстаться ровно с тем, что в копии.
-    PutAside {
-        parting: Parting,
-        copy: Result<KeptCopy, NotKept>,
-    },
+    Stuck(Spot, FileTrouble, SaveReason),
+    /// Работу положили в сторону или не вышло.
+    PutAside(Result<PutAside, NotKept>),
 }
 
 /// Чем кончилась запись. Проект за это время могли и сменить: тогда ответ не о нынешнем.
 #[derive(Debug)]
 pub struct Ended {
-    /// Имя, под которым файл знает человек.
-    pub path: PathBuf,
+    /// Куда писали.
+    pub spot: Spot,
+    /// Там проект тогда и жил. Место, которое выбрали только что, — нет.
+    pub is_at_home: bool,
     pub reason: SaveReason,
     /// Дописывали один счёт номеров.
     pub is_counter: bool,
@@ -193,15 +193,15 @@ impl Desk {
                 }
                 Ok(Job::NewChoice) => {}
                 Ok(Job::LookAgain) => {
-                    if let Some(trouble) = self.home.look_again(&self.host) {
-                        (self.tell)(Told::Stuck(trouble, SaveReason::User));
+                    if let Some((spot, trouble)) = self.home.look_again(&self.host) {
+                        (self.tell)(Told::Stuck(spot, trouble, SaveReason::User));
                     }
                     self.unfinished.fetch_sub(1, Ordering::AcqRel);
                 }
                 Ok(Job::PutAside) => {
                     let work = Work::of(&self.host, &self.home);
-                    let (parting, copy) = self.home.put_aside(work);
-                    (self.tell)(Told::PutAside { parting, copy });
+                    let aside = self.home.put_aside(work);
+                    (self.tell)(Told::PutAside(aside));
                     self.unfinished.fetch_sub(1, Ordering::AcqRel);
                 }
                 #[cfg(test)]
@@ -228,7 +228,8 @@ impl Desk {
             self.told = why.trouble().map(|trouble| (self.home.turn(), trouble));
         }
         (self.tell)(Told::Ended(Ended {
-            path: saving.path().to_owned(),
+            spot: saving.spot(),
+            is_at_home: saving.is_at_home(),
             reason,
             is_counter: saving.is_counter(),
             stored,
@@ -243,14 +244,14 @@ impl Desk {
             if !has_work && matches!(trouble, FileTrouble::ChangedOutside { .. }) {
                 return;
             }
-            if let Some(trouble) = self.home.look_again(&self.host) {
+            if let Some((spot, trouble)) = self.home.look_again(&self.host) {
                 let turn = self.home.turn();
                 let is_known = |(known, told): (ProjectTurn, FileTrouble)| {
                     known == turn && told.is_like(trouble)
                 };
                 if has_work && !self.told.is_some_and(is_known) {
                     self.told = Some((turn, trouble));
-                    (self.tell)(Told::Stuck(trouble, SaveReason::Autosave));
+                    (self.tell)(Told::Stuck(spot, trouble, SaveReason::Autosave));
                 }
                 return;
             }
