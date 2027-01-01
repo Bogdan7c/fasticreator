@@ -5,7 +5,7 @@
 //!
 //! О конце чужих работ окну рассказывает ядро, и рассказать может дважды или с опозданием. Поэтому столам достаётся только готовое и только из
 //! открытого проекта ([`WindowController::take_done_works`]), а другой дороги к нему нет.
-use super::WindowController;
+use super::{CutShort, WindowController};
 use crate::{
     identity::SystemIdentities,
     model::{identity::IdentitySource as _, ids::ClipId, ids::MediaId},
@@ -178,6 +178,12 @@ impl WindowController {
         let look = |ticket: &Ticket| ticket.look(&self.session, self.link);
         self.wanted
             .awaited(works, self.link.client(), look, name_of)
+    }
+
+    /// Просьбы окна, которые закрытие оборвало бы без следа.
+    pub fn works_cut_short_by_closing(&self, works: &Works) -> Vec<CutShort> {
+        let state_of = |ticket: &Ticket| ticket.state(&self.session, self.link);
+        self.wanted.cut_short_by_closing(works, state_of)
     }
 
     /// Человек нажал Stop в общей полосе. Узнаёт об этом и тот стол, который работу заказал: она кончится отменой.
