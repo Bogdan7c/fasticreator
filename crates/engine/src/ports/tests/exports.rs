@@ -113,7 +113,7 @@ pub(super) fn asked_to_write(bench: &Bench, program: &Program, path: &str) -> ke
         variant: VariantId::MAIN,
         files: vec![sent],
         rights: TO_EXPORT.to_vec(),
-        permit: None,
+        warrant: None,
         jobs_at_most: 1,
     }
 }
