@@ -22,9 +22,13 @@ type Request = (ClientId, OperationId);
 
 /// Кто последним просил картинку для каждого клипа каждой ветки. Последний — кого позже приняли, а не чью просьбу позже составили. Копия — та же самая память.
 #[derive(Clone, Default)]
-pub(super) struct Wishes(Arc<Mutex<Latest>>);
+pub(super) struct Wishes(Arc<Mutex<HashMap<(VariantId, ClipId), Known>>>);
 
-type Latest = HashMap<(VariantId, ClipId), (RequestNumber, Request)>;
+struct Known {
+    last: (RequestNumber, Request),
+    /// Картинка, которую клипу дала одна из таких просьб. Застал её следующий — это не выбор человека, и ждать ей уступать нечего.
+    given: Option<ParticlePicture>,
+}
 
 /// Просьба дать клипу картинку.
 #[derive(Clone)]
@@ -56,11 +60,13 @@ impl Wishes {
         let request = (asking.asked.client, asking.asked.operation.clone());
         let mut latest = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let own = (asking.number, request.clone());
-        let last = latest
-            .entry((frozen.variant, clip))
-            .or_insert_with(|| own.clone());
-        if last.0 < own.0 {
-            *last = own;
+        let known = latest.entry((frozen.variant, clip));
+        let known = known.or_insert_with(|| Known {
+            last: own.clone(),
+            given: None,
+        });
+        if known.last.0 < own.0 {
+            known.last = own;
         }
         Wish {
             wishes: self.clone(),
@@ -76,11 +82,20 @@ impl Wishes {
 impl Wish {
     /// Достанется ли картинка клипу: другой с тех пор не просили и не выбирали.
     pub fn is_in_force(&self, document: &Project) -> bool {
-        let is_last = {
-            let latest = self.wishes.0.lock().unwrap_or_else(PoisonError::into_inner);
-            let last = latest.get(&(self.variant, self.clip));
-            last.is_some_and(|(_, request)| *request == self.request)
-        };
-        is_last && picture_of(document, self.sequence, self.clip) == self.before
+        let shown = picture_of(document, self.sequence, self.clip);
+        let latest = self.wishes.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let known = latest.get(&(self.variant, self.clip));
+        known.is_some_and(|known| {
+            let is_untouched = shown == self.before || (shown.is_some() && shown == known.given);
+            known.last.1 == self.request && is_untouched
+        })
+    }
+
+    /// Клип получает картинку от этой просьбы.
+    pub fn gives(&self, picture: ParticlePicture) {
+        let mut latest = self.wishes.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(known) = latest.get_mut(&(self.variant, self.clip)) {
+            known.given = Some(picture);
+        }
     }
 }

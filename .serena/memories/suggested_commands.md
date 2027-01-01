@@ -6,7 +6,7 @@
 - Suites (independent, can run in parallel after one build): `cargo test -p media-engine`, `cargo test -p engine`, `cargo test -p fasticreator --bins`, `cargo test -p fasticreator-ui`, native window tests in `tests/`.
 - Lint/format: `cargo clippy --workspace --all-targets`, `cargo fmt --all --check`.
 - NEVER `cargo test -- --ignored` for the whole workspace or `--ignored export`: encoder tests can hang the GPU. With consent: one at a time, `cargo test -p fasticreator --test export_helper -- --ignored --exact <name>`.
-- Visual goldens: `cargo test -p fasticreator --bins capture_visual_candidates -- --ignored` writes `/tmp/fasticreator-golden-candidates`; look at the images, then copy to `docs/visual-parity/goldens` with the manifest. Do not use UPDATE_SNAPSHOTS.
+- Visual goldens: `cargo test -p fasticreator --bins capture_visual_candidates -- --ignored` writes `/tmp/fasticreator-golden-candidates`; every picture declares the works strip (`evidence` = no awaited work, `evidence_at_work` = shown, both wait for it); look at the images, then copy to `docs/visual-parity/goldens` with the manifest. Do not use UPDATE_SNAPSHOTS.
 - Run: `cargo run -- --fixture demo`, `cargo run -- <project.fcreator> --window 1600x900 --workspace <file>`, `--list-fixtures`.
 - Project with real generated media: `FASTICREATOR_LIVE_PROJECT=<path> cargo test -p fasticreator --bins write_live_project -- --ignored`.
 - Shell is zsh: quote globs such as `--include='*.rs'`.

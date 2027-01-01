@@ -24,6 +24,18 @@ def told(value):
     return text.rstrip("0").rstrip(".") if "." in text else text
 
 
+# Стольких беспокойных потоков хватает, чтобы понять, кто не спит.
+LOUDEST = 5
+
+
+def told_awake(runs):
+    """Кто будит программу: потоки по именам, самый беспокойный первым. `runs` — {имя: раз в секунду} каждого замера."""
+    names = {name for awake in runs for name in awake}
+    often = {name: sum(awake.get(name, 0) for awake in runs) / len(runs) for name in names}
+    loudest = sorted(often.items(), key=lambda own: -own[1])[:LOUDEST]
+    return "просыпались " + ", ".join(f"{name} {told(per_second)}" for name, per_second in loudest) if loudest else ""
+
+
 @dataclass
 class Row:
     key: str

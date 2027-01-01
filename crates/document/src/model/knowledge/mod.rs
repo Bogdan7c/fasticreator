@@ -21,7 +21,7 @@ pub use world::SeenBodies;
 use super::{
     ear::HeardSounds,
     physics::Bodies,
-    project::{Place, Project},
+    project::{Layouts, Place, Project},
     steadiness::SteadyPictures,
 };
 use asking::{Reading, Unanswered};
@@ -51,6 +51,8 @@ pub struct Knowledge {
     heard: HeardSounds,
     hearings: Hearings,
     worlds: Worlds,
+    /// Посчитанного здесь нет: это готовые места клипов, которым ни один ответ не нужен.
+    layouts: Layouts,
     reading: Reading,
 }
 
@@ -66,6 +68,11 @@ impl Knowledge {
 
     pub const fn heard(&self) -> &HeardSounds {
         &self.heard
+    }
+
+    /// Клипы, уже разложенные по другому кадру.
+    pub(in crate::model) const fn layouts(&self) -> &Layouts {
+        &self.layouts
     }
 
     #[must_use]

@@ -11,9 +11,17 @@ license.workspace = true
 # Проверкам: оказаться в щели между «место выбрали» и «место заняли». В готовой программе этого нет.
 test-support = []
 
+[dependencies]
+# Черновики служб помнят и между запусками: чей это файл, пишут на диск.
+serde = { version = "1", features = ["derive"] }
+
 # Переезда без замены стандартная библиотека не знает, а система умеет.
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1.1", default-features = false, features = ["std", "fs"] }
+
+# Который это файл, Windows говорит только через свои вызовы.
+[target.'cfg(windows)'.dependencies]
+winapi-util = "0.1"
 
 [lints]
 workspace = true

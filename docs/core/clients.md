@@ -300,6 +300,8 @@ macOS отвечает «connection refused» и живому редактору
 | `speech.transcribe` | — | `read_content` |
 | `speech.stop` | — | `read_content` |
 | `voice.clean` | `clip`, `variant` | `read_content` |
+| `voice.find_unfinished` | `folders` | `microphone`, `read_files` |
+| `voice.restore` | `file` | `microphone`, `write_files` |
 | `shelf.put` | `shelf`, `name`, `effect`, `content` или `from` с `at` и `variant`, `if_exists`, `expected` | `change_shelves`; с `from` — ещё `read_project` и `read_content`; присланному эффекту — `compile_shaders` |
 | `shelf.rename` | `shelf`, `name`, `effect`, `to`, `expected` | `change_shelves` |
 | `shelf.remove` | `shelf`, `name`, `effect`, `expected` | `change_shelves` |
@@ -580,8 +582,14 @@ macOS отвечает «connection refused» и живому редактору
 
 Как идёт запись, говорит чтение `voice.recording` (право `read_project`): `stage` — `idle`, `preparing`, `counting`, `recording`, `saving`; `starts_in` — сколько секунд до начала;
 `length` — сколько записано; `level` — громкость от 0 до 1, видна уже на отсчёте; `is_silent` — давно полная тишина. Самого звука здесь нет. Чем кончилась прошлая запись, сказано в
-`last`: `placed` (номер клипа, а в `interrupted` — почему раньше времени), `nothing_said`, `cancelled`, `failed`, `still_saving`. Записанное не пропадает: не встало на монтаж — файл
-лежит в папке записей рядом с проектом. Новостей о громкости нет, её читают, когда нужна.
+`last`: `placed` (номер клипа, а в `interrupted` — почему раньше времени), `nothing_said`, `cancelled`, `failed`, `still_saving` — диск не ответил вовремя, и дубль встанет, когда
+допишется. `is_microphone_open` говорит, открыт ли микрофон на самом деле: бывает и после записи, пока устройство не отпустило. `lost` — сколько сказанного пропало; на этих местах
+тишина той же длины, поэтому остальное не съехало. Записанное не пропадает: не встало на монтаж — файл лежит в папке записей рядом с проектом. Новостей о громкости нет, её читают,
+когда нужна.
+
+Программа упала посреди записи — файл остался недописанным. `voice.find_unfinished` (права `microphone` и `read_files`, вход `folders` — полные пути; записи проекта лежат в «Voice recordings» рядом
+с его файлом) называет такие в `found`: `file`, `seconds`, `written_at`. Ту, что идёт прямо сейчас, он не назовёт. `voice.restore` (права `microphone` и `write_files`, вход `file`) чинит заголовок,
+даёт постоянное имя и отвечает новым путём, а в проект его кладёт `media.import`.
 
 ### Что на экране сейчас
 

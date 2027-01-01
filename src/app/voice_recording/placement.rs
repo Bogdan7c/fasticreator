@@ -2,10 +2,12 @@
 //!
 //! Человек говорит под то, что слышит. Поэтому дубль встаёт не туда, где его приняла карта, а
 //! туда, где в тот момент был слышен монтаж: обе задержки, динамиков и микрофона, учтены.
+use crate::engine::to_project_time;
 use crate::model::project::TakePlace;
 use crate::model::settings::FrameRate;
 use crate::model::time::{Time, TimeRange};
-use std::time::Instant;
+use media_engine::recording::{Take, TakePart};
+use std::time::{Duration, Instant};
 
 /// Место монтажа, которое было слышно в этот момент.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -51,6 +53,41 @@ pub(super) fn place(
         timeline: TimeRange::new(clip_start, clip_end).ok()?,
         source_start: Time::from_ticks(clip_start.ticks() - file_start),
     })
+}
+
+/// Места всех файлов дубля. Соседние заходят друг на друга, и граница встаёт на кадр, с которого начинается следующий. Файл, которому ничего не осталось, на монтаж не попадает.
+pub(super) fn places(
+    start: Time,
+    heard: Heard,
+    take: &Take,
+    rate: FrameRate,
+) -> Vec<(TakePart, TakePlace)> {
+    let place_of = |part: &TakePart| {
+        let begun = Duration::from_secs_f64(part.start.as_secs_f64());
+        let captured_at = take.captured_at.checked_add(begun)?;
+        place(
+            start,
+            heard,
+            (captured_at, to_project_time(part.length)),
+            rate,
+        )
+    };
+    let mut placed: Vec<(TakePart, TakePlace)> = Vec::new();
+    for part in &take.parts {
+        let Some(place) = place_of(part) else {
+            continue;
+        };
+        let begins = place.timeline.start();
+        if let Some((_, former)) = placed.last_mut() {
+            let end = former.timeline.end().min(begins);
+            match TimeRange::new(former.timeline.start(), end) {
+                Ok(range) if range.duration() > Time::ZERO => former.timeline = range,
+                _ => drop(placed.pop()),
+            }
+        }
+        placed.push((part.clone(), place));
+    }
+    placed
 }
 
 /// Сколько прошло от `from` до `to`; отрицательно, если `to` раньше.

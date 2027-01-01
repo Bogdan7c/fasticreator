@@ -24,7 +24,7 @@ crates/media-engine/src/proxies/tests.rs::a_card_copy_shows_the_same_frames_and_
 crates/media-engine/src/proxies/tests.rs::a_copy_keeps_the_light_above_video_white | кодирует на видеокарте: только отдельным процессом
 crates/media-engine/src/proxies/tests.rs::a_part_in_the_middle_holds_the_frame_seen_at_its_start | кодирует на видеокарте: только отдельным процессом
 crates/media-engine/src/proxies/tests.rs::any_ffmpeg_coder_can_write_a_copy | рисует кадры в поверхности видеоблока: только отдельным процессом
-crates/media-engine/src/recording/tests.rs::a_recorded_click_lands_on_the_click_that_was_heard | нужна звуковая петля: bash docs/voice-loop.sh
+crates/media-engine/src/recording/tests/mod.rs::a_recorded_click_lands_on_the_click_that_was_heard | нужна звуковая петля: bash docs/voice-loop.sh
 crates/media-engine/src/render/camera_tests.rs::bench_one_camera_file | замер скорости на своём файле
 crates/media-engine/src/render/camera_tests.rs::camera_gallery | картинки для просмотра
 crates/media-engine/src/render/copies_tests.rs::copies_cost | замер, а не проверка

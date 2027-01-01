@@ -167,6 +167,8 @@ pub fn acted(action: &str, shelf: Option<ShelfName>) -> Option<String> {
         "speech.transcribe" => "Transcribed the speech".to_owned(),
         "speech.stop" => "Stopped transcribing".to_owned(),
         "voice.clean" => "Cleaned a voice".to_owned(),
+        "voice.find_unfinished" => "Looked for unfinished recordings".to_owned(),
+        "voice.restore" => "Restored a voice recording".to_owned(),
         "media.import" => "Added files".to_owned(),
         "drawing.import" => "Added a drawing".to_owned(),
         "drawing.refresh" => "Updated a graphic from its file".to_owned(),

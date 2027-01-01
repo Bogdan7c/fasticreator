@@ -192,9 +192,11 @@ mod title_actions;
 mod tracking_desk;
 mod tracking_network;
 mod tracking_repair;
+mod unfinished_voices;
 mod voice_actions;
 mod voice_cleaning;
 mod voice_recording;
+mod voice_takes;
 // Общий маршрут кнопок, shortcut-ов и context menu к существующим владельцам состояния.
 pub(crate) mod cache_desk;
 mod edit_operations;
@@ -262,6 +264,8 @@ pub struct EditorApp {
     last_work: ending::LastWork,
     /// Что осталось с прошлых запусков: о копиях и о пропавшем человеку ещё не сказали.
     left_over: kept_work::AskedAboutLeftOver,
+    /// Записи голоса, которые остались недописанными.
+    unfinished_voices: unfinished_voices::UnfinishedVoices,
     /// Система просит закончить, а работу не положить никуда: что с ней делать, решает человек.
     homeless: Option<crate::ending::NotSafe>,
     /// Версия всей работы, при которой об этом спросили впервые.
@@ -291,6 +295,10 @@ pub struct EditorApp {
     microphone: Box<dyn crate::engine::recorder::VoiceInput>,
     /// Идущая запись голоса.
     voice: Option<voice_recording::VoiceRecording>,
+    /// Законченные записи, чьи файлы ещё дописываются: диск не ответил вовремя, и окно их не ждёт.
+    leaving_voices: Vec<voice_recording::VoiceRecording>,
+    /// Сколько пропало в последней.
+    voice_lost: media_engine::recording::LostSound,
     /// Чем кончилась прошлая запись голоса в этом проекте: об этом спрашивает программа, которая её начала.
     voice_end: Option<protocol::window::VoiceRecordingEnd>,
     /// Движение, которое сейчас ведут рукой.
@@ -721,6 +729,7 @@ impl EditorApp {
                 exports.clone(),
             ),
             left_over: Default::default(),
+            unfinished_voices: Default::default(),
             homeless: None,
             homeless_asked_at: None,
             #[cfg(test)]
@@ -756,6 +765,8 @@ impl EditorApp {
             ),
             microphone: services.microphone,
             voice: None,
+            leaving_voices: Vec::new(),
+            voice_lost: Default::default(),
             voice_end: None,
             hand: record_desk::Hand::default(),
             #[cfg(test)]
@@ -918,6 +929,7 @@ impl EditorApp {
         // Запись закончена раньше, вместе с просьбой открыть другой проект.
         self.voice = None;
         self.voice_end = None;
+        self.voice_lost = Default::default();
         self.shelves.forget_project();
         self.samples.forget_project();
         // Расчёты прежнего проекта к новому не относятся: очередь начинается с нового поколения.
@@ -1140,6 +1152,7 @@ impl EditorApp {
         self.follow_surfaces(ui.ctx());
         self.follow_objects(ui.ctx());
         self.follow_transcript();
+        self.look_for_unfinished_voices();
         self.follow_voice_recording(ui.ctx());
         self.follow_cache(ui.ctx());
         self.follow_kept_physics(ui.ctx());
@@ -1181,6 +1194,7 @@ impl EditorApp {
         self.show_file_question(ui);
         self.show_homeless_question(ui);
         self.show_left_over(ui);
+        self.show_unfinished_voices(ui);
         // Export modal рисуется последним: он блокирует ввод в панели и показывает общий task list.
         self.show_export_dialog(ui);
         // Вопрос о закрытии стоит выше окна экспорта, из которого его могли вызвать.
@@ -2318,6 +2332,8 @@ mod track_drag_tests;
 #[cfg(test)]
 mod load_tests;
 #[cfg(test)]
+mod still_frame_tests;
+#[cfg(test)]
 mod window_cost_tests;
 // Сквозная provider boundary проверка: UI sync передаёт source metadata сервису без Project.
 #[cfg(test)]
@@ -2371,6 +2387,8 @@ mod outside_tests;
 #[cfg(test)]
 mod own_lut_tests;
 #[cfg(test)]
+mod panel_width_tests;
+#[cfg(test)]
 mod picking_tests;
 #[cfg(test)]
 mod pin_tests;
@@ -2398,6 +2416,8 @@ mod icon_sheet_tests;
 // Окно, которое закрывает система: настоящий соседний процесс и настоящий сигнал.
 #[cfg(test)]
 mod ending_tests;
+#[cfg(test)]
+mod rest_tests;
 // Тесты работы с файлом проекта: запись, чтение, предупреждение и autosave.
 #[cfg(test)]
 mod save_tests;

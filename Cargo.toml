@@ -93,6 +93,8 @@ sound = { path = "crates/sound" }
 svg-picture = { path = "crates/svg-picture" }
 # Шаблон графики одним файлом: опись, монтаж, картинки и шрифты.
 template-file = { path = "crates/template-file" }
+# Система сама говорит, что личный файл или папка переменились: обходить их по часам незачем.
+notify = { version = "9.0", default-features = false }
 # Причины отказа с текстом для человека.
 thiserror.workspace = true
 

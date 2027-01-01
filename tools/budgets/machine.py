@@ -56,6 +56,7 @@ def watch_program(pid, seconds, name, notebook):
         "wakes": seen.wakes,
         "card_ms": seen.card_ms,
         "memory_mb": seen.memory_mb,
+        "awake": seen.awake,
     }
     with Path(notebook).open("a", encoding="utf-8") as lines:
         lines.write(json.dumps(told, ensure_ascii=False) + "\n")
@@ -81,7 +82,10 @@ def watched(notebook):
             words = f"{name}: {what}"
             if values:
                 value = Interval(values[0], values[len(values) // 2], values[-1])
-                rows.append(measured(f"live_{key}.{name}", words, unit, value, note=f"замеров {len(values)}"))
+                note = f"замеров {len(values)}"
+                if key == "wakes" and (awake := told_awake([run.get("awake", {}) for run in runs])):
+                    note = f"{note}; {awake}"
+                rows.append(measured(f"live_{key}.{name}", words, unit, value, note=note))
             else:
                 rows.append(unknown(f"live_{key}.{name}", words, "узла видеокарты в /dev/dri не видно"))
     return Section("живые программы, открытые человеком", rows)

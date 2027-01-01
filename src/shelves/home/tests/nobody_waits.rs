@@ -102,6 +102,8 @@ fn the_owner_survives_a_panic() {
         lists: every,
         effects: every,
         templates: every,
+        // Проверка его не дождётся: чужое замечают по новостям диска.
+        quiet: Duration::from_secs(3600),
     };
     let _hands = ShelfHands::start(&home, pace).unwrap();
     let answer = || {

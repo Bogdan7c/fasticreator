@@ -48,8 +48,18 @@ struct Kept {
     shelf: ProxyShelf,
     /// С какими форматами справилась видеокарта. Кладёт их сюда поток планов.
     trials: Option<FormatTrials>,
+    /// Лучший из форматов по слову службы. Оно одно на всех, кто спрашивает: разные ответы отменяли бы друг друга без конца.
+    best: Option<FilmFormat>,
     /// Последняя неудача, о которой человеку ещё не сказали.
     loss: Option<Loss>,
+}
+
+impl Kept {
+    /// Пока служба молчит или её нет, отвечают сами пробы.
+    fn best_format(&self) -> Option<FilmFormat> {
+        self.best
+            .or_else(|| self.trials.as_ref().map(FormatTrials::best))
+    }
 }
 
 /// Копия, которая не вышла.
@@ -65,6 +75,7 @@ impl KnownProxies {
         let kept = Arc::new(Mutex::new(Kept {
             shelf,
             trials: None,
+            best: None,
             loss: None,
         }));
         let planned = Planned::new(Planner::fresh(&kept, notes));
@@ -142,7 +153,7 @@ impl KnownProxies {
             rules: rules.clone(),
             edition: kept.shelf.edition(),
             shelf: kept.shelf.clone(),
-            best: kept.trials.as_ref().map(FormatTrials::best),
+            best: kept.best_format(),
         }
     }
 
@@ -164,6 +175,7 @@ impl KnownProxies {
 
     /// Лучший из форматов видеокарты теперь этот. Зовёт служба: окно могли и свернуть.
     pub fn writes_with(&self, best: FilmFormat) {
+        self.kept().best = Some(best);
         self.planned.asks_again(|asked| asked.best = Some(best));
     }
 
@@ -527,6 +539,31 @@ mod tests {
         std::thread::sleep(Duration::from_millis(30));
         assert_eq!(*bench.known.plan(), ProxyPlan::default());
         assert!(!bench.home.path().join("trials").exists());
+    }
+
+    /// Окно спрашивает в каждом кадре, служба после каждого ответа говорит, каким форматом пишут. Видеокарту ради монтажа без единого файла не открывали, и о
+    /// формате окно само не знает. Разойдись они в этом, каждый отменял бы вопрос другого, а готовый план звал бы новый кадр: окно рисовало бы без остановки.
+    #[test]
+    fn a_window_and_a_service_do_not_argue_about_the_format() {
+        let bench = Bench::new("proxies-in-peace");
+        let titles_only = Project::new(Default::default());
+        let titles_only = timeline_of(&titles_only, &Shelves::within("/nonexistent"));
+        let titles_only = Arc::new(titles_only.unwrap());
+        let off = ProxyRules {
+            in_use: false,
+            ..rules()
+        };
+        for (montage, rules) in [(titles_only, rules()), (bench.montage(), off)] {
+            for _ in 0..6 {
+                bench.known.seek(Some(&montage), &rules);
+                std::thread::sleep(Duration::from_millis(10));
+                bench.known.writes_with(FilmFormat::Av1);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        // О каждом монтаже — раз, и ещё раз, когда о формате узнали впервые.
+        let answers = bench.called.load(Ordering::SeqCst);
+        assert!(answers <= 3, "одно и то же посчитали {answers} раз");
     }
 
     /// О монтаже, которого на экране нет, отвечают один раз и только спросившему: план того, что показано, остаётся на месте.

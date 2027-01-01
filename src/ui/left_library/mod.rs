@@ -71,7 +71,7 @@ pub use actions::{EffectPlace, GapsAction, LibraryAction, SpeechCorrection, Tran
 // Импортируем данные карточки: панель собирает ряды по ним.
 use cards::{CardRow, grid_card, grid_row_height, list_row, list_row_height};
 use tabs::tab_button;
-use toolbar::{labelled_icon_button, library_actions_row};
+use toolbar::{labelled_icon_button, labelled_icon_width, library_actions_row};
 
 /// Что панель библиотеки сделала за кадр.
 ///

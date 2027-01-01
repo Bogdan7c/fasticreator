@@ -274,3 +274,52 @@ fn readiness_is_not_claimed_while_it_is_counted_again() {
     );
     until(&mut bench.window, "готовности", is_ready);
 }
+
+/// Проверяемый отрезок повторяется, а человек начал говорить внутри него. Край отрезка — не конец фразы: монтаж играет дальше, и запись идёт. После неё отрезок прежний и сам не
+/// включается.
+#[test]
+fn a_repeated_range_does_not_cut_the_speaker_off() {
+    let mut bench = Bench::new("originals-voice");
+    bench.window.seek(0.5);
+    bench.window.press(Modifiers::NONE, Key::I);
+    bench.window.seek(2.5);
+    bench.window.press(Modifiers::NONE, Key::O);
+    bench.window.click("Original");
+    bench.window.settle();
+    bench.finish();
+    let device = device(&mut bench.window);
+    until(&mut bench.window, "показа", |_| {
+        device.state().phase == PlaybackPhase::Playing
+    });
+    let folder = crate::test_support::TempDir::new("originals-voice");
+    let app = bench.window.app();
+    app.data_folder = Some(folder.path().to_owned());
+    app.change_settings(|own| own.voice.countdown_seconds = 0);
+    let microphone = app.fake_microphone.clone();
+    bench.window.press(Modifiers::NONE, Key::R);
+    microphone.state().phase = media_engine::recording::RecordingPhase::Recording;
+    until(
+        &mut bench.window,
+        "речи дальше отрезка",
+        |window| window.app().state.player.playhead() > seconds(4.0),
+    );
+    let app = bench.window.app();
+    assert!(
+        app.voice.as_ref().is_some_and(|voice| voice.is_rolling()),
+        "запись оборвали"
+    );
+    assert_eq!(device.state().phase, PlaybackPhase::Playing);
+    bench.window.press(Modifiers::NONE, Key::R);
+    let failed = media_engine::error::EngineError::Microphone("gone".into());
+    microphone.state().phase = media_engine::recording::RecordingPhase::Failed(failed);
+    until(&mut bench.window, "конца записи", |window| {
+        window.app().voice.is_none()
+    });
+    bench.window.settle();
+    assert_ne!(
+        device.state().phase,
+        PlaybackPhase::Playing,
+        "включился сам"
+    );
+    assert!(checked(&mut bench.window).is_some(), "отрезок забыт");
+}

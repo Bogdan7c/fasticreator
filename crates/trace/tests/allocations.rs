@@ -9,8 +9,8 @@ use std::{
     time::{Duration, Instant},
 };
 use trace::{
-    FrameId, JobId, Label, Level, Loss, LossReason, Lost, OperationId, Recorder, Subsystem, Value,
-    Writer,
+    FrameId, JobId, Label, Level, Loss, LossReason, Lost, OperationId, Recorder, Start, Subsystem,
+    Value, Writer,
 };
 
 static CALLBACK: Label = Label::thread(Subsystem::Sound, "test.sound_callback");
@@ -160,4 +160,27 @@ fn a_writer_taken_in_advance_never_allocates_not_even_for_its_first_record() {
         assert_eq!(allocated, 0);
     });
     assert_eq!(recorder.status().written, 4000);
+}
+
+/// Первая запись после тишины будит того, кто журнал читает, — тоже без памяти.
+#[test]
+fn waking_a_sleeping_reader_allocates_nothing() {
+    let recorder = open_recorder(1, 64);
+    let writer = recorder.writer(&CALLBACK).unwrap();
+    trace::declare(&[&UNDERRUN]);
+    let (asleep, is_asleep) = std::sync::mpsc::channel();
+    let reader = recorder.reader(Start::Now);
+    std::thread::scope(|scope| {
+        let sleeper = scope.spawn(move || {
+            let nap = reader.nap().expect("журнал пуст");
+            asleep.send(()).unwrap();
+            nap.sleep(None);
+        });
+        is_asleep.recv().unwrap();
+        let allocated = allocations_in(|| {
+            writer.event(&UNDERRUN).send();
+        });
+        assert_eq!(allocated, 0);
+        sleeper.join().unwrap();
+    });
 }

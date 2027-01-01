@@ -241,6 +241,11 @@ impl Service {
         Client::connect(Local::at(&self.address), entrance, settings())
     }
 
+    /// Номер процесса.
+    pub fn id(&self) -> u32 {
+        self.program.as_ref().unwrap().id()
+    }
+
     /// Убивает на месте: проститься служба не успеет.
     pub fn kill(mut self) {
         let mut program = self.program.take().unwrap();

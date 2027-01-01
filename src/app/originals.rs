@@ -214,6 +214,11 @@ impl EditorApp {
         let Some(check) = &mut self.originals.check else {
             return;
         };
+        if self.voice.is_some() {
+            // Пока человек говорит, отрезок не играет сам и не повторяется: повтор оборвал бы запись на полуслове. После неё всё как было.
+            (check.was_running, check.plays_when_ready) = (false, false);
+            return;
+        }
         let was_running = std::mem::replace(&mut check.was_running, is_running);
         if is_running {
             // Уже смотрит сам.
@@ -231,6 +236,10 @@ impl EditorApp {
 
     /// Пробел внутри проверяемого отрезка играет до его конца, а не до конца монтажа.
     pub(super) fn keep_within_check(&mut self, action: TransportAction) {
+        // Под запись голоса монтаж играет дальше края отрезка: конец проверки — не конец фразы.
+        if self.voice.is_some() {
+            return;
+        }
         let Some(check) = &mut self.originals.check else {
             return;
         };
