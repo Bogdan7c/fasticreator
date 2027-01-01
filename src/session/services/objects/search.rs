@@ -266,7 +266,7 @@ pub struct SearchErrand {
     first: Arc<First>,
 }
 
-pub(super) struct Search(pub Firsts);
+pub(super) struct Search(pub Firsts<First>);
 
 impl Craft for Search {
     type Input = SearchInput;
@@ -494,6 +494,7 @@ impl SearchErrand {
                     }),
                     path,
                     checked: Vec::new(),
+                    made_from: None,
                 });
                 let edit = TrackingEdit::Add {
                     object,

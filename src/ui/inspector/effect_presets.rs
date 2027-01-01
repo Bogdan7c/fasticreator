@@ -1,5 +1,6 @@
 //! Наборы настроек в меню эффекта: наведение примеряет набор в просмотре, щелчок надевает его.
 use super::{knob_owner::KnobOwner, live_preview::LivePreview, rows::Edits};
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::{
     config::AppConfig,
     effect_presets::EffectPresets,
@@ -63,10 +64,14 @@ pub(super) fn show(
     edits: &mut Edits,
 ) {
     let config = menu.config;
+    let names = menu.owner.leads_to();
     menu_header(ui, "Presets", config);
     if menu.availability.is_enabled() {
-        show_saved(ui, menu, effect, edits);
-        if menu_row(ui, "Reset to defaults", config).clicked() {
+        deed::leading(ui, names, |ui| show_saved(ui, menu, effect, edits));
+        if menu_row(ui, "Reset to defaults", config)
+            .leads_to(names)
+            .clicked()
+        {
             edits.commands.extend(menu.owner.reset());
             ui.close();
         }
@@ -75,7 +80,11 @@ pub(super) fn show(
     let Some(subject) = menu.owner.subject() else {
         return;
     };
-    if let Some(name) = name_field::show(ui, opener, "New preset name", config).entered {
+    if let Some(name) = deed::leading(ui, &["shelf.put"], |ui| {
+        name_field::show(ui, opener, "New preset name", config)
+    })
+    .entered
+    {
         let selection = menu.owner.keyed_selection();
         edits.preset = Some(PresetRequest::Save {
             subject,
@@ -89,7 +98,9 @@ pub(super) fn show(
 fn show_saved(ui: &mut Ui, menu: &PresetMenu<'_>, effect: Id, edits: &mut Edits) {
     for preset in menu.presets.of(effect) {
         let row = menu_row(ui, &preset.name, menu.config);
-        if delete_button(ui, &row, &preset.name, menu.config) {
+        if deed::leading(ui, &["shelf.remove"], |ui| {
+            delete_button(ui, &row, &preset.name, menu.config)
+        }) {
             let name = preset.name.clone();
             edits.preset = Some(PresetRequest::Forget { effect, name });
             continue;

@@ -19,6 +19,10 @@ pub struct Domain {
     pub high: [f32; 3],
 }
 
+essence::essence! {
+    struct Domain { low, high }
+}
+
 impl Domain {
     pub const UNIT: Self = Self {
         low: [0.0; 3],
@@ -47,6 +51,23 @@ pub struct Stage {
     side: u32,
     domain: Domain,
     colors: Vec<[f32; 3]>,
+}
+
+impl essence::Essence for Stage {
+    fn tell(&self, words: &mut essence::Words<'_>) {
+        let Self {
+            side,
+            domain,
+            colors,
+        } = self;
+        words.open();
+        words.field("side", side);
+        words.field("domain", domain);
+        words.close();
+        // Точек бывают десятки тысяч: байтами короче.
+        let shares = colors.iter().flatten();
+        words.bytes(shares.flat_map(|share| share.to_le_bytes()));
+    }
 }
 
 impl Stage {
@@ -80,6 +101,14 @@ pub struct Lut {
     curve: Option<Stage>,
     cube: Option<Stage>,
     print: u64,
+}
+
+essence::essence! {
+    struct Lut { curve, cube }
+    apart {
+        name: "подпись человека",
+        print: "следует из чисел",
+    }
 }
 
 impl PartialEq for Lut {
@@ -185,6 +214,10 @@ pub enum LutInput {
     Screen,
     /// Свет клипа, снова упакованный в Log камеры: для таблиц, которые проявляют сами.
     Log(Profile),
+}
+
+essence::essence! {
+    enum LutInput { Screen, Log(part) }
 }
 
 fn checked(

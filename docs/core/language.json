@@ -2245,6 +2245,18 @@
         ],
         "summary": "Маска едет за предметом. `null` — стоит сама."
       },
+      "mask.looks_right": {
+        "creates": [],
+        "example": {"clip":"clip:1","mask":"mask:2"},
+        "input": {
+          "additionalProperties": false,
+          "properties": {"clip":{"$ref":"#/input_types/ClipRef"},"mask":{"$ref":"#/input_types/MaskRef"}},
+          "required": ["clip","mask"],
+          "type": "object"
+        },
+        "refusals": ["clip.not_found","mask.needs_picture","mask.not_found","mask.shape_wrong","track.locked"],
+        "summary": "Говорит, что предмет вырезан верно и теперь, хотя показали его на прежнем видео: файл с тех пор подменили. Маску это не меняет, с неё уходит только пометка."
+      },
       "mask.remove": {
         "creates": [],
         "example": {"clip":"clip:1","mask":"mask:1"},
@@ -2415,7 +2427,7 @@
       },
       "media.recognize": {
         "creates": [],
-        "example": {"content":"10485760-00112233445566778899aabbccddeeff","media":"media:1"},
+        "example": {"content":"10485760-00112233445566778899aabbccddeeff","media":"media:2"},
         "input": {
           "additionalProperties": false,
           "properties": {"content":{"$ref":"#/input_types/ContentMark"},"media":{"$ref":"#/input_types/MediaRef"}},
@@ -4450,6 +4462,18 @@
         "refusals": ["clip.not_found","follow.rejected","track.locked"],
         "summary": "Кладёт клип внутрь поверхности, за которой он едет, или растягивает по её углам."
       },
+      "tracking.looks_right": {
+        "creates": [],
+        "example": {"object":"tracked_object:1"},
+        "input": {
+          "additionalProperties": false,
+          "properties": {"object":{"$ref":"#/input_types/TrackedObjectRef"}},
+          "required": ["object"],
+          "type": "object"
+        },
+        "refusals": ["tracked_object.not_found"],
+        "summary": "Говорит, что путь предмета верен и теперь, хотя найден по прежнему видео: файл с тех пор подменили. Путь это не меняет, с него уходит только пометка."
+      },
       "tracking.mend": {
         "creates": [],
         "example": {
@@ -4505,6 +4529,29 @@
         },
         "refusals": ["tracked_object.not_found"],
         "summary": "Переименовывает предмет."
+      },
+      "tracking.retrack": {
+        "creates": [],
+        "example": {
+          "object": "tracked_object:1",
+          "path": [
+            {
+              "from": "1s",
+              "is_surface_sure": true,
+              "pose": {"place":{"x":0.01,"y":0.0},"rotation":0.0,"scale":1.0},
+              "surface": [{"x":-0.09,"y":-0.05},{"x":0.11,"y":-0.05},{"x":0.11,"y":0.05},{"x":-0.09,"y":0.05}],
+              "trust": "sure"
+            }
+          ]
+        },
+        "input": {
+          "additionalProperties": false,
+          "properties": {"object":{"$ref":"#/input_types/TrackedObjectRef"},"path":{"$ref":"#/input_types/ObjectPath"}},
+          "required": ["object","path"],
+          "type": "object"
+        },
+        "refusals": ["tracked_object.not_found"],
+        "summary": "Ставит предмету путь, найденный заново от первой рамки по тому видео, которое в файле теперь. Кадры, проверенные на прежнем, забываются. Само такое ищет работа\n`tracking.object.track_again`."
       },
       "transition.add": {
         "creates": ["transition","motion"],
@@ -18383,6 +18430,11 @@
         }
       ]
     },
+    "ContentMark": {
+      "description": "Примета содержимого файла: размер в байтах, дефис и 32 шестнадцатеричных знака. У переехавшего файла она та же, у другого под прежним именем — другая.",
+      "pattern": "^[0-9]+-[0-9a-f]{32}$",
+      "type": "string"
+    },
     "Contour": {
       "description": "Замкнутая линия: точки по порядку обхода, не меньше трёх.",
       "items": {"$ref":"#/output_types/ContourPoint"},
@@ -20060,6 +20112,18 @@
         }
       ]
     },
+    "MadeFrom": {
+      "description": "По какому видео это посчитано. Файл под прежним именем могли подменить другим.",
+      "oneOf": [
+        {"const":"current_video","description":"По тому, которое в файле и сейчас.","type":"string"},
+        {
+          "const": "former_video",
+          "description": "По прежнему: на нынешнем оно может приходиться мимо.",
+          "type": "string"
+        },
+        {"const":"unknown","description":"Файл ещё не смотрели.","type":"string"}
+      ]
+    },
     "Mark": {
       "description": "Номер булавки, зоны или силы внутри клипа и число в её подписи. Номер выдаёт проект, поэтому во входе его не бывает:\nбулавку, зону и силу заводят `pin.add`, `copies.add_zone` и `particles.add_force`.",
       "properties": {
@@ -20226,6 +20290,11 @@
         "clip": {"$ref":"#/output_types/ObjectId"},
         "contour": {"$ref":"#/output_types/Contour","default":[]},
         "follow": {"anyOf":[{"$ref":"#/output_types/Follow"},{"type":"null"}],"default":null},
+        "made_from": {
+          "anyOf": [{"$ref":"#/output_types/MadeFrom"},{"type":"null"}],
+          "default": null,
+          "description": "По какому видео найден путь, за которым она едет, или на каком показали то, что она вырезает. Нет этого — от видео она не зависит."
+        },
         "mask": {"$ref":"#/output_types/ObjectId"},
         "object": {"anyOf":[{"$ref":"#/output_types/MaskObject"},{"type":"null"}],"default":null},
         "owner": {"$ref":"#/output_types/MaskOwnerView"},
@@ -20277,6 +20346,11 @@
       "description": "Файл библиотеки.",
       "properties": {
         "color": {"$ref":"#/output_types/SourceColor"},
+        "content": {
+          "anyOf": [{"$ref":"#/output_types/ContentMark"},{"type":"null"}],
+          "default": null,
+          "description": "Примета содержимого файла. Нет её — файл ещё не смотрели."
+        },
         "duration": {"$ref":"#/output_types/Length"},
         "effects": {"$ref":"#/output_types/StackView","description":"Правки, общие для всех клипов этого файла."},
         "frame_rate": {"anyOf":[{"$ref":"#/output_types/FrameRate"},{"type":"null"}],"default":null},
@@ -22062,6 +22136,7 @@
           "type": "array"
         },
         "drawn_at": {"$ref":"#/output_types/SourceMoment"},
+        "made_from": {"$ref":"#/output_types/MadeFrom","description":"По какому видео найден путь."},
         "name": {"type":"string","x-content":true},
         "object": {"$ref":"#/output_types/ObjectId"},
         "outline": {"$ref":"#/output_types/Outline"},
@@ -22069,7 +22144,7 @@
         "source": {"$ref":"#/output_types/ObjectId"},
         "surface": {"anyOf":[{"$ref":"#/output_types/SurfaceFit"},{"type":"null"}],"default":null}
       },
-      "required": ["object","name","source","drawn_at","outline","path"],
+      "required": ["object","name","source","drawn_at","outline","path","made_from"],
       "type": "object"
     },
     "TransitionKindView": {

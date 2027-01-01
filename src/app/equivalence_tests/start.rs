@@ -3,11 +3,14 @@
 use super::{speaker::Op, stand::prepared, *};
 use crate::model::{
     ids::MediaId,
+    knowledge::Knowledge,
     media::{MediaKind, MediaSourceSpec, MediaStreams},
-    project::{ClipSpec, MediaPlace, NewTrackPlace, Speed, TrackKind},
+    project::{ClipSpec, MediaPlace, NewTrackPlace, Place, Speed, TrackKind},
     settings::FrameSize,
     shape::{Shape, ShapeKind},
 };
+use document::{editor::Basis, file_stamp::ContentMark};
+use protocol::Command;
 use serde_json::json;
 
 /// Всё в стартовом проекте длится столько.
@@ -50,6 +53,8 @@ impl Start {
         let streams = MediaStreams::only(MediaKind::Audio);
         let source = MediaSourceSpec::new(TONE, streams, range.end());
         let source = source.with_path(tone_file.to_str().unwrap());
+        // Как и у всякого взятого файла: что в нём лежит, проект уже знает.
+        let source = source.with_mark(ContentMark::at(&tone_file));
         let source = project.add_source(source).unwrap();
         let sound = ClipSpec::media(TONE, source, range, Time::ZERO, Speed::NORMAL)
             .with_stream(MediaKind::Audio);
@@ -73,16 +78,19 @@ impl Start {
 
     /// Тот же проект, где с третьей секунды под фигурой идёт видео. Такое декодирует процессор: кадры с ним сверяют и там, где видеокарта программная.
     pub(super) fn with_street() -> Self {
+        Self::with_street_seen_as(ContentMark::at(&street_file()))
+    }
+
+    /// То же, но проект помнит в этом файле вот такое содержимое.
+    fn with_street_seen_as(content: Option<ContentMark>) -> Self {
         let mut start = Self::plain();
-        let file = media_engine::test_support::media(
-            STREET,
-            "-f lavfi -i testsrc2=s=640x360:r=30:d=2 -c:v ffv1 -pix_fmt yuv420p",
-        );
+        let file = street_file();
         let half = TimeRange::new(seconds(LENGTH / 2.0), seconds(LENGTH)).unwrap();
         let streams = MediaStreams::only(MediaKind::Video);
         let source = MediaSourceSpec::new(STREET, streams, seconds(LENGTH / 2.0));
         let source = source.with_video_frame_size(FrameSize::new(640, 360).unwrap());
         let source = source.with_path(file.to_str().unwrap());
+        let source = source.with_mark(content);
         let source = start.project.add_source(source).unwrap();
         let clip = ClipSpec::media(STREET, source, half, Time::ZERO, Speed::NORMAL);
         let track = start.project.add_track(TrackKind::Video, "V1");
@@ -93,7 +101,30 @@ impl Start {
 
     /// В том же видео известна машина. Полсекунды её не видно: с первой секунды файла, а это третья секунда монтажа.
     pub(super) fn with_a_lost_car() -> Self {
-        let start = Self::with_street();
+        Self::with_street().with_a_car()
+    }
+
+    /// Та же машина, но нашли её в прежнем видео: с тех пор его подменили другим той же длины и с теми же потоками.
+    pub(super) fn with_a_car_from_the_former_video() -> Self {
+        let former = Self::with_street_seen_as(Some(former_content()));
+        former.with_a_car().with_the_file_replaced()
+    }
+
+    /// Файл на диске уже другой, и проект об этом узнал.
+    fn with_the_file_replaced(self) -> Self {
+        let now = ContentMark::at(&street_file()).expect("видео");
+        let file = json!({
+            "has_video": true,
+            "duration": format!("{}s", LENGTH / 2.0),
+            "frame_size": { "width": 640, "height": 360 },
+            "content": now.to_string(),
+        });
+        let media = format!("media:{}", self.street.expect("видео").value());
+        self.edited_while_closed(&[("media.renew", json!({ "media": media, "file": file }))])
+    }
+
+    fn with_a_car(self) -> Self {
+        let start = self;
         let street = start.street.expect("видео");
         let point = |frame: u32| {
             json!({
@@ -120,7 +151,7 @@ impl Start {
             },
             "path": (0..60).map(point).collect::<Vec<_>>(),
         });
-        start.prepared(&[("tracking.add", json!({ "object": car, "at": "2s" }))])
+        start.edited_while_closed(&[("tracking.add", json!({ "object": car, "at": "2s" }))])
     }
 
     /// Клип с этим видео.
@@ -132,14 +163,24 @@ impl Start {
 
     /// На том же видео щелчком отмечен предмет, который надо вырезать.
     pub(super) fn with_a_shown_object() -> Self {
-        let start = Self::with_street();
+        Self::with_street().showing_an_object()
+    }
+
+    /// Тот же предмет, но отметили его на прежнем видео.
+    pub(super) fn with_an_object_from_the_former_video() -> Self {
+        let former = Self::with_street_seen_as(Some(former_content()));
+        former.showing_an_object().with_the_file_replaced()
+    }
+
+    fn showing_an_object(self) -> Self {
+        let start = self;
         let street = start.street_clip();
         let mask = json!({
             "shape": "object",
             "object": { "shown_at": "0s", "clues": [{ "at": [0.5, 0.5], "side": "object" }] },
         });
         let add = json!({ "clip": id(street), "owner": "clip", "mask": mask });
-        start.prepared(&[("mask.add", add)])
+        start.edited_while_closed(&[("mask.add", add)])
     }
 
     /// Вырезанный предмет и клип, на котором он отмечен.
@@ -179,11 +220,42 @@ impl Start {
         )
     }
 
+    /// Правки, пока проект нигде не открыт. Служб рядом нет, и файлов никто не сверяет: иначе проект, который помнит прежнее видео, исправили бы раньше, чем в нём что-нибудь нашли.
+    fn edited_while_closed(mut self, commands: &[Op]) -> Self {
+        let commands = commands.iter().map(|(op, input)| Command {
+            op: (*op).to_owned(),
+            input: input.clone(),
+            created_as: None,
+        });
+        let knowledge = Knowledge::default();
+        let stage = operations::Stage {
+            snapshot: &self.project,
+            place: Place::MAIN,
+            variant: VariantId::MAIN,
+            basis: Basis::Final(&knowledge),
+        };
+        let done = operations::perform(stage, &commands.collect::<Vec<_>>());
+        self.project = done.expect("правка языка").document;
+        self
+    }
+
     /// Тот же проект после этих операций языка. Исполняет их ядро без окна: стартовый проект не строят тем, что проверяют.
     pub(super) fn prepared(mut self, commands: &[Op]) -> Self {
         self.project = prepared(self.project, commands);
         self
     }
+}
+
+fn street_file() -> std::path::PathBuf {
+    media_engine::test_support::media(
+        STREET,
+        "-f lavfi -i testsrc2=s=640x360:r=30:d=2 -c:v ffv1 -pix_fmt yuv420p",
+    )
+}
+
+/// Содержимое видео, которого на диске больше нет.
+fn former_content() -> ContentMark {
+    format!("10-{:032x}", 1).parse().expect("примета")
 }
 
 /// Номер клипа таким, каким его называют в просьбах.

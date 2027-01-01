@@ -9,6 +9,8 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+# Какие слова о звуке входят в отпечаток посчитанной физики.
+essence = { path = "../essence" }
 # Ручки узла — те же, что у эффектов: одно описание для интерфейса, ключей и файла проекта.
 property = { path = "../property" }
 serde = { version = "1", features = ["derive"] }

@@ -464,6 +464,8 @@ impl WindowController {
         seat: Seat,
         command: EditorCommand,
     ) -> Result<CommandOutcome, Refused> {
+        #[cfg(test)]
+        super::reached::note_command(&command);
         if seat.variant != self.sight.variant {
             // Руки в другой ветке нет, и правка там сама по себе.
             return self.apply_beside_gesture(seat, command);
@@ -500,6 +502,8 @@ impl WindowController {
         package: &Package,
         command: &EditorCommand,
     ) -> Result<CommandOutcome, Refused> {
+        #[cfg(test)]
+        super::reached::note_command(command);
         let taking = |batch: &mut Batch| batch.take(command.clone()).map(drop);
         let done = self.session.run(self.link, package, taking);
         self.follow();
@@ -528,6 +532,8 @@ impl WindowController {
         if !self.gesture_active() {
             return self.apply_at(self.seat(), command);
         }
+        #[cfg(test)]
+        super::reached::note_command(&command);
         let taking = |batch: &mut Batch| batch.take(command.clone()).map(drop);
         let frame = self.session.preview(self.link, taking);
         self.follow();
@@ -603,6 +609,11 @@ impl WindowController {
             Next::File(file) => file.view,
             Next::New(_) => WindowView::USUAL,
         };
+        #[cfg(test)]
+        super::reached::note(match &next {
+            Next::File(_) => "project.open",
+            Next::New(_) => "project.new",
+        });
         self.home.replace(&self.host, next, leaving)?;
         self.view = ClientView::default();
         self.view.draw_in(view.preview_quality);
@@ -628,6 +639,11 @@ impl WindowController {
 
     pub(super) fn begin_save(&mut self, to: Destination) -> Result<Saving, NotBegun> {
         let (view, cause) = (self.view.kept(), Cause::client(self.link.client()));
+        #[cfg(test)]
+        super::reached::note(match &to {
+            Destination::OwnFile => "project.save",
+            _ => "project.save_as",
+        });
         // Человек просит о том проекте, который видит.
         let about = self.sight.project;
         let saving = self

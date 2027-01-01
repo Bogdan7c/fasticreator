@@ -13,6 +13,10 @@ pub struct EffectFiles {
     pub shaders: BTreeMap<String, Arc<str>>,
 }
 
+essence::essence! {
+    struct EffectFiles { description, shaders }
+}
+
 impl EffectFiles {
     pub fn new<'a>(
         description: &str,

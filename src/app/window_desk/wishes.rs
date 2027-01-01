@@ -43,6 +43,7 @@ impl EditorApp {
                 self.apply_transport_action(TransportAction::Pause);
                 Ok(())
             }
+            // Сюда она приходит второй раз: человек уже видел, кто просит.
             WindowWish::Record(_) => self.record_wanted(by, context),
             WindowWish::StopRecording => self.stop_recording_wanted(by),
         }

@@ -14,6 +14,10 @@ pub enum Side {
     LeftOf,
 }
 
+essence::essence! {
+    enum Side { Below, Above, RightOf, LeftOf }
+}
+
 impl Side {
     pub const ALL: [Self; 4] = [Self::Below, Self::Above, Self::RightOf, Self::LeftOf];
 
@@ -57,6 +61,10 @@ pub struct Beside {
     pub side: Side,
     /// Просвет в точках проекта. Отрицательный — внахлёст.
     pub gap: f32,
+}
+
+essence::essence! {
+    struct Beside { pieces, side, gap }
 }
 
 /// Дальше этого просвет не разводят: клип ушёл бы за любой кадр.

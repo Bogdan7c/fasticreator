@@ -22,6 +22,10 @@ pub enum TextUnit {
     Copy,
 }
 
+essence::essence! {
+    enum TextUnit { Letter, Word, Line, Whole, Part, Copy }
+}
+
 impl TextUnit {
     /// Части титра.
     pub const ALL: [Self; 4] = [Self::Letter, Self::Word, Self::Line, Self::Whole];
@@ -49,6 +53,10 @@ pub enum MoveOrder {
     /// Эти два — только для копий: у букв место в строке и так идёт слева направо.
     LeftToRight,
     TopToBottom,
+}
+
+essence::essence! {
+    enum MoveOrder { Forward, Backward, FromCenter, ToCenter, Random, LeftToRight, TopToBottom }
 }
 
 impl MoveOrder {
@@ -122,6 +130,10 @@ pub struct Movement {
     pub easing: Easing,
     /// Как рисуются линии, если движение их рисует.
     pub draw: DrawStyle,
+}
+
+essence::essence! {
+    struct Movement { pose, unit, order, duration, overlap, easing, draw }
 }
 
 inherits!(Movement { pose, unit, order, duration, overlap, easing, draw; });

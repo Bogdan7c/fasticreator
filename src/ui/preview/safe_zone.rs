@@ -1,5 +1,6 @@
 //! Что закроет площадка: рамка свободного места в кадре и выбор зоны.
 use super::PreviewAction;
+use crate::widgets::deed::LeadsTo as _;
 use crate::widgets::number_field::parse_value;
 use crate::{
     config::AppConfig,
@@ -65,12 +66,18 @@ pub(super) fn menu(
     menu.set_width(MENU_WIDTH);
     let shown = document.shown_zone();
     let mut chosen = None;
-    if menu_marked_row(menu, "No safe zone", shown.is_none(), config).clicked() {
+    if menu_marked_row(menu, "No safe zone", shown.is_none(), config)
+        .leads_to(&["format.set_zone"])
+        .clicked()
+    {
         chosen = Some(None);
     }
     for preset in presets {
         let is_shown = shown.is_some_and(|zone| zone.name == preset.name);
-        if menu_marked_row(menu, &preset.name, is_shown, config).clicked() {
+        if menu_marked_row(menu, &preset.name, is_shown, config)
+            .leads_to(&["format.set_zone"])
+            .clicked()
+        {
             chosen = Some(Some(preset.clone()));
         }
     }

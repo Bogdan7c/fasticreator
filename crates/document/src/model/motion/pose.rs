@@ -19,6 +19,10 @@ pub struct Pose {
     pub drawn: f32,
 }
 
+essence::essence! {
+    struct Pose { x, y, scale, rotation, blur, opacity, drawn }
+}
+
 impl Pose {
     /// На своём месте.
     pub const REST: Self = Self {

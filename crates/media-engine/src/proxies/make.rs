@@ -99,6 +99,7 @@ pub(crate) fn proxy_part(
             break None;
         }
     };
+    let matrix = writer.matrix();
     // Медленный кодер почти всю работу делает здесь: он копил кадры, а отдаёт их только теперь.
     writer.finish_in_steps(&mut || {
         progress(1.0);
@@ -111,6 +112,7 @@ pub(crate) fn proxy_part(
         original,
         starts,
         end,
+        matrix,
     };
     shelf.put(part, &about, unfinished.path())
 }

@@ -87,7 +87,10 @@ impl FrameRenderer {
             open.awaited = false;
         }
         Ok(shown.map(|(picture, decode_path)| ClipPictures {
-            pictures: vec![(picture.drawn_for(drawn.original, wanted.at()), 1.0)],
+            pictures: vec![(
+                picture.drawn_for((drawn.original, drawn.matrix), wanted.at()),
+                1.0,
+            )],
             from: wanted.at(),
             until: None,
             decode_path,

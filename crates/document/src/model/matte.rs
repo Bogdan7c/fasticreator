@@ -12,6 +12,10 @@ pub enum MatteReading {
     Brightness,
 }
 
+essence::essence! {
+    enum MatteReading { Shape, Brightness }
+}
+
 /// Чьей картинкой клип вырезан.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Matte {
@@ -22,6 +26,10 @@ pub struct Matte {
     pub is_inverted: bool,
     /// Показывать ли саму маску: обычно она нужна только своей формой.
     pub shows_source: bool,
+}
+
+essence::essence! {
+    struct Matte { pieces, reading, is_inverted, shows_source }
 }
 
 impl Matte {

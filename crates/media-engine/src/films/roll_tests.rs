@@ -100,6 +100,26 @@ fn files_change_under_one_coder() {
     }
 }
 
+/// MOV эти кодеки обещает, а на заголовке отказывает. Ролик лежит там, где их и правда пишут, и любая программа видит в нём те же цвета.
+#[test]
+fn what_mov_only_promises_is_written_elsewhere() {
+    let known = processor_coders();
+    for name in ["libvpx", "libvpx-vp9", "libsvtav1"] {
+        if !known.iter().any(|own| own.name == name) {
+            continue;
+        }
+        let folder = Folder::new(name);
+        let path = folder.0.join("film");
+        let mut roll = roll((name, RARELY));
+        roll.begin(&path).unwrap();
+        for frame in 0..5 {
+            roll.add(&picture(frame)).unwrap();
+        }
+        roll.finish().unwrap();
+        shows(&path, &[0, 1, 2, 3, 4]);
+    }
+}
+
 /// Кусок бросили на полпути: от него ничего не осталось, а следующий цел.
 #[test]
 fn an_abandoned_film_leaves_nothing_and_harms_nobody() {

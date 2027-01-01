@@ -1,4 +1,5 @@
 //! Поле, в котором исправляют слова прямо на их месте в тексте.
+use crate::widgets::deed::LeadsTo as _;
 use crate::widgets::keyboard::take_keyboard;
 use crate::{
     config::AppConfig,
@@ -7,7 +8,8 @@ use crate::{
     ui::left_library::{LibraryAction, SpeechCorrection, TranscriptAction},
 };
 use egui::{
-    Area, Context, FontId, Id, Key, Order, Pos2, Response, TextEdit, Ui, Vec2,
+    Area, Context, FontId, Id, Key, Order, Pos2, Response, TextEdit, Ui, Vec2, WidgetInfo,
+    WidgetType,
     text::{CCursor, CCursorRange},
     text_edit::TextEditState,
 };
@@ -102,7 +104,10 @@ fn field(ui: &Ui, memory: Id, at: Pos2, text: &mut String, config: &AppConfig) -
             .id(field_id())
             .font(font)
             .desired_width(width);
-        frame.show(ui, |ui| ui.add(edit)).inner
+        let drawn = frame.show(ui, |ui| ui.add(edit));
+        let named = WidgetInfo::labeled(WidgetType::TextEdit, true, "Correct the words");
+        drawn.inner.widget_info(|| named.clone());
+        drawn.inner.leads_to(&["media.fix_speech"])
     });
     area.inner
 }

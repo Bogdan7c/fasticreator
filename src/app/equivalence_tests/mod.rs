@@ -28,6 +28,7 @@ use protocol::VariantId;
 
 mod compare;
 mod compare_tests;
+mod controls;
 mod coverage;
 mod eye;
 mod intents;

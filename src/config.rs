@@ -62,6 +62,16 @@ pub struct LayoutConfig {
     pub pointing: PointingLayout,
     pub works: WorksLayout,
     pub variants: VariantsLayout,
+    /// Знак на клипе, у которого что-то держится на прежнем видео.
+    pub former_mark: FormerMarkLayout,
+}
+
+/// Знак в углу клипа.
+#[derive(Debug, Clone)]
+pub struct FormerMarkLayout {
+    pub side: f32,
+    /// Отступ от краёв клипа.
+    pub inset: f32,
 }
 
 /// Как сжимаются ряды инспектора в узкой панели.
@@ -356,6 +366,10 @@ impl Default for LayoutConfig {
                 roomy_slider: 56.0,
                 shortest_slider: 24.0,
                 narrowest_label: 60.0,
+            },
+            former_mark: FormerMarkLayout {
+                side: 16.0,
+                inset: 3.0,
             },
             variants: VariantsLayout {
                 menu_width: 250.0,

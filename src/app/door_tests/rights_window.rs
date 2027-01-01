@@ -7,7 +7,7 @@ use crate::{
     workspace::SettingsHome,
 };
 use egui::{Key, Modifiers, accesskit::Role};
-use egui_kittest::kittest::NodeT as _;
+use egui_kittest::kittest::{By, NodeT as _};
 use protocol::{ClientRule, Decision};
 
 /// Что карточка говорит о ступени, правах по-своему, сроке и папках.
@@ -349,7 +349,11 @@ fn a_limit_of_ones_own_is_typed_and_kept_in_bounds() {
     // Подпись слева стоит по середине списка, а не выше его.
     right_line(window, Right::ReadFrames);
     let row = right_row(window, Right::ReadFrames);
-    let name = row.get_by_label("  Give out at most").rect();
+    let label = By::new()
+        .label("  Give out at most")
+        .include_labels()
+        .role(Role::Label);
+    let name = row.get(label).rect();
     let list = row.get_by_value("Other…").rect();
     assert!(
         (name.center().y - list.center().y).abs() <= 1.5,

@@ -3,6 +3,7 @@ use super::{
     KEY_HALF_SIZE, LaneContext,
     hand::{self, show_menu},
 };
+use crate::widgets::deed::LeadsTo as _;
 use crate::{
     model::{
         keyframe::{Cycle, Easing, EasingPreset, KeyframeParameter, ShownKey},
@@ -105,6 +106,7 @@ pub(super) fn show_lane(
             let label = format!("Keyframe: {label} at {at:.2} s");
             WidgetInfo::labeled(WidgetType::Button, true, label)
         });
+        let response = response.leads_to(&["key.move"]);
         hand::pick(ui, &response, selection, state);
         let playhead = state.player.playhead();
         let menu = KeyMenu::of_key(context.clip, parameter, key.at, playhead);
@@ -243,6 +245,7 @@ fn show_segment(
         let label = format!("Easing: {label} from {seconds:.2} s");
         WidgetInfo::labeled(WidgetType::Button, !context.locked, label)
     });
+    let response = response.leads_to(&["key.set_easing"]);
     let theme = &context.config.theme;
     let color = if response.hovered() {
         theme.accent

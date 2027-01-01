@@ -1,5 +1,6 @@
 //! Поля окна экспорта: куда, какой отрезок и в каком виде записать.
 
+use crate::widgets::spoken;
 use std::path::PathBuf;
 
 use egui::{Align, ComboBox, Layout, Response, TextEdit, Ui, Vec2};
@@ -160,7 +161,7 @@ pub(in crate::ui) fn row(
                     cell.colored_label(config.theme.text_secondary, caption);
                 },
             );
-            fields(row);
+            spoken::called(row, caption, fields);
         },
     );
 }

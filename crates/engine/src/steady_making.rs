@@ -32,6 +32,8 @@ const WIDEST_WINDOW: f64 = 2.0;
 #[derive(Debug)]
 struct MadePath(Arc<Steadied>);
 
+essence::essence! { struct MadePath(path) }
+
 impl SteadyPath for MadePath {
     fn place(&self, moment: Time, point: MaskVector) -> MaskVector {
         let moved = self.0.place(to_media_time(moment), to_engine(point));

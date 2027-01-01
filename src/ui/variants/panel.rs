@@ -2,6 +2,7 @@
 //!
 //! Панель стоит на месте инспектора. Строки приходят готовыми, а здесь их рисуют и помнят выбор человека ([`Taking`]).
 use super::{VariantWish, changes, dispute};
+use crate::widgets::deed::LeadsTo as _;
 use crate::{
     config::AppConfig,
     state::variants::{ChangeRow, ChangedObject, Company, Comparison, Reading, Spot, Taking, Tick},
@@ -367,6 +368,11 @@ fn line(ui: &mut Ui, config: &AppConfig, line: Line<'_>) -> Clicks {
     } else {
         response
     };
+    let response = if line.spot.is_some() {
+        response.leads_to(&["player.seek"])
+    } else {
+        response
+    };
     let goes_to = line.spot.filter(|_| response.clicked());
     if line.spot.is_some() {
         response.on_hover_cursor(CursorIcon::PointingHand);
@@ -441,7 +447,8 @@ fn footer(
             // Ветку могли поправить, пока кнопку держали нажатой. Отпустили её уже над другим выбором — это не согласие на него.
             line.push_id(taking.turn(), |line| {
                 let look = ButtonLook::Accent;
-                if labelled_button(line, None, &label, look, ready, config).clicked() {
+                let take = labelled_button(line, None, &label, look, ready, config);
+                if take.leads_to(&["variant.accept"]).clicked() {
                     wishes.push(VariantWish::Take);
                 }
             });

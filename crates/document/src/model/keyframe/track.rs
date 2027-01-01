@@ -94,6 +94,8 @@ impl KeyValue for KnobValue {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TimeShift(i64);
 
+essence::essence! { struct TimeShift(own) }
+
 impl TimeShift {
     pub const fn between(from: Time, to: Time) -> Self {
         Self(to.ticks().saturating_sub(from.ticks()))
@@ -154,6 +156,10 @@ pub struct Keyframe<V = f32> {
     pub easing: Easing,
 }
 
+essence::essence! {
+    struct Keyframe<V> { at, value, easing }
+}
+
 /// Упорядоченные ключи одной ручки, не больше одного на момент.
 ///
 /// До первого ключа держится его значение, после последнего — его. Пустая дорожка означает,
@@ -163,6 +169,10 @@ pub struct KeyframeTrack<V = f32> {
     keys: Vec<Keyframe<V>>,
     /// Что идёт после последнего ключа. `None` — значение стоит.
     pub(super) repeat: Option<Repeat>,
+}
+
+essence::essence! {
+    struct KeyframeTrack<V> { keys, repeat }
 }
 
 /// Ключи двух правок одной кривой, по одному на момент: перенесённый ключ занимает и старое своё место, и новое. Кривую, у

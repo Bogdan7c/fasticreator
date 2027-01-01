@@ -341,7 +341,7 @@ fn old_edit(expected: &Value) -> Value {
 fn an_edit_for_a_revision_of_a_former_run_is_refused() {
     let table = Table::new("serve-revision");
     let (machine, mine) = (&table.machine, &table.mine);
-    machine.write_settings("[project]\nautosave = false\n");
+    machine.write_settings("autosave = false\n");
     let service = machine.serve(Some(mine));
     let staying = Staying::connect(&service, &table.helper);
     let client = &staying.client;

@@ -119,7 +119,7 @@ impl FrameRenderer {
             open.awaited = false;
         }
         Ok(shown.map(|(picture, decode_path)| FilePicture {
-            picture: picture.standing_for(light.original, light.from),
+            picture: picture.standing_for((light.original, light.matrix), light.from),
             from: light.from,
             until: light.until,
             decode_path,

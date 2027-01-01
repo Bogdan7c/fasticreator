@@ -71,6 +71,7 @@ src/app/icon_sheet_tests.rs::capture_icon_sheet | Рисует лист знач
 src/app/load_tests.rs::selection_cost_of_three_thousand_clips | замер, а не проверка
 src/app/window_cost_tests.rs::window_cost | замер, а не проверка
 src/app/window_cost_tests.rs::window_cost_beside_a_branch | замер, а не проверка
+src/app/window_cost_tests.rs::window_cost_beside_the_inspector | замер, а не проверка
 src/app/playback_tests.rs::write_live_project | готовит файл для ручного запуска
 src/app/title_tests.rs::title_inspector_picture | пишет картинку в FASTICREATOR_GALLERY
 src/app/visual_tests.rs::capture_visual_candidates | Explicit candidate generator; inspect images before copying any accepted golden

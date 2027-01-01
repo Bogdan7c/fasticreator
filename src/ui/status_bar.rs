@@ -1,11 +1,15 @@
 //! Тонкая служебная полоса внизу окна: параметры проекта и последний отклик команды.
 
-use egui::{Align, CursorIcon, Id, Label, Layout, RichText, Sense, Ui, UiBuilder};
+use egui::{
+    Align, CursorIcon, FontSelection, Id, Label, Layout, RichText, Sense, Ui, UiBuilder, Vec2,
+    WidgetText,
+};
 
 use super::{program_notes, works_strip};
 use crate::config::AppConfig;
 use crate::model::project::Project;
 use crate::state::{UiState, pointing::NoteWish, proxies::ProxyProgress, works::AwaitedNumber};
+use crate::widgets::deed::LeadsTo as _;
 
 const TEXT_SIZE: f32 = 11.0;
 /// Подписи стоят на одной линии с содержимым панелей над ними.
@@ -25,6 +29,8 @@ pub enum StatusWish {
     StopWork(AwaitedNumber),
     /// Щёлкнули по итогу видео: его хотят разглядеть.
     Exports,
+    /// Согласились на то, что предлагает сообщение.
+    Offer,
 }
 
 /// Рисует полосу. `waits_for` — что человеку закончить, прежде чем смотреть, на что указала программа.
@@ -117,7 +123,27 @@ fn notice(ui: &mut Ui, state: &UiState, config: &AppConfig) -> Option<StatusWish
         .color(config.theme.text_primary);
     let shown = Label::new(shown).truncate().show_tooltip_when_elided(false);
     let leads_to_exports = state.exports_told.as_ref() == Some(text);
-    let label = if leads_to_exports {
+    let offer = state.notice_offer();
+    let mut is_taken = false;
+    let label = if let Some(offer) = offer {
+        // Кнопка стоит сразу за словами. Длинные слова уступают ей место: без неё сообщение остаётся жалобой.
+        let button = RichText::new(offer.label()).size(TEXT_SIZE);
+        let width = WidgetText::from(button.clone())
+            .into_galley(ui, None, f32::INFINITY, FontSelection::Default)
+            .size()
+            .x;
+        let room = width + 2.0 * ui.spacing().button_padding.x + ui.spacing().item_spacing.x;
+        let words = Vec2::new(
+            (ui.available_width() - room).max(0.0),
+            ui.available_height(),
+        );
+        let line = Layout::left_to_right(Align::Center);
+        let label = ui.allocate_ui_with_layout(words, line, |place| place.add(shown));
+        let button = ui.button(button).leads_to(offer.leads_to());
+        let button = button.on_hover_text(offer.hint());
+        is_taken = button.clicked();
+        label.inner
+    } else if leads_to_exports {
         let label = ui.add(shown.sense(Sense::click()));
         label.on_hover_cursor(CursorIcon::PointingHand)
     } else {
@@ -127,5 +153,8 @@ fn notice(ui: &mut Ui, state: &UiState, config: &AppConfig) -> Option<StatusWish
         Some(detail) => label.on_hover_text(format!("{text}\n{detail}")),
         None => label.on_hover_text(text),
     };
+    if is_taken {
+        return Some(StatusWish::Offer);
+    }
     (leads_to_exports && label.clicked()).then_some(StatusWish::Exports)
 }

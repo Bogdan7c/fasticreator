@@ -58,6 +58,7 @@ mod zones_canvas;
 
 // Импортируем базовую раскладку, геометрию, ввод и текстуру egui.
 use crate::model::knowledge::KnownProject;
+use crate::widgets::deed::LeadsTo as _;
 use egui::{
     Align, Align2, FontId, Layout, Popup, PopupCloseBehavior, Pos2, Rect, Sense, Ui, Vec2,
     load::SizedTexture,
@@ -285,11 +286,17 @@ pub fn show(
                 menu_separator(menu, config);
                 let label = "Preview effects on hover";
                 let is_on = state.library.hover_previews;
-                if menu_switch_row(menu, label, is_on, config).clicked() {
+                if menu_switch_row(menu, label, is_on, config)
+                    .leads_to(&["settings.set"])
+                    .clicked()
+                {
                     actions.push(PreviewAction::ToggleHoverPreviews);
                 }
                 let label = "Select clips on the picture";
-                if menu_switch_row(menu, label, state.canvas.picks_clips, config).clicked() {
+                if menu_switch_row(menu, label, state.canvas.picks_clips, config)
+                    .leads_to(&["settings.set"])
+                    .clicked()
+                {
                     actions.push(PreviewAction::TogglePicturePicking);
                 }
                 menu_separator(menu, config);
@@ -534,6 +541,7 @@ fn aspect_menu(
                 frame_size == preset.frame_size(),
                 config,
             )
+            .leads_to(&["project.set"])
             .clicked()
             {
                 // Владелец документа заменит только размер кадра.

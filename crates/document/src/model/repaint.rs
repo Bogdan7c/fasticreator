@@ -97,6 +97,10 @@ pub struct Repaint {
     keyframes: KnobKeyframes,
 }
 
+essence::essence! {
+    struct Repaint { values, keyframes }
+}
+
 impl Inherit for Repaint {
     fn inherited(&self, then: &Self, now: &Self, way: Way) -> Self {
         Self {

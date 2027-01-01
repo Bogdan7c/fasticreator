@@ -16,9 +16,15 @@ pub struct WordTime {
     pub end: Time,
 }
 
+essence::essence! {
+    struct WordTime { text, start, end }
+}
+
 /// Отрезки по порядку текста, без наложений.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WordTimes(Vec<WordTime>);
+
+essence::essence! { struct WordTimes(own) }
 
 impl WordTimes {
     /// Времена из файла или от распознавания. `None` — они не подходят к тексту.

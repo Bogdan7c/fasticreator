@@ -14,6 +14,7 @@ use super::{
     sections::{clip_spec, show_clip_number},
     selection_view::{InspectorSelection, PropertyValue},
 };
+use crate::widgets::deed::LeadsTo as _;
 use crate::{
     config::AppConfig,
     editor::{EditorAction, EditorCommand},
@@ -158,7 +159,10 @@ fn axes_menu(
     };
     Popup::context_menu(&response).show(|menu| {
         menu.set_min_width(MENU_WIDTH);
-        if menu_row(menu, action, config).clicked() {
+        if menu_row(menu, action, config)
+            .leads_to(&["clip.set_place_axes"])
+            .clicked()
+        {
             let commands = selection
                 .clips()
                 .map(|clip| EditorCommand::SetClipPlaceAxes {

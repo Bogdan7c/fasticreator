@@ -144,11 +144,13 @@ pub(crate) fn print_part<L: CopyLook>(
             Some(_) => {}
         }
     };
+    let matrix = writer.matrix();
     writer.finish()?;
     let about = About {
         original: ribbon.original,
         starts,
         end,
+        matrix,
     };
     drop(ribbon);
     shelf.put(part, &about, unfinished.path())

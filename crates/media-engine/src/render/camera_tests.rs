@@ -123,6 +123,36 @@ fn changing_the_profile_changes_a_paused_frame() {
     );
 }
 
+/// Ролик камеры, которая пишет MJPEG: цвет в нём лежит как в снимке, в BT.601 и во всех кодах. Кадр крупный: мелкий приняли бы за BT.601 и без пометки.
+fn film_of_a_jpeg_camera(pixels: &str) -> PathBuf {
+    media(
+        &format!("jpeg-camera-{pixels}.avi"),
+        &format!(
+            "-f lavfi -i color=0xC83C28:s=1280x720:r=30:d=1,\
+scale=out_color_matrix=bt601:out_range=pc,format={pixels} -c:v mjpeg -q:v 2"
+        ),
+    )
+}
+
+fn keeps_the_colour_of_a_jpeg_camera(pixels: &str) {
+    let shown = draw(film_of_a_jpeg_camera(pixels), None, 0.0);
+    assert_color(shown.at(0.5, 0.5), [0xC8, 0x3C, 0x28]);
+}
+
+/// Полный и половинный цвет видеоблоку не по силам: такой файл читает процессор.
+#[test]
+fn a_film_of_a_jpeg_camera_keeps_its_colours() {
+    for pixels in ["yuvj422p", "yuvj444p"] {
+        keeps_the_colour_of_a_jpeg_camera(pixels);
+    }
+}
+
+/// Самый обычный MJPEG читает видеоблок.
+#[test]
+fn a_usual_film_of_a_jpeg_camera_keeps_its_colours_too() {
+    keeps_the_colour_of_a_jpeg_camera("yuvj420p");
+}
+
 /// Полосы шириной в один пиксель: при урезанной цветности соседи окрасили бы друг друга.
 #[test]
 fn full_chroma_keeps_thin_coloured_lines() {

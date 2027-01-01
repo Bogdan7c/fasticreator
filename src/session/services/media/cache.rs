@@ -2,6 +2,7 @@
 //!
 //! До проекта им дела нет: кеш у всех один. Считать очищенное заново велит `tools.afresh`, а сколько кеш занимает, помнит [`CacheShelf`]: спрашивать об этом диск
 //! не надо ни окну, ни другим службам.
+use crate::session::works::of_project::{OfProject, Turned};
 use crate::{
     engine::{
         cache_care::{Allowance, CacheCare, CacheFill, CacheKind, CacheUsage, Swept},
@@ -348,16 +349,18 @@ pub(super) struct TidyErrand(Allowance);
 #[derive(Default)]
 pub(super) struct Tidy {
     /// Какой проект открыт и с каких пор: нужное ему с тех пор отмечено.
-    opened: Mutex<Option<(ProjectTurn, SystemTime)>>,
+    opened: Mutex<(OfProject, Option<SystemTime>)>,
 }
 
 impl Tidy {
     fn allowance(&self, rules: CacheRules, project: ProjectTurn) -> Allowance {
         let mut opened = self.opened.lock().unwrap_or_else(PoisonError::into_inner);
-        let since = match *opened {
-            Some((known, since)) if known == project => since,
-            _ => opened.insert((project, SystemTime::now())).1,
-        };
+        let (known, since) = &mut *opened;
+        // Срок отсчитывают заново только с новым проектом: опоздавший его не сдвигает.
+        if known.turn_to(project) == Turned::Newer {
+            *since = None;
+        }
+        let since = *since.get_or_insert_with(SystemTime::now);
         Allowance {
             limit: rules.limit,
             room: Allowance::room_in(rules.limit),
@@ -439,5 +442,23 @@ impl Craft for Tidy {
     #[cfg(test)]
     fn trial(&self) -> crate::session::works::proof::Trial {
         crate::session::works::proof::Trial::Beside
+    }
+}
+
+#[cfg(test)]
+mod late_tests {
+    use super::*;
+    use crate::session::works::of_project::two_turns;
+
+    /// Срок, с которого нужное проекту отмечено, опоздавшая уборка о прежнем проекте не сдвигает: иначе отмеченное раньше сошло бы за ненужное.
+    #[test]
+    fn a_late_tidying_does_not_move_the_opening_time() {
+        let (former, newer) = two_turns();
+        let tidy = Tidy::default();
+        let rules = crate::session::works::fake::settings().now().media.cache;
+        let since = tidy.allowance(rules, newer).opened;
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        assert_eq!(tidy.allowance(rules, former).opened, since);
+        assert_eq!(tidy.allowance(rules, newer).opened, since);
     }
 }

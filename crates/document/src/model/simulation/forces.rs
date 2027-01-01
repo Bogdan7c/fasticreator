@@ -15,6 +15,8 @@ const PREFIX: &str = "force-";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ForceNumber(u64);
 
+essence::essence! { struct ForceNumber(own) }
+
 impl ForceNumber {
     /// `None` — номеров с нуля не бывает.
     pub fn new(number: u64) -> Option<Self> {

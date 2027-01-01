@@ -6,6 +6,7 @@ use super::{
     row::{DOT_WIDTH, FOLDER_INDENT, MARK_SIZE, Switch},
 };
 use crate::widgets::clicks::Clicks as _;
+use crate::widgets::deed::LeadsTo as _;
 use crate::{
     editor::EditorCommand,
     model::{
@@ -64,6 +65,7 @@ impl EffectList<'_> {
         let switch = Switch {
             title: name,
             enabled: folder.enabled,
+            leads_to: "effect_folder.set_enabled",
         };
         if self.switch(ui, &row, switch) {
             let enabled = !folder.enabled;
@@ -121,7 +123,10 @@ impl EffectList<'_> {
         Popup::context_menu(row).show(|menu| {
             menu.set_min_width(MENU_WIDTH);
             menu.spacing_mut().item_spacing.y = 2.0;
-            if menu_row(menu, "Rename", self.config).clicked() {
+            if menu_row(menu, "Rename", self.config)
+                .leads_to(&["effect_folder.rename"])
+                .clicked()
+            {
                 self.start_typing(menu, Named::Folder(folder.id), folder.name.as_str());
             }
             // Звуковые эффекты работают только друг за другом: выбирать им не из чего.
@@ -132,7 +137,10 @@ impl EffectList<'_> {
                     (FolderOrder::SideBySide, "Side by side"),
                 ] {
                     let is_current = folder.order == order;
-                    if menu_marked_row(menu, label, is_current, self.config).clicked() {
+                    if menu_marked_row(menu, label, is_current, self.config)
+                        .leads_to(&["effect_folder.set_order"])
+                        .clicked()
+                    {
                         edits
                             .commands
                             .push(self.edit(folder.id, FolderEdit::Order(order)));
@@ -140,11 +148,16 @@ impl EffectList<'_> {
                 }
             }
             menu_separator(menu, self.config);
-            for (label, edit) in [
-                ("Ungroup", FolderEdit::Dissolve),
-                ("Remove with contents", FolderEdit::Remove),
+            for (label, edit, name) in [
+                ("Ungroup", FolderEdit::Dissolve, "effect_folder.dissolve"),
+                (
+                    "Remove with contents",
+                    FolderEdit::Remove,
+                    "effect_folder.remove",
+                ),
             ] {
-                if menu_row(menu, label, self.config).clicked() {
+                let row = menu_row(menu, label, self.config).leads_to(&[name]);
+                if row.clicked() {
                     edits.commands.push(self.edit(folder.id, edit));
                 }
             }

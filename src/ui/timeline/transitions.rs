@@ -10,6 +10,7 @@ use crate::model::creative::{Joint, Transition};
 use crate::model::project::{LinkPolicy, Project, Track};
 use crate::model::time::Time;
 use crate::state::UiState;
+use crate::widgets::deed::LeadsTo as _;
 use crate::widgets::menu::menu_row;
 use egui::{
     Color32, CursorIcon, Painter, PointerButton, Pos2, Rangef, Rect, Sense, Shape, Stroke,
@@ -158,8 +159,12 @@ fn show_bar(
     response.widget_info(|| {
         WidgetInfo::labeled(WidgetType::Button, true, format!("Transition: {label}"))
     });
+    let response = response.leads_to(&["transition.set_duration"]);
     response.context_menu(|menu| {
-        if menu_row(menu, "Remove transition", ctx.config).clicked() {
+        if menu_row(menu, "Remove transition", ctx.config)
+            .leads_to(&["transition.remove"])
+            .clicked()
+        {
             let command = remove_transition(ctx.document, transition.id(), links);
             actions.push(EditorAction::Command(command).into());
             menu.close();

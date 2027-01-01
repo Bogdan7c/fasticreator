@@ -163,18 +163,19 @@ fn edits_and_seeks_during_playback_do_not_stop_it() {
 #[test]
 fn shuttle_runs_backwards_and_fast() {
     let player = player(counter_timeline());
-    player.seek(seconds(2.0));
+    player.seek(seconds(3.0));
     player.play(-1.0);
-    let numbers = std::cell::RefCell::new(Vec::new());
+    let mut numbers = Vec::new();
+    // Часы идут по стенному времени, а опоздавшие кадры пропускаются: сколько их успеет за отрезок монтажа, зависит от
+    // занятости машины. Поэтому ждут самих кадров (и что отмотка ушла назад), а в запасе у неё все три секунды до нуля.
     wait_for(&player, |status| {
         if status.phase == PlaybackPhase::Playing {
-            numbers
-                .borrow_mut()
-                .extend(status.frame.as_ref().map(frame_number));
+            numbers.extend(status.frame.as_ref().map(frame_number));
         }
-        (status.position < seconds(1.5)).then_some(())
+        let has_enough = numbers.len() > 3 && status.position < seconds(2.5);
+        // Дошли до начала: больше кадров не будет, и проверка ниже скажет, сколько их было.
+        (has_enough || status.position == MediaTime::ZERO).then_some(())
     });
-    let numbers = numbers.into_inner();
     assert!(
         numbers.len() > 3 && numbers.windows(2).all(|pair| pair[0] > pair[1]),
         "{numbers:?}"

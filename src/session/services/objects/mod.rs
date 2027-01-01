@@ -4,6 +4,7 @@
 //! | --- | --- |
 //! | [`search`] | `tracking.object.search`: находит обведённое на всех кадрах и заводит предмет |
 //! | [`repair`] | `tracking.object.repair`: ищет заново плохой кусок пути |
+//! | [`track_again`] | `tracking.object.track_again`: ищет заново весь путь, когда видео подменили |
 //! | [`card`] | Есть ли на чём считать: отказ видеокарты и её появление приходят в любом порядке |
 //! | [`claims`] | Кого уже чинят: второй починки того же предмета не берут |
 //! | [`path`] | Чтение `tracking.path`: что уже нашли, пока поиск идёт |
@@ -35,6 +36,7 @@ mod replaced;
 pub mod search;
 mod seeking;
 pub mod steady;
+pub mod track_again;
 #[cfg(test)]
 pub(in crate::session) mod trials;
 pub mod uncut;
@@ -58,9 +60,11 @@ use steady::{KnownSteady, SteadyMeans};
 pub(super) fn all() -> Vec<Served> {
     // Поиск продолжает и то, что начала привязка: память о просьбах у них одна.
     let firsts = Firsts::default();
+    let claims = claims::Claims::default();
     let mut all = vec![
         Served::by(search::Search(firsts.clone())),
-        Served::by(repair::Repair::default()),
+        Served::by(repair::Repair::sharing(&claims)),
+        Served::by(track_again::TrackAgain::sharing(&claims)),
         Served::by(matching::Match),
         Served::by(aim::attach::AttachDropped(firsts)),
     ];
@@ -178,6 +182,7 @@ impl ObjectMemory {
     /// То, что эти службы помнят о проекте, переходит на этот. Маски и пути поиска называют проект в самом ответе, им переходить незачем.
     pub(in crate::session) fn opens(&self, project: ProjectTurn) {
         self.steady.opens(project);
+        self.masks.opens(project);
     }
 
     /// Как идут маски и накидки.

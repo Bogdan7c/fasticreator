@@ -20,6 +20,19 @@ pub enum EffectAction {
 }
 
 impl EffectAction {
+    /// Имена языка, до которых доводит действие. Пусто — оно только показывает файлы.
+    pub const fn leads_to(self) -> &'static [&'static str] {
+        match self {
+            Self::CheckAgain => &["effect.check"],
+            Self::Update => &["effect.set_code", "transition.set_kind", "motion.change"],
+            Self::UpdateEverywhere => &["effect.update_everywhere"],
+            Self::SaveToLibrary => &["shelf.put"],
+            Self::DuplicateAndEdit => &["shelf.put", "effect.set_code", "effect.replace"],
+            Self::Export => &["shelf.export"],
+            Self::ViewSource => &[],
+        }
+    }
+
     /// Правит ли действие сам монтаж: на запертой дорожке такие недоступны.
     pub const fn changes_the_clip(self) -> bool {
         match self {

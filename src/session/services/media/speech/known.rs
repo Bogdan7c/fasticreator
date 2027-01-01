@@ -3,6 +3,7 @@
 //! Сам по себе редактор ничего не слушает. Пока об этом не попросили, берут только то, что уже лежит на диске, и то когда текст кому-то нужен. После просьбы текст догоняет
 //! монтаж сам: до остановки, до другой модели или до другого проекта.
 use crate::session::works::asker::{Asker, Whose};
+use crate::session::works::of_project::{OfProject, Turned};
 use crate::{
     engine::speech::{SpeechListening, SpeechMaterial, speech_print},
     model::ids::MediaId,
@@ -93,7 +94,7 @@ impl Asked {
 
 #[derive(Default)]
 struct Known {
-    project: Option<ProjectTurn>,
+    project: OfProject,
     /// Кто велел слушать то, чего на диске нет. Ни одного действующего — новое не слушают.
     listeners: Vec<Listening>,
     /// Нужен ли кому-то готовый текст. Однажды понадобился — догоняет монтаж, пока открыт проект.
@@ -230,7 +231,7 @@ impl Speech {
                 && view.files == known.files
                 && view.prints.contains(&(variant, print))
         };
-        let is_whole = known.project == Some(project)
+        let is_whole = known.project.is(project)
             && settled.is_some_and(is_known)
             && progress == Some(SpeechProgress::Ready);
         SpeechLook {
@@ -273,7 +274,7 @@ impl Speech {
     ) -> Option<Run> {
         let mut known = self.known();
         self.turn_to(&mut known, project);
-        if known.project != Some(project) {
+        if !known.project.is(project) {
             // Взгляд на прежний проект опоздал: новый уже открыт.
             return None;
         }
@@ -312,12 +313,13 @@ impl Speech {
 
     /// Который проект открыт позже, решил хозяин, когда его открывал: разговор идёт за этим счётом и только вперёд. Опоздавший со своим прежним проектом не меняет ничего.
     fn turn_to(&self, known: &mut Known, project: ProjectTurn) {
-        if known.project.is_some_and(|own| own >= project) {
+        let mut turned_to = known.project;
+        if matches!(turned_to.turn_to(project), Turned::Same | Turned::Late) {
             return;
         }
         self.0.ear.stop();
         *known = Known {
-            project: Some(project),
+            project: turned_to,
             stopped: known.stopped,
             stopped_by: std::mem::take(&mut known.stopped_by),
             ..Known::default()
@@ -364,7 +366,7 @@ impl Speech {
                 *last = (*last).max(talk.number);
             }
         }
-        if known.project != Some(talk.project) {
+        if !known.project.is(talk.project) {
             return;
         }
         match whose {
@@ -497,7 +499,7 @@ pub(super) struct SpeechOrder {
 
 impl Known {
     fn obeys(&self, talk: Talk) -> bool {
-        self.project == Some(talk.project)
+        self.project.is(talk.project)
             && talk.number > self.stopped
             && !self.withdrawn.contains(&talk.number)
     }
@@ -565,7 +567,7 @@ impl InHands<'_> {
     /// Просьбу отменили. Что просили до неё и после, остаётся.
     pub fn gives_way(self) {
         let mut known = self.speech.known();
-        if known.project != Some(self.talk.project) {
+        if !known.project.is(self.talk.project) {
             return;
         }
         known.withdraw(|own| own.number == self.talk.number);

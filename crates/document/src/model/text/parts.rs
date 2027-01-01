@@ -17,6 +17,10 @@ pub struct PartStyle {
     pub color: Option<TextColor>,
 }
 
+essence::essence! {
+    struct PartStyle { family, weight, italic, size, color }
+}
+
 impl PartStyle {
     fn is_plain(&self) -> bool {
         *self == Self::default()
@@ -38,9 +42,15 @@ pub struct TextPart {
     pub style: PartStyle,
 }
 
+essence::essence! {
+    struct TextPart { range, style }
+}
+
 /// Части по порядку, без наложений и пустых мест внутри; соседние одинаковые слиты.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TextParts(Vec<TextPart>);
+
+essence::essence! { struct TextParts(own) }
 
 impl TextParts {
     /// Части из файла. `None` — они не подходят к тексту.

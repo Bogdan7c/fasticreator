@@ -71,7 +71,7 @@ operations! {
             content: ContentMark,
         }
         refuses [VALUE_OUT_OF_RANGE]
-        example { "media": "media:1", "content": "10485760-00112233445566778899aabbccddeeff" };
+        example { "media": "media:2", "content": "10485760-00112233445566778899aabbccddeeff" };
 
         /// Назначает файлам профиль цвета. Изменятся все их клипы.
         "media.set_color" SetMediaColor {

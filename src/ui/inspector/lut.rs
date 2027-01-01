@@ -7,6 +7,7 @@ use crate::model::ids::{ClipId, EffectId};
 use crate::model::lut::LutSettings;
 use crate::model::source_color::SourceColor;
 use crate::widgets::control::Availability;
+use crate::widgets::deed;
 use crate::widgets::menu::{menu_marked_row, menu_separator};
 use color::{LutInput, Profile};
 use egui::Ui;
@@ -40,19 +41,21 @@ pub(super) fn show_input(
         .into_iter()
         .filter(|profile| profile.is_log())
         .map(LutInput::Log);
-    combo_row(ui, config, "Input", label(current), availability, |menu| {
-        for (index, input) in std::iter::once(LutInput::Screen).chain(logs).enumerate() {
-            if index == 1 {
-                menu_separator(menu, config);
+    deed::leading(ui, &["effect.set_lut_input"], |ui| {
+        combo_row(ui, config, "Input", label(current), availability, |menu| {
+            for (index, input) in std::iter::once(LutInput::Screen).chain(logs).enumerate() {
+                if index == 1 {
+                    menu_separator(menu, config);
+                }
+                if menu_marked_row(menu, label(input), input == current, config).clicked() {
+                    edits.commands.push(EditorCommand::SetClipLutInput {
+                        clip: place.clip,
+                        effect: place.effect,
+                        input,
+                    });
+                }
             }
-            if menu_marked_row(menu, label(input), input == current, config).clicked() {
-                edits.commands.push(EditorCommand::SetClipLutInput {
-                    clip: place.clip,
-                    effect: place.effect,
-                    input,
-                });
-            }
-        }
+        })
     });
     let twice = settings.developed_twice(source_color(selection));
     if let Some(profile) = twice {

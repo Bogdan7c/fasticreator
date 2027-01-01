@@ -29,6 +29,10 @@ pub enum PlacePart {
     Room,
 }
 
+essence::essence! {
+    enum PlacePart { Position, Size, Rotation, Crop, Shown, Room }
+}
+
 impl PlacePart {
     /// Чем часть называется, когда она стала своей или снова общей.
     fn properties(self) -> Vec<Property> {
@@ -86,6 +90,10 @@ pub struct Placement {
     pub is_shown: bool,
     /// `None` — клип не титр.
     pub room: Option<TextRoom>,
+}
+
+essence::essence! {
+    struct Placement { style, keyframes, is_shown, room }
 }
 
 impl Default for Placement {
@@ -156,12 +164,20 @@ pub enum Fit {
     Hold(PivotSpot),
 }
 
+essence::essence! {
+    enum Fit { Auto, Fill, Whole, Hold(part) }
+}
+
 /// Что у клипа своё в одном формате.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct OwnPlace {
     pub fit: Fit,
     parts: BTreeSet<PlacePart>,
     place: Placement,
+}
+
+essence::essence! {
+    struct OwnPlace { fit, parts, place }
 }
 
 impl OwnPlace {
@@ -243,11 +259,19 @@ pub(crate) struct Fitted {
     pub(crate) refit: Refit,
 }
 
+essence::essence! {
+    struct Fitted { format, base, auto, shown, refit }
+}
+
 /// Своё у клипа во всех форматах.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct FramePlaces {
     own: BTreeMap<Id, OwnPlace>,
     pub(crate) fitted: Option<Box<Fitted>>,
+}
+
+essence::essence! {
+    struct FramePlaces { own, fitted }
 }
 
 /// Место, которое поправил один, и место, которое поправил другой: каждая часть и каждая её ручка сходятся порознь.
@@ -390,6 +414,10 @@ impl FramePlaces {
 pub(crate) struct Refit {
     pub(crate) growth: f32,
     pub(crate) shift: MaskVector,
+}
+
+essence::essence! {
+    struct Refit { growth, shift }
 }
 
 impl Refit {

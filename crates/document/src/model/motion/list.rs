@@ -20,6 +20,10 @@ pub struct ClipMotions {
     ahead: Time,
 }
 
+essence::essence! {
+    struct ClipMotions { list, ahead }
+}
+
 /// Позы всех частей одного вида в один момент.
 #[derive(Debug, Clone, PartialEq)]
 pub struct UnitPoses {

@@ -71,6 +71,15 @@ impl Project {
         })
     }
 
+    /// То же обо всём пути: его ищут заново целиком.
+    pub fn replaced_whole(&self, object: ObjectId) -> Option<Replaced<'_>> {
+        let known = self.tracked_objects().get(object)?;
+        Some(Replaced {
+            frames: known.path().points(),
+            checked: known.checked().to_vec(),
+        })
+    }
+
     /// Кадр файла в момент монтажа `at` и часть файла, которую клип показывает. `None` — предмета на клипе нет или клип в этот момент не на экране.
     fn watched_at(&self, clip: ClipId, object: ObjectId, at: Time) -> Option<(Time, TimeSpan)> {
         let clip = self.clip(clip).filter(|clip| self.is_trackable(clip))?;

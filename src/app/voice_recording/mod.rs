@@ -175,15 +175,7 @@ impl VoiceRecording {
     }
 
     pub(super) fn view(&self) -> VoiceView {
-        VoiceView {
-            stage: VoiceStage::Preparing,
-            start: self.start,
-            elapsed: Time::ZERO,
-            peaks: Vec::new(),
-            hidden_peaks: 0,
-            track: None,
-            lost: LostSound::default(),
-        }
+        VoiceView::preparing(self.start)
     }
 
     pub(super) const fn turn(&self) -> TakeTurn {

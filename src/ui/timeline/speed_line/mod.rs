@@ -23,6 +23,7 @@ use crate::model::{
 use crate::state::{UiState, speed_line::SpeedDrag};
 use crate::widgets::clicks::Clicks as _;
 use crate::widgets::clip::clip_body;
+use crate::widgets::deed::LeadsTo as _;
 use egui::{CursorIcon, Id, Pos2, Rangef, Rect, Response, Sense, Ui, Vec2, WidgetInfo, WidgetType};
 
 /// Линия не прижимается к самому краю клипа.
@@ -376,6 +377,7 @@ impl SpeedLineView<'_> {
             }
         };
         response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &name));
+        let response = response.leads_to(&["clip.set_speeds"]);
         let response = response.on_hover_and_drag_cursor(cursor);
         if !response.ctx.input(|input| input.pointer.any_down()) {
             response.on_hover_text(format!("{name}\n{hint}"));

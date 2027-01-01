@@ -90,6 +90,10 @@ fn words_of(
         "captions.export" => ("Saved subtitles to a file", "save subtitles to a file"),
         "tracking.object.search" => ("Looked for an object", "look for an object"),
         "tracking.object.repair" => ("Fixed the path of an object", "fix the path of an object"),
+        "tracking.object.track_again" => (
+            "Tracked an object again in the new video",
+            "track an object again in the new video",
+        ),
         "tracking.surface.cover" => ("Studied a surface", "study a surface"),
         "stabilize.study" => ("Studied the camera", "study the camera"),
         "masks.cut_out" => ("Cut out an object", "cut out an object"),

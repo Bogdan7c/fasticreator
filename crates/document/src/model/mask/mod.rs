@@ -30,6 +30,7 @@ pub use stack::MaskStack;
 
 use anchor::AnchorChange;
 
+use crate::file_stamp::ContentMark;
 use crate::model::inherit::inherits;
 use crate::model::weight::weighs;
 use crate::model::{
@@ -54,6 +55,10 @@ pub enum MaskShape {
     /// Точки похожего цвета, где бы они ни были. Цвет берётся у картинки перед эффектом, поэтому
     /// такая маска бывает только у эффекта.
     Color,
+}
+
+essence::essence! {
+    enum MaskShape { Object, Ellipse, Rectangle, Line, Contour, Color }
 }
 
 impl MaskShape {
@@ -115,6 +120,10 @@ pub enum MaskOperation {
     Intersect,
 }
 
+essence::essence! {
+    enum MaskOperation { Add, Subtract, Intersect }
+}
+
 /// К чему приклеена маска.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum MaskAnchor {
@@ -123,6 +132,10 @@ pub enum MaskAnchor {
     Clip,
     /// Стоит в кадре: клип двигается под ней.
     Frame,
+}
+
+essence::essence! {
+    enum MaskAnchor { Clip, Frame }
 }
 
 /// Чья это маска.
@@ -142,6 +155,10 @@ pub struct MaskSettings {
     pub anchor: MaskAnchor,
     /// Действует всё, кроме фигуры.
     pub inverted: bool,
+}
+
+essence::essence! {
+    struct MaskSettings { enabled, operation, anchor, inverted }
 }
 
 inherits!(MaskSettings { enabled, operation, anchor, inverted; });
@@ -314,9 +331,18 @@ pub struct Mask {
     follow: Option<Follow>,
     /// Предмет, который вырезан; только у фигуры [`MaskShape::Object`].
     object: Option<MaskObject>,
+    /// На каком содержимом файла этот предмет показали.
+    made_from: Option<ContentMark>,
 }
 
-compares!(Mask { shape, settings, values, contour, keyframes, poses, follow, object; id });
+essence::essence! {
+    struct Mask { id, shape, settings, values, contour, keyframes, poses, follow, object }
+    apart {
+        made_from: "память о том, по какому содержимому посчитано",
+    }
+}
+
+compares!(Mask { shape, settings, values, contour, keyframes, poses, follow, object, made_from; id });
 
 impl Mask {
     pub(crate) fn new(id: MaskId, template: MaskTemplate) -> Self {
@@ -330,6 +356,7 @@ impl Mask {
             poses: Vec::new(),
             follow: None,
             object: template.object,
+            made_from: None,
         }
     }
 
@@ -376,10 +403,24 @@ impl Mask {
         self.object.as_ref()
     }
 
-    /// Меняет предмет или его край. `false` — это маска другого вида или предмет не назван.
-    pub(crate) fn set_object(&mut self, object: MaskObject) -> bool {
+    /// На каком содержимом файла показали вырезанный предмет.
+    pub const fn made_from(&self) -> Option<ContentMark> {
+        self.made_from
+    }
+
+    pub(crate) const fn set_made_from(&mut self, content: Option<ContentMark>) {
+        self.made_from = content;
+    }
+
+    /// Меняет предмет или его край. `content` — что в файле сейчас. `false` — это маска другого вида или предмет не назван.
+    pub(crate) fn set_object(&mut self, object: MaskObject, content: Option<ContentMark>) -> bool {
         let is_possible = self.shape == MaskShape::Object && object.is_named();
         if is_possible {
+            // Новый край и правки кистью не значат, что человек заново показал предмет.
+            let before = self.object.as_ref();
+            if before.is_none_or(|before| !before.is_shown_as(&object)) {
+                self.made_from = content;
+            }
             self.object = Some(object);
         }
         is_possible
@@ -655,7 +696,7 @@ impl Mask {
 weighs!(Mask {
     heap: [contour, keyframes, poses, object],
     lists: [],
-    plain: [id, shape, settings, values, follow],
+    plain: [id, shape, settings, values, follow, made_from],
     shared: [],
 });
 

@@ -105,6 +105,16 @@ impl ExportSettings {
 }
 
 impl Container {
+    /// Не берёт кодек, хотя FFmpeg за это ручается: в таблице контейнера кодек есть, а на заголовке писатель отказывает (`mov_init`).
+    pub(crate) const fn refuses(self, codec: ffi::AVCodecID) -> bool {
+        use ffi::AVCodecID::{AV_CODEC_ID_AV1, AV_CODEC_ID_VP8, AV_CODEC_ID_VP9};
+        match self {
+            Self::Mov => matches!(codec, AV_CODEC_ID_AV1 | AV_CODEC_ID_VP9 | AV_CODEC_ID_VP8),
+            Self::Mp4 => matches!(codec, AV_CODEC_ID_VP8),
+            Self::Mkv => false,
+        }
+    }
+
     /// Хранит ли он заголовок кодека отдельно от кадров.
     pub(crate) fn needs_global_header(self) -> bool {
         let Ok(name) = std::ffi::CString::new(self.muxer()) else {

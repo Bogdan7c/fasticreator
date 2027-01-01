@@ -1,4 +1,5 @@
 //! Чем службы работают. У окна и у программы без окна инструменты свои, а сами службы одни и те же.
+use super::of_project::{OfProject, Turned};
 use super::{
     attention::Attention,
     draft_book::{Disk, DraftBook},
@@ -269,14 +270,14 @@ impl Afresh {
 /// Что программа уже услышала в файлах открытого проекта: слушать их второй раз долго. Делятся этим окно, которое слушает ради формы волны, и
 /// работы со звуком.
 #[derive(Clone, Default)]
-pub struct Heard(Arc<Mutex<(ProjectTurn, Hearing)>>);
+pub struct Heard(Arc<Mutex<(OfProject, Hearing)>>);
 
 impl Heard {
     /// Известное об этом проекте. В другом номера файлов свои, и прежнее к ним не относится.
     pub fn in_project(&self, project: ProjectTurn) -> Hearing {
         let known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let (about, hearing) = &*known;
-        if *about == project {
+        if about.is(project) {
             hearing.clone()
         } else {
             Hearing::default()
@@ -285,9 +286,42 @@ impl Heard {
 
     pub fn learn(&self, project: ProjectTurn, hearing: &Hearing) {
         let mut known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if known.0 != project {
-            *known = (project, Hearing::default());
+        let (about, learnt) = &mut *known;
+        match about.turn_to(project) {
+            // Работа о прежнем проекте кончилась уже при новом.
+            Turned::Late => return,
+            Turned::Newer => *learnt = Hearing::default(),
+            Turned::First | Turned::Same => {}
         }
-        known.1.join(hearing);
+        learnt.join(hearing);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{
+        media::{MediaKind, MediaSourceSpec, MediaStreams},
+        project::Project,
+        time::Time,
+    };
+    use crate::{session::works::of_project::two_turns, test_support::DirectEdits as _};
+
+    /// Работа прежнего проекта, кончившаяся уже при новом, услышанного в новом не стирает.
+    #[test]
+    fn a_late_hearing_of_the_former_project_keeps_the_new_one() {
+        let (former, newer) = two_turns();
+        let mut film = Project::new(Default::default());
+        let streams = MediaStreams::only(MediaKind::Audio);
+        let spec = MediaSourceSpec::new("voice", streams, Time::from_ticks(9));
+        let media = film.add_source(spec.with_path("/tmp/voice.wav")).unwrap();
+        let content = film.media_source(media).unwrap().content_key();
+        let mut hearing = Hearing::default();
+        hearing.learn(content, &Default::default());
+        let heard = Heard::default();
+        heard.learn(newer, &hearing);
+        heard.learn(former, &Hearing::default());
+        assert!(heard.in_project(newer).knows(content));
+        assert!(!heard.in_project(former).knows(content));
     }
 }

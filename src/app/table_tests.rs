@@ -14,7 +14,7 @@ use crate::{
     workspace::PanelId,
     workspace::WorkspaceAction,
 };
-use egui::{Event, Key, Modifiers, Vec2};
+use egui::{Event, Key, Modifiers, Vec2, accesskit::Role};
 use egui_kittest::kittest::Queryable as _;
 use std::{
     path::PathBuf,
@@ -193,6 +193,36 @@ fn cells_from_a_spreadsheet_are_pasted() {
 
 /// Таблица закрывает монтаж, и где бы ни щёлкнули последним, клавиши монтажа молчат: вставка и повтор легли бы туда, где их не
 /// видно. Ход показа и настройки работают всегда, а Delete относится к карточке библиотеки, если щёлкали по ней.
+/// Имя таблицы меняют там же, где его видят: щёлкнул, напечатал, Enter.
+#[test]
+fn a_table_is_renamed_by_a_click_on_its_name() {
+    let mut studio = Studio::new();
+    studio.write(CITIES);
+    studio.import();
+    let name = studio.tables().next().unwrap().name().to_owned();
+    // В библиотеке выше лежит карточка с тем же именем.
+    let titles = studio.window.harness.get_all_by_label(&name);
+    let title = titles.max_by(|a, b| a.rect().top().total_cmp(&b.rect().top()));
+    title.unwrap().click();
+    studio.window.settle();
+    let all = Modifiers::CTRL | Modifiers::COMMAND;
+    let is_named = |own: &egui_kittest::Node<'_>| own.value().as_deref() == Some(name.as_str());
+    studio
+        .window
+        .harness
+        .get_all_by_role(Role::TextInput)
+        .rfind(is_named)
+        .unwrap()
+        .click();
+    studio.window.settle();
+    studio.window.press(all, Key::A);
+    studio.type_text("Towns");
+    studio.window.press(Modifiers::NONE, Key::Enter);
+    assert_eq!(studio.tables().next().unwrap().name(), "Towns");
+    studio.window.press(Modifiers::CTRL, Key::Z);
+    assert_eq!(studio.tables().next().unwrap().name(), name, "одна отмена");
+}
+
 #[test]
 fn keys_do_not_edit_the_montage_under_a_table() {
     let mut studio = Studio::new();

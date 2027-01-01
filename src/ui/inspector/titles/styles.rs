@@ -7,6 +7,7 @@ use super::{
     rows::TitleRows,
 };
 use crate::ui::name_field;
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::{
     config::AppConfig,
     model::text::{TextEdit, TextTemplate},
@@ -37,9 +38,11 @@ pub(super) fn show(ui: &mut Ui, rows: &mut TitleRows<'_, '_>, styles: &TitleStyl
         icon: IconKind::Plus,
         label: "Save this look as a style",
     });
-    let save = section_header_with(ui, rows.config, "Styles", button, rows.availability);
+    let save = deed::leading(ui, &["shelf.put"], |ui| {
+        section_header_with(ui, rows.config, "Styles", button, rows.availability)
+    });
     if let Some(button) = save {
-        name_popup(&button, rows);
+        name_popup(&button.leads_to(&["shelf.put"]), rows);
     }
     let width = (ui.available_width() - GAP * (COLUMNS as f32 - 1.0)) / COLUMNS as f32;
     let tiles: Vec<_> = styles.all().collect();
@@ -51,7 +54,9 @@ pub(super) fn show(ui: &mut Ui, rows: &mut TitleRows<'_, '_>, styles: &TitleStyl
             ui.spacing_mut().item_spacing.x = GAP;
             for (place, template) in line {
                 ui.push_id(place, |ui| {
-                    let response = tile(ui, template, width, rows.availability, rows.config);
+                    let response = deed::leading(ui, rows.led(&["title.dress"]), |ui| {
+                        tile(ui, template, width, rows.availability, rows.config)
+                    });
                     follow(&response, rows, template, *place);
                 });
             }
@@ -78,7 +83,11 @@ fn follow(
     }
     if matches!(place, StylePlace::Saved(_)) {
         response.context_menu(|menu| {
-            if menu_row(menu, "Delete style", rows.config).clicked() {
+            if deed::leading(menu, &["shelf.remove"], |menu| {
+                menu_row(menu, "Delete style", rows.config)
+            })
+            .clicked()
+            {
                 rows.edits.title = Some(TitleRequest::ForgetStyle(template.name.clone()));
                 menu.close();
             }
@@ -150,7 +159,9 @@ fn name_popup(button: &Response, rows: &mut TitleRows<'_, '_>) {
     Popup::from_toggle_button_response(button)
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
         .show(|ui| {
-            let name = name_field::show(ui, button, "Style name", rows.config);
+            let name = deed::leading(ui, &["shelf.put"], |ui| {
+                name_field::show(ui, button, "Style name", rows.config)
+            });
             if button.clicked() {
                 name.field.request_focus();
             }

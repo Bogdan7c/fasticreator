@@ -22,6 +22,7 @@ use crate::{
         ids::ObjectId,
         knowledge::Knowledge,
         project::{Place, Project, RepairSpot, TrackRepair, TrackingEdit},
+        tracking::TrackedObject,
     },
     session::works::{
         craft::{
@@ -41,7 +42,7 @@ use operations::{
         tracking::ObjectPose,
     },
 };
-use protocol::{ActsOn, HistoryEffect, Refusal, RefusalCode, Right, VariantId};
+use protocol::{ActsOn, HistoryEffect, JobId, Refusal, RefusalCode, Right, VariantId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, json};
@@ -94,9 +95,39 @@ pub struct RepairErrand {
     variant: VariantId,
 }
 
-#[derive(Default)]
+/// Предмет, о котором просят.
+pub(super) fn known_object(
+    document: &Project,
+    object: ObjectId,
+) -> Result<&TrackedObject, Refusal> {
+    let known = document.tracked_objects().get(object);
+    known.map(AsRef::as_ref).ok_or_else(|| {
+        let refusal = Refusal::new(RefusalCode::NotFound);
+        let refusal = refusal.because(TRACKED_OBJECT_NOT_FOUND);
+        refusal.with("object", object.name()).in_field("object")
+    })
+}
+
+/// Путь этого предмета уже ищет заново другая работа; номер известен, если она началась.
+pub(super) fn repairing(busy: Option<JobId>) -> Refusal {
+    let refusal = Refusal::new(RefusalCode::Busy).because(reasons::TRACKING_REPAIRING);
+    match busy {
+        Some(job) => refusal.with("job", job.0),
+        None => refusal,
+    }
+}
+
 pub(super) struct Repair {
     claims: Claims,
+}
+
+impl Repair {
+    /// `claims` — общие у всех, кто меняет путь известного предмета.
+    pub fn sharing(claims: &Claims) -> Self {
+        Self {
+            claims: claims.clone(),
+        }
+    }
 }
 
 impl Craft for Repair {
@@ -144,12 +175,7 @@ impl Craft for Repair {
         let names = input::no_names();
         let around = Around::new(&frozen.document, &names, &frozen.knowledge);
         let object = input::field(input.object, &around, "object")?;
-        let known = frozen.document.tracked_objects().get(object);
-        let known = known.ok_or_else(|| {
-            let refusal = Refusal::new(RefusalCode::NotFound);
-            let refusal = refusal.because(TRACKED_OBJECT_NOT_FOUND);
-            refusal.with("object", object.name()).in_field("object")
-        })?;
+        let known = known_object(&frozen.document, object)?;
         let drawn_at = input::field(input.at, &around, "at")?;
         let moved = input.pose;
         let moved = moved.map(|pose| input::field(pose, &around, "pose"));
@@ -171,15 +197,8 @@ impl Craft for Repair {
         )?;
         // Последним: просьбе, которую не приняли, предмет ни к чему.
         let claim = self.claims.take((frozen.project, frozen.variant, object));
-        let claim = claim.map_err(|busy| {
-            let refusal = Refusal::new(RefusalCode::Busy).because(reasons::TRACKING_REPAIRING);
-            match busy {
-                Some(job) => refusal.with("job", job.0),
-                None => refusal,
-            }
-        })?;
         let errand = RepairErrand {
-            claim,
+            claim: claim.map_err(repairing)?,
             variant: frozen.variant,
             spot,
             repair,
