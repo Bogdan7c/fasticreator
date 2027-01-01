@@ -27,6 +27,10 @@ fn target_changed_text(refusal: &Refusal) -> &'static str {
         Some("output") => {
             "The output volume was set meanwhile, so it was left as you made it. Press Balance sound to replace it."
         }
+        Some(track) if track.starts_with("track:") => {
+            "The volume of a track was set meanwhile, so nothing was changed. Press Balance sound to replace it."
+        }
+        Some("object") => "The object was shown anew meanwhile, so it was left as you made it.",
         Some("path") => {
             "The path has changed meanwhile, so it was left alone. Press Track again to look for it anew."
         }

@@ -660,34 +660,26 @@ fn undo_during_the_balance_keeps_redo() {
     assert!(window.app().controller.can_redo());
 }
 
-/// Окно свернули сразу после заказа, и кадров у него нет. Голос тем временем сделали тише, и посчитанное устарело. Баланс всё равно ложится, и он — о нынешнем звуке.
+/// Окно свернули сразу после заказа, и кадров у него нет. Рядом тем временем положили ещё один голос, и посчитанное устарело. Баланс всё равно ложится, и он — о нынешнем звуке.
 #[test]
 fn a_minimized_window_still_gets_its_balance() {
     let mut window = window();
-    let voice = add_real_voice(&mut window);
-    let quieter = |window: &mut Window| {
-        let state = TrackState::Volume(Volume::from_db(-9.0));
-        let command = EditorCommand::SetTrackState {
-            track: voice,
-            state,
-        };
-        window.app().controller.apply(command).unwrap();
-    };
+    add_real_voice(&mut window);
     let master = |app: &mut EditorApp| app.controller.stored_document().settings().audio().master();
     let before = master(window.app());
     let host = window.app().controller.host().clone();
-    // Посчитанное ждёт, пока разрешат править: голос станет тише раньше, чем оно ляжет.
+    // Посчитанное ждёт, пока разрешат править: второй голос появится раньше, чем оно ляжет.
     host.refuse_edits(kernel::NoEdits::Ending);
     window.app().balance_sound(LoudnessTarget::Podcast);
-    quieter(&mut window);
+    add_real_voice(&mut window);
     host.accept_edits(kernel::NoEdits::Ending);
     window.wait_while_minimized("баланса", |app| master(app) != before);
     let balanced = master(window.app());
 
     let mut afresh = self::window();
-    let other = add_real_voice(&mut afresh);
-    assert_eq!(other, voice);
-    quieter(&mut afresh);
+    for _ in 0..2 {
+        add_real_voice(&mut afresh);
+    }
     afresh.app().balance_sound(LoudnessTarget::Podcast);
     wait_for_balance(&mut afresh);
     assert_eq!(balanced, master(afresh.app()), "выровняли прежний звук");
@@ -695,6 +687,29 @@ fn a_minimized_window_still_gets_its_balance() {
     wait_for_balance(&mut window);
     let said = window.app().state.last_notice.clone().unwrap();
     assert!(said.starts_with("Sound balanced at -1"), "{said}");
+}
+
+/// Пока считали баланс, дорожку подвинули рукой. Громкость остаётся такой, общий выход прежний, и человеку сказано почему.
+#[test]
+fn a_track_moved_by_hand_meanwhile_is_left_alone() {
+    let mut window = window();
+    let voice = add_real_voice(&mut window);
+    let host = window.app().controller.host().clone();
+    host.refuse_edits(kernel::NoEdits::Ending);
+    window.app().balance_sound(LoudnessTarget::Podcast);
+    let by_hand = Volume::from_db(-9.0);
+    window.app().apply_command(EditorCommand::SetTrackState {
+        track: voice,
+        state: TrackState::Volume(by_hand),
+    });
+    let before = window.app().controller.stored_document().clone();
+    host.accept_edits(kernel::NoEdits::Ending);
+    wait_for_balance(&mut window);
+    let document = window.app().controller.stored_document();
+    assert_eq!(document.track(voice).unwrap().mix().volume, by_hand);
+    assert_eq!(document.settings().audio(), before.settings().audio());
+    let said = window.app().state.last_notice.clone().unwrap();
+    assert!(said.contains("volume of a track was set"), "{said}");
 }
 
 /// Пока считали баланс, общий выход поставили рукой. Это решили позже, и посчитанное его не трогает, а человеку сказано почему.

@@ -350,7 +350,10 @@ pub(super) fn not_available(reason: &str) -> Refusal {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{jobs::REPLACED, reasons};
+    use crate::{
+        jobs::{AS_NEW, REPLACED},
+        reasons,
+    };
     use protocol::Priority;
     use serde_json::json;
 
@@ -375,6 +378,8 @@ mod tests {
         let ordered = |order: JobOrder| Acted::Ordered(Box::new(order)).only_over(&first);
         assert!(ordered(order(&[("replaced/path", 1), ("media:7", 2)])).is_ok());
         assert!(ordered(order(&[("media:7", 2)])).is_ok());
+        let fresh = [("replaced/path", 1), ("replaced/track:9", AS_NEW)];
+        assert!(ordered(order(&fresh)).is_ok(), "нового никто не касался");
         for changed in [
             path(2),
             order(&[("replaced/path", 1), ("replaced/name", 5)]),

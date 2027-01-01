@@ -4,7 +4,14 @@ use super::{
     track_again::led,
     *,
 };
-use crate::{model::project::TrackingEdit, session::services::objects::search::SEARCH};
+use crate::{
+    model::{
+        media::MediaKind,
+        project::{ClipSpec, MediaPlace, NewTrackPlace, Speed, TrackingEdit},
+        time::TimeRange,
+    },
+    session::services::objects::search::SEARCH,
+};
 use protocol::VariantId;
 
 /// Столько монтаж стоит нетронутым, прежде чем просят снова.
@@ -41,6 +48,15 @@ fn louder(bench: &Bench, db: f64) {
     });
 }
 
+/// Правит сам монтаж: на новой дорожке звучит ещё один клип. Общая громкость от этого другая, а ползунков никто не трогал.
+fn adds_a_clip(bench: &Bench) {
+    let range = TimeRange::new(Time::ZERO, Time::try_from_secs_f64(12.0).unwrap()).unwrap();
+    let (stream, speed) = (MediaKind::Audio, Speed::NORMAL);
+    let spec = ClipSpec::media_stream("more", bench.media, stream, range, Time::ZERO, speed);
+    let place = MediaPlace::NewTrack(NewTrackPlace::Bottom);
+    bench.person(EditorCommand::InsertMedia { spec, place });
+}
+
 /// Громкость дорожки поменяли, пока служба работала. Дело делают заново, билет всё это время один, и кончается он удачей. Обычная просьба, как и просьба чужой программы, кончилась бы
 /// `outdated`.
 #[test]
@@ -74,7 +90,7 @@ fn what_comes_out_is_about_the_montage_of_now() {
     bench.host.refuse_edits(NoEdits::Ending);
     let pursued = customer.stands_on(balance::BALANCE, podcast());
     until("работы", || pursued.is_placed());
-    louder(&bench, -12.0);
+    adds_a_clip(&bench);
     bench.host.accept_edits(NoEdits::Ending);
     let before = bench.host.revision().0;
     let end = customer.end_without_a_slip(&pursued);
@@ -82,37 +98,54 @@ fn what_comes_out_is_about_the_montage_of_now() {
     assert_eq!(bench.host.revision().0, before + 1);
 
     let afresh = Bench::new();
-    louder(&afresh, -12.0);
+    adds_a_clip(&afresh);
     let job = afresh.orders(afresh.owner, balance::BALANCE, podcast());
     afresh.ended(job);
     assert!((bench.master() - afresh.master()).abs() < 1e-9);
+    let plain = Bench::new();
+    let job = plain.orders(plain.owner, balance::BALANCE, podcast());
+    plain.ended(job);
+    assert!((bench.master() - plain.master()).abs() > 1.0, "о прежнем");
 }
 
-/// Остаться в силе — значит посчитать заново, а не переписать то, что решили позже. Дорожку сделали громче — баланс ждут уже для неё. А общий выход, который он ставит, поставили рукой — повтора
-/// нет, сколько бы их ни было до того, и отказ называет, что изменилось.
+/// Остаться в силе — значит посчитать заново, а не переписать то, что решили позже. Добавили клип — баланс ждут уже для нового монтажа, и громкости новой дорожки никто ещё не решал. А общий выход
+/// или дорожку, которые он ставит, поставили рукой — повтора нет, сколько бы их ни было до того, ничего не меняется, и отказ называет, что именно. Вернули на место — это тоже решение.
 #[test]
 fn what_a_hand_has_set_since_is_never_written_over() {
-    let bench = Bench::new();
-    let customer = Customer::of(&bench);
-    bench.host.refuse_edits(NoEdits::Ending);
-    let pursued = customer.stands_on(balance::BALANCE, podcast());
-    until("работы", || pursued.is_placed());
-    let first = pursued.job();
-    louder(&bench, -12.0);
-    until("повтора", || {
-        pursued.is_placed() && pursued.job() != first
-    });
-    let before = bench.document().project_settings();
-    let audio = before.audio().with_master(Volume::from_db(-7.0));
-    let edits = before.with_audio(audio).edits_since(before);
-    bench.person(EditorCommand::EditProjectSettings { edits });
-    bench.host.accept_edits(NoEdits::Ending);
-    let JobState::Failed { refusal } = customer.end_without_a_slip(&pursued) else {
-        panic!("переписали поставленное рукой");
-    };
-    assert_eq!(reason(&refusal), "job.target_changed");
-    assert_eq!(refusal.details["changed"], json!(["output"]));
-    assert!((bench.master() + 7.0).abs() < 1e-6, "{}", bench.master());
+    for (what, db) in [("output", -7.0), ("track", -12.0), ("track", 0.0)] {
+        let bench = Bench::new();
+        if what == "track" {
+            louder(&bench, -3.0);
+        }
+        let customer = Customer::of(&bench);
+        bench.host.refuse_edits(NoEdits::Ending);
+        let pursued = customer.stands_on(balance::BALANCE, podcast());
+        until("работы", || pursued.is_placed());
+        let first = pursued.job();
+        adds_a_clip(&bench);
+        until("повтора", || {
+            pursued.is_placed() && pursued.job() != first
+        });
+        let changed = if what == "track" {
+            louder(&bench, db);
+            format!("track:{}", bench.track.value())
+        } else {
+            let document = bench.document();
+            let before = document.project_settings();
+            let audio = before.audio().with_master(Volume::from_db(db));
+            let edits = before.with_audio(audio).edits_since(before);
+            bench.person(EditorCommand::EditProjectSettings { edits });
+            what.to_owned()
+        };
+        let by_hand = bench.document();
+        bench.host.accept_edits(NoEdits::Ending);
+        let JobState::Failed { refusal } = customer.end_without_a_slip(&pursued) else {
+            panic!("{what}, {db}: переписали поставленное рукой");
+        };
+        assert_eq!(reason(&refusal), "job.target_changed");
+        assert_eq!(refusal.details["changed"], json!([changed]));
+        assert!(bench.document() == by_hand, "{what}, {db}");
+    }
 }
 
 /// Пока искали предмет, за которым поедет титр, титр привязали рукой к другому. Это сделали позже: титр остаётся при своей привязке, а лишнего предмета в проекте нет. Так же и чужой программе:
@@ -260,7 +293,7 @@ fn it_is_repeated_about_its_own_variant_and_ends_with_it() {
         until("работы", || pursued.is_placed());
         let first = pursued.job().unwrap();
         bench.goes_to(variant);
-        louder(&bench, -12.0);
+        adds_a_clip(&bench);
         bench.goes_to(VariantId::MAIN);
         bench.host.accept_edits(NoEdits::Ending);
         until("конца первой", || {
