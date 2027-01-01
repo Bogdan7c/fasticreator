@@ -43,6 +43,7 @@ fn the_settings_of_the_recording_reach_the_recorder() {
             countdown_seconds: 3,
             stock_seconds: 45,
             confirm_seconds: 0,
+            ..VoiceSettings::default()
         };
     });
     booth.key(Key::R);

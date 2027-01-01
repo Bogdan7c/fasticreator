@@ -123,15 +123,23 @@ impl WindowDesk {
     }
 }
 
+/// За сколько человек обязан увидеть, кто включает микрофон. Спрашивают в миг просьбы: настройку могли и сменить.
+pub type SeenWithin = Box<dyn Fn() -> Duration + Send + Sync>;
+
 /// Порт живого окна. Ядру он даёт и чтение, и действия.
 pub struct WindowPort {
     desk: Arc<WindowDesk>,
     errands: Arc<Errands>,
+    seen_within: SeenWithin,
 }
 
 impl WindowPort {
-    pub fn new(desk: Arc<WindowDesk>, errands: Arc<Errands>) -> Self {
-        Self { desk, errands }
+    pub fn new(desk: Arc<WindowDesk>, errands: Arc<Errands>, seen_within: SeenWithin) -> Self {
+        Self {
+            desk,
+            errands,
+            seen_within,
+        }
     }
 }
 
@@ -159,7 +167,12 @@ impl Actions for WindowPort {
             allowed: asked.warrant.clone(),
             place: self.desk.told()?.place_seen_at(wish.version())?,
         };
-        self.errands.ask_window(wish, by)?;
+        if let WindowWish::Record(_) = wish {
+            let within = (self.seen_within)();
+            self.errands.ask_window_in_sight(wish, by, within)?;
+        } else {
+            self.errands.ask_window(wish, by)?;
+        }
         Ok(Acted::Done(Value::Null))
     }
 }

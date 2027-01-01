@@ -9,7 +9,7 @@ use super::{
     gpu::{DrawOutcome, Renderer, UiFrame},
 };
 use crate::{
-    app::{EditorApp, Farewell},
+    app::{EditorApp, Farewell, SightWatch},
     ending::Stop,
     gpu_textures::GpuSession,
     shelves::ShelvesHome,
@@ -80,6 +80,8 @@ struct WindowRuntime {
     drop_policy: DroppedFramePolicy,
     /// Закрывает прокрутку, о конце которой система не сообщила.
     wheel: WheelGesture,
+    /// Увидел ли человек подпись, без которой микрофон не включают.
+    sight: SightWatch<gpu::PresentTicket>,
 }
 
 pub(crate) fn run(
@@ -169,6 +171,7 @@ impl WindowRuntime {
                 settings.max_consecutive_surface_failures,
             ),
             wheel: WheelGesture::new(settings.wheel_quiet_time),
+            sight: SightWatch::default(),
         })
     }
 
@@ -268,6 +271,11 @@ impl WindowRuntime {
         if let Some(reason) = self.renderer.device_lost() {
             anyhow::bail!("GPU device lost: {reason}");
         }
+        // Окну дали ещё один кадр: значит, прошлый дошёл до экрана.
+        let renderer = &self.renderer;
+        if let Some(sign) = self.sight.next_frame(|frame| renderer.fate(frame)) {
+            editor.sign_is_seen(sign);
+        }
         let mut input = self.input.take_egui_input(&self.window);
         let viewport = input.viewports.entry(egui::ViewportId::ROOT).or_default();
         egui_winit::update_viewport_info(
@@ -337,6 +345,9 @@ impl WindowRuntime {
         let frame_outcome = match outcome {
             DrawOutcome::Queued => {
                 editor.frame_is_queued();
+                if let Some(frame) = self.renderer.accepted() {
+                    self.sight.accepted(frame, editor.unseen_sign());
+                }
                 self.drop_policy.on_submitted();
                 editor.window_reached_screen();
                 NativeFrameOutcome::Submitted

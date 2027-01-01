@@ -50,7 +50,7 @@ pub use desk::{
     Choice, FileChoice, Opening, PendingIntent, Person, ProjectDesk, Replacement, SaveEvent,
     Unsaved, UnsavedChoice, Urgency, coming,
 };
-pub use errands::{Asker, Errand, Errands, Wish};
+pub use errands::{Asker, Errand, Errands, Reply, Wish};
 pub use file::ProjectFile;
 pub use home::{Look, Next, NotBegun, ProjectHome, Reached};
 pub use in_time::{LOOKS_EVERY, in_time, within};
