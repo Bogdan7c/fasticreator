@@ -163,7 +163,7 @@ pub fn make(
 }
 
 /// Пары «тест | причина» списка без пустых строк и пояснений.
-fn entries(text: &str) -> impl Iterator<Item = (&str, &str)> {
+pub fn entries(text: &str) -> impl Iterator<Item = (&str, &str)> {
     text.lines()
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
