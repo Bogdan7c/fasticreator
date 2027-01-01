@@ -166,7 +166,7 @@ fn look_alike_names_are_two_files_only_where_the_system_says_so() {
 /// не даёт второму редактору писать поверх, а когда записать в него нельзя, копия с запиской ложится в личную папку.
 #[test]
 fn the_longest_name_is_saved_and_a_copy_of_it_is_kept() {
-    let machine = Machine::new("serve-long");
+    let machine = Machine::on_disk("serve-long");
     let folder = machine.0.file("папка");
     fs::create_dir(&folder).unwrap();
     let helper = helper(&machine, &folder);
@@ -184,7 +184,7 @@ fn the_longest_name_is_saved_and_a_copy_of_it_is_kept() {
 
     let service = machine.serve(Some(&long));
     let client = service.connect(&helper).unwrap();
-    let second_home = Machine::new("serve-long-second");
+    let second_home = Machine::on_disk("serve-long-second");
     let other = second_home.connector(&["--level", "edit"]);
     let second = second_home.serve(Some(&long));
     let late = second.connect(&other).unwrap();
@@ -207,10 +207,9 @@ fn the_longest_name_is_saved_and_a_copy_of_it_is_kept() {
     let copies = copies_of(&machine);
     assert_eq!(copies.len(), 1, "{said}");
     assert_eq!(markers_in(&copies[0]), 3);
-    // Записка лежит рядом под полным именем копии: по ней следующий запуск расскажет о копии человеку.
-    let name = copies[0].file_name().unwrap().to_str().unwrap();
-    let note = copies[0].with_file_name(format!(".{name}.note"));
-    assert!(note.exists(), "{said}");
+    // Что это копия, сказано в ней самой, под каким бы укороченным именем она ни лежала: по этому следующий запуск о ней и спросит.
+    let head = document::project_file::Head::read(&copies[0]).unwrap();
+    assert!(head.label_at(&copies[0]).is_some(), "{said}");
 }
 
 /// Проект, открытый по ссылке, пишется в сам файл, и ссылка остаётся ссылкой. Ссылка из разрешённой папки наружу прав не даёт
@@ -250,7 +249,7 @@ fn links_lead_to_the_file_and_never_out_of_the_folder() {
 fn a_file_held_by_another_editor_is_not_written_over() {
     let machine = Machine::new("serve-held");
     let film = machine.film();
-    let second_home = Machine::new("serve-held-second");
+    let second_home = Machine::on_disk("serve-held-second");
     let helper = machine.connector(&["--level", "edit"]);
     let other = second_home.connector(&["--level", "edit"]);
     let before = markers_in(&film);
@@ -284,7 +283,7 @@ fn set_written(path: &Path, when: SystemTime) {
 /// Узнают чужое по содержимому, а не по времени.
 #[test]
 fn a_clock_turned_back_changes_nothing() {
-    let machine = Machine::new("serve-clock");
+    let machine = Machine::on_disk("serve-clock");
     let helper = machine.connector(&["--level", "edit"]);
     let film = machine.film();
     let before = markers_in(&film);

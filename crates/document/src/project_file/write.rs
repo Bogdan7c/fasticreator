@@ -49,12 +49,12 @@ use super::knobs::{KnobValuesFile, knob_values_file};
 use super::labels::labels_file;
 use super::leads::lead_file;
 use super::luts::lut_files;
-use super::marks::WorkMarks;
 use super::masks::masks_file;
 use super::motions::motions_file;
 use super::outside::choices_file;
 use super::particles::particles_file;
 use super::variants::{Variants, variants_file};
+use super::{label::CopyLabel, marks::WorkMarks};
 use crate::model::identity::ProjectIdentity;
 // Импортируем структуры файла и его константы.
 use super::schema::{
@@ -75,6 +75,7 @@ pub struct ProjectRecord<'a> {
     next_number: Option<u64>,
     variants: Option<&'a Variants>,
     marks: Option<&'a WorkMarks>,
+    copy: Option<&'a CopyLabel>,
     physics_left_at: &'a [PathBuf],
 }
 
@@ -88,6 +89,7 @@ impl<'a> ProjectRecord<'a> {
             next_number: Some(document.free_number()),
             variants: None,
             marks: None,
+            copy: None,
             physics_left_at: &[],
         }
     }
@@ -112,6 +114,15 @@ impl<'a> ProjectRecord<'a> {
     pub const fn marked(self, marks: &'a WorkMarks) -> Self {
         Self {
             marks: Some(marks),
+            ..self
+        }
+    }
+
+    /// То же, но это копия, а не дом проекта.
+    #[must_use]
+    pub(super) const fn as_copy(self, label: &'a CopyLabel) -> Self {
+        Self {
+            copy: Some(label),
             ..self
         }
     }
@@ -145,6 +156,7 @@ impl<'a> ProjectRecord<'a> {
             next_number: None,
             variants: None,
             marks: None,
+            copy: None,
             physics_left_at: &[],
         }
     }
@@ -165,6 +177,7 @@ pub fn encode<'a>(record: impl Into<ProjectRecord<'a>>) -> Result<Vec<u8>, Write
         next_number,
         variants,
         marks,
+        copy,
         physics_left_at,
     } = record.into();
     let project = project_file(document, next_number);
@@ -184,6 +197,7 @@ pub fn encode<'a>(record: impl Into<ProjectRecord<'a>>) -> Result<Vec<u8>, Write
         }),
         view: (view != WindowView::USUAL).then(|| view.into()),
         marks: marks.cloned().unwrap_or_default(),
+        copy: copy.cloned(),
         // Описание документа.
         project,
         variants,
@@ -208,6 +222,13 @@ impl PreparedFile {
 
     pub(super) fn bytes(&self) -> &[u8] {
         &self.0
+    }
+
+    /// Он же, а в этом месте стоит вот что той же длины.
+    pub(super) fn with(&self, place: std::ops::Range<usize>, other: &[u8]) -> Self {
+        let mut bytes = self.0.clone();
+        bytes[place].copy_from_slice(other);
+        Self(bytes)
     }
 
     /// Каким будет отпечаток файла, когда это в него ляжет.

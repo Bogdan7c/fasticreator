@@ -5,22 +5,14 @@
 //! нужна ли ещё копия, которую не успели убрать.
 //!
 //! Отметки — не часть документа: отмена их не возвращает, а редактор, который о них не знает, потеряет их без вреда. Тогда о копии просто спросят.
-use super::read::read_record;
+use super::print::FilePrint;
 use crate::model::identity::ProjectId;
-use serde::{
-    Deserialize, Deserializer as _, Serialize,
-    de::{Error as _, IgnoredAny, MapAccess, Visitor},
-};
-use std::{fmt, fs::File, io::BufReader, path::Path};
+use serde::{Deserialize, Serialize};
+use std::fmt;
 
 /// Сколько открытий помнит файл. Не настройка: нужны они, только пока где-то лежит неубранная копия, а случается это после сбоя. О копии старше
 /// этого спросят лишний раз, и только.
 const REMEMBERED: usize = 32;
-
-/// Имя поля в файле проекта.
-const FIELD: &str = "marks";
-/// Поле, с которого начинается сам проект: отметки лежат раньше него.
-const PROJECT: &str = "project";
 
 /// Одно открытие проекта. Второго такого не бывает: ни в другом запуске, ни на другом компьютере.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,8 +36,32 @@ pub struct WorkMark {
 }
 
 impl WorkMark {
+    /// Место работы из файла, который записали раньше, чем отметки появились: само её содержимое. У одного файла оно одно, сколько бы раз его ни прочли.
+    pub fn of_unmarked(print: FilePrint) -> Self {
+        Self {
+            opening: Opening(ProjectId::from_random(print.number())),
+            work: 0,
+            choices: 0,
+        }
+    }
+
+    /// Вся работа этого открытия, сколько бы её ни вышло. Так от неё отказываются: что бы ни дописали потом, решение уже есть.
+    pub const fn whole(opening: Opening) -> Self {
+        Self {
+            opening,
+            work: u64::MAX,
+            choices: u64::MAX,
+        }
+    }
+
     fn covers(&self, other: &Self) -> bool {
         self.opening == other.opening && self.work >= other.work && self.choices >= other.choices
+    }
+}
+
+impl fmt::Display for WorkMark {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(out, "{}-{}-{}", self.opening.0, self.work, self.choices)
     }
 }
 
@@ -114,6 +130,11 @@ impl WorkMarks {
         self.0.iter().any(|own| own.covers(mark))
     }
 
+    /// Вошла ли сюда вся работа, которая есть в `other`. Об отметках там не сказано — не узнать.
+    pub fn cover_all(&self, other: &Self) -> bool {
+        other.own().is_some_and(|mark| self.cover(&mark))
+    }
+
     /// То, что здесь уже было, и поверх него работа до `mark`.
     #[must_use]
     pub fn continued(&self, mark: WorkMark) -> Self {
@@ -121,46 +142,6 @@ impl WorkMarks {
         let marks = std::iter::once(mark).chain(former.copied());
         Self(marks.take(REMEMBERED).collect())
     }
-
-    /// Отметки файла, не читая самого проекта: лежат они в первых строках. Не прочлись — их и нет.
-    fn at_the_top_of(path: &Path) -> Self {
-        let mut found = Self::default();
-        if let Ok(file) = File::open(path) {
-            let mut reader = serde_json::Deserializer::from_reader(BufReader::new(file));
-            // До конца не дочитывают нарочно, и разбор на этом обрывается: ответ уже в руках.
-            let _ = reader.deserialize_map(Top(&mut found));
-        }
-        found
-    }
-}
-
-/// Читает файл до самого проекта.
-struct Top<'a>(&'a mut WorkMarks);
-
-impl<'de> Visitor<'de> for Top<'_> {
-    type Value = ();
-
-    fn expecting(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        out.write_str("a project file")
-    }
-
-    fn visit_map<Map: MapAccess<'de>>(self, mut map: Map) -> Result<(), Map::Error> {
-        while let Some(name) = map.next_key::<String>()? {
-            match name.as_str() {
-                FIELD => *self.0 = map.next_value()?,
-                PROJECT => return Err(Map::Error::custom("the rest is not needed")),
-                _ => _ = map.next_value::<IgnoredAny>()?,
-            }
-        }
-        Ok(())
-    }
-}
-
-/// Лежит ли в этом файле вся работа до `mark`. Отметке верят, только когда и сам проект за ней читается: копию ради испорченного файла прятать
-/// нельзя.
-pub fn file_covers(path: &Path, mark: &WorkMark) -> bool {
-    WorkMarks::at_the_top_of(path).cover(mark)
-        && read_record(path).is_ok_and(|(decoded, _)| decoded.marks.cover(mark))
 }
 
 #[cfg(test)]
@@ -169,10 +150,14 @@ mod tests {
     use crate::{
         model::{project::Project, settings::ProjectSettings},
         project_file::{
-            AtomicProjectWriter, InFile, ProjectRecord, load_document, raise_counter, save_document,
+            AtomicProjectWriter, InFile, ProjectRecord, file_covers, load_document, raise_counter,
+            save_document,
         },
         test_support::TempDir,
     };
+
+    /// Имя поля в файле проекта.
+    const FIELD: &str = "marks";
 
     fn mark(opening: u128, work: u64) -> WorkMark {
         WorkMark {

@@ -31,6 +31,8 @@ pub enum EngineRefusal {
     },
     NoSoundOutput,
     NoMicrophone,
+    /// Разрешение включить микрофон устарело, пока ждали диска или устройства.
+    MicrophoneLate,
     /// Ошибка в коде эффекта. `effect` — эффект и его файл.
     BrokenEffect {
         effect: String,
@@ -99,6 +101,7 @@ impl EngineRefusal {
             Self::FileChanged { .. } => "file_changed",
             Self::NoSoundOutput => "no_sound_output",
             Self::NoMicrophone => "no_microphone",
+            Self::MicrophoneLate => "microphone_late",
             Self::BrokenEffect { .. } => "broken_effect",
             Self::GraphicsCard => "graphics_card",
             Self::Physics => "physics",
@@ -142,6 +145,7 @@ impl EngineRefusal {
             "broken_effect" => about_file(|effect| Self::BrokenEffect { effect })?,
             "no_sound_output" => Self::NoSoundOutput,
             "no_microphone" => Self::NoMicrophone,
+            "microphone_late" => Self::MicrophoneLate,
             "graphics_card" => Self::GraphicsCard,
             "physics" => Self::Physics,
             "physics_lost" => Self::PhysicsLost,
@@ -188,6 +192,7 @@ impl From<&EngineError> for EngineRefusal {
             EngineError::SourceChanged(path) => Self::FileChanged { file: name(path) },
             EngineError::AudioDevice(_) => Self::NoSoundOutput,
             EngineError::Microphone(_) => Self::NoMicrophone,
+            EngineError::MicrophoneLate => Self::MicrophoneLate,
             EngineError::Shader { file, .. } => Self::BrokenEffect {
                 effect: file.clone(),
             },
@@ -238,6 +243,7 @@ mod tests {
             EngineRefusal::FileChanged { file: file() },
             EngineRefusal::NoSoundOutput,
             EngineRefusal::NoMicrophone,
+            EngineRefusal::MicrophoneLate,
             EngineRefusal::BrokenEffect { effect: file() },
             EngineRefusal::GraphicsCard,
             EngineRefusal::Physics,

@@ -18,7 +18,7 @@ const CHANGED: &str = "file.changed_outside";
 
 /// Машина, где в файл пишут только по просьбе и в самом конце: иначе исход решало бы, успело ли автосохранение.
 fn machine(name: &str) -> (Machine, (String, String)) {
-    let machine = Machine::new(name);
+    let machine = Machine::on_disk(name);
     machine.write_settings("autosave = false\n");
     let helper = machine.connector(&["--level", "edit"]);
     (machine, helper)

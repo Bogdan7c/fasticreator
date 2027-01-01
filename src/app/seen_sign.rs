@@ -1,7 +1,8 @@
 //! Дошёл ли до экрана кадр, которого ждут: с подписью, что микрофон включает программа.
 //!
 //! Слова «показан» в Vulkan нет, а угадывать, свёрнуто ли окно, ненадёжно: Wayland об этом молчит. Доказывает показ следующий кадр. Wayland выдаёт его окну только в ответ на прошлый, когда тот
-//! дошёл до экрана (`wl_surface.frame`, его просит `pre_present_notify`), а свёрнутому окну не выдаёт вовсе. Вдобавок спрашивают и очередь показа: пока кадр стоит в ней, увидеть его никто не мог.
+//! дошёл до экрана (`wl_surface.frame`, его просит `pre_present_notify`), а свёрнутому окну не выдаёт вовсе. Вдобавок спрашивают и очередь показа: пока кадр стоит в ней, увидеть его никто не мог. Выброшенный
+//! кадр и тот, о котором ничего не известно, — не доказательство: ждут следующего, пока не выйдет срок.
 use gpu::FrameFate;
 
 /// Которая по счёту подпись. Кадр с прошлой о новой ничего не говорит.
@@ -40,13 +41,12 @@ impl<T: Copy> SightWatch<T> {
         let (frame, sign) = self.sent?;
         match fate(frame) {
             FrameFate::Queued => None,
-            FrameFate::Dropped => {
-                // Подпись всё ещё рисуют: ждут следующего кадра с ней.
+            // Окно поменяли раньше, чем кадр показали, или спросить о нём больше не у кого. Подпись всё ещё рисуют: ждут следующего кадра с ней.
+            FrameFate::Dropped | FrameFate::Unknown => {
                 self.sent = None;
                 None
             }
-            // Драйвер, который о показе молчит, ответа не отменяет: следующий кадр окну уже дали.
-            FrameFate::Completed | FrameFate::Unknown => {
+            FrameFate::Completed => {
                 self.sent = None;
                 Some(sign)
             }
@@ -88,15 +88,18 @@ mod tests {
             };
             assert_eq!(watch.next_frame(asked), None);
         }
-        assert_eq!(watch.next_frame(|_| FrameFate::Unknown), Some(FIRST));
+        assert_eq!(watch.next_frame(|_| FrameFate::Completed), Some(FIRST));
     }
 
     /// Кадр до экрана не дошёл, или подпись сменилась: прежний кадр за новую не отвечает.
     #[test]
     fn a_lost_frame_and_an_old_sign_prove_nothing() {
         let mut watch = SightWatch::default();
-        watch.accepted(1, Some(FIRST));
-        assert_eq!(watch.next_frame(|_| FrameFate::Dropped), None);
+        for fate in [FrameFate::Dropped, FrameFate::Unknown] {
+            watch.accepted(1, Some(FIRST));
+            assert_eq!(watch.next_frame(|_| fate), None, "{fate:?}");
+            assert_eq!(watch.next_frame(|_| unreachable!()), None);
+        }
         watch.accepted(2, Some(FIRST));
         watch.accepted(3, Some(SECOND));
         let asked = |frame| {

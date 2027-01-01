@@ -21,7 +21,6 @@ mod recording;
 mod sight;
 mod wishes;
 
-pub(super) use presence::PutAway;
 pub(super) use recording::AskedVoice;
 pub(super) use wishes::has_person_acted;
 

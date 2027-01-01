@@ -38,15 +38,28 @@ use std::{
 pub const PATIENCE: Duration = Duration::from_secs(60);
 
 /// Машина, на которой службу запускают впервые.
-pub struct Machine(pub TempDir);
+pub struct Machine(
+    pub TempDir,
+    /// Где лежат сокеты, если дом для них слишком глубоко: путь к сокету система берёт не длиннее сотни байт.
+    Option<TempDir>,
+);
 
 impl Machine {
     pub fn new(name: &str) -> Self {
-        Self(TempDir::new(name))
+        Self(TempDir::new(name), None)
+    }
+
+    /// То же, а дом лежит на диске. Временная папка системы часто живёт в памяти, и копию в ней программа сбережённой не считает.
+    pub fn on_disk(name: &str) -> Self {
+        Self(TempDir::on_disk(name), Some(TempDir::new("sockets")))
     }
 
     pub fn command(&self) -> Command {
-        command_at(self.0.path())
+        let mut command = command_at(self.0.path());
+        if let Some(sockets) = &self.1 {
+            command.env("XDG_RUNTIME_DIR", sockets.path());
+        }
+        command
     }
 
     /// Проект с тремя дорожками и без единой метки.
@@ -206,16 +219,7 @@ pub fn command_at(home: &Path) -> Command {
     let program = env!("CARGO_BIN_EXE_fasticreator").into();
     let tree = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut command = Command::new(engine::test_program::editor(program, tree));
-    command.env("HOME", home).env_remove("TMPDIR");
-    for (variable, folder) in [
-        ("XDG_CONFIG_HOME", "config"),
-        ("XDG_DATA_HOME", "data"),
-        ("XDG_CACHE_HOME", "cache"),
-        ("XDG_STATE_HOME", "state"),
-        ("XDG_RUNTIME_DIR", "run"),
-    ] {
-        command.env(variable, home.join(folder));
-    }
+    engine::test_program::lives_in(&mut command, home);
     // Рабочего стола службе не нужно, а видеокарту открывает только просьба о кадре, звуке или видео.
     command.env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY");
     command.env("VK_DRIVER_FILES", home.join("no-such-driver.json"));

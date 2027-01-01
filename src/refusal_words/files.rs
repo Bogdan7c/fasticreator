@@ -21,6 +21,9 @@ pub(crate) fn load_error_text(
             format!("the file is damaged at line {line}, column {column}")
         }
         LoadError::NotTheChosen { .. } => "another project lies there now".to_string(),
+        LoadError::ChosenIsGone { .. } => {
+            "this copy was removed while you were being asked".to_string()
+        }
         // Файл принадлежит другому приложению.
         LoadError::NotAProjectFile { .. } => "the file is not an Fasticreator project".to_string(),
         // Версия формата новее: подсказываем, что делать.
@@ -134,6 +137,8 @@ fn disk_error_text(kind: ErrorKind) -> &'static str {
     match kind {
         ErrorKind::StorageFull | ErrorKind::QuotaExceeded => "the disk is full",
         ErrorKind::ReadOnlyFilesystem => "the disk is read-only",
+        // Так говорим мы сами, когда споткнулись посреди дела: у диска для его бед есть свои имена.
+        ErrorKind::Other => "the editor itself failed on it",
         ErrorKind::ResourceBusy => "another program is changing the file",
         ErrorKind::NotFound => "the folder does not exist",
         ErrorKind::PermissionDenied => "access is denied",

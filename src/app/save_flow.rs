@@ -17,8 +17,9 @@ use crate::{
     project_file::{FileTrouble, LostFile, ProjectWriter},
     saving::{Autosaving, SafetyCopies},
     session::project::{
-        Choice, Destination, FileChoice, NotBegun, Opening, PendingIntent, Person, ProjectDesk,
-        ProjectHome, Replacement, SaveEvent, Saving, UnsavedChoice, Urgency, Wanted,
+        Choice, Destination, FileChoice, NextSave, NotBegun, Opening, PendingIntent, Person,
+        ProjectDesk, ProjectHome, Replacement, SaveEvent, Saving, UnsavedChoice, Urgency, Wanted,
+        Where,
     },
 };
 use kernel::{Host, View};
@@ -60,6 +61,10 @@ impl Person for AtWindow<'_> {
 
     fn begin_save(&mut self, to: Destination) -> Result<Saving, NotBegun> {
         self.controller.begin_save(to)
+    }
+
+    fn save_next(&mut self, to: Where) -> NextSave {
+        self.controller.save_next(to)
     }
 
     fn begin_autosave(&mut self, scope: AutosaveScope) -> Option<Saving> {
@@ -110,9 +115,10 @@ impl SaveFlow {
         home: &ProjectHome,
         writer: Box<dyn ProjectWriter>,
         picker: Box<dyn FilePicker>,
+        wake: impl Fn() + Send + 'static,
     ) -> std::io::Result<Self> {
         Ok(Self {
-            desk: ProjectDesk::new(host, home, writer)?,
+            desk: ProjectDesk::new(host, home, writer, wake)?,
             dialogs: FileDialogs::new(picker),
             picked: None,
             lost: LostFiles::default(),
@@ -214,6 +220,12 @@ impl SaveFlow {
     /// Больше ничего не пишет сам.
     pub fn stop_saving_itself(&self) {
         self.desk.stop_saving_itself();
+    }
+
+    /// Поток, который пишет файл, пропал, ничего не сказав.
+    #[cfg(test)]
+    pub fn scribe_vanishes(&self) {
+        self.desk.scribe_vanishes();
     }
 
     #[cfg(test)]

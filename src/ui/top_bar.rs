@@ -69,6 +69,8 @@ pub struct FileStatus<'a> {
     pub save: SaveState,
     /// В файл не записать: его изменили снаружи, или он открыт ещё где-то.
     pub trouble: Option<FileTrouble>,
+    /// Работы нет ни в файле, ни в надёжной копии.
+    pub is_homeless: bool,
     // Путь файла проекта, если он известен.
     pub location: Option<&'a Path>,
     // Время последней успешной записи, если оно известно.
@@ -154,7 +156,10 @@ pub fn show(
             // Пока подсказка открыта, время «сколько прошло» должно обновляться.
             if label.hovered() {
                 // Считаем подсказку в этом кадре: время записи показывается как «сколько прошло».
-                label.on_hover_text(notices::save_hint(file.location, file.saved_at));
+                label.on_hover_text(match file.is_homeless {
+                    true => notices::NO_SAFETY_COPY_HINT.to_owned(),
+                    false => notices::save_hint(file.location, file.saved_at),
+                });
                 // Обновляем подпись раз в секунду: чаще незачем.
                 row.ctx()
                     .request_repaint_after(std::time::Duration::from_secs(1));
@@ -344,13 +349,20 @@ fn name_and_variants(
 }
 
 /// Подпись говорит правду о проекте: файла ещё нет, есть правки или он записан. Если в файл не записать, она говорит об этом, пока
-/// беда не пройдёт, и по щелчку спрашивают, что делать.
+/// беда не пройдёт, и по щелчку спрашивают, что делать. Негде держать и страховочную копию — здесь стоит и это, сколько бы времени ни прошло: вылет стоил бы всей работы.
 fn file_label(row: &mut Ui, config: &AppConfig, file: &FileStatus<'_>) -> Response {
-    let Some(trouble) = file.trouble else {
-        let words = notices::save_state_label(file.save);
-        return row.colored_label(config.theme.text_secondary, words);
+    let with_risk = |words: &str| match file.is_homeless {
+        true => format!("{words}, {}", notices::NO_SAFETY_COPY_STATE),
+        false => words.to_owned(),
     };
-    let words = egui::RichText::new(notices::file_trouble_label(trouble));
+    let Some(trouble) = file.trouble else {
+        let ink = match file.is_homeless {
+            true => config.theme.accent,
+            false => config.theme.text_secondary,
+        };
+        return row.colored_label(ink, with_risk(notices::save_state_label(file.save)));
+    };
+    let words = egui::RichText::new(with_risk(notices::file_trouble_label(trouble)));
     let label = egui::Label::new(words.color(config.theme.accent)).sense(Sense::click());
     row.add(label)
         .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -415,6 +427,7 @@ mod tests {
                         // Документ ещё не записан.
                         save: SaveState::NeverSaved,
                         trouble: None,
+                        is_homeless: false,
                         // Пути к файлу нет.
                         location: None,
                         // Времени записи нет.

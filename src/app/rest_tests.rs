@@ -207,17 +207,7 @@ fn window_with(project: &str, folder: &TempDir) -> Child {
     let itself = "app::rest_tests::the_resting_window_itself";
     window.args(["--exact", itself, "--nocapture"]);
     window.env(FOLDER, folder.path()).env(OPEN, project);
-    for (name, place) in [
-        ("XDG_CONFIG_HOME", "config"),
-        ("XDG_DATA_HOME", "data"),
-        ("XDG_CACHE_HOME", "cache"),
-        ("XDG_STATE_HOME", "state"),
-        ("XDG_RUNTIME_DIR", "run"),
-    ] {
-        let place = folder.file(place);
-        std::fs::create_dir_all(&place).unwrap();
-        window.env(name, place);
-    }
+    engine::test_program::lives_in(&mut window, folder.path());
     window.stdout(Stdio::piped()).stderr(Stdio::piped());
     window.spawn().unwrap()
 }

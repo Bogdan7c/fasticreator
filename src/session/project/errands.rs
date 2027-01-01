@@ -52,7 +52,11 @@ pub struct Errand {
 pub struct Reply {
     answer: SyncSender<Result<(), Refusal>>,
     bond: Arc<Mutex<Bond>>,
+    obstacle: Obstacle,
 }
+
+/// Что мешает окну начать прямо сейчас. Пусто — ничего известного: кадров у него, похоже, нет.
+type Obstacle = Arc<Mutex<Option<Refusal>>>;
 
 /// Кто успел первым: окно начать или просивший уйти. Решают это один раз.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,6 +89,11 @@ impl Reply {
         settle(&self.bond, Bond::Begun)
     }
 
+    /// Выйдет срок — просивший узнает эту причину, а не общую.
+    pub fn is_held_up_by(&self, obstacle: Option<Refusal>) {
+        *self.obstacle.lock().unwrap_or_else(PoisonError::into_inner) = obstacle;
+    }
+
     pub fn is_given_up(&self) -> bool {
         *self.bond.lock().unwrap_or_else(PoisonError::into_inner) == Bond::GivenUp
     }
@@ -95,6 +104,7 @@ struct Asked {
     number: u64,
     answered: Receiver<Result<(), Refusal>>,
     bond: Arc<Mutex<Bond>>,
+    obstacle: Obstacle,
 }
 
 /// Кем просьбу будит окно.
@@ -167,6 +177,7 @@ impl Errands {
     fn put(&self, wish: Wish) -> Asked {
         let (answer, answered) = sync_channel(1);
         let bond = Arc::new(Mutex::new(Bond::Open));
+        let obstacle = Obstacle::default();
         let mut desk = self.desk();
         desk.last += 1;
         let number = desk.last;
@@ -177,6 +188,7 @@ impl Errands {
                 answer: Reply {
                     answer,
                     bond: bond.clone(),
+                    obstacle: obstacle.clone(),
                 },
             },
         });
@@ -186,7 +198,18 @@ impl Errands {
             number,
             answered,
             bond,
+            obstacle,
         }
+    }
+
+    /// Сколько ждать окна, прежде чем сказать, что оно занято.
+    pub const fn patience(&self) -> Duration {
+        self.taken_within
+    }
+
+    /// Окну есть на что взглянуть, хотя просить его не о чем.
+    pub fn wake_window(&self) {
+        self.wake();
     }
 
     fn wake(&self) {
@@ -223,6 +246,7 @@ impl Errands {
             number,
             answered,
             bond,
+            obstacle,
         } = self.put(Wish::Window { wish, by });
         match answered.recv_timeout(within) {
             Ok(done) => done,
@@ -230,7 +254,10 @@ impl Errands {
                 self.take_back(number);
                 // Окно могло успеть подписать, что сейчас начнёт: подпись уйдёт с первым же его кадром.
                 self.wake();
-                Err(Refusal::new(RefusalCode::Unavailable).because(reasons::WINDOW_HIDDEN))
+                let known = obstacle.lock().unwrap_or_else(PoisonError::into_inner);
+                let unseen =
+                    || Refusal::new(RefusalCode::Unavailable).because(reasons::WINDOW_HIDDEN);
+                Err(known.clone().unwrap_or_else(unseen))
             }
             // Начало в последний миг: чем кончилось, теперь дождутся.
             Err(RecvTimeoutError::Timeout) => answered.recv().unwrap_or_else(|_| Err(busy())),

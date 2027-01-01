@@ -26,6 +26,7 @@ pub(super) fn open(maker: FeedMaker) -> Result<(cpal::Stream, u32)> {
             "неизвестный вид звука {other}"
         ))),
     }?;
+    maker.may_listen()?;
     stream.play().map_err(failure)?;
     Ok((stream, config.sample_rate()))
 }

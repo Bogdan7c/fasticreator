@@ -272,6 +272,7 @@ mod tests {
                 "unsaved_work.safety_copies",
                 "unsaved_work.every_seconds",
                 "unsaved_work.discarded_days",
+                "unsaved_work.overdue_hours",
                 "voice.countdown_seconds",
                 "tracking.model",
                 "tracking.surfaces",

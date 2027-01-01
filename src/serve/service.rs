@@ -241,6 +241,7 @@ impl Service {
             .and_told_by(Arc::new(NoScreen));
         let clients = &settings.clients;
         let host = crate::session::start(opened, clients, history, actions, &engine, program)?;
+        home.is_carried_by(&host);
         black_box.watch_project(&host);
         settings_home.serve(&host);
         shelves_home.serve(&host);
@@ -256,7 +257,6 @@ impl Service {
         beside.serve(&host, &physics);
         engine.carry_exports(&host, OwnerReads::TheTerminal)?;
         engine.start_works(&host)?;
-        home.tell_trouble(&host);
         match home.trouble() {
             Some(FileTrouble::OpenElsewhere) => eprintln!(
                 "The project is already open in another window, so nothing is written to its file \
@@ -477,7 +477,7 @@ impl Service {
 pub(super) fn near_known_projects(places: SafePlaces, settings: &SettingsHome) -> SafePlaces {
     let (memory, wanted) = (settings.memory(), settings.now());
     let places = places.near(memory.recent.listed(wanted.recent));
-    places.keeping_discarded_for(wanted.unsaved_work.keeps_discarded_for())
+    places.keeping_discarded(wanted.unsaved_work.keeps_discarded())
 }
 
 /// Рассказывает о неудавшемся автосохранении тому, кто читает терминал. Удачное молчит.
@@ -496,7 +496,16 @@ fn tell(told: Told) {
             say(format_args!("No safety copy of the work: {why}"));
             return;
         }
-        Told::Ended(_) | Told::PutAside { .. } => return,
+        Told::SafeAgain => {
+            say(format_args!("A safety copy of the work is kept again"));
+            return;
+        }
+        // Остальное — ответы окну, в котором нажимают Ctrl+S: у службы его нет.
+        Told::Ended(_)
+        | Told::PutAside { .. }
+        | Told::AllInFile(_)
+        | Told::NotNext(_)
+        | Told::StillWriting => return,
     };
     say(format_args!("The project was not saved: {}", words(&why)));
 }
