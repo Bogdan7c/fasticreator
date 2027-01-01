@@ -91,6 +91,7 @@ mod asked_files;
 mod asked_works;
 mod balance_actions;
 mod black_box_desk;
+pub mod described;
 mod drawing_desk;
 mod effect_actions;
 mod effect_checks;
@@ -236,7 +237,7 @@ use window_controller::WindowController;
 
 use crate::engine::ports::{LentCard, exports::OwnerReads};
 use crate::session::{
-    EnginePorts, Keeper, ProgramPorts,
+    EnginePorts, Keeper,
     door::{DoorDesk, OwnerIs},
     project::{
         Errands, KeptCopy, Next, ProjectActions, ProjectHome, Replacement, SafePlaces, SaveEvent,
@@ -663,16 +664,16 @@ impl EditorApp {
         let chosen = chosen_in(workspace.home());
         let mut engine_ports = EnginePorts::new(tools, chosen, exports.clone(), &clients);
         let opened = Opened::new(document);
-        let settings_port = Arc::new(SettingsPort::new(workspace.home().clone()));
-        let shelves_port = Arc::new(ShelvesPort::new(shelves_home.clone()));
         let window_teller = window_desk::WindowTeller::default();
         let window_port = WindowPort::new(window_teller.desk().clone(), errands.clone());
         let screen_teller = screen_desk::ScreenTeller::default();
         let screen_port = ScreenPort::new(screen_teller.desk().clone());
-        let program = ProgramPorts::of(settings_port)
-            .and(shelves_port)
-            .and(Arc::new(window_port))
-            .and_told_by(Arc::new(screen_port));
+        let program = described::window_ports(
+            SettingsPort::new(workspace.home().clone()),
+            ShelvesPort::new(shelves_home.clone()),
+            window_port,
+            screen_port,
+        );
         let host =
             crate::session::start(opened, &clients, history, actions, &engine_ports, program)?;
         workspace.home().serve(&host);
@@ -2326,6 +2327,8 @@ mod track_drag_tests;
 // Нагрузочные сценарии шага 20: работа кадра следует за видимой частью, а не за размером проекта.
 #[cfg(test)]
 mod load_tests;
+#[cfg(test)]
+mod window_cost_tests;
 // Сквозная provider boundary проверка: UI sync передаёт source metadata сервису без Project.
 #[cfg(test)]
 mod provider_route_tests;

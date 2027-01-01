@@ -1,5 +1,6 @@
 //! Кадр: тот же, что ляжет в файл, той версии, о которой просили, и с названными недостатками.
 use super::*;
+use crate::black_box::BlackBox;
 use crate::model::{
     ear::{Ear, EarSource},
     motion::{Cycle, CycleKind, MotionKind, Subject},
@@ -286,12 +287,23 @@ fn a_frame_needs_its_right_and_a_card() {
     let refused = deaf.lease("project.frame", json!({ "at": "0s" }));
     assert_eq!(refused.unwrap_err().code, RefusalCode::Forbidden);
 
+    // Журнал заводят до правки: записанное раньше него не сохранилось бы.
+    let journal = crate::journal::heard::journal().clone();
     let bench = Bench::without_card(drawn_film());
+    let black_box = BlackBox::on(journal, Default::default());
+    bench.diagnostics.follow(&black_box);
     let program = bench.program("watcher", &TO_SEE);
     let refused = program.lease("project.frame", json!({ "at": "0s" }));
     assert_eq!(reason(&refused.unwrap_err()), reasons::CARD_NOT_OPENED);
     // Документ при этом работает как всегда.
-    program.edit("mark", "marker.add", json!({ "at": "2s" }));
+    let receipt = program.edit("mark", "marker.add", json!({ "at": "2s" }));
+    // История и журнал видеокарты тоже не ждут: правка есть в обоих.
+    let history = program.read("history.list", json!({}), None).unwrap().items;
+    let is_the_edit = |own: &Value| own["revision"] == receipt.revision.0;
+    let past = history.as_array().unwrap();
+    assert!(past.iter().any(is_the_edit), "{history}");
+    let doctor = bench.program("doctor", &[Right::ReadTelemetry, Right::ReadDeep]);
+    diagnostics::wait_for_rows(&doctor, "commands.applied");
 }
 
 /// Закрытые порты отказывают, а не ждут вечно и не заводят потоков заново.

@@ -26,7 +26,8 @@ pub(crate) fn wanted_by<'a>(
     };
     let wanted = Wanted::of(segment, offset, frame, shelf.shutter());
     // Выправленные кадры складывают уже после того, как выправили каждый: одним готовым их не заменить.
-    let is_possible = !segment.pace.is_frozen() && (clip.steady.is_none() || !wanted.is_smeared());
+    let is_possible =
+        !segment.pace.is_frozen() && (clip.steady.ready().is_none() || !wanted.is_smeared());
     is_possible.then_some((shelf, wanted))
 }
 

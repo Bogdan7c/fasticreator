@@ -2,7 +2,7 @@
 //! Трудные съёмки с точно известной тряской: ночь, голая стена, толпа, смаз.
 use super::{
     studying::measure,
-    video_tests::{FRAMES, World, film_of, filmed, shown},
+    video_tests::{FRAMES, OwnShelf, World, film_of, filmed, shown},
     *,
 };
 use crate::{
@@ -234,12 +234,29 @@ fn lights_going_out_do_not_cut_the_scene() {
 fn a_clip_where_nothing_is_visible_says_so() {
     let name = "ничего не видно";
     let film = filmed(film_of(&file_name(name), 0.0, &world(name)));
-    let answer = measure(&gpu(), &film, &mut |_| true);
-    assert!(
-        matches!(answer, Err(EngineError::NothingToTrack)),
-        "{:?}",
-        answer.map(|record| record.poses.len())
-    );
+    let shelf = OwnShelf::new("steady-nothing");
+    let need = SteadyNeed {
+        by: SteadyBy::Camera(film),
+        wish: SteadyWish {
+            hold: Hold::Tripod,
+            most_zoom: 1.2,
+        },
+        fill: None,
+    };
+    let study = || {
+        let mut looked = 0;
+        let answer = Records::default().study(&gpu(), &shelf.0, &need, &mut |_| {
+            looked += 1;
+            true
+        });
+        assert_eq!(answer.err(), Some(EngineError::NothingToTrack));
+        looked
+    };
+    assert!(study() > 1);
+    // И это итог: второй раз тот же файл не смотрят, а экспорт не принимает его за несделанное.
+    assert_eq!(study(), 0);
+    let (known, _) = steady_known(&shelf.0, std::slice::from_ref(&need));
+    assert_eq!(known, [KnownPath::Hopeless]);
 }
 
 /// Склейка: до неё одна стена, после неё другая (зеркальная), и это две сцены без единой догадки.

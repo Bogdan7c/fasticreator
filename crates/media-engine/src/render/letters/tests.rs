@@ -420,7 +420,7 @@ fn a_glow_is_smooth_between_letters() {
 #[test]
 fn emoji_keep_their_own_colors() {
     if !lettering::Fonts::shared().has_family("Noto Color Emoji") {
-        eprintln!("пропущено: в системе нет Noto Color Emoji");
+        not_checked("цветные эмодзи — в системе нет Noto Color Emoji");
         return;
     }
     let pixels = shoot(title("🍓", TextLook::plain(120.0, WHITE_INK)));

@@ -11,7 +11,7 @@ use crate::{
     cutouts::{Films, OpenFilm},
     fingerprint::{Fingerprint, SeenFile},
     render::{active_transition, wanted_by},
-    steady::SteadyFrame,
+    steady::{CameraPath, SteadyFrame},
     time::{MediaRange, MediaTime},
     timeline::Retouch,
     timeline::{
@@ -76,6 +76,8 @@ pub enum Lack {
     ObjectMask,
     /// Накидка, которой закрыт предмет.
     Cover,
+    /// Путь камеры без тряски.
+    SteadyPath,
     /// Расчёт физики сорвался, и ждать его незачем. Узнаёт об этом тот, кто рисует: опрос слоёв о расчётах не спрашивает.
     Physics,
 }
@@ -226,7 +228,8 @@ impl Printer {
                 }
                 self.media(mark, segment, (at, passed), range.contains(at));
                 self.smooth(mark, clip, segment, passed);
-                if let Some(steadied) = steady {
+                self.wait(*steady != CameraPath::Awaited, Lack::SteadyPath);
+                if let Some(steadied) = steady.ready() {
                     note(mark, &steadied.aspect());
                     if let Some(frame) = steadied.frame_at(segment.source_time(passed)) {
                         steady_print(mark, frame);

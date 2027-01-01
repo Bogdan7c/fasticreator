@@ -132,7 +132,8 @@ fn a_helper_that_did_not_start_is_told_as_a_failure() {
 fn a_hanging_helper_is_stopped() {
     let desk = Desk::new("hang");
     let mut judge = desk.judge(STUCK);
-    judge.patience = Duration::from_millis(300);
+    // Успеть начать должен и на занятой машине: не начавший — это другой ответ.
+    judge.patience = Duration::from_secs(3);
     let started = Instant::now();
     assert_eq!(
         judged(&judge, &flare()),

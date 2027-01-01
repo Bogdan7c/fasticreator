@@ -68,6 +68,11 @@ pub enum EngineRefusal {
         clip: String,
         number: Option<u64>,
     },
+    /// Тряску у клипа просили убрать, а путь камеры не посчитан: в готовый файл она бы вернулась. `clip` и `number` — те же.
+    NotSteadied {
+        clip: String,
+        number: Option<u64>,
+    },
     Cancelled,
 }
 
@@ -103,6 +108,7 @@ impl EngineRefusal {
             Self::FilmDamaged => "film_damaged",
             Self::NotCutOut { .. } => "not_cut_out",
             Self::NotCovered { .. } => "not_covered",
+            Self::NotSteadied { .. } => "not_steadied",
             Self::Cancelled => "cancelled",
         }
     }
@@ -139,6 +145,7 @@ impl EngineRefusal {
             "film_damaged" => Self::FilmDamaged,
             "not_cut_out" => about_file(|clip| Self::NotCutOut { clip, number: None })?,
             "not_covered" => about_file(|clip| Self::NotCovered { clip, number: None })?,
+            "not_steadied" => about_file(|clip| Self::NotSteadied { clip, number: None })?,
             "cancelled" => Self::Cancelled,
             _ => return None,
         })
@@ -188,6 +195,10 @@ impl From<&EngineError> for EngineRefusal {
                 clip: format!("clip {clip}"),
                 number: Some(*clip),
             },
+            EngineError::NotSteadied { clip } => Self::NotSteadied {
+                clip: format!("clip {clip}"),
+                number: Some(*clip),
+            },
             EngineError::Cancelled => Self::Cancelled,
         }
     }
@@ -229,6 +240,10 @@ mod tests {
                 number: None,
             },
             EngineRefusal::NotCovered {
+                clip: file(),
+                number: None,
+            },
+            EngineRefusal::NotSteadied {
                 clip: file(),
                 number: None,
             },

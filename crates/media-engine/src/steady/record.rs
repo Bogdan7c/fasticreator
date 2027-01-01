@@ -32,11 +32,6 @@ pub(super) struct Record {
     pub(super) poses: Vec<Pose>,
 }
 
-/// Где лежит замер того файла, что на месте сейчас. Ходит на диск.
-pub(super) fn path_of(folder: &Path, filmed: &Filmed) -> Result<PathBuf> {
-    Ok(path_by(&SeenFile::of(&filmed.source)?, folder, filmed))
-}
-
 /// Где лежит замер файла, каким его видели раньше.
 pub(super) fn path_by(file: &SeenFile, folder: &Path, filmed: &Filmed) -> PathBuf {
     let mut name = file.print();
@@ -49,6 +44,14 @@ pub(super) fn path_by(file: &SeenFile, folder: &Path, filmed: &Filmed) -> PathBu
 }
 
 impl Record {
+    /// Замер, в котором держаться не за что: картинки в файле нет. Это тоже итог, и лежит он на диске наравне с другими: иначе файл с таким клипом не вышел бы никогда.
+    pub(super) const fn hopeless() -> Self {
+        Self {
+            aspect: 1.0,
+            poses: Vec::new(),
+        }
+    }
+
     /// Та часть замера, что видна на отрезке. `None` — там нет ни одного кадра.
     pub(super) fn within(&self, span: MediaRange) -> Option<Self> {
         // Кадр, который начался раньше отрезка, на его первом мгновении ещё виден.

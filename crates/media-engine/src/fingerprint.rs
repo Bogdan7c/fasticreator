@@ -67,7 +67,8 @@ impl Default for Fingerprint {
 }
 
 impl Fingerprint {
-    /// Отпечаток пути, размера и времени изменения файла.
+    /// Отпечаток пути, размера и времени изменения файла. Это правило всех кешей программы: ролик, который подменили другим того же размера и с тем же временем, по нему не
+    /// отличить. Читать ради этого весь файл каждый раз дороже самой беды.
     fn of_file(source: &Path) -> Result<Self> {
         let about = fs::metadata(source).map_err(|error| EngineError::open(source, error))?;
         let changed = about

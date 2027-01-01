@@ -7,9 +7,11 @@
 //! Последней строкой — глубокий захват наготове: снимки каждого кадра копятся в видеопамяти, как если бы ждали беду. Ниже — цена одной
 //! метки: по ней считают те, что пишет не проигрыватель, — окно, сборка монтажа, физика, нейросети, помощники.
 //!
-//! `cargo run --release -p media-engine --example journal_cost`
+//! `cargo run --release -p media-engine --example journal_cost`, а с ключом `--json` — все круги одной строкой JSON: их судит
+//! `tools/budgets`.
 #![allow(clippy::unwrap_used)]
 use color::{Lut, LutInput};
+use gpu::TimingFeed;
 use media_engine::{
     playback::{
         PictureSources, Player,
@@ -20,10 +22,11 @@ use media_engine::{
     timeline::*,
 };
 use recorder::{FlightRecorder, Folders, Levels, Ports, Settings};
+use serde_json::json;
 use std::{
     collections::BTreeSet,
     fs,
-    num::NonZeroU32,
+    num::{NonZeroU32, NonZeroUsize},
     sync::Arc,
     thread,
     time::{Duration, Instant},
@@ -40,8 +43,10 @@ const STATES: [(&str, Level, Captures); 4] = [
     ("off", Level::Off, Captures::Off),
     ("events", Level::Events, Captures::Off),
     ("telemetry", Level::Telemetry, Captures::Off),
-    ("+ захват", Level::Telemetry, Captures::Ready),
+    ("capture", Level::Telemetry, Captures::Ready),
 ];
+/// Отправок одного отрезка столько не бывает: старые вытеснились бы, и счёт времени видеокарты был бы неполон.
+const TIMINGS: NonZeroUsize = NonZeroUsize::new(8_192).unwrap();
 /// Столько меток пишут подряд, чтобы узнать цену одной.
 const MARKS: u32 = 1_000_000;
 static MARK: Label = Label::new(Subsystem::Tools, Level::Telemetry, "example.mark")
@@ -131,25 +136,48 @@ fn processor_time() -> [u64; THREADS.len()] {
 struct Measured {
     /// Процессорное время на кадр, в микросекундах, по кругам.
     per_frame: [Vec<f64>; THREADS.len()],
+    /// Время видеокарты на кадр, в микросекундах. Пусто — она о времени не говорит.
+    card_per_frame: Vec<f64>,
+    /// Сколько стоит кадр целиком: середина и хвост круга.
+    frame: [Vec<f64>; 2],
     records_per_frame: Vec<f64>,
 }
 
 /// Играет дальше и меряет один отрезок.
-fn turn(player: &Player, measured: &mut Measured) {
+fn turn(player: &Player, card: &TimingFeed, measured: &mut Measured) {
     let play = |length: Duration| {
         let began = Instant::now();
-        let mut frames = 0u32;
+        let (mut frames, mut costs) = (0u32, Vec::new());
         while began.elapsed() < length {
-            frames += u32::from(player.poll().frame.is_some());
+            let status = player.poll();
+            frames += u32::from(status.frame.is_some());
+            let news = status.pace.costs.iter();
+            costs.extend(news.map(|cost| cost.time.as_secs_f64() * 1e6));
             thread::sleep(Duration::from_millis(1));
         }
-        frames
+        (frames, costs)
     };
     play(SETTLING);
+    // Прежние отправки — цена прежнего уровня.
+    drop(card.take());
     let written = || trace::installed().map_or(0, |recorder| recorder.status().written);
     let (before, records) = (processor_time(), written());
-    let frames = f64::from(play(TURN).max(1));
+    let (frames, mut costs) = play(TURN);
     let after = processor_time();
+    let frames = f64::from(frames.max(1));
+    let busy = card.take().timings;
+    if !busy.is_empty() {
+        let busy: Duration = busy.iter().map(|timing| timing.busy()).sum();
+        measured
+            .card_per_frame
+            .push(busy.as_secs_f64() * 1e6 / frames);
+    }
+    costs.sort_by(f64::total_cmp);
+    if let Some(last) = costs.len().checked_sub(1) {
+        for (place, percent) in [50, 99].into_iter().enumerate() {
+            measured.frame[place].push(costs[last * percent / 100]);
+        }
+    }
     for (place, spent) in measured.per_frame.iter_mut().enumerate() {
         spent.push((after[place] - before[place]) as f64 / 1e3 / frames);
     }
@@ -214,14 +242,35 @@ fn mark_cost() -> f64 {
     began.elapsed().as_secs_f64() * 1e9 / f64::from(MARKS)
 }
 
+/// Все круги каждого уровня: судить по ним умеет `tools/budgets`, а не пример.
+fn print_json(frame: Duration, levels: &[Measured], marks: [f64; 2]) {
+    let states = STATES.iter().zip(levels).map(|((name, ..), measured)| {
+        let [picture, sound] = &measured.per_frame;
+        let [middle, tail] = &measured.frame;
+        let told = json!({
+            "picture_us": picture, "sound_us": sound, "card_us": measured.card_per_frame,
+            "frame_us": middle, "frame_tail_us": tail, "records": measured.records_per_frame,
+        });
+        ((*name).to_owned(), told)
+    });
+    let states: serde_json::Map<_, _> = states.collect();
+    let [off, on] = marks;
+    let told = json!({
+        "frame_us": frame.as_secs_f64() * 1e6, "states": states, "mark_ns": {"off": off, "telemetry": on},
+    });
+    println!("{told}");
+}
+
 fn main() {
+    let is_for_a_program = std::env::args().skip(1).any(|key| key == "--json");
     let gpu = gpu();
+    let card = gpu.watch_timings(TIMINGS);
     let scene = scene();
     let frame = Duration::from_secs_f64(scene.frame_rate.frame_start(1).as_secs_f64());
-    let player = player_of(&StandCard::default(), gpu, scene, Arc::new(|| {}));
+    let player = player_of(&StandCard::default(), gpu.clone(), scene, Arc::new(|| {}));
     player.play(1.0);
     let mut without = Measured::default();
-    (0..4).for_each(|_| turn(&player, &mut without));
+    (0..4).for_each(|_| turn(&player, &card, &mut without));
 
     let order = everything_the_page_offers();
     let _flight = black_box();
@@ -237,17 +286,29 @@ fn main() {
                 snaps: (captures == Captures::Ready).then(|| order.clone()),
                 ..PictureSources::default()
             });
-            turn(&player, &mut levels[place]);
+            turn(&player, &card, &mut levels[place]);
         }
     }
 
+    let marks = [Level::Off, Level::Telemetry].map(|level| {
+        journal.set_every_level(level);
+        mark_cost()
+    });
+    if is_for_a_program {
+        print_json(frame, &levels, marks);
+    } else {
+        print_table(frame, &without, &levels, marks);
+    }
+}
+
+fn print_table(frame: Duration, without: &Measured, levels: &[Measured], marks: [f64; 2]) {
     println!(
         "Кадр {:.2} мс. Время процессора на кадр, мкс (середина ± разброс).",
         frame.as_secs_f64() * 1e3
     );
     let silent = levels[0].clone();
-    let named = std::iter::once(("без журнала", &without));
-    let named = named.chain(STATES.iter().map(|(name, ..)| *name).zip(&levels));
+    let named = std::iter::once(("без журнала", without));
+    let named = named.chain(STATES.iter().map(|(name, ..)| *name).zip(levels));
     for (name, measured) in named {
         print!(
             "{name:>12}: {:6.1} записей",
@@ -271,12 +332,7 @@ fn main() {
         }
         println!();
     }
-    for level in [Level::Off, Level::Telemetry] {
-        journal.set_every_level(level);
-        println!(
-            "Метка с двумя числами, {:>9}: {:.0} нс",
-            level.name(),
-            mark_cost()
-        );
+    for (level, cost) in [Level::Off, Level::Telemetry].into_iter().zip(marks) {
+        println!("Метка с двумя числами, {:>9}: {cost:.0} нс", level.name());
     }
 }

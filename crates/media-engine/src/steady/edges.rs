@@ -133,11 +133,15 @@ pub(super) struct Edges {
 impl Edges {
     /// `None` — такого куска ещё нет.
     pub(super) fn read(shelf: &Path, part: &EdgePart) -> Option<Self> {
-        let folder = part.folder(shelf).ok()?;
+        Self::read_in(&part.folder(shelf).ok()?, part)
+    }
+
+    /// То же, когда папка уже названа.
+    fn read_in(folder: &Path, part: &EdgePart) -> Option<Self> {
         let film = folder.join(FILM);
         let about = fs::read(folder.join(TRUST)).ok()?;
-        film.is_file()
-            .then(|| Self::parse(&about, film.into(), part.number))?
+        let has_film = fs::metadata(&film).is_ok_and(|film| film.is_file() && film.len() > 0);
+        has_film.then(|| Self::parse(&about, film.into(), part.number))?
     }
 
     /// Края кадра, который начался в момент `from`. `None` — такого кадра в куске нет.
@@ -290,7 +294,8 @@ pub fn make_edges(
 ) -> Result<()> {
     let file = SeenFile::of(&part.source)?;
     let target = part.folder_by(&file, shelf);
-    if target.is_dir() {
+    // Папка могла остаться и от испорченного куска. Назови его готовым — и ждали бы его вечно: читатель такому не верит.
+    if Edges::read_in(&target, part).is_some() {
         return Ok(());
     }
     let failure = |error: std::io::Error| EngineError::Output {
@@ -310,8 +315,29 @@ pub fn make_edges(
     let film = unfinished.0.join(FILM);
     let (ladder, frames) = film_edges(gpu, part, &film, style, &mut watch)?;
     fs::write(unfinished.0.join(TRUST), Edges::bytes(ladder, &frames)).map_err(failure)?;
+    settle(&unfinished.0, &target, (part, &file))
+}
+
+/// Ставит дописанный кусок на место. Файл с тех пор заменили — не ставит: края в нём о прежнем.
+fn settle(written: &Path, target: &Path, (part, file): (&EdgePart, &SeenFile)) -> Result<()> {
     file.check()?;
-    fs::rename(&unfinished.0, &target).map_err(failure)
+    if Edges::read_in(target, part).is_some() {
+        // Пока считали, тот же кусок достроил другой процесс.
+        return Ok(());
+    }
+    let failure = |error: std::io::Error| EngineError::Output {
+        path: target.to_owned(),
+        reason: error.to_string(),
+    };
+    if target.is_dir() {
+        fs::remove_dir_all(target).map_err(failure)?;
+    }
+    fs::rename(written, target).map_err(failure)?;
+    // Готовым называют то, что прочтёт и читатель.
+    let is_whole = Edges::read_in(target, part).is_some();
+    is_whole
+        .then_some(())
+        .ok_or_else(|| failure(std::io::Error::other("the part is not whole")))
 }
 
 type Watch<'a> = &'a mut dyn FnMut(f32) -> Result<()>;
@@ -504,5 +530,50 @@ impl<'a> Line<'a> {
                 })
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::{replace_file, seconds};
+
+    /// Кусок дописан, а ролик с тех пор заменили: на полку он не ложится. Ролик прежний — встаёт и на место испорченного.
+    #[test]
+    fn edges_of_a_replaced_file_do_not_reach_the_shelf() {
+        let home = std::env::temp_dir().join(format!("fasticreator-settle-{}", std::process::id()));
+        fs::create_dir_all(&home).expect("папка создана");
+        let (source, other) = (home.join("street.mp4"), home.join("other.mp4"));
+        fs::write(&source, "video").expect("ролик записан");
+        fs::write(&other, "another video").expect("ролик записан");
+        let part = EdgePart {
+            source: source.clone(),
+            profile: None,
+            number: 0,
+        };
+        let shelf = home.join("edges");
+        // Готовый кусок делает помощник проверок, а мы уносим его, будто он только что дописан.
+        let written = || {
+            keep_ready(&home.join("other shelf"), &part, &other, &[seconds(0.0)]);
+            part.folder(&home.join("other shelf"))
+                .expect("файл на месте")
+        };
+        let ready = written();
+        let file = SeenFile::of(&source).expect("файл на месте");
+        let target = part.folder_by(&file, &shelf);
+        fs::create_dir_all(&target).expect("папка создана");
+        fs::write(target.join(TRUST), "rubbish").expect("описание испорчено");
+        assert_eq!(settle(&ready, &target, (&part, &file)), Ok(()));
+        assert!(Edges::read(&shelf, &part).is_some());
+
+        fs::remove_dir_all(&target).expect("кусок убран");
+        let ready = written();
+        replace_file(&source, &other);
+        assert_eq!(
+            settle(&ready, &target, (&part, &file)),
+            Err(EngineError::SourceChanged(source.clone()))
+        );
+        assert!(!target.exists() && Edges::read(&shelf, &part).is_none());
+        fs::remove_dir_all(home).expect("папка убрана");
     }
 }

@@ -22,7 +22,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use trace::{FrameTrace, JobId, PlanTrace};
+use trace::{FrameTrace, JobId, PlanId, PlanTrace};
 
 /// Сколько кадров готовить заранее: переживают короткую заминку, но не копят задержку.
 const LOOKAHEAD_FRAMES: usize = 3;
@@ -195,6 +195,11 @@ impl Session {
 
     pub(super) fn start_number(&self) -> u64 {
         self.start
+    }
+
+    /// Номер плана, по которому показывают нынешний монтаж.
+    pub(super) fn plan_number(&self) -> PlanId {
+        self.plan.plan
     }
 
     pub(super) fn content_number(&self) -> u64 {
