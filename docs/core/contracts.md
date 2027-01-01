@@ -625,7 +625,7 @@ impl Craft for Beats {
 <!-- права действий: таблицу читает проверка `rights_table` -->
 | Права | Что это | Действия и чтения |
 | --- | --- | --- |
-| `edit_directly` | расчёт для проекта и его правка | `masks.cut_out`, `tracking.surface.cover`, `tracking.object.search`, `tracking.object.repair`, `stabilize.study`, `voice.clean`, `sound.balance`, `project.new` |
+| `edit_directly` | расчёт для проекта и его правка | `masks.cut_out`, `masks.pick`, `tracking.surface.cover`, `tracking.attach`, `tracking.object.search`, `tracking.object.repair`, `stabilize.study`, `voice.clean`, `sound.balance`, `project.new` |
 | `edit_directly`, `read_content` | расчёт, чей итог — содержимое | `speech.transcribe` |
 | `edit_directly`, `read_frames` | расчёт по кадрам, чей итог — правка | `color.match` |
 | `edit_directly`, `read_files` | берут файл в проект | `media.import`, `drawing.import`, `drawing.refresh`, `table.import`, `table.refresh`, `media.source.relink`, `project.open` |
