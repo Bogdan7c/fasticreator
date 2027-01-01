@@ -365,6 +365,7 @@ impl Talk {
                 Ok(
                     HelperMessage::Draft(_)
                     | HelperMessage::Unimproved(_)
+                    | HelperMessage::Shelved(_)
                     | HelperMessage::ReadyToPlace,
                 ) => continue,
                 Ok(HelperMessage::Rests(why)) => {

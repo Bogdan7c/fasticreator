@@ -5,7 +5,10 @@ use crate::{
     model::project::PHYSICS_STEPS,
     music_tests::opened,
     project_file::{decode, encode},
-    solids::on_purpose,
+    solids::{
+        awaited_tests::{Ahead, SHOWN},
+        on_purpose,
+    },
     test_support::TempDir,
 };
 use media_engine::{
@@ -147,17 +150,8 @@ fn written_of(
 ) -> (Result<(), Stop>, Vec<String>) {
     let folder = TempDir::new("export-physics");
     let output = folder.file("film.mp4");
-    let mut queue = ExportQueue::alone(Box::new(fake::FakeRunner::default()), 1);
-    let order = request(project, output.to_str().unwrap());
     let shelves = Shelves::of_system(crate::shelves::FootageLooks::usual());
-    queue
-        .submit(order, project, FilmStyle::default(), &shelves)
-        .unwrap();
-    let mut task = ExportTask::new(queue.jobs()[0].snapshot(), PATIENCE).unwrap();
-    task.start_ticks = MediaTime::from_secs_f64(seconds.start).ticks();
-    task.end_ticks = MediaTime::from_secs_f64(seconds.end).ticks();
-    (task.width, task.height) = (320, 180);
-    (task.frame_rate_numerator, task.frame_rate_denominator) = (30, 1);
+    let task = task_of(project, seconds, &output, &shelves);
     let (gpu, offline) = (gpu(), HashSet::new());
     let (knowledge, automation) = (Knowledge::default(), SoundAutomation::default());
     let cancel = AtomicBool::new(false);
@@ -189,6 +183,26 @@ fn written_of(
     (outcome, left.collect())
 }
 
+/// Поручение помощнику: записать этот отрезок в маленький ролик.
+fn task_of(
+    project: &Project,
+    seconds: Range<f64>,
+    output: &std::path::Path,
+    shelves: &Shelves,
+) -> ExportTask {
+    let mut queue = ExportQueue::alone(Box::new(fake::FakeRunner::default()), 1);
+    let order = request(project, output.to_str().unwrap());
+    queue
+        .submit(order, project, FilmStyle::default(), shelves)
+        .unwrap();
+    let mut task = ExportTask::new(queue.jobs()[0].snapshot(), PATIENCE).unwrap();
+    task.start_ticks = MediaTime::from_secs_f64(seconds.start).ticks();
+    task.end_ticks = MediaTime::from_secs_f64(seconds.end).ticks();
+    (task.width, task.height) = (320, 180);
+    (task.frame_rate_numerator, task.frame_rate_denominator) = (30, 1);
+    task
+}
+
 fn is_refused(outcome: &Result<(), Stop>) -> bool {
     let physics = HelperFailure::Engine(EngineRefusal::Physics);
     matches!(outcome, Err(Stop::Failed(why)) if *why == physics)
@@ -202,6 +216,39 @@ fn a_film_whose_physics_broke_is_refused_and_leaves_nothing() {
         assert!(is_refused(&outcome), "шаг {step}: {outcome:?}");
         assert_eq!(left, [] as [&str; 0], "шаг {step}");
     }
+}
+
+/// Отрезок начинается, когда пола на экране уже нет, а падение в нём помнит, был ли пол. Вырезали его до половины, и больше некому — файла нет, и клип назван. Вырезали весь — ролик пишут.
+#[test]
+fn a_film_is_refused_while_its_physics_lacks_an_outline() {
+    let scene = Ahead::new("export-awaited");
+    let (gpu, offline, cancel) = (gpu(), HashSet::new(), AtomicBool::new(false));
+    let (knowledge, automation) = (Knowledge::default(), SoundAutomation::default());
+    let coder = ExportCoder::ready_picture();
+    let folder = TempDir::new("export-awaited-film");
+    let output = folder.file("film.mp4");
+    let assembled = || {
+        let task = task_of(scene.project(), 3.0..4.0, &output, &scene.shelves);
+        let (paths, project) = (ReadyPaths::default(), (scene.project(), &knowledge));
+        let mut backstage =
+            Backstage::new(&gpu, &task, project, paths, &offline, &automation, &cancel);
+        // Свои полки помощник берёт из кеша человека.
+        backstage.shelves = scene.shelves.clone();
+        backstage
+            .trusted(&coder, &settings(&task), &|| true)
+            .map(|_| ())
+    };
+    scene.cuts(0.0, SHOWN / 2.0);
+    let refusal = EngineRefusal::NotCutOut {
+        clip: "Пол".to_owned(),
+        number: Some(scene.floor.value()),
+    };
+    let outcome = assembled();
+    let is_named = matches!(&outcome, Err(Stop::Failed(why)) if *why == refusal.into());
+    assert!(is_named, "{outcome:?}");
+    scene.cuts(SHOWN / 2.0, SHOWN);
+    let outcome = assembled();
+    assert!(outcome.is_ok(), "{outcome:?}");
 }
 
 /// Заранее беды не увидел никто, и о ней говорит само рисование. Для человека это тот же отказ.

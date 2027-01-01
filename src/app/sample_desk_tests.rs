@@ -7,7 +7,7 @@ use super::super::{
 use super::*;
 use crate::{
     app::{Closing, frame_looks::LookPurpose},
-    editor::color_match::MATCH_NAME,
+    editor::{EditorCommand, color_match::MATCH_NAME},
     engine::FrameLook,
     library::CardKey,
     model::{
@@ -185,6 +185,66 @@ fn matching_again_replaces_the_earlier_match() {
     assert_eq!(again.len(), 1);
     assert_eq!(again[0].id(), first.id());
     assert_ne!(again[0].kind(), first.kind());
+}
+
+/// Клип подогнали, и вторая подгонка уже меряет его. Ответ — коррекция от первой.
+fn matching_twice() -> (Window, ClipId, EffectInstance) {
+    let (mut window, clip) = comparing();
+    take_sample(&mut window);
+    window.click("Match color");
+    measures(&mut window, COLD);
+    finish_work(&mut window);
+    let first = effects(&window, clip).remove(0);
+    window.app().fake_shots.state().painted = None;
+    window.click("Match color");
+    window.wait_until("второй подгонки", |window| {
+        window.app().fake_shots.state().asked.len() == 2
+    });
+    (window, clip, first)
+}
+
+/// Первая ручка коррекции, сдвинутая рукой.
+fn tuned(before: &EffectInstance) -> EffectKind {
+    let settings = before.kind().settings().unwrap();
+    let knobs = settings.effect().knobs().iter();
+    let mut kinds = knobs.filter_map(|knob| before.kind().with_value(knob.id(), &0.25_f32.into()));
+    kinds.find(|kind| kind != before.kind()).unwrap()
+}
+
+/// Пока считают новую подгонку, прежнюю поправили, убрали или отменили. Решили это позже, чем попросили: посчитанное не ложится, меряют только один раз, и человеку сказано почему.
+/// Отменённое можно вернуть.
+#[test]
+fn a_match_changed_meanwhile_is_left_as_the_person_made_it() {
+    for what in ["tuned", "removed", "undone"] {
+        let (mut window, clip, first) = matching_twice();
+        let effect = first.id();
+        match what {
+            "tuned" => window
+                .app()
+                .apply_command(EditorCommand::SetClipEffectKind {
+                    clip,
+                    effect,
+                    kind: tuned(&first),
+                }),
+            "removed" => {
+                let removes = EditorCommand::RemoveClipEffect { clip, effect };
+                window.app().apply_command(removes);
+            }
+            _ => window.press(Modifiers::CTRL, Key::Z),
+        }
+        let own = effects(&window, clip);
+        assert_ne!(own, [first], "{what}");
+        measures(&mut window, WARM);
+        finish_work(&mut window);
+        assert_eq!(effects(&window, clip), own, "{what}");
+        assert_eq!(window.app().fake_shots.state().asked.len(), 2, "{what}");
+        let said = window.app().state.last_notice.clone().unwrap_or_default();
+        assert!(
+            said.contains("changed or removed meanwhile"),
+            "{what}: {said}"
+        );
+        assert_eq!(window.app().controller.can_redo(), what == "undone");
+    }
 }
 
 /// Пока службу ждали, человек поправил картинку. Подгонки он всё ещё ждёт, и меряют заново.

@@ -72,49 +72,137 @@ impl First {
     }
 }
 
-/// Просьба, чья она, и то, что было верно при первой в её цепочке.
-type Known<T> = ((ClientId, OperationId), Arc<T>);
+/// Просьба: чья она и её ключ.
+type Key = (ClientId, OperationId);
 
-/// Последние просьбы одной службы и то, с чем сверяют их повтор. Копия — та же память.
-pub(super) struct Firsts<T>(Arc<Mutex<VecDeque<Known<T>>>>);
+/// Просьба и все её повторы.
+struct Chain {
+    /// Повторяют и повтор, поэтому ключ каждого — от той же цепочки.
+    keys: Vec<Key>,
+    first: Arc<First>,
+}
 
-impl<T> Clone for Firsts<T> {
-    fn clone(&self) -> Self {
-        Self(Arc::clone(&self.0))
+impl Chain {
+    /// Не настройка: свои повторы называют первую просьбу, а чужая программа — ту, за которой только что следила.
+    const KEYS: usize = 64;
+
+    /// Идёт ли ещё работа. Первую просьбу держит и поручение работы, и пока оно цело, повторить могут в любой миг.
+    fn is_underway(&self) -> bool {
+        Arc::strong_count(&self.first) > 1
+    }
+
+    fn learn(&mut self, key: Key) {
+        if self.keys.len() == Self::KEYS {
+            // Самую первую помнят всегда: называют чаще всего её.
+            self.keys.remove(1);
+        }
+        self.keys.push(key);
     }
 }
 
-impl<T> Default for Firsts<T> {
-    fn default() -> Self {
-        Self(Arc::default())
-    }
-}
+/// Цепочки просьб: сначала те, что кончились раньше. Копия — та же память.
+#[derive(Clone, Default)]
+pub(super) struct Firsts(Arc<Mutex<VecDeque<Chain>>>);
 
-impl<T> Firsts<T> {
-    /// Не настройка: повторяют просьбу сразу за прежней, а строка здесь стоит сотню байт.
+impl Firsts {
+    /// Сколько помнят тех, чья работа кончилась. Не настройка: повторяют сразу за концом прежней, а цепочка здесь стоит сотни байт. Идущие сюда не входят: поиск длится минутами, и чужие просьбы
+    /// вытеснили бы его собственную раньше, чем её повторят.
     const REMEMBERED: usize = 64;
 
-    fn list(&self) -> MutexGuard<'_, VecDeque<Known<T>>> {
+    fn list(&self) -> MutexGuard<'_, VecDeque<Chain>> {
         // Под замком только список: паника соседа его не портит.
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Просьба `repeats` того же клиента. `None` — такой не было, или о ней уже забыли.
-    pub fn of(&self, asked: &Asked, repeats: &OperationId) -> Option<Arc<T>> {
+    pub fn of(&self, asked: &Asked, repeats: &OperationId) -> Option<Arc<First>> {
         let list = self.list();
-        let mut known = list.iter();
-        let found =
-            known.find(|((client, operation), _)| *client == asked.client && operation == repeats);
-        found.map(|(_, first)| Arc::clone(first))
+        let is_it = |(client, operation): &Key| *client == asked.client && operation == repeats;
+        let mut chains = list.iter();
+        let found = chains.find(|chain| chain.keys.iter().any(is_it));
+        found.map(|chain| Arc::clone(&chain.first))
     }
 
     /// Запоминает просьбу: повторить могут и её.
-    pub fn remember(&self, asked: &Asked, first: &Arc<T>) {
-        let key = (asked.client, asked.operation.clone());
+    pub fn remember(&self, asked: &Asked, first: &Arc<First>) {
+        self.keep((asked.client, asked.operation.clone()), first);
+    }
+
+    fn keep(&self, key: Key, first: &Arc<First>) {
         let mut list = self.list();
-        if list.len() == Self::REMEMBERED {
-            list.pop_front();
+        match list
+            .iter_mut()
+            .find(|chain| Arc::ptr_eq(&chain.first, first))
+        {
+            Some(chain) => chain.learn(key),
+            None => list.push_back(Chain {
+                keys: vec![key],
+                first: Arc::clone(first),
+            }),
         }
-        list.push_back((key, Arc::clone(first)));
+        // Идущие — в конец: забывать их начнут не раньше тех, что к этому мигу уже кончились.
+        let (underway, over): (VecDeque<_>, VecDeque<_>) =
+            list.drain(..).partition(Chain::is_underway);
+        let needless = over.len().saturating_sub(Self::REMEMBERED);
+        list.extend(over.into_iter().skip(needless).chain(underway));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(number: usize) -> Key {
+        let operation = OperationId::new(format!("asked-{number}"));
+        (ClientId(1), operation.unwrap())
+    }
+
+    fn first() -> Arc<First> {
+        Arc::new(First::about(PathBuf::from("/films/street.mp4"), None))
+    }
+
+    impl Firsts {
+        fn knows(&self, number: usize) -> bool {
+            let key = key(number);
+            self.list().iter().any(|chain| chain.keys.contains(&key))
+        }
+    }
+
+    /// Идущую работу не забывают, сколько бы просьб ни прошло следом, а кончившиеся уходят по одной, начиная с самых давних. Кончилась и она — повторить её ещё успеют: место у неё такое же,
+    /// как у той, что кончилась только что.
+    #[test]
+    fn only_those_that_are_over_are_forgotten() {
+        let firsts = Firsts::default();
+        let long = first();
+        firsts.keep(key(0), &long);
+        for number in 1..=Firsts::REMEMBERED * 3 {
+            firsts.keep(key(number), &first());
+        }
+        assert!(firsts.knows(0));
+        assert!(!firsts.knows(1) && firsts.knows(Firsts::REMEMBERED * 3));
+        drop(long);
+        let next = Firsts::REMEMBERED * 3 + 1;
+        for number in next..next + Firsts::REMEMBERED - 1 {
+            firsts.keep(key(number), &first());
+        }
+        assert!(firsts.knows(0), "её ещё могли не повторить");
+        firsts.keep(key(next + Firsts::REMEMBERED), &first());
+        firsts.keep(key(next + Firsts::REMEMBERED + 1), &first());
+        assert!(!firsts.knows(0), "память не бездонна");
+        assert!(firsts.list().len() <= Firsts::REMEMBERED + 1);
+    }
+
+    /// Повторы — та же цепочка: места они не занимают, самую первую просьбу из них помнят всегда, а забывают всех сразу.
+    #[test]
+    fn repeats_are_one_chain_with_what_they_repeat() {
+        let firsts = Firsts::default();
+        let stands = first();
+        for number in 0..Chain::KEYS * 2 {
+            firsts.keep(key(number), &stands);
+        }
+        assert_eq!(firsts.list().len(), 1);
+        assert!(firsts.knows(0) && firsts.knows(Chain::KEYS * 2 - 1));
+        assert!(!firsts.knows(1));
+        assert_eq!(firsts.list()[0].keys.len(), Chain::KEYS);
     }
 }

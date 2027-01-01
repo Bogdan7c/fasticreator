@@ -1,8 +1,11 @@
 //! Что помнят о физике, сохранённой файлом: ни диска, ни видеокарты здесь нет. Копия — о том же самом.
+use super::{keep::Counting, waiting::Awaited};
 use crate::engine::{ahead::KnownKept, solids::folder_beside};
 use media_engine::playback::Wake;
 use protocol::{Place, Refusal};
 use std::{
+    collections::HashSet,
+    ffi::OsString,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
 };
@@ -25,6 +28,12 @@ struct Own {
 struct Now {
     /// Какая доля файла готова. `None` — ничего не пишут.
     working: Option<f32>,
+    /// Чего ждёт запись. `None` — ничего: её не просили или уже пишут.
+    awaited: Option<Awaited>,
+    /// Имена файлов, вместо которых записали новые: падение на бумаге у них то же, а силуэты или звук с тех пор другие.
+    replaced: HashSet<OsString>,
+    /// Имена файлов, которые записала эта программа, пока проект открыт.
+    written: HashSet<OsString>,
     problem: Option<Problem>,
     trips: Vec<Trip>,
     /// Сколько было переездов.
@@ -88,6 +97,33 @@ impl KnownPhysics {
         self.now().working
     }
 
+    /// Чего ждёт запись и сколько этого уже готово.
+    pub fn awaited(&self) -> Option<Awaited> {
+        self.now().awaited
+    }
+
+    /// Файл на месте. `others` — остальные с тем же падением на бумаге: те из них, что записали здесь же, он заменил, и уйдут они после записи проекта, как и всё лишнее. Чужие могли посчитать на
+    /// другом компьютере, и там они, может быть, нужны.
+    pub(super) fn stands(&self, file: &Path, counting: Counting, others: &[PathBuf]) {
+        let Some(name) = file.file_name() else {
+            return;
+        };
+        let mut now = self.now();
+        let others = others.iter().filter_map(|own| own.file_name());
+        let former: Vec<_> = others.filter(|own| now.written.contains(*own)).collect();
+        now.replaced
+            .extend(former.into_iter().map(ToOwned::to_owned));
+        // К прежнему могли и вернуться: теперь нужен он.
+        now.replaced.remove(name);
+        if counting == Counting::DoneNow {
+            now.written.insert(name.to_owned());
+        }
+    }
+
+    pub(super) fn replaced(&self) -> HashSet<OsString> {
+        self.now().replaced.clone()
+    }
+
     /// Почему не вышло последнее, о чём просили. Беда другого монтажа к этому не относится: и ответ на неё здесь был бы не о том.
     pub fn problem_of(&self, montage: &Place) -> Option<Refusal> {
         let now = self.now();
@@ -128,6 +164,9 @@ impl KnownPhysics {
         let mut now = self.now();
         now.problem = None;
         now.working = None;
+        now.awaited = None;
+        now.replaced.clear();
+        now.written.clear();
     }
 
     /// Открыли проект из файла `file`. `left_at` — прежние файлы проекта, от которых физика ещё не доехала: так записано в нём самом. Диска здесь нет.
@@ -214,6 +253,15 @@ impl Now {
 }
 
 impl Working<'_> {
+    /// Ждёт вот этого. `None` — всё на месте, и начали писать.
+    pub fn waits_for(&self, awaited: Option<Awaited>) {
+        let mut now = self.0.now();
+        // Проект мог смениться: о новом эта работа не говорит.
+        if now.working.is_some() {
+            now.awaited = awaited;
+        }
+    }
+
     pub fn did(&self, share: f32) {
         if let Some(known) = &mut self.0.now().working {
             *known = share;
@@ -223,7 +271,9 @@ impl Working<'_> {
 
 impl Drop for Working<'_> {
     fn drop(&mut self) {
-        self.0.now().working = None;
+        let mut now = self.0.now();
+        now.working = None;
+        now.awaited = None;
     }
 }
 

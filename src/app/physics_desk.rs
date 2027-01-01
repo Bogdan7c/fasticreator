@@ -15,10 +15,11 @@ use crate::{
             keep::{KEEP, KeepInput},
             known::KnownPhysics,
             travel::{MOVE, MoveInput},
+            waiting::{Awaited, Needed},
         },
         works::Ticket,
     },
-    state::kept_physics::{KeptPhysicsFiles, KeptPhysicsView, KeptPhysicsWork},
+    state::kept_physics::{KeptPhysicsFiles, KeptPhysicsView, KeptPhysicsWork, PhysicsNeeds},
     workspace::FrameChoice,
 };
 use kernel::{ProjectTurn, reasons};
@@ -72,7 +73,8 @@ impl EditorApp {
         let standing = known.kept.standing();
         let files = standing.map_or(KeptPhysicsFiles::Checking, |own| files_of(&own));
         let problem = self.trouble_with_physics(&known);
-        let writing = known.working().map(|share| (KeptPhysicsWork::File, share));
+        let waits = known.awaited().map(|own| self.awaited_first(own));
+        let writing = waits.or_else(|| known.working().map(|share| (KeptPhysicsWork::File, share)));
         self.state.kept_physics = KeptPhysicsView {
             is_project_saved: project.is_some(),
             working: writing.or_else(|| self.awaited_physics()),
@@ -193,6 +195,21 @@ impl EditorApp {
         if self.controller.work_state(ticket) == JobState::Outdated {
             self.ask_about_physics(what, about);
         }
+    }
+
+    /// Чего ждёт запись, словами окна.
+    fn awaited_first(&self, awaited: Awaited) -> (KeptPhysicsWork, f32) {
+        let Awaited { what, clip, share } = awaited;
+        let needs = match what {
+            Needed::ObjectMask => PhysicsNeeds::Outline,
+            Needed::Cover => PhysicsNeeds::Cover,
+            Needed::SteadyPath => PhysicsNeeds::SteadyPath,
+        };
+        let mut clips = self.controller.document().clips_everywhere();
+        let clip = clips.find(|own| own.id() == clip);
+        // Клип могли только что убрать: работа вот-вот об этом узнает.
+        let clip = clip.map_or_else(String::new, |own| own.name().to_owned());
+        (KeptPhysicsWork::Waits { needs, clip }, share)
     }
 
     /// О чём попросили и чего ещё ждут.

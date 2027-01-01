@@ -18,11 +18,12 @@ use crate::model::{
     time::{Time, TimeRange},
 };
 use gpu::Buffer;
-use media_engine::playback::Wake;
 use media_engine::timeline::{GasFlow, MatterFlow, Posture, TapeKeeper, WaveFlow};
+use media_engine::{playback::Wake, stacks::Absent};
 use physics::{Reel, ReelShape};
 use std::{
     any::Any,
+    collections::BTreeSet,
     sync::{Arc, MutexGuard},
     time::Duration,
 };
@@ -134,6 +135,12 @@ pub(crate) struct Posed {
 /// Расчёт, который понимает рисование. `None` — тела посчитал кто-то другой: такие бывают только в проверках.
 pub(crate) fn stage_of(bodies: &Arc<dyn Bodies>) -> Option<Arc<Fallen>> {
     bodies.stage()?.downcast().ok()
+}
+
+/// Чего не было, когда собирали эти тела. Пусто — падение такое, каким и останется.
+pub(crate) fn absent_in(bodies: &Arc<dyn Bodies>) -> BTreeSet<Absent> {
+    let stage = stage_of(bodies);
+    stage.map_or_else(BTreeSet::new, |stage| stage.course.world.absent.clone())
 }
 
 /// Поза того, чьё тело везёт клип: его самого или того, кому он принадлежит. `None` — клип стоит.

@@ -12,14 +12,15 @@ use crate::{
     model::{
         ids::ClipId,
         mask::{ClueSide, MaskVector},
-        project::{LaidArea, LinkPolicy, PictureSpot, SourceEdit},
+        project::{LaidArea, LinkPolicy, PictureSpot, Project, SourceEdit},
         time::Time,
     },
     session::{
         services::objects::{
             aim::{
                 attach::{
-                    ATTACH, Aimed, AttachInput, Attached, Dropped, Stance, Wished, spot_among,
+                    ATTACH, Aimed, AttachInput, Attached, Dropped, SeenOn, Stance, Wished,
+                    spot_among,
                 },
                 beside::Stand,
                 target::Target,
@@ -68,9 +69,27 @@ enum UnderHand {
     Unknown,
 }
 
+/// Картинка, которую разглядывали: где она на кадре и что в ней тогда было.
+#[derive(Clone, PartialEq)]
+struct LookedAt {
+    spot: PictureSpot,
+    on: SeenOn,
+}
+
+impl LookedAt {
+    fn now(document: &Project, spot: &PictureSpot) -> Self {
+        Self {
+            spot: spot.clone(),
+            on: SeenOn::under(document, spot),
+        }
+    }
+}
+
 pub(super) struct AimDesk {
     finder: Box<dyn FaceFinding>,
     pending: Vec<Pending>,
+    /// На какую картинку под рукой смотрели в последний раз: подсвеченное найдено на ней. Пусто — ни на какую.
+    looked_at: Option<LookedAt>,
     /// Последний вопрос о предмете.
     asked: Option<(Pointing, Hint)>,
     /// Проверено ли в этот заход, какие сети лежат на диске.
@@ -82,6 +101,7 @@ impl AimDesk {
         Self {
             finder,
             pending: Vec::new(),
+            looked_at: None,
             asked: None,
             knows_networks: false,
         }
@@ -122,6 +142,7 @@ impl EditorApp {
         let spot = hand.and_then(|hand| self.spot_under(&hand));
         let (Some(hand), Some(spot)) = (hand, spot) else {
             self.aim.finder.look(None);
+            self.aim.looked_at = None;
             self.aim.asked = None;
             self.aim.knows_networks = false;
             if self.state.aim.hand().is_none() {
@@ -136,6 +157,12 @@ impl EditorApp {
             self.tracking_network.ask_to_look();
             self.look_for_object_networks();
             self.aim.knows_networks = true;
+        }
+        let looked_at = Some(LookedAt::now(self.controller.document(), &spot));
+        if self.aim.looked_at != looked_at {
+            // Картинку сменили прямо под рукой: подсвеченное было на прежней.
+            self.state.aim.forget_found();
+            self.aim.looked_at = looked_at;
         }
         self.look_for_faces(&spot);
         match hand.aim {
@@ -328,9 +355,17 @@ impl EditorApp {
         let document = self.controller.document();
         let under = (moment, hand.at);
         let spot = dropped.spot_under(document, under, self.controller.knowledge());
-        let seen = spot.map_or(UnderHand::Nothing, |spot| self.under_hand(&spot, &hand, to));
+        let now = spot.map(|spot| LookedAt::now(document, &spot));
+        let seen = match &now {
+            None => UnderHand::Nothing,
+            Some(now) if self.aim.looked_at.as_ref() == Some(now) => {
+                self.under_hand(&now.spot, &hand, to)
+            }
+            // Пока плитку отпускали, картинку сменили, и подсвеченное было не на ней.
+            Some(_) => UnderHand::Unknown,
+        };
         let seen = match seen {
-            UnderHand::Seen(target) => Some(target),
+            UnderHand::Seen(target) => now.map(|now| (target, now.on)),
             UnderHand::Unknown => None,
             UnderHand::Nothing => {
                 self.tell_nothing_here(to);

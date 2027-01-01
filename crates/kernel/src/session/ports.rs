@@ -9,8 +9,8 @@ use crate::{
 use document::model::{identity::IdentitySource, project::Place};
 use operations::{Access, Content};
 use protocol::{
-    Capability, ClientId, Delivery, JobId, OperationId, Page, Refusal, RefusalCode, Right, Value,
-    VariantId,
+    Capability, ClientId, Delivery, InputVersions, JobId, OperationId, Page, Refusal, RefusalCode,
+    Right, Value, VariantId,
 };
 use std::{
     any::Any,
@@ -88,6 +88,22 @@ pub enum Acted {
 }
 
 impl Acted {
+    /// То же, но заменить они вправе только то, что было при первой просьбе: [`JobOrder::check_untouched`]. `first` — по работам, в том же порядке.
+    pub(super) fn only_over(self, first: &[InputVersions]) -> Result<Self, Refusal> {
+        let nothing = InputVersions::new();
+        let own = |at: usize| first.get(at).unwrap_or(&nothing);
+        match &self {
+            Self::Done(_) => {}
+            Self::Ordered(order) => order.check_untouched(own(0))?,
+            Self::OrderedAll(series) => {
+                for (at, job) in series.jobs.iter().enumerate() {
+                    job.order.check_untouched(own(at))?;
+                }
+            }
+        }
+        Ok(self)
+    }
+
     /// То же, но ни одной из этих работ не начинать раньше, чем кончатся `jobs`.
     pub(super) fn starting_after(mut self, jobs: &[JobId]) -> Self {
         match &mut self {
@@ -329,4 +345,58 @@ impl Readings for NothingHere {
 
 pub(super) fn not_available(reason: &str) -> Refusal {
     Refusal::new(RefusalCode::Unavailable).because(reason)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{jobs::REPLACED, reasons};
+    use protocol::Priority;
+    use serde_json::json;
+
+    fn order(versions: &[(&str, u64)]) -> JobOrder {
+        let mut order = JobOrder::new("films.find", Priority::Interactive);
+        let own = versions.iter();
+        order.versions = own
+            .map(|(name, print)| ((*name).to_owned(), *print))
+            .collect();
+        order
+    }
+
+    fn path(print: u64) -> JobOrder {
+        order(&[(&format!("{REPLACED}path"), print), ("media:7", print)])
+    }
+
+    /// Повтор берут, пока он заменит то же, что и первая просьба. Остальные входы на то и повтор, чтобы быть другими. Чего он уже не заменяет, тому и не повредит, а появилось новое — оно сделано
+    /// позже просьбы.
+    #[test]
+    fn a_repeat_replaces_only_what_the_first_would() {
+        let first = vec![path(1).versions];
+        let ordered = |order: JobOrder| Acted::Ordered(Box::new(order)).only_over(&first);
+        assert!(ordered(order(&[("replaced/path", 1), ("media:7", 2)])).is_ok());
+        assert!(ordered(order(&[("media:7", 2)])).is_ok());
+        for changed in [
+            path(2),
+            order(&[("replaced/path", 1), ("replaced/name", 5)]),
+        ] {
+            let refusal = ordered(changed).err().unwrap();
+            assert_eq!(refusal.code, RefusalCode::Conflict);
+            let reason = refusal.reason.as_deref();
+            assert_eq!(reason, Some(reasons::JOB_TARGET_CHANGED));
+            assert_ne!(refusal.details["changed"], json!([]));
+        }
+    }
+
+    /// У заказа из нескольких работ спрос с каждой свой, и одной изменённой хватает, чтобы не взять его весь: берут все или ни одной.
+    #[test]
+    fn every_work_of_a_series_answers_for_its_own() {
+        let first = vec![path(1).versions, path(2).versions];
+        let series = |own: [u64; 2]| {
+            let series = JobSeries::of(own.map(path));
+            Acted::OrderedAll(Box::new(series)).only_over(&first)
+        };
+        assert!(series([1, 2]).is_ok());
+        assert!(series([1, 3]).is_err());
+        assert!(series([2, 1]).is_err(), "каждой — её место");
+    }
 }

@@ -2,7 +2,7 @@
 use super::{
     craft::{
         About, Answers, Asking, Craft, Edit, End, Goods, Occupation, Ordered, PriorEdit,
-        SignsOfLife, Telling, Yields,
+        SignsOfLife, Telling, Yields, inputs_of,
     },
     drafts::{self, Placed, Ready},
     recipe::{Order, Origin, Request, SourceFiles},
@@ -242,8 +242,8 @@ fn job_of<Own: Craft>(
         priority,
     } = ordered;
     let inputs = about.as_ref().map(|frozen| {
-        let (document, knowledge) = (&frozen.document, &frozen.knowledge);
-        own.inputs(&errand, document, knowledge).into_parts()
+        let seen = (&frozen.document, &frozen.knowledge);
+        inputs_of(own, &errand, seen).into_parts()
     });
     let (versions, files) = inputs.unwrap_or_default();
     let over = own.marked_when_over(&errand);
@@ -394,9 +394,7 @@ impl<Own: Craft> Service for Of<Own> {
             desk.tools.memory().opens(project);
         }
         let inputs = |document: &Project, knowledge: &Knowledge| {
-            self.0
-                .inputs(&parcel.errand, document, knowledge)
-                .versions()
+            inputs_of(&self.0, &parcel.errand, (document, knowledge)).versions()
         };
         let (made, is_outdated) = {
             let order = (parcel.about, parcel.order_of(&run));
@@ -545,9 +543,7 @@ impl<Own: Craft> Of<Own> {
             return Finished::Settled(host.finish_job(run, Outcome::Failed(refusal), &ordered));
         }
         let inputs = |document: &Project, knowledge: &Knowledge| {
-            self.0
-                .inputs(&parcel.errand, document, knowledge)
-                .versions()
+            inputs_of(&self.0, &parcel.errand, (document, knowledge)).versions()
         };
         host.finish_job_editing(
             run,

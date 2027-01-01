@@ -9,7 +9,7 @@ use crate::effect_permits::EffectPermits;
 use crate::effect_trial::{HelperJudge, permits_now};
 use crate::helper_channel::{HelperFailure, HelperMessage, Spoken, leave_anyway, to_line};
 use crate::helpers::Alone;
-use crate::mask_making::{FilmPart, refusal_in};
+use crate::mask_making::{FilmPart, absent_error, refusal_in};
 use crate::model::ids::MediaId;
 use crate::model::knowledge::Knowledge;
 use crate::model::project::Project;
@@ -470,6 +470,11 @@ impl<'a> Backstage<'a> {
                     PhysicsWatch::of_film(&timeline, &settings.frames(), settings.range)
                 }
             };
+            // Всё, что можно было, уже сделано: расчёт, которому и теперь чего-то не хватает, в ролике был бы не тем.
+            if let Some(absent) = physics.absent().first() {
+                let refusal = refusal_in(self.project, &absent_error(*absent));
+                return Err(Stop::Failed(refusal.into()));
+            }
             if physics.has_whole_sources(go_on) {
                 return Ok((timeline, physics));
             }
@@ -521,7 +526,7 @@ fn prepare(
     };
     let is_unsteady = ready.waiting().next().is_some();
     if is_unsteady || lacks(ready)? {
-        make(&montage, control, &mut |done| {
+        fill(&montage, control, &mut |done| {
             report(MONTAGE_SHARE * f64::from(done));
         })?;
         spent = MONTAGE_SHARE;
@@ -533,7 +538,7 @@ fn prepare(
     let count = lacking.len() as f64;
     for (number, part) in lacking.iter().enumerate() {
         let edges = CacheTask::edges(part, task.prepared);
-        let outcome = make(&edges, control, &mut |done| {
+        let outcome = fill(&edges, control, &mut |done| {
             report(spent + EDGES_SHARE * (number as f64 + f64::from(done)) / count);
         });
         match outcome {
@@ -550,9 +555,26 @@ fn prepare(
     let (ready, _) = known();
     // С краями путь камеры стал другим, а накидка лежит в выправленном кадре.
     if lacks(ready.clone())? {
-        make(&montage, control, &mut |_| {})?;
+        fill(&montage, control, &mut |_| {})?;
     }
     Ok((ready, spent + EDGES_SHARE))
+}
+
+/// Пополняет общую полку и говорит об этом редактору: рисует он по ней же, и без этих слов показывал бы кадр не таким, каким он уйдёт в файл.
+fn fill(
+    task: &CacheTask,
+    control: &Control,
+    report: &mut dyn FnMut(f32),
+) -> Result<(), cache_making::Stop> {
+    make(task, control, report)?;
+    let told = task
+        .fills()
+        .map(|own| send(&HelperMessage::Shelved(Box::new(own))));
+    if told.is_some_and(|told| told.is_err()) {
+        // Редактора больше нет: дописывать файл не для кого.
+        control.cancel.store(true, Ordering::Relaxed);
+    }
+    Ok(())
 }
 
 /// Делает копии файлов, до которых редактор не дошёл: без шума или с деталями. `share` — какая доля полосы на это
@@ -574,7 +596,7 @@ fn make_copies<L: CopyLook>(
         if hopeless.contains(part.source.as_path()) {
             continue;
         }
-        let outcome = make(&order((*part).clone()), control, &mut |own| {
+        let outcome = fill(&order((*part).clone()), control, &mut |own| {
             report(share * (done as f64 + f64::from(own)) / count);
         });
         match outcome {
@@ -625,7 +647,7 @@ fn draw_smooth(
             part: part.clone(),
             style: task.prepared,
         };
-        let outcome = make(&order, control, &mut |done| {
+        let outcome = fill(&order, control, &mut |done| {
             report(SMOOTH_SHARE * (done_before + size * f64::from(done)) / left);
         });
         match outcome {

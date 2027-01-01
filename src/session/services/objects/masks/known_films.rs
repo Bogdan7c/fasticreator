@@ -16,7 +16,7 @@ use crate::{
 };
 use kernel::{ProjectTurn, Waker};
 use media_engine::error::{EngineError, NeuralFailure};
-use protocol::VariantId;
+use protocol::{Revision, VariantId};
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
@@ -106,6 +106,8 @@ struct Films {
     era: u64,
     project: OfProject,
     named: Vec<Named>,
+    /// Какой каждую ветку видели, когда называли её плёнки. О монтаже новее ещё ничего не сказано, и молчание о нём — не ответ.
+    looked: HashMap<VariantId, Revision>,
     states: HashMap<Print, Known>,
     /// Плёнки в руках у работ. Об их ходе помнят, даже когда служба такой уже не называет.
     in_work: Vec<Print>,
@@ -221,6 +223,45 @@ impl KnownFilms {
         };
         let mut own = films.named.iter().filter(|own| own.of.variant == variant);
         films.project.is(project) && own.any(is_coming)
+    }
+
+    /// Какими были ветки, по которым только что назвали плёнки.
+    pub(super) fn has_named(
+        &self,
+        project: ProjectTurn,
+        looked: impl Iterator<Item = (VariantId, Revision)>,
+    ) {
+        let mut films = self.films();
+        if films.project.is(project) {
+            films.looked = looked.collect();
+        }
+    }
+
+    /// Видела ли служба ветку такой или новее.
+    pub(super) fn has_looked_at(
+        &self,
+        project: ProjectTurn,
+        (variant, revision): (VariantId, Revision),
+    ) -> bool {
+        let films = self.films();
+        let seen = films.looked.get(&variant);
+        films.project.is(project) && seen.is_some_and(|seen| *seen >= revision)
+    }
+
+    /// Как идут плёнки, которые этот клип показывает. Выключенная маска никому не нужна, и ждать её нечего.
+    pub(super) fn shown_on_clip(
+        &self,
+        project: ProjectTurn,
+        (variant, clip): (VariantId, ClipId),
+    ) -> Vec<FilmState> {
+        let films = self.films();
+        if !films.project.is(project) {
+            return Vec::new();
+        }
+        let own = films.named.iter();
+        let own = own.filter(|own| (own.of.variant, own.of.clip) == (variant, clip));
+        let own = own.filter(|own| own.film.is_some());
+        own.map(|own| films.state(own)).collect()
     }
 
     /// Все, что служба знает на этом клипе, вместе с ходом.
@@ -417,7 +458,6 @@ impl KnownFilms {
     }
 
     /// На диске прибавилось готового.
-    #[cfg(test)]
     pub fn has_grown(&self) {
         self.grow();
         self.wake();
@@ -442,6 +482,7 @@ impl Films {
         // Самая первая просьба могла и кончиться раньше, чем о проекте впервые услышали: она об этом же проекте.
         if turned == Turned::Newer {
             self.named.clear();
+            self.looked.clear();
             self.asked.clear();
             self.stopped.clear();
             self.turns.clear();

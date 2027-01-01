@@ -53,6 +53,17 @@ pub enum ResultIs {
     OnItsOwn,
 }
 
+/// С этого начинаются имена входов, которые работа заменит своим: «replaced/path». Они входы, как и остальные: стало другим — результат не примут. А по имени видно, что повторять такую работу
+/// саму собой нельзя: она затёрла бы сделанное после просьбы.
+pub const REPLACED: &str = "replaced/";
+
+/// Что из этих входов работа заменит.
+pub fn replaced_among(versions: &InputVersions) -> InputVersions {
+    let own = versions.iter();
+    let own = own.filter(|(name, _)| name.starts_with(REPLACED));
+    own.map(|(name, print)| (name.clone(), *print)).collect()
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct JobOrder {
     /// Семантическое имя: «media.probe», «export.video».
@@ -78,6 +89,20 @@ pub struct JobOrder {
 }
 
 impl JobOrder {
+    /// Берётся за дело, только если всё, что она заменит, лежит таким же, как при первой просьбе. Отказ называет, что с тех пор стало другим: поправили, убрали или отменили. Чего эта работа
+    /// уже не заменяет, о том и спрашивать незачем: затирать там нечего.
+    pub(crate) fn check_untouched(&self, first: &InputVersions) -> Result<(), Refusal> {
+        let now = replaced_among(&self.versions).into_iter();
+        let changed = now.filter(|(name, print)| first.get(name) != Some(print));
+        let changed = changed.map(|(name, _)| name.trim_start_matches(REPLACED).to_owned());
+        let changed: Vec<String> = changed.collect();
+        if changed.is_empty() {
+            return Ok(());
+        }
+        let refusal = Refusal::new(RefusalCode::Conflict).because(reasons::JOB_TARGET_CHANGED);
+        Err(refusal.with("changed", changed))
+    }
+
     /// Работа без пределов и зависимостей, которую можно отменить.
     pub fn new(kind: impl Into<String>, priority: Priority) -> Self {
         Self {

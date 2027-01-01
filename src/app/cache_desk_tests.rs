@@ -50,7 +50,7 @@ fn lacks_edges(window: &mut Window) -> EdgePart {
 /// Ждёт покоя, а за ним и помощника, который взялся за края.
 fn begun(window: &mut Window) -> CacheTask {
     calm(window);
-    let is_about_edges = |task: &CacheTask| matches!(task, CacheTask::Edges(_));
+    let is_about_edges = |task: &CacheTask| matches!(task, CacheTask::Edges { .. });
     working(window, "краёв", |task| {
         is_about_edges(task).then(|| task.clone())
     })

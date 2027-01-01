@@ -5,7 +5,7 @@ use super::{
 };
 #[cfg(any(test, feature = "test-support"))]
 use super::{ExportRequest, ExportValidationError};
-use crate::{cache_gate::CacheGates, coder::Coder};
+use crate::{cache_gate::CacheGates, cache_making::Shelved, coder::Coder};
 #[cfg(any(test, feature = "test-support"))]
 use crate::{model::project::Project, shelves::Shelves};
 #[cfg(any(test, feature = "test-support"))]
@@ -21,6 +21,7 @@ use std::sync::{
 pub struct ExportDesk {
     queue: Arc<Mutex<ExportQueue>>,
     followers: Arc<Mutex<Vec<Follower>>>,
+    readers: Arc<Mutex<Vec<Reader>>>,
     /// У кого-то ли кодер, пока видео не пишут.
     is_lent: Arc<AtomicBool>,
 }
@@ -28,12 +29,16 @@ pub struct ExportDesk {
 /// Кому рассказать, что экспорт начинается или кончился.
 type Follower = Arc<dyn Fn() + Send + Sync>;
 
+/// Кто рисует по той же полке, которую пополняет экспорт.
+type Reader = Arc<dyn Fn(&Shelved) + Send + Sync>;
+
 impl ExportDesk {
     /// `kept` — сколько законченных экспортов помнить: каждый держит снимок своего проекта. `gates` — полки того кеша, откуда экспорт берёт готовое: их бережёт от очистки сам заказ.
     pub fn new(runner: Box<dyn ExportRunner>, kept: usize, gates: CacheGates) -> Self {
         Self {
             queue: Arc::new(Mutex::new(ExportQueue::new(runner, kept, gates))),
             followers: Arc::default(),
+            readers: Arc::default(),
             is_lent: Arc::default(),
         }
     }
@@ -64,6 +69,31 @@ impl ExportDesk {
         self.followers
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Рассказывает этому всё, чем экспорт пополнил общую полку. Зовут из чужого потока, без замка очереди.
+    pub fn tells_of_shelved(&self, reader: impl Fn(&Shelved) + Send + Sync + 'static) {
+        self.readers().push(Arc::new(reader));
+    }
+
+    fn readers(&self) -> MutexGuard<'_, Vec<Reader>> {
+        self.readers.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Двигает очередь: [`ExportQueue::advance`]. О том, чем помощник пополнил полку, здесь же узнают и те, кто по ней рисует.
+    pub fn advance(&self) {
+        let shelved = {
+            let mut queue = self.queue();
+            queue.advance();
+            queue.take_shelved()
+        };
+        if shelved.is_empty() {
+            return;
+        }
+        let readers = self.readers().clone();
+        for own in &shelved {
+            readers.iter().for_each(|reader| reader(own));
+        }
     }
 
     /// Видеокарта свободна: ждавшие её узнают об этом сразу, а не со следующего взгляда.

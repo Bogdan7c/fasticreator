@@ -195,6 +195,9 @@ impl Craft for Cover {
             }
         }
         films.names(now.open.project, named);
+        let seen = now.open.documents.iter();
+        let seen = seen.map(|frozen| (frozen.variant, frozen.revision));
+        films.has_named(now.open.project, seen);
         replaced.only(
             sources.into_iter(),
             now.settings.objects.files_checked_every,

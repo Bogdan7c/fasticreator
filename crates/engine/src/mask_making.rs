@@ -23,6 +23,7 @@ use media_engine::{
     detail::DetailLook,
     error::EngineError,
     smooth::SmoothLook,
+    stacks::{Absent, Lack},
     time::{FrameRate, Frames, MediaRange, MediaTime},
     timeline::{Cutout, ShownTakes, Takes, Timeline, VeilNeed},
 };
@@ -141,6 +142,19 @@ fn montage_of_masks(
         &shelves,
         &permits,
     ))
+}
+
+/// Чего не хватило готовому файлу, словами движка.
+pub fn absent_error(absent: Absent) -> EngineError {
+    let Absent { clip, lack } = absent;
+    match lack {
+        Lack::Cover => EngineError::NotCovered { clip },
+        Lack::SteadyPath => EngineError::NotSteadied { clip },
+        // Остальное силуэта не меняет, и среди недостающего расчёту его не бывает.
+        Lack::ObjectMask | Lack::ImprovedCopy | Lack::SmoothFrame | Lack::Physics => {
+            EngineError::NotCutOut { clip }
+        }
+    }
 }
 
 /// Отказ готовому файлу словами человека: клип, из-за которого он не вышел, зовут по имени, в каком бы монтаже он ни лежал.

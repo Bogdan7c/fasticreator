@@ -1,11 +1,5 @@
 //! Процесс-помощник: выполняет одно задание. Пока просят подождать, видеокарту не трогает.
-use super::{
-    frames,
-    needs::masks_to_make,
-    process::Word,
-    task::{CacheTask, EdgesTask},
-    trials,
-};
+use super::{frames, needs::masks_to_make, process::Word, task::CacheTask, trials};
 use crate::model::knowledge::Knowledge;
 use crate::{
     cutouts::CutoutRecipe,
@@ -27,7 +21,7 @@ use media_engine::{
     films::FilmStyle,
     proxies::make_proxy,
     smooth::{SmoothPart, make_smooth},
-    steady::{make_edges, steady_now},
+    steady::{EdgePart, make_edges, steady_now},
     time::MediaTime,
     timeline::RetouchShelves,
     veils::{self, make_now},
@@ -238,7 +232,7 @@ fn perform(
         }
     };
     match task {
-        CacheTask::Edges(edges) => fill_edges(gpu, edges, orders, &mut report),
+        CacheTask::Edges { part, style } => fill_edges(gpu, (part, *style), orders, &mut report),
         CacheTask::Clean { part, style } => Ok(make_clean(
             gpu,
             &clean_shelf(part.look),
@@ -289,20 +283,13 @@ fn perform(
 
 fn fill_edges(
     gpu: &Gpu,
-    task: &EdgesTask,
+    (part, style): (&EdgePart, FilmStyle),
     orders: &Orders,
     report: &mut dyn FnMut(f32),
 ) -> Result<(), Failure> {
     let cancel = &orders.is_cancelled;
     let folder = edges_folder();
-    Ok(make_edges(
-        gpu,
-        &folder,
-        &task.part()?,
-        task.style(),
-        cancel,
-        report,
-    )?)
+    Ok(make_edges(gpu, &folder, part, style, cancel, report)?)
 }
 
 /// Нейросети помощника. Пока окно просит подождать, они стоят посреди кадра: тяжёлый кадр занял бы видеокарту на

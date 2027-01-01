@@ -5,15 +5,16 @@ use super::{
     kept::KeptTape,
     shelf::{KeptShelf, key_of},
     shelved::DocumentPrint,
-    stage::stage_of,
+    stage::{absent_in, stage_of},
     standing::CountedOn,
     track::Course,
     works::{Office, SolidsWorks},
 };
 use crate::model::physics::Bodies;
-use media_engine::playback::Wake;
+use media_engine::{playback::Wake, stacks::Absent};
 use physics::PhysicsError;
 use std::{
+    collections::BTreeSet,
     io,
     path::{Path, PathBuf},
     sync::{
@@ -43,6 +44,11 @@ pub enum KeepFailure {
     #[error("файл не записался: {0}")]
     Disk(#[from] io::Error),
 }
+
+/// Тела собраны не все: записанное по ним падение вышло бы другим, чем в готовом ролике.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("часть картинок, о которые стукаются, ещё не готова")]
+pub struct NotWhole(pub BTreeSet<Absent>);
 
 /// Общее у трёх потоков: у расчёта, у писателя и у того, кто попросил.
 pub(super) struct Told {
@@ -173,17 +179,24 @@ impl KeptFile {
 }
 
 impl FinalBodies {
-    /// `None` — тела посчитал не этот расчёт.
+    /// `None` — тела посчитал не этот расчёт. Отказ — мир ещё не весь, и писать его нельзя никому, кто бы ни просил.
     pub fn of(
         works: &SolidsWorks,
         bodies: &Arc<dyn Bodies>,
         document: DocumentPrint,
-    ) -> Option<Self> {
-        Some(Self {
-            course: stage_of(bodies)?.course().clone(),
+    ) -> Result<Option<Self>, NotWhole> {
+        let Some(stage) = stage_of(bodies) else {
+            return Ok(None);
+        };
+        let absent = absent_in(bodies);
+        if !absent.is_empty() {
+            return Err(NotWhole(absent));
+        }
+        Ok(Some(Self {
+            course: stage.course().clone(),
             office: works.office(),
             document: document.0,
-        })
+        }))
     }
 
     /// Собирает тела. Пока их нет, неизвестны ни имя файла, ни то, годится ли лежащий рядом: силуэты картинок видны только расчёту. Чем кончилось, скажет [`Recording::outcome`].

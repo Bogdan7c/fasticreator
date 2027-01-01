@@ -665,9 +665,15 @@ impl PlaybackClip {
         bodies.map_or_else(Vec::new, |own| own.strikes_of(self.id(), self.timeline()))
     }
 
-    /// Падает ли клип сам, пусть и не с самого начала, или льётся.
-    pub(crate) fn is_falling(&self) -> bool {
-        self.clip.released_at().is_some() || self.clip.is_matter()
+    /// Файлы, от чьего пути камеры зависит место клипа: его собственный и тех, по кому он это место находит.
+    pub(crate) fn films_of_place(&self) -> impl Iterator<Item = MediaId> + '_ {
+        let own = self.clip.media_source().into_iter();
+        own.chain(self.sights.sources_around())
+    }
+
+    /// Ради него ли считают физику монтажа: он падает, льётся или рябит.
+    pub(crate) fn runs_physics(&self) -> bool {
+        self.clip.runs_physics()
     }
 
     /// Досчитано ли падение клипа не до конца.
