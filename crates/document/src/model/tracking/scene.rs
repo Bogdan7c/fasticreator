@@ -88,6 +88,7 @@ pub fn object_spec(source: MediaId) -> ObjectSpec {
         path: path(),
         checked: Vec::new(),
         made_from: None,
+        shown_on: None,
     }
 }
 

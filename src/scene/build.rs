@@ -561,6 +561,7 @@ impl Builder {
             path,
             checked: Vec::new(),
             made_from: None,
+            shown_on: None,
         });
         let change = self.apply(EditorCommand::EditTracking(TrackingEdit::Add {
             object,

@@ -58,10 +58,11 @@ impl EditorApp {
         let Some(known) = document.tracked_objects().get(object).cloned() else {
             return;
         };
-        // Ход показывают на клипе с этим видео: сперва на том, который виден, потом на любом.
+        // Ход показывают на клипе с этим видео: сперва на том, где предмет показали, потом на том, который виден, потом на любом.
         let has_it = |clip: &&Clip| clip.media_source() == Some(known.source());
+        let own = known.shown_on().and_then(|clip| document.clip(clip));
         let mut shown = document.tracks().iter().flat_map(|track| track.clips());
-        let host = shown.find(has_it);
+        let host = own.filter(has_it).or_else(|| shown.find(has_it));
         let host = host.or_else(|| document.clips_everywhere().find(has_it));
         let Some(host) = host.map(Clip::id) else {
             self.state.notify(NOT_HERE);

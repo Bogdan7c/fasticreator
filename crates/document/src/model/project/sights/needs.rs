@@ -6,7 +6,7 @@ use crate::model::{
     ids::{ClipId, ObjectId},
     knowledge::Knowledge,
     media::MediaKind,
-    project::{Clip, Project, Track, leaning::Aspect},
+    project::{Clip, Project, Track, leaning::Aspect, trackable::Showing},
     shape::LineEnd,
     time::{TICKS_PER_SECOND, Time, TimeRange},
 };
@@ -236,7 +236,8 @@ impl<'a> Around<'a> {
 
     /// Предмет на других клипах: сначала под этим, от ближнего к дальнему, затем над ним.
     fn others_with(&self, tie: Tie, clip: &Clip, object: ObjectId) -> Option<Need> {
-        let source = self.document.objects.get(object)?.source();
+        let known = self.document.objects.get(object)?;
+        let source = known.source();
         let (own, _) = self.seat_of(clip.id())?;
         // Верхняя дорожка в списке первая.
         let (above, below) = self.tracks.split_at(own);
@@ -251,10 +252,12 @@ impl<'a> Around<'a> {
         };
         let tracks = below.iter().chain(above.iter().rev());
         let clips = tracks.flat_map(|track| track.clips()).filter(shows);
-        Some(Need::Others(
-            tie,
-            clips.map(|clip| (clip.id(), Asked::STANCE)).collect(),
-        ))
+        let mut clips: Vec<ClipId> = clips.map(Clip::id).collect();
+        // Среди равно близких по времени берут первого: им станет тот, на ком предмет показали.
+        let showing = Showing::of(self.tracks, known);
+        clips.sort_by_cached_key(|clip| showing.rank(*clip));
+        let clips = clips.into_iter().map(|clip| (clip, Asked::STANCE));
+        Some(Need::Others(tie, clips.collect()))
     }
 }
 
