@@ -157,10 +157,11 @@ impl Project {
                     }
                 }
                 CaptionEdit::Motion { sample, edit } => {
-                    self.edit_clip_motion(*sample, edit.clone(), knowledge)?;
+                    let own = self.edit_clip_motion(*sample, edit.clone(), knowledge)?;
                     let sample = self.clip(*sample).ok_or(ClipOpError::ClipNotFound)?;
                     let motions = sample.motions.clone();
-                    self.move_captions_like(&motions)?
+                    // Других субтитров может и не быть, а этот уже другой.
+                    own.or(self.move_captions_like(&motions)?)
                 }
                 CaptionEdit::Style(edits) => {
                     self.change_captions(|clip| clip.follow_style(edits))?
