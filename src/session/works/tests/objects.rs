@@ -321,7 +321,7 @@ fn what_was_to_follow_may_be_gone() {
     input["attach"]["completes"] = json!(PriorEdit::of(&own.unwrap()));
     let job = street.searches(input);
     street.deletes(street.title);
-    street.finds(60, None);
+    // Трекер тут ничего не отвечает: пропажу ведомого служба замечает сама и уходит, забрав свой заказ.
     assert_eq!(street.bench.ended(job), JobState::Outdated);
     assert!(street.objects().is_empty());
 }
@@ -732,6 +732,8 @@ fn a_file_replaced_while_the_result_waits_is_noticed_too() {
     }
     assert!(!street.bench.job(job).state.is_over());
     std::fs::write(&file, b"quite another film").unwrap();
+    // Найденное тем временем несут снова и снова: тот заход, что уже идёт, должен кончиться, пока рука ещё занята.
+    street.bench.nothing_is_being_handed_in();
     session.cancel_gesture(street.bench.owner).unwrap();
     assert_eq!(why(&street.bench.ended(job)), "media.file_changed");
     assert!(street.objects().is_empty());

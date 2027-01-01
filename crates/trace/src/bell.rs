@@ -11,8 +11,12 @@
 //! Все четыре шага — SeqCst, поэтому у них есть общий порядок. Если пишущий «сплю» не увидел, его чтение стоит раньше неё, а «кладу» — ещё
 //! раньше: засыпающий увидит начатую запись и спать не ляжет. О новом кольце то же говорит барьер.
 //!
-//! Список спящих пишущий не ждёт. Занят он, когда его меняет другой пишущий — тот и разбудит всех — или засыпающий. Засыпающий смотрит на кольца
-//! уже после списка, увидит эту запись и разбудит остальных сам: [`Bell::pass_on`].
+//! Список спящих пишущий не ждёт. Занять его могли трое:
+//!
+//! * другой пишущий — тот и разбудит всех;
+//! * засыпающий: он смотрит на кольца уже после списка, увидит эту запись и разбудит остальных сам ([`Bell::pass_on`]);
+//! * проснувшийся сам, у которого вышел срок: он на кольца не смотрит, поэтому пишущий оставляет отметку «звонок не дошёл» раньше, чем возьмётся за
+//!   список, а уходящий читает её, когда список уже отпустил ([`Bell::leave`]).
 use crate::recorder::Recorder;
 use std::{
     fmt,
@@ -27,6 +31,8 @@ use std::{
 #[derive(Default)]
 pub(crate) struct Bell {
     is_anyone_asleep: AtomicBool,
+    /// Запись положили, а разбудить, может быть, не вышло: список был занят.
+    is_ring_missed: AtomicBool,
     sleepers: Mutex<Vec<Thread>>,
 }
 
@@ -52,6 +58,8 @@ impl Bell {
 
     #[cold]
     fn wake_without_waiting(&self) {
+        // Раньше списка: кто его сейчас держит, прочтёт отметку, когда отпустит.
+        self.is_ring_missed.store(true, Ordering::SeqCst);
         fence(Ordering::SeqCst);
         match self.sleepers.try_lock() {
             Ok(sleepers) => self.wake(sleepers),
@@ -78,9 +86,16 @@ impl Bell {
         if sleepers.is_empty() {
             self.is_anyone_asleep.store(false, Ordering::SeqCst);
         }
+        drop(sleepers);
+        fence(Ordering::SeqCst);
+        // Пока список был занят, мог звонить пишущий, и остальные его не услышали.
+        if self.is_ring_missed.load(Ordering::SeqCst) {
+            self.wake(self.sleepers());
+        }
     }
 
     fn wake(&self, mut sleepers: MutexGuard<'_, Vec<Thread>>) {
+        self.is_ring_missed.store(false, Ordering::SeqCst);
         self.is_anyone_asleep.store(false, Ordering::SeqCst);
         sleepers.drain(..).for_each(|sleeper| sleeper.unpark());
     }
@@ -129,5 +144,39 @@ impl fmt::Debug for Nap {
         let mut words = formatter.debug_struct("Nap");
         words.field("sleeper", &self.sleeper);
         words.finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use std::{sync::mpsc::channel, time::Instant};
+
+    /// Один проснулся по сроку и держит список, а в этот миг кладут запись. Пишущий ждать не станет, и второго спящего будит уходящий.
+    #[test]
+    fn a_ring_over_a_busy_list_still_reaches_the_sleeper() {
+        /// Дольше этого проспавший не спит: проверка обязана упасть, а не зависнуть.
+        const FOREVER: Duration = Duration::from_secs(20);
+        let bell = Bell::default();
+        let (asleep, is_asleep) = channel();
+        thread::scope(|scope| {
+            let sleeper = scope.spawn(|| {
+                bell.listen();
+                asleep.send(()).unwrap();
+                let began = Instant::now();
+                thread::park_timeout(FOREVER);
+                began.elapsed()
+            });
+            is_asleep.recv().unwrap();
+            bell.listen();
+            let busy = bell.sleepers();
+            scope.spawn(|| bell.ring()).join().unwrap();
+            drop(busy);
+            bell.leave(thread::current().id());
+            assert!(sleeper.join().unwrap() < FOREVER / 2, "звонок пропал");
+        });
+        // Звонок дошёл, и отметка о нём не осталась: следующий уходящий никого зря не разбудит.
+        assert!(!bell.is_ring_missed.load(Ordering::SeqCst));
     }
 }

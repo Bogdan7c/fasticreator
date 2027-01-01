@@ -232,12 +232,17 @@ impl FlightRecorder {
     /// Оставляет фрагмент до освобождения, даже если его завёл сам рекордер: место другому он больше не
     /// уступит. `false` — такого уже нет.
     pub fn keep(&self, id: FragmentId) -> bool {
-        self.shared.act(|collector| collector.keep(id))
+        let is_kept = self.shared.act(|collector| collector.keep(id));
+        // Отметка на диске могла не встать, и срок следующей попытки спящий рекордер ещё не знает.
+        self.collector.unpark();
+        is_kept
     }
 
     /// Освобождает фрагмент. `false` — такого уже нет.
     pub fn release(&self, id: FragmentId) -> bool {
-        self.shared.act(|collector| collector.release(id))
+        let is_released = self.shared.act(|collector| collector.release(id));
+        self.collector.unpark();
+        is_released
     }
 
     /// Отдаёт захваченный кусок на хранение в памяти. Он живёт, пока жив хоть один из `fragments`.

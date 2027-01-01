@@ -89,10 +89,28 @@ fn a_file_is_not_read_while_it_is_being_written() {
     let whole = fs::read_to_string(shelf.folder.file("flare/effect.toml")).unwrap();
     fs::write(shelf.folder.file("flare/effect.toml"), &whole[..40]).unwrap();
     assert!(shelf.watcher.look().is_none());
+    assert!(shelf.watcher.is_restless());
     shelf.put("flare", versioned("333"));
     assert!(shelf.watcher.look().is_none());
     shelf.look(Verdict::Works);
     assert_eq!(shelf.version(), Some("333"));
+}
+
+/// Новую папку застали посреди копирования. Прочитанное — не последнее слово, и тот, кто за ней смотрит, обязан скоро вернуться.
+#[test]
+fn a_folder_met_half_copied_asks_for_another_look() {
+    let mut shelf = Shelf::new();
+    shelf.look(Verdict::Works);
+    assert!(!shelf.watcher.is_restless());
+    shelf.put("flare", |text| text[..40].to_owned());
+    shelf.watcher.look();
+    assert!(shelf.watcher.is_restless(), "новая");
+    shelf.put("flare", versioned("1"));
+    shelf.watcher.look();
+    assert!(shelf.watcher.is_restless(), "дописывают");
+    shelf.look(Verdict::Works);
+    assert_eq!(shelf.version(), Some("1"));
+    assert!(!shelf.watcher.is_restless(), "улеглась");
 }
 
 #[test]

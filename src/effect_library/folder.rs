@@ -59,6 +59,7 @@ pub(crate) struct EffectFolder {
     known: HashMap<String, Watched>,
     luts: LutWatch,
     told: Option<Snapshot>,
+    is_restless: bool,
 }
 
 impl EffectFolder {
@@ -68,6 +69,7 @@ impl EffectFolder {
             known: HashMap::new(),
             luts: LutWatch::new(),
             told: None,
+            is_restless: false,
         }
     }
 
@@ -85,6 +87,11 @@ impl EffectFolder {
         own.chain(effects).chain(self.luts.folders())
     }
 
+    /// Застал ли прошлый взгляд новую папку эффекта или такую, в которой что-то сменилось: её могут ещё писать, и прочитанное — не последнее слово.
+    pub(crate) const fn is_restless(&self) -> bool {
+        self.is_restless
+    }
+
     /// Когда таблицы обойдут снова. `None` — прошлый взгляд их не пропустил.
     pub(crate) fn next_walk_for_luts(&self) -> Option<Instant> {
         self.luts.next_walk()
@@ -98,14 +105,18 @@ impl EffectFolder {
 
     /// Обходит папку один раз. `None` — говорить не о чем.
     pub(crate) fn look(&mut self) -> Option<Snapshot> {
+        self.is_restless = false;
         let snapshot = match folders(&self.root) {
             Ok(folders) => {
                 let mut before = std::mem::take(&mut self.known);
                 let mut effects = Vec::with_capacity(folders.len());
                 for (name, path) in folders {
-                    let Some(watched) = visit(&name, path, before.remove(&name)) else {
+                    let before = before.remove(&name);
+                    let former = before.as_ref().map(|before| before.seen.clone());
+                    let Some(watched) = visit(&name, path, before) else {
                         continue;
                     };
+                    self.is_restless |= former.as_ref() != Some(&watched.seen);
                     effects.push(watched.found.clone());
                     self.known.insert(name, watched);
                 }

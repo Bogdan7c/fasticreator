@@ -292,9 +292,22 @@ fn a_program_imports_files_of_every_kind() {
         };
         assert!(result.as_ref().unwrap()[name].is_string(), "{result:?}");
     }
-    let pages = client.pages("media.imports", json!({}), Place::root(VariantId::MAIN));
-    let pages: Result<Vec<_>, _> = pages.collect();
-    let failed = &pages.unwrap()[0].items;
+    let listed = || {
+        let pages = client.pages("media.imports", json!({}), Place::root(VariantId::MAIN));
+        let pages: Result<Vec<_>, _> = pages.collect();
+        pages.unwrap()[0].items.clone()
+    };
+    // Запись о легшем файле служба снимает чуть позже, чем кончается его работа.
+    let deadline = Instant::now() + PATIENCE;
+    let mut failed = listed();
+    while failed.as_array().unwrap().len() > 1 {
+        assert!(
+            Instant::now() < deadline,
+            "готовые так и в списке: {failed}"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+        failed = listed();
+    }
     assert_eq!(failed[0]["path"], json!(lost));
     assert_eq!(failed[0]["refusal"]["reason"], "media.file_missing");
     assert_eq!(failed.as_array().unwrap().len(), 1);

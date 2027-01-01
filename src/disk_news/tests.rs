@@ -28,13 +28,13 @@ impl Bench {
     fn keep_folder(&mut self, folder: &Path) {
         let mut places = Places::default();
         places.add_folder(folder);
-        assert_eq!(self.news.keep(places), Heard::Everything);
+        assert_eq!(self.news.keep(places).heard, Heard::Everything);
     }
 
     fn keep_file(&mut self, file: &Path) {
         let mut places = Places::default();
         places.add_file(file);
-        assert_eq!(self.news.keep(places), Heard::Everything);
+        assert_eq!(self.news.keep(places).heard, Heard::Everything);
     }
 
     fn hears(&self, what: &str) {
@@ -104,6 +104,62 @@ fn another_folder_under_the_same_name_is_followed() {
     bench.hears("файл в новой");
     fs::write(folder.file("old").join("two.cube"), "1").unwrap();
     bench.is_silent("прежняя больше не наша");
+}
+
+/// Удалённую папку завели снова, и диск отдал ей прежний номер: так делают ext4 и XFS. Приметы те же, а подписка кончилась вместе с прежней.
+#[cfg(unix)]
+#[test]
+fn a_folder_made_again_with_the_same_number_is_followed() {
+    let folder = TempDir::new("news-same-number");
+    let own = folder.file("effects");
+    fs::create_dir(&own).unwrap();
+    let mut bench = Bench::new();
+    bench.news.mark_of = |_| FolderMark { place: (7, 7) };
+    bench.keep_folder(&own);
+    fs::remove_dir(&own).unwrap();
+    bench.hears("папку убрали");
+    fs::create_dir(&own).unwrap();
+    let mut places = Places::default();
+    places.add_folder(&own);
+    assert!(bench.news.keep(places.clone()).is_renewed);
+    while bench.rung.recv_timeout(SILENCE).is_ok() {}
+    fs::write(own.join("one.cube"), "1").unwrap();
+    bench.hears("файл в новой");
+    // Файлы в папке менялись, а сама она прежняя: заново подписываться незачем.
+    assert!(!bench.news.keep(places).is_renewed);
+}
+
+/// Часть новостей потеряна: среди них мог быть и конец папки.
+#[test]
+fn lost_news_make_every_subscription_doubtful() {
+    use notify::event::Flag;
+    let folder = TempDir::new("news-lost");
+    let mut places = Places::default();
+    places.add_folder(folder.path());
+    let mut bench = Bench::new();
+    assert!(bench.news.keep(places.clone()).is_renewed);
+    assert!(!bench.news.keep(places.clone()).is_renewed);
+    let lost = Ok(Event::new(EventKind::Other).set_flag(Flag::Rescan));
+    assert!(lock(&bench.news.told).hear(&lost), "взглянуть пора");
+    assert!(bench.news.keep(places).is_renewed);
+}
+
+/// Сетевой диск подписку принимает, а о чужих переменах молчит: обещать за него нельзя.
+#[test]
+fn a_network_folder_is_followed_but_not_relied_on() {
+    let folder = TempDir::new("news-remote");
+    let (near, far) = (folder.file("near"), folder.file("far"));
+    for folder in [&near, &far] {
+        fs::create_dir(folder).unwrap();
+    }
+    let _remote = deaf::Deaf::remote(&far);
+    let mut places = Places::default();
+    places.add_folder(&near);
+    let mut bench = Bench::new();
+    assert_eq!(bench.news.keep(places.clone()).heard, Heard::Everything);
+    places.add_file(&far.join("connectors.json"));
+    let kept = bench.news.keep(places);
+    assert_eq!((kept.heard, kept.is_renewed), (Heard::NotAll, true));
 }
 
 #[cfg(unix)]

@@ -324,6 +324,17 @@ impl Bench {
         }
     }
 
+    /// Ждёт, пока тот, кто несёт отложенное, кончит свой заход. Заход, начатый раньше перемены на диске, мог посмотреть на файл ещё
+    /// до неё, а лечь уже после.
+    fn nothing_is_being_handed_in(&self) {
+        let deadline = Instant::now() + PATIENCE;
+        let row = self.engine.works.row.as_ref().unwrap();
+        while row.crew().handed_in().is_some() {
+            assert!(Instant::now() < deadline, "отложенное всё несут");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
     fn guest(&self, name: &str, rights: &[Right]) -> Link {
         let connector = ConnectorId::new(name).unwrap();
         self.host.load_rights(&connector, allowing(rights)).unwrap();

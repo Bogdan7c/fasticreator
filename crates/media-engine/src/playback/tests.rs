@@ -103,16 +103,20 @@ fn playback_shows_frames_in_order_on_time_and_stops_at_the_end() {
         (status.phase == PlaybackPhase::Playing).then(Instant::now)
     });
     let mut seen = Vec::new();
+    // Неудачи смотрят у каждого кадра: кадр номер 150 на занятой машине могут и не застать, и тогда о картинке не спросил бы никто.
+    let mut issues = Vec::new();
     wait_for(&player, |status| {
         if let Some(frame) = &status.frame {
             let late = status.position.as_secs_f64() - frame.at.as_secs_f64();
             seen.push((frame_number(frame), late));
+            issues.extend(frame.issues.iter().cloned());
             if frame_number(frame) == 150 {
                 assert_shows(frame, 150);
             }
         }
         (status.phase == PlaybackPhase::Ended).then_some(())
     });
+    assert_eq!(issues, vec![], "кадры из файла не показаны");
     let took = started.elapsed().as_secs_f64();
     assert!((1.8..2.6).contains(&took), "две секунды монтажа шли {took}");
     let playing: Vec<_> = seen.iter().filter(|(index, _)| *index < 179).collect();

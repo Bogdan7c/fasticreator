@@ -1,7 +1,7 @@
 //! Полки-списки у хозяина: чтение файла, правка одной записи и взгляд на то, что в него записали другие.
 use super::{Credit, ShelvesHome, clean, lock, not_written, print_of};
 use crate::{
-    disk_news::Places,
+    disk_news::{Found, Places},
     personal_file::{self, IfTaken, Next, NoPlace, Rewritten, Unwritten},
     shelves::{
         from_document::Content,
@@ -183,7 +183,6 @@ impl ShelvesHome {
         ))
     }
 
-    /// Смотрит, не записал ли файл полки кто-то другой.
     /// Файлы списков и папка шрифтов: за ними смотрит один поток.
     pub(super) fn places_of_lists(&self) -> Places {
         let mut places = Places::default();
@@ -197,23 +196,32 @@ impl ShelvesHome {
         places
     }
 
-    pub(super) fn look_at_list(&self, layout: Layout, glance: Glance) {
+    /// Смотрит, не записал ли файл полки кто-то другой. Ответ — не застал ли взгляд его посреди записи.
+    pub(super) fn look_at_list(&self, layout: Layout, glance: Glance) -> Found {
         let mut drawer = lock(self.drawer(layout));
         let path = match &drawer.kept {
             Kept::File(path) => path.clone(),
-            Kept::Nowhere => return self.complain(layout.shelf(), NotDone::Nowhere),
+            Kept::Nowhere => {
+                self.complain(layout.shelf(), NotDone::Nowhere);
+                return Found::Same;
+            }
             #[cfg(test)]
             Kept::InMemory(kept) => {
                 if glance == Glance::AtOnce {
                     let _ = self.accept_list(layout, Path::new(""), kept, &Cause::kernel());
                 }
-                return;
+                return Found::Same;
             }
         };
         let now = Sight::As(FileStamp::at(&path));
         let was_glimpsed = std::mem::replace(&mut drawer.glimpsed, now) == now;
-        if glance == Glance::WhenSettled && (now == drawer.seen || !was_glimpsed) {
-            return;
+        if glance == Glance::WhenSettled {
+            if now == drawer.seen {
+                return Found::Same;
+            }
+            if !was_glimpsed {
+                return Found::Change;
+            }
         }
         drawer.seen = now;
         let file = match personal_file::read_text(&path) {
@@ -231,6 +239,7 @@ impl ShelvesHome {
         if let Err(about) = read {
             self.complain(layout.shelf(), about);
         }
+        Found::Same
     }
 
     fn drawer(&self, layout: Layout) -> &std::sync::Mutex<Drawer> {

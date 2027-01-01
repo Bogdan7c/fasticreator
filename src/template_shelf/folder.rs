@@ -87,6 +87,12 @@ impl TemplateFolder {
         &self.places.templates
     }
 
+    /// Застал ли прошлый взгляд шаблон, которого ещё не дописали: прочтут его, когда увидят таким же второй раз.
+    pub(crate) fn is_restless(&self) -> bool {
+        let mut known = self.known.values();
+        known.any(|watched| watched.read != Some(watched.seen))
+    }
+
     /// Обходит папку один раз. Пусто — говорить не о чем.
     pub(crate) fn look(&mut self) -> Option<TemplateShelf> {
         let files = match files(&self.places.templates) {
