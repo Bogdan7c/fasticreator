@@ -28,11 +28,17 @@ const SAME_COLORS: &str = "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0
 /// Человек, который на каждый вопрос о файле сразу показывает подходящий.
 struct Obliging {
     files: Arc<TempDir>,
+    /// Куда пишет само это окно: общий файл держало бы соседнее, и записать в него было бы честно нельзя.
+    own: TempDir,
 }
 
 impl Obliging {
     fn file(&self, name: &str) -> Option<PathBuf> {
         Some(self.files.file(name))
+    }
+
+    fn own_file(&self, name: &str) -> Option<PathBuf> {
+        Some(self.own.file(name))
     }
 }
 
@@ -41,7 +47,7 @@ impl FilePicker for Obliging {
         self.file("saved.fcreator")
     }
     fn pick_project_to_save(&self, _: &Path) -> Option<PathBuf> {
-        self.file("film.fcreator")
+        self.own_file("film.fcreator")
     }
     fn pick_media_files(&self) -> Vec<PathBuf> {
         vec![self.files.file("sun.svg"), self.files.file("cities.csv")]
@@ -53,13 +59,13 @@ impl FilePicker for Obliging {
         None
     }
     fn pick_video_to_save(&self, _: &Path) -> Option<PathBuf> {
-        self.file("film.mp4")
+        self.own_file("film.mp4")
     }
     fn pick_subtitles_to_save(&self, _: &Path) -> Option<PathBuf> {
-        self.file("film.srt")
+        self.own_file("film.srt")
     }
     fn pick_report_to_save(&self, _: &Path) -> Option<PathBuf> {
-        self.file("report")
+        self.own_file("report")
     }
     fn pick_drawings(&self, _: DrawingChoice) -> Vec<PathBuf> {
         vec![self.files.file("sun.svg")]
@@ -98,7 +104,8 @@ pub(super) fn files() -> Arc<TempDir> {
 pub(super) fn stand_in(window: &mut Window, files: &Arc<TempDir>) {
     let files = Arc::clone(files);
     let app = window.app();
-    app.save.use_picker(Box::new(Obliging { files }));
+    let own = TempDir::new("controls-own");
+    app.save.use_picker(Box::new(Obliging { files, own }));
     app.folder_opener = |_, on_shown| {
         on_shown();
         Ok(())

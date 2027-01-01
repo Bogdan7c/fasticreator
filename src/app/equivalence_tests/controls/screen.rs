@@ -88,7 +88,24 @@ pub(super) fn controls(window: &Window) -> Vec<Control> {
                 && context.layer_id_at(middle) == Some(layer)
         });
     }
-    found.into_iter().map(|(own, _)| own).collect()
+    let mut found: Vec<Control> = found.into_iter().map(|(own, _)| own).collect();
+    let covered: Vec<usize> = (0..found.len())
+        .filter(|own| is_covered(&found, *own))
+        .collect();
+    covered
+        .into_iter()
+        .for_each(|own| found[own].is_reachable = false);
+    found
+}
+
+/// Безымянная подложка меню, посреди которой лежит кнопка: щелчок достанется кнопке.
+fn is_covered(found: &[Control], own: usize) -> bool {
+    let ground = &found[own];
+    let is_nameless = ground.role == Role::Unknown && ground.label.is_empty();
+    is_nameless
+        && found[own + 1..]
+            .iter()
+            .any(|above| above.layer == ground.layer && above.place.contains(ground.middle()))
 }
 
 /// В каком слое нарисовано каждое управление.

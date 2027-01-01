@@ -275,7 +275,7 @@ impl<'a> Explorer<'a> {
             if only.is_some_and(|only| !only.contains(&control.key())) {
                 continue;
             }
-            if !self.is_news(state, control) {
+            if !self.is_news(state, way, control) {
                 continue;
             }
             let like = here[..index].iter();
@@ -331,7 +331,7 @@ impl<'a> Explorer<'a> {
     }
 
     /// Стоит ли нажать: такого ещё не было, или оно обещает то, до чего пока не довело ни одно управление, — в другом состоянии может и довести.
-    fn is_news(&self, state: &State, control: &Control) -> bool {
+    fn is_news(&self, state: &State, way: &[Step], control: &Control) -> bool {
         // Вкладка инспектора и строка эффекта у каждого клипа открывают своё.
         let is_inspector = control.place.left() > states::INSPECTOR_FROM;
         let whose = if control.deeds.is_empty() && is_inspector {
@@ -339,7 +339,14 @@ impl<'a> Explorer<'a> {
         } else {
             ""
         };
-        let kind = (format!("{}{whose}", control.plain()), control.deeds.clone());
+        // Строку узнают вместе со списком: «24» среди частот кадров — не та же кнопка, что любое другое число в окне.
+        let shown = match way.last() {
+            Some(list) if list.control.role == Role::ComboBox => {
+                format!("{}: {}", list.control.plain(), control.label)
+            }
+            _ => control.plain(),
+        };
+        let kind = (format!("{shown}{whose}"), control.deeds.clone());
         let mut found = self.found.lock().unwrap();
         if !control.is_enabled || !control.is_reachable {
             let seen = found.out_of_reach.entry(kind);
