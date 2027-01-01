@@ -21,7 +21,7 @@ use media_engine::tracking::{Sighting, Trust};
 use std::time::{Duration, Instant};
 
 /// Содержимое файла под этим номером.
-pub(super) fn film(number: u64) -> ContentMark {
+fn film(number: u64) -> ContentMark {
     format!("{number}-{number:032x}").parse().unwrap()
 }
 

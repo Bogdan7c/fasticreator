@@ -1,6 +1,8 @@
 //! Поиск предмета на монтаже: на каком клипе его обвели, где эта рамка на картинке файла и какую
 //! часть файла смотреть. И обратно: где найденный предмет в кадре проекта.
-use super::{Clip, ClipMotion, ClipSights, Follower, PictureSpot, Project, sights::ShownPicture};
+use super::{
+    Clip, ClipMotion, ClipSights, Follower, PictureSpot, Project, Track, sights::ShownPicture,
+};
 use crate::model::{
     ids::{ClipId, MediaId, ObjectId},
     knowledge::Knowledge,
@@ -167,9 +169,29 @@ impl Project {
         found
     }
 
+    /// Какой из клипов с этим видео показывает предмет: меньше — вернее. Сначала тот, на котором его показали, за ним соседи по дорожке: его половины после разреза. Остальные равны, и решает
+    /// между ними тот, кто спросил. Спрашивают здесь и едущие за предметом, и починка пути: показывать его на разных копиях одного ролика им нельзя.
+    pub(super) fn shows_best(tracks: &[Track], object: &TrackedObject, clip: ClipId) -> u8 {
+        let Some(shown_on) = object.shown_on() else {
+            return 2;
+        };
+        let is_neighbour = |track: &Track| {
+            track
+                .clip(shown_on)
+                .is_some_and(|own| own.media_source() == Some(object.source()))
+                && track.clip(clip).is_some()
+        };
+        match clip == shown_on {
+            true => 0,
+            false if tracks.iter().any(is_neighbour) => 1,
+            false => 2,
+        }
+    }
+
     /// Клип, на котором предмет видно рядом с выделенным: он сам или ближайшее по времени видео.
     pub fn host_near(&self, clip: ClipId, object: ObjectId, at: Time) -> Option<&Clip> {
-        let source = self.objects.get(object)?.source();
+        let known = self.objects.get(object)?;
+        let source = known.source();
         let own = self.clip(clip)?;
         if own.media_source() == Some(source) && self.is_trackable(own) {
             return Some(own);
@@ -180,7 +202,8 @@ impl Project {
             .filter(|clip| clip.media_source() == Some(source))
             .min_by_key(|clip| {
                 let before = clip.start().ticks() - at.ticks();
-                before.max(at.ticks() - clip.end().ticks() + 1).max(0)
+                let away = before.max(at.ticks() - clip.end().ticks() + 1).max(0);
+                (away, Self::shows_best(self.tracks(), known, clip.id()))
             })
     }
 

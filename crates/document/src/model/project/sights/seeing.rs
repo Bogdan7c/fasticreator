@@ -376,6 +376,8 @@ impl<'a> Look<'a> {
                 }
             }
         }
+        // Среди равно близких по времени берут первого: им станет тот, на ком предмет показали.
+        stages.sort_by_key(|stage| Project::shows_best(tracks, object, stage.clip.id()));
         (!stages.is_empty()).then_some(ObjectView {
             object: object.clone(),
             picture_width: self.document.picture_width(object)?,
