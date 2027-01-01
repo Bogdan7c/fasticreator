@@ -495,9 +495,9 @@ fn random_recording(seed: u64) {
     let mut bench = Bench::new("random", Duration::from_millis(200 + dice(3000)));
     let mut done = Vec::new();
     for _ in 0..20 + dice(60) {
-        let act = dice(24);
+        let act = dice(27);
         done.push(act);
-        if (4..=6).contains(&act) {
+        if matches!(act, 4..=6 | 24..=26) {
             // Файлы портят только у идущей записи: готовый дубль человек вправе и стереть.
             bench.disk.change(|own| *own = Trouble::default());
             sleep(Duration::from_millis(20));
@@ -525,6 +525,14 @@ fn random_recording(seed: u64) {
             6 => {
                 let _ = std::fs::remove_dir_all(bench.home.join("usual"));
             }
+            24 | 25 => bench.working().iter().for_each(|path| {
+                let file = std::fs::File::options().write(true).open(path).unwrap();
+                let length = file.metadata().unwrap().len();
+                file.set_len(dice(length + 1)).unwrap();
+            }),
+            26 => bench.working().iter().for_each(|path| {
+                std::fs::write(path, b"someone").unwrap();
+            }),
             7..=11 => sleep(Duration::from_millis(dice(25))),
             12..=14 => bench.disk.change(|own| *own = Trouble::default()),
             _ => bench.says(1 + dice(400) as usize),
@@ -535,4 +543,90 @@ fn random_recording(seed: u64) {
     bench.disk.change(|own| own.hangs = false);
     let phase = bench.ends();
     bench.is_accounted_for(&phase, &format!("{note} {done:?} {phase:?}"));
+}
+
+impl Bench {
+    /// Говорит столько секунд, и всё это уже на диске.
+    fn says_seconds(&mut self, seconds: usize) {
+        for _ in 0..2 * seconds {
+            self.says(500);
+            self.is_heard();
+        }
+    }
+}
+
+/// Рабочий файл обрезали со стороны, не убирая: личность у него прежняя, а сказанного в нём больше нет. Уцелевшее от начала остаётся, пропавшее посчитано, а остальное ложится в новый файл.
+#[test]
+fn what_was_cut_from_the_file_is_counted_as_lost() {
+    const HEADER: u64 = HEADER_BYTES as u64;
+    for keeps in [0, 3, 30, HEADER, HEADER + 4 * 700] {
+        let note = format!("осталось {keeps} байт");
+        let mut bench = Bench::new("cut", Duration::from_secs(60));
+        bench.says_seconds(4);
+        let file = bench.working().remove(0);
+        let open = std::fs::File::options().write(true).open(&file).unwrap();
+        open.set_len(keeps).unwrap();
+        bench.says_seconds(2);
+        let phase = bench.ends();
+        bench.is_accounted_for(&phase, &note);
+        let lost = bench.recorder.lost().by_disk.to_samples(SLOW_RATE);
+        // В памяти оставалась последняя секунда подтверждённого.
+        let whole = 3000 - (keeps.saturating_sub(HEADER) / 4) as i64;
+        assert!((whole..=whole + 500).contains(&lost), "{note}: {lost}");
+        let RecordingPhase::Finished(take) = phase else {
+            panic!("{note}: {phase:?}");
+        };
+        assert_eq!(take.length.to_samples(SLOW_RATE), 6000, "{note}");
+    }
+}
+
+/// Запись давно продолжают в другом файле, а обрезали прежний: своего имени он ждёт до конца разговора.
+#[test]
+fn a_finished_part_is_looked_at_before_it_is_handed_over() {
+    let mut bench = Bench::new("cut-part", Duration::from_secs(60));
+    bench.says_seconds(3);
+    let first = bench.working().remove(0);
+    bench.disk.change(|own| own.refuses_to_confirm = 1);
+    bench.says_seconds(3);
+    assert_eq!(bench.working().len(), 2, "продолжение лежит в новом файле");
+    let open = std::fs::File::options().write(true).open(&first).unwrap();
+    open.set_len(u64::from(HEADER_BYTES) + 4 * 700).unwrap();
+    let phase = bench.ends();
+    bench.is_accounted_for(&phase, "обрезали закрытый");
+    let lost = bench.recorder.lost().by_disk.to_samples(SLOW_RATE);
+    assert!((1000..=1800).contains(&lost), "{lost}");
+}
+
+/// Обрезали уже после последнего слова: сказанное в последнюю секунду ещё в памяти и ложится в новый файл.
+#[test]
+fn a_file_cut_at_the_very_end_is_noticed_too() {
+    let mut bench = Bench::new("cut-last", Duration::from_secs(60));
+    bench.says_seconds(3);
+    let file = bench.working().remove(0);
+    let open = std::fs::File::options().write(true).open(&file).unwrap();
+    open.set_len(0).unwrap();
+    let phase = bench.ends();
+    bench.is_accounted_for(&phase, "обрезали в конце");
+    assert_eq!(bench.recorder.lost().by_disk.to_samples(SLOW_RATE), 2000);
+}
+
+/// Файл переписали чужим, не меняя самого файла. Чужое остаётся как есть, и запись его не забирает, даже когда она отменена.
+#[test]
+fn a_file_taken_over_by_someone_else_is_left_to_them() {
+    for is_cancelled in [false, true] {
+        let mut bench = Bench::new("taken-over", Duration::from_secs(60));
+        bench.says_seconds(3);
+        let file = bench.working().remove(0);
+        std::fs::write(&file, b"someone else's work").unwrap();
+        bench.says_seconds(1);
+        if is_cancelled {
+            bench.recorder.abandon();
+            wait_for(&bench.recorder, is_over);
+        } else {
+            let phase = bench.ends();
+            bench.is_accounted_for(&phase, "переписали");
+        }
+        let found = std::fs::read(&file).unwrap();
+        assert_eq!(found, b"someone else's work", "отмена: {is_cancelled}");
+    }
 }
