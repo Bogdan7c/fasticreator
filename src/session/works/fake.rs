@@ -486,6 +486,8 @@ struct FakeStudent(FakeSteadyMaking);
 impl Student for FakeStudent {
     fn measure(&mut self, filmed: &Filmed, watch: &mut SteadyWatch<'_>) -> Result<(), EngineError> {
         self.0.state().measured.push(filmed.clone());
+        let crashes = self.0.state().crashes;
+        assert!(!crashes, "так падает счёт");
         if let Some(why) = self.0.state().unmeasurable.clone() {
             return Err(why);
         }
@@ -509,6 +511,8 @@ impl Student for FakeStudent {
         watch: &mut SteadyWatch<'_>,
     ) -> Result<Studied, EngineError> {
         self.0.state().asked.push(need.clone());
+        let crashes = self.0.state().crashes;
+        assert!(!crashes, "так падает ответ");
         loop {
             let progress = self.0.state().progress.clone();
             let share = match progress {

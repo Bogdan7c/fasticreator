@@ -9,6 +9,7 @@ use crate::{
 };
 use kernel::ProjectTurn;
 use media_engine::time::MediaRange;
+use protocol::{Revision, VariantId};
 use std::{
     sync::{
         Arc, Mutex, MutexGuard, OnceLock, PoisonError,
@@ -143,6 +144,9 @@ impl Answers {
     }
 }
 
+/// Ветка и её правка.
+pub(super) type Version = (VariantId, Revision);
+
 /// За что помощник уже взялся и что ему мешает. Копия — о том же самом.
 #[derive(Clone, Default)]
 pub struct Preparing(Arc<Mutex<Now>>);
@@ -152,6 +156,8 @@ struct Now {
     obstacles: Obstacles,
     /// С какими ответами служб собран монтаж, который показали планам.
     shown_with: Option<Answers>,
+    /// О монтаже какой версии просили последним: когда окна нет, ответы о готовности — о нём.
+    asked_about: Option<Version>,
     /// Сколько места кешу можно занять по нынешним настройкам. В поручении настройки — на миг просьбы, а предел меняют как раз затем, чтобы она пошла дальше.
     cache_limit: Option<u64>,
     begun: Option<Begun>,
@@ -197,6 +203,21 @@ impl Preparing {
     /// Собран ли с ними показанный монтаж.
     pub(super) fn is_shown_with(&self, answers: &Answers) -> bool {
         self.now().shown_with.as_ref() == Some(answers)
+    }
+
+    /// Просят о монтаже этой версии.
+    pub(super) fn is_asked_about(&self, version: Version) {
+        self.now().asked_about = Some(version);
+    }
+
+    pub(super) fn asked_about(&self) -> Option<Version> {
+        self.now().asked_about
+    }
+
+    /// Проект закрыли: о его версиях больше не говорят.
+    pub(super) fn forget_project(&self) {
+        let mut now = self.now();
+        (now.shown_with, now.asked_about) = (None, None);
     }
 
     pub(super) fn limits_cache(&self, limit: u64) {

@@ -4,7 +4,7 @@
 //! доделывают службы. Тогда монтаж собирает сама служба, обычной работой, а о помехах спрашивает тех, кто мешает. Заговорит окно — покажет монтаж само, и дальше верят ему.
 use super::{
     KnownAhead,
-    turns::{Answers, Obstacles},
+    turns::{Answers, Obstacles, Version},
 };
 use crate::{
     engine::{
@@ -33,7 +33,7 @@ use media_engine::timeline::Timeline;
 use protocol::{Refusal, RefusalCode};
 use serde_json::Map;
 use std::{
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -59,12 +59,28 @@ struct MontageOf {
     answers: Answers,
 }
 
+impl MontageOf {
+    /// Не показали ли планам этого же или чего новее.
+    fn is_unseen(&self, known: &KnownAhead) -> bool {
+        let Self { version, answers } = self;
+        let Some((last, _)) = known.frames.last_shown() else {
+            return false;
+        };
+        if last.variant != version.variant || last.revision < version.revision {
+            return true;
+        }
+        last.revision == version.revision && !known.preparing.is_shown_with(answers)
+    }
+}
+
 /// Монтаж, который надо показать планам вместо окна.
 pub struct Look {
     frozen: Frozen,
     about: MontageOf,
     /// Каким кадр был в окне: размера свёрнутое не меняет.
     shown: Shown,
+    /// Что планам показывали последним, когда за это взялись. Показали с тех пор хоть что-нибудь — окно вернулось, и решает оно: другая ветка не новее и не старее этой.
+    after: SeenVersion,
 }
 
 /// Чего служба ждёт от окна и с каких пор.
@@ -76,6 +92,16 @@ struct Noticed {
     about: Option<(MontageOf, Instant)>,
     /// Которая это новость. По числу узнают поручение.
     number: u64,
+    /// Почему собрать её не вышло. Второй раз за неё не берутся.
+    lost: Option<Refusal>,
+    /// Какие ветки есть и на какой они правке.
+    open: Vec<Version>,
+}
+
+/// Монтаж, которого планы ещё не видели: говорят они о прежнем.
+pub(super) struct Newer {
+    /// Почему его не собрать. `None` — его ещё ждут от окна или собирают.
+    pub lost: Option<Refusal>,
 }
 
 impl Unseen {
@@ -96,19 +122,71 @@ impl Unseen {
             return None;
         }
         revise(known, attention, &now.memory.objects, open);
-        look.map(|look| (format!("look:{number}"), look))
+        look.map(|look| (key_of(number), look))
+    }
+
+    /// Какими службе показали ветки в последний раз.
+    pub fn sees(&self, documents: &[Frozen]) {
+        let open = documents.iter().map(|own| (own.variant, own.revision));
+        self.noticed().open = open.collect();
+    }
+
+    /// Правили ли ветку с тех пор, как она была такой. Убрали её — тоже правка. `fresh` — что о своей ветке знает сам спросивший: служба могла ещё не посмотреть.
+    pub fn is_edited_since(&self, (variant, seen): Version, fresh: Version) -> bool {
+        let noticed = self.noticed();
+        let known = noticed.open.iter().chain([&fresh]);
+        let last = known
+            .filter(|(own, _)| *own == variant)
+            .map(|(_, revision)| *revision)
+            .max();
+        last.is_none_or(|last| seen < last)
+    }
+
+    /// Поручение с этим ключом не вышло, и больше за него не возьмутся.
+    pub fn is_lost(&self, key: &str, why: &Refusal) {
+        let mut noticed = self.noticed();
+        if key == key_of(noticed.number) {
+            noticed.lost = Some(why.clone());
+        }
+    }
+
+    /// Есть ли монтаж новее того, который видели планы.
+    pub fn newer(&self, known: &KnownAhead) -> Option<Newer> {
+        let noticed = self.noticed();
+        // Окно могло показать его само, а службу об этом ещё не спрашивали.
+        let (about, _) = noticed.about.as_ref()?;
+        about.is_unseen(known).then(|| Newer {
+            lost: noticed.lost.clone(),
+        })
+    }
+
+    fn noticed(&self) -> MutexGuard<'_, Noticed> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Которая это новость и когда её заметили. `None` — всё показано.
     fn notices(&self, about: Option<&MontageOf>) -> (u64, Option<Instant>) {
-        let mut noticed = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut noticed = self.noticed();
         let is_known = noticed.about.as_ref().map(|(known, _)| known) == about;
         if !is_known {
             noticed.number += 1;
+            noticed.lost = None;
             noticed.about = about.map(|about| (about.clone(), Instant::now()));
         }
         (noticed.number, noticed.about.as_ref().map(|(_, at)| *at))
     }
+}
+
+/// Имя поручения показать эту новость.
+fn key_of(number: u64) -> String {
+    format!("look:{number}")
+}
+
+/// О монтаже какой версии говорят планы. `None` — ещё ни о каком: ни окно не показывало, ни просьбы не было.
+pub(super) fn version_told(known: &KnownAhead) -> Option<Version> {
+    let told = known.frames.version_told();
+    let told = told.map(|told| (told.variant, told.revision));
+    told.or_else(|| known.preparing.asked_about())
 }
 
 /// Называет помехи вместо замолчавшего окна. Правка под рукой и проба кончились вместе с кадрами, а чем заняты остальные, знают они сами. Открытые настройки так и остаются открытыми, а
@@ -156,20 +234,9 @@ impl Look {
             frozen: open.clone(),
             about,
             shown,
+            after: last,
         };
-        own.is_unseen(known).then_some(own)
-    }
-
-    /// Не показали ли планам этого же или чего новее.
-    fn is_unseen(&self, known: &KnownAhead) -> bool {
-        let MontageOf { version, answers } = &self.about;
-        let Some((last, _)) = known.frames.last_shown() else {
-            return false;
-        };
-        if last.variant != version.variant || last.revision < version.revision {
-            return true;
-        }
-        last.revision == version.revision && !known.preparing.is_shown_with(answers)
+        own.about.is_unseen(known).then_some(own)
     }
 
     /// Собирает монтаж и показывает его планам.
@@ -193,12 +260,18 @@ impl Look {
         let known = &underway.tools().ahead.known;
         let shelves = underway.tools().workshop.shelves()?;
         let shelves = shelves.improving(settings.looks);
+        let mut is_overtaken = false;
+        // Раньше замка проекта: окно берёт их в том же порядке.
+        let _showing = known.showing();
         known.hears_of(underway.project(), |known| {
             let Some(style) = known.writes_with(&settings.ahead) else {
                 return;
             };
             // Пока собирали, окно могло вернуться и показать монтаж само.
-            if !self.is_unseen(known) {
+            let last = known.frames.last_shown().map(|(last, _)| last);
+            let has_come_back = last != Some(self.after);
+            if has_come_back || underway.should_stop() || !self.about.is_unseen(known) {
+                is_overtaken = self.about.is_unseen(known);
                 return;
             }
             known.proxies.seek(Some(&montage), &settings.proxies);
@@ -217,6 +290,10 @@ impl Look {
             known.frames.seek(Some(on_screen), &settings.ahead, style);
             known.preparing.has_shown(self.about.answers.clone());
         });
+        if is_overtaken {
+            // Показали что-то другое, а этого планы так и не видели. Нужен ли он ещё, решат заново.
+            return Err(Refusal::new(RefusalCode::Busy));
+        }
         Ok(Made::told(Map::new()))
     }
 }

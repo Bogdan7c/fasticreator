@@ -89,6 +89,17 @@ impl KnownFrames {
         Some((about.version, about.shown))
     }
 
+    /// О монтаже какой версии говорит последний план. Пока не ответили ни разу — о той, о которой спросили: план тогда пуст.
+    pub fn version_told(&self) -> Option<SeenVersion> {
+        let question = self.planned.answered().or_else(|| self.planned.asked());
+        question.map(|question| question.about.version)
+    }
+
+    /// О том ли монтаже последний план, который на экране: новый могли ещё не досчитать.
+    pub fn is_of_shown(&self) -> bool {
+        self.planned.is_of_shown()
+    }
+
     /// Последний составленный план.
     pub fn plan(&self) -> Arc<FramesPlan> {
         self.planned.plan()

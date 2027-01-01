@@ -308,6 +308,9 @@ impl Craft for CutOut {
         wanted.collect()
     }
 
+    /// О плёнке, на которой упали, говорит она сама: её счёт кончается и тогда, когда рушится его поток.
+    fn will_not_retry(&self, _: &str, _: &Memory, _: &Refusal) {}
+
     /// Вход — сама плёнка: предмет, сети и куски файла, которые показывают. Остальной монтаж вправе меняться.
     fn inputs(&self, errand: &CutOutErrand, document: &Project, _: &Knowledge) -> Inputs {
         let survey = self.surveys.of(errand.variant, document, &errand.recipe);

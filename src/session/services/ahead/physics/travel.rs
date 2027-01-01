@@ -18,6 +18,7 @@ use crate::{
             craft::{About, Asking, Craft, Described, Inputs, Made, Ordered, SignsOfLife, Wanted},
             drafts::{Place as Spot, not_written},
             standing::Situation,
+            tools::Memory,
             underway::{Underway, left},
         },
     },
@@ -88,6 +89,9 @@ impl Craft for Travel {
         });
         wanted.collect()
     }
+
+    /// Физика осталась у прежнего файла проекта. Это видно и так, и человеку предлагают перенести её по просьбе.
+    fn will_not_retry(&self, _: &str, _: &Memory, _: &Refusal) {}
 
     fn inputs(&self, _: &MoveErrand, _: &Project, _: &Knowledge) -> Inputs {
         Inputs::none("копируют файлы, каковы они есть: монтаж здесь ни при чём")

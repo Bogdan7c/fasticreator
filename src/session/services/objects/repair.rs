@@ -29,6 +29,7 @@ use crate::{
             About, Asking, Craft, Described, Edit, Inputs, Made, Occupation, Ordered, Replaced,
             SignsOfLife,
         },
+        tools::Memory,
         underway::{Underway, left},
     },
 };
@@ -212,6 +213,9 @@ impl Craft for Repair {
         };
         Ok(Ordered::about(frozen, errand))
     }
+
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &Memory, _: &Refusal) {}
 
     /// Вход — не весь путь, а что по нему решили искать.
     fn inputs(&self, errand: &RepairErrand, document: &Project, _: &Knowledge) -> Inputs {

@@ -7,6 +7,7 @@ use crate::{
         craft::{
             About, Asking, Craft, Described, Inputs, Made, Occupation, Ordered, SignsOfLife, Yields,
         },
+        tools::Memory,
         underway::Underway,
     },
 };
@@ -54,6 +55,9 @@ impl<Kind: Page> Craft for Importing<Kind> {
     fn order(&self, input: FilesInput, asking: &Asking<'_>) -> Result<Ordered<NamedFile>, Refusal> {
         Ok(Ordered::about(asking.frozen()?, input.sole()?))
     }
+
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &Memory, _: &Refusal) {}
 
     fn inputs(&self, _: &NamedFile, _: &Project, _: &Knowledge) -> Inputs {
         Inputs::none(

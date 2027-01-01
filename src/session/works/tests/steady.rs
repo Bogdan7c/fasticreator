@@ -211,6 +211,30 @@ fn a_round_begun_in_the_former_project_does_not_wipe_what_the_new_one_knows() {
     assert_eq!((studio.measured(), studio.asked()), studied);
 }
 
+/// Счёт упал и ничего о себе не сказал. Второй раз за него сами не берутся, поэтому клип не ждёт, а говорит, что не вышло. По просьбе пробуют снова.
+#[test]
+fn a_crashed_study_is_a_failure_and_not_a_wait() {
+    let studio = Studio::new();
+    studio.making.state().crashes = true;
+    studio.answers(path_of(1.1));
+    studio.smooths(50.0);
+    studio.is("failed");
+    studio.edits_beside();
+    studio.bench.quiet(STUDY);
+    assert_eq!((studio.measured(), studio.asked()), (1, 0));
+    studio.making.state().crashes = false;
+    let job = studio.orders(studio.bench.owner);
+    assert!(matches!(studio.bench.ended(job), JobState::Done { .. }));
+    studio.is("ready");
+    // Ролик уже измерен, и упал сам ответ: для другой силы путь придумывают заново.
+    studio.making.state().crashes = true;
+    studio.smooths(20.0);
+    studio.is("failed");
+    studio.making.state().crashes = false;
+    studio.smooths(30.0);
+    studio.is("ready");
+}
+
 /// Держать не за что. Это тоже ответ: документ его знает, сама служба второй раз не пробует, а программа просит — и пробуют снова.
 #[test]
 fn a_hopeless_clip_is_left_alone_until_asked() {
