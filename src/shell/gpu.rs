@@ -6,7 +6,7 @@ use crate::{
     painter::{Finish, Painter, Screen},
 };
 use anyhow::{Context, Result};
-use gpu::{NoFrame, Presented, Size, WindowOutput};
+use gpu::{FrameFate, NoFrame, PresentTicket, Presented, Size, WindowOutput};
 use media_engine::{Gpu, Validation};
 use std::{sync::Arc, time::Duration};
 use trace::FrameTrace;
@@ -91,6 +91,8 @@ pub(super) struct Renderer {
     textures: Arc<GpuTextures>,
     /// Метка кадра превью, ещё не ушедшая на экран: брошенный кадр окна её не теряет.
     carries: Option<FrameTrace>,
+    /// Последний кадр, который приняла очередь показа.
+    accepted: Option<PresentTicket>,
 }
 
 impl Renderer {
@@ -106,7 +108,17 @@ impl Renderer {
             gpu,
             textures: Arc::new(GpuTextures::new(painter)),
             carries: None,
+            accepted: None,
         })
+    }
+
+    pub(super) const fn accepted(&self) -> Option<PresentTicket> {
+        self.accepted
+    }
+
+    /// Что стало с принятым кадром. О чём видеокарта не ответила, то показанным не считают.
+    pub(super) fn fate(&self, frame: PresentTicket) -> FrameFate {
+        self.output.fate(frame).unwrap_or(FrameFate::Dropped)
     }
 
     /// Видеокарта для движка: та же, что рисует окно, поэтому кадры не копируются.
@@ -192,6 +204,7 @@ impl Renderer {
         self.resize(screen.pixels.width, screen.pixels.height)?;
         let geometry = self.textures.painter().prepare(jobs)?;
         let carries = self.carries;
+        let mut accepted = self.accepted;
         let outcome = draw_until_accepted(|| {
             let mut recorder = self.gpu.recorder()?;
             let mut target = match self.output.acquire()? {
@@ -214,8 +227,12 @@ impl Renderer {
             let presented = self
                 .output
                 .present(recorder, target, || window.pre_present_notify())?;
+            if let Presented::Accepted(frame) = presented {
+                accepted = Some(frame);
+            }
             Ok(Ok(presented))
         })?;
+        self.accepted = accepted;
         if outcome == DrawOutcome::Queued {
             self.carries = None;
         }

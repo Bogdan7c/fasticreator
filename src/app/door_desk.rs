@@ -11,7 +11,7 @@ use crate::{
     session::{
         door::{DoorAction, DoorAnswer, DoorView},
         project::{Errand, Leaving, Next, Wish, coming},
-        window::busy_with,
+        window::{WindowWish, busy_with},
     },
     state::connections::{ConnectorPast, NewSecret, StandingEdit},
     ui::{
@@ -69,6 +69,7 @@ impl EditorApp {
             context.request_repaint();
             return;
         }
+        self.follow_asked_voice(context);
         while let Some(Errand { wish, answer }) = self.errands.take() {
             let done = match wish {
                 Wish::Project { next, leaving } => {
@@ -77,6 +78,11 @@ impl EditorApp {
                     done
                 }
                 Wish::Window { wish, by } => {
+                    if let WindowWish::Record(record) = *wish {
+                        // Ответят ей позже: когда человек увидит, что микрофон сейчас включат.
+                        self.announce_recording(record, by, answer, context);
+                        continue;
+                    }
                     let done = self.fulfil(*wish, &by, context);
                     self.tell_window_after(context, &by);
                     done
