@@ -610,6 +610,11 @@ impl Life {
         system_ends(self);
         self.app.answer_copy_question(CopyAnswer::Open);
         self.check();
+        if self.dice.roll(2) == 0 {
+            // Спасённую ещё не трогали, и она одна такая: медленная запись опаснее всего здесь.
+            slow::edits_while_saving(self);
+            self.check();
+        }
     }
 
     fn step(&mut self) {
