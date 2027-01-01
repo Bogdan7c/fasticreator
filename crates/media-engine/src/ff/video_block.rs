@@ -48,19 +48,40 @@ pub mod stand {
         sync::{Mutex, PoisonError},
     };
 
-    static STANDS: Mutex<Vec<(PathBuf, &'static VideoBlock)>> = Mutex::new(Vec::new());
+    struct Stand {
+        folder: PathBuf,
+        block: &'static VideoBlock,
+        has_opened: bool,
+    }
+
+    static STANDS: Mutex<Vec<Stand>> = Mutex::new(Vec::new());
 
     /// Видеоблок, на котором читают всё, что лежит в этой папке. Живёт до конца процесса: проверок немного, и места он не занимает.
     pub fn of_folder(folder: &Path) -> &'static VideoBlock {
-        let own: &'static VideoBlock = Box::leak(Box::default());
+        let block: &'static VideoBlock = Box::leak(Box::default());
         let mut all = STANDS.lock().unwrap_or_else(PoisonError::into_inner);
-        all.push((folder.to_owned(), own));
-        own
+        all.push(Stand {
+            folder: folder.to_owned(),
+            block,
+            has_opened: false,
+        });
+        block
     }
 
-    pub(crate) fn of_file(file: &Path) -> Option<&'static VideoBlock> {
+    /// Открывали ли хоть одно видео из этой папки с тех пор, как у неё появился свой видеоблок.
+    pub fn has_opened(folder: &Path) -> bool {
         let all = STANDS.lock().unwrap_or_else(PoisonError::into_inner);
-        let own = all.iter().rfind(|(folder, _)| file.starts_with(folder))?;
-        Some(own.1)
+        let own = all.iter().rfind(|stand| stand.folder == folder);
+        own.is_some_and(|stand| stand.has_opened)
+    }
+
+    /// Открывают этот файл.
+    pub(crate) fn of_file(file: &Path) -> Option<&'static VideoBlock> {
+        let mut all = STANDS.lock().unwrap_or_else(PoisonError::into_inner);
+        let own = all
+            .iter_mut()
+            .rfind(|stand| file.starts_with(&stand.folder))?;
+        own.has_opened = true;
+        Some(own.block)
     }
 }
