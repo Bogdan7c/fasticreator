@@ -2,6 +2,9 @@
 //!
 //! Файлы читаются разное время, и первая просьба кончается порой после второй. Картинку клип получает от последней, а поздний ответ прежней остаётся источником в библиотеке.
 //! То же, если за это время картинку выбрали рукой: свежее решение человека важнее того, о чём он просил раньше.
+//!
+//! Отсчёт — миг просьбы: какой картинка была тогда. Просьба кладёт свою поверх неё и ещё в одном случае: если уже после мига просьбы картинку дала прежняя просьба, которой эта пришла на смену.
+//! Что картинка когда-то пришла из ввоза, само по себе не значит ничего: выбрать её снова мог и человек.
 use crate::{
     model::{
         ids::ClipId,
@@ -26,14 +29,21 @@ pub(super) struct Wishes(Arc<Mutex<HashMap<(VariantId, ClipId), Known>>>);
 
 struct Known {
     last: (RequestNumber, Request),
-    /// Картинка, которую клипу дала одна из таких просьб. Застал её следующий — это не выбор человека, и ждать ей уступать нечего.
-    given: Option<ParticlePicture>,
+    given: Option<Given>,
+}
+
+/// Картинка, которую клипу дала одна из таких просьб.
+struct Given {
+    picture: ParticlePicture,
+    /// Когда, по счёту самих просьб: те, чей номер меньше, просили раньше и застать её не могли.
+    at: RequestNumber,
 }
 
 /// Просьба дать клипу картинку.
 #[derive(Clone)]
 pub(super) struct Wish {
     wishes: Wishes,
+    number: RequestNumber,
     request: Request,
     variant: VariantId,
     pub clip: ClipId,
@@ -43,7 +53,11 @@ pub(super) struct Wish {
     before: Option<ParticlePicture>,
 }
 
-fn picture_of(document: &Project, sequence: SequenceId, clip: ClipId) -> Option<ParticlePicture> {
+pub(super) fn picture_of(
+    document: &Project,
+    sequence: SequenceId,
+    clip: ClipId,
+) -> Option<ParticlePicture> {
     let montage = document.montage(sequence)?;
     let mut clips = montage.clips();
     let own = clips.find(|own| own.id() == clip)?;
@@ -70,6 +84,7 @@ impl Wishes {
         }
         Wish {
             wishes: self.clone(),
+            number: asking.number,
             request,
             variant: frozen.variant,
             clip,
@@ -86,8 +101,10 @@ impl Wish {
         let latest = self.wishes.0.lock().unwrap_or_else(PoisonError::into_inner);
         let known = latest.get(&(self.variant, self.clip));
         known.is_some_and(|known| {
-            let is_untouched = shown == self.before || (shown.is_some() && shown == known.given);
-            known.last.1 == self.request && is_untouched
+            // Дали её после этой просьбы — значит, не человек и не раньше, чем он о нашей попросил.
+            let since = known.given.as_ref().filter(|own| own.at > self.number);
+            let is_from_former = since.is_some_and(|own| shown.as_ref() == Some(&own.picture));
+            known.last.1 == self.request && (shown == self.before || is_from_former)
         })
     }
 
@@ -95,7 +112,8 @@ impl Wish {
     pub fn gives(&self, picture: ParticlePicture) {
         let mut latest = self.wishes.0.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(known) = latest.get_mut(&(self.variant, self.clip)) {
-            known.given = Some(picture);
+            let at = RequestNumber::next();
+            known.given = Some(Given { picture, at });
         }
     }
 }

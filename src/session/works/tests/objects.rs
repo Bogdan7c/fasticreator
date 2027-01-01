@@ -15,6 +15,7 @@ use crate::{
     session::services::objects::{Objects, aim::fake::FakeSight, repair::REPAIR, search::SEARCH},
     test_support::TempDir,
 };
+use document::file_stamp::ContentMark;
 use media_engine::{
     error::EngineError,
     time::MediaTime,
@@ -24,6 +25,19 @@ use projection::Quad;
 
 const PATH: &str = "tracking.path";
 
+/// Кладёт сюда ролик под этим номером: у разных номеров и содержимое разное.
+pub(super) fn puts_film(file: &std::path::Path, number: u8) {
+    std::fs::write(file, vec![number; 300_000]).unwrap();
+}
+
+/// Восемь секунд видео из этого файла.
+fn street_source(name: &str, file: &std::path::Path) -> MediaSourceSpec {
+    let length = Time::from_ticks(TICKS_PER_SECOND * 8);
+    let spec = MediaSourceSpec::new(name, MediaStreams::only(MediaKind::Video), length);
+    let spec = spec.with_video_frame_size(FrameSize::new(1920, 1080).unwrap());
+    spec.with_path(file.to_str().unwrap())
+}
+
 /// Стенд с роликом, титром над ним и трекером, который ведёт проверка.
 pub(super) struct Street {
     pub(super) bench: Bench,
@@ -32,6 +46,8 @@ pub(super) struct Street {
     pub(super) clip: ClipId,
     pub(super) title: ClipId,
     library: FakeModels,
+    /// Ролик лежит на диске: о файле, которого нет, службе не сказать, тот ли он.
+    home: TempDir,
 }
 
 impl Street {
@@ -75,24 +91,35 @@ impl Street {
         }
     }
 
-    /// Видео лежит вот здесь: на диске оно и правда есть.
+    /// Видео лежит вот здесь, а проект его в лицо ещё не видел.
     pub(super) fn over(file: &std::path::Path) -> Self {
         let tracker = FakeObjectTracking::default();
         let bench = Bench::with(|tools| tools.objects = fake::objects(&tracker));
-        Self::from_file(bench, tracker, file.to_str().unwrap())
+        let source = street_source("street.mp4", file);
+        Self::showing((bench, tracker), source, TempDir::new("street-elsewhere"))
     }
 
     fn on(bench: Bench, tracker: FakeObjectTracking) -> Self {
-        Self::from_file(bench, tracker, "/media/street.mp4")
+        let home = TempDir::new("street");
+        let file = home.file("street.mp4");
+        puts_film(&file, 1);
+        // Проект знает ролик в лицо, как после обычного ввоза: иначе примету дописала бы служба, и когда — неизвестно.
+        let source = street_source("street.mp4", &file).with_mark(ContentMark::at(&file));
+        Self::showing((bench, tracker), source, home)
     }
 
-    fn from_file(bench: Bench, tracker: FakeObjectTracking, file: &str) -> Self {
-        let length = Time::from_ticks(TICKS_PER_SECOND * 8);
-        let spec = MediaSourceSpec::new("street.mp4", MediaStreams::only(MediaKind::Video), length);
-        let spec = spec.with_video_frame_size(FrameSize::new(1920, 1080).unwrap());
-        bench.person(EditorCommand::AddMediaSource {
-            spec: spec.with_path(file),
-        });
+    /// Файл, который назвал проект, когда ролик ещё никуда не переезжал.
+    pub(super) fn first_file(&self) -> std::path::PathBuf {
+        self.home.file("street.mp4")
+    }
+
+    fn showing(
+        (bench, tracker): (Bench, FakeObjectTracking),
+        spec: MediaSourceSpec,
+        home: TempDir,
+    ) -> Self {
+        let length = spec.duration();
+        bench.person(EditorCommand::AddMediaSource { spec });
         let video = bench.document().media_sources().last().unwrap().id();
         let whole = TimeRange::new(Time::ZERO, length).unwrap();
         let put = |spec| {
@@ -110,17 +137,14 @@ impl Street {
             clip,
             title,
             library: FakeModels::default(),
+            home,
         }
     }
 
     /// Ещё одно видео в библиотеке.
     pub(super) fn adds_video(&self, file: &std::path::Path) -> MediaId {
-        let length = Time::from_ticks(TICKS_PER_SECOND * 8);
-        let spec = MediaSourceSpec::new("alley.mp4", MediaStreams::only(MediaKind::Video), length);
-        let spec = spec.with_video_frame_size(FrameSize::new(1920, 1080).unwrap());
-        self.bench.person(EditorCommand::AddMediaSource {
-            spec: spec.with_path(file.to_str().unwrap()),
-        });
+        let spec = street_source("alley.mp4", file).with_mark(ContentMark::at(file));
+        self.bench.person(EditorCommand::AddMediaSource { spec });
         self.bench.document().media_sources().last().unwrap().id()
     }
 

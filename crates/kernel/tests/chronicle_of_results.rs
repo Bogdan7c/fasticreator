@@ -48,6 +48,7 @@ fn a_version_names_the_job_it_came_from() {
     let finished = desk.host.finish_job_editing(
         run,
         &JobEdit {
+            last_look: &|| Ok(()),
             kept: KeptInHistory::Step,
             place: Spot::MAIN,
             while_in_hand: WhileInHand::Waits,

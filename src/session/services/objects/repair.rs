@@ -7,7 +7,7 @@
 //! поставленное важнее найденного, и работа кончается `outdated`.
 use super::{
     claims::{Claim, Claims},
-    footage::{Footage, Part, Witnessed, out_of_range, print_of},
+    footage::{Film, Footage, Part, Witnessed, out_of_range, print_of},
     known_paths::{OwnPath, Repaired, Seeker},
     networks::{Called, NetworkInput},
     seeking::Seeking,
@@ -47,7 +47,7 @@ use protocol::{ActsOn, HistoryEffect, JobId, Refusal, RefusalCode, Right, Varian
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, json};
-use std::{path::PathBuf, sync::Arc};
+use std::sync::Arc;
 
 pub const REPAIR: &str = "tracking.object.repair";
 
@@ -88,7 +88,7 @@ impl RepairInput {
 pub struct RepairErrand {
     spot: RepairSpot,
     repair: TrackRepair,
-    file: PathBuf,
+    film: Film,
     profile: Option<color::Profile>,
     network: Option<Called>,
     /// Пока она жива, другую починку этого предмета не возьмут.
@@ -156,6 +156,7 @@ impl Craft for Repair {
                 MEDIA_HAS_NO_PICTURE,
                 VALUE_OUT_OF_RANGE,
                 reasons::MEDIA_FILE_MISSING,
+                reasons::MEDIA_FILE_UNREADABLE,
                 reasons::MEDIA_FILE_CHANGED,
                 reasons::MODEL_UNKNOWN,
                 reasons::TRACKING_MODEL_ABSENT,
@@ -206,7 +207,7 @@ impl Craft for Repair {
             variant: frozen.variant,
             spot,
             repair,
-            file: footage.file,
+            film: footage.film,
             profile: footage.profile,
             network,
         };
@@ -248,15 +249,16 @@ impl RepairErrand {
     fn seek(&self, underway: &Underway<'_>) -> Result<Made, Refusal> {
         let tools = underway.tools();
         let sought = Sought::from(&self.repair);
+        // Раньше сетей: чужой ролик узнают сразу, а не через минуту загрузки.
+        let file = self.film.witnessed_as_known()?;
         let called = self.network.as_ref();
         let recognition = called.map(|own| own.recognition(tools)).transpose()?;
         let order = order_for(
             &sought,
-            self.file.clone(),
+            self.film.file.clone(),
             self.profile,
             recognition.flatten(),
         );
-        let file = Witnessed::before(&self.file, sought.source);
         let paths = &tools.objects.memory.paths;
         let seeker = Seeker {
             job: underway.job(),

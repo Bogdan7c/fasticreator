@@ -8,7 +8,7 @@ use crate::{
         tracking::TrackedObject,
     },
 };
-use document::file_stamp::FileStamp;
+use document::file_stamp::{ContentMark, FileStamp};
 use kernel::reasons;
 use operations::{
     Fault,
@@ -20,7 +20,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
-    path::{Path, PathBuf},
+    path::PathBuf,
 };
 
 /// Часть файла: начало входит, конец — нет.
@@ -47,9 +47,18 @@ impl Part {
 
 /// Видео библиотеки, каким его откроют.
 pub(super) struct Footage {
-    pub file: PathBuf,
+    pub film: Film,
     pub profile: Option<color::Profile>,
     length: Time,
+}
+
+/// Ролик, каким его знал документ в миг просьбы. Рамку и точки ставили на нём, а что лежит в файле на самом деле, документ узнаёт позже.
+#[derive(Clone, Debug)]
+pub(super) struct Film {
+    pub file: PathBuf,
+    pub media: MediaId,
+    /// `None` — документ его в лицо ещё не видел.
+    pub content: Option<ContentMark>,
 }
 
 impl Footage {
@@ -66,8 +75,13 @@ impl Footage {
             let refusal = refusal.because(reasons::MEDIA_FILE_MISSING);
             refusal.with("media", source.name())
         })?;
-        Ok(Self {
+        let film = Film {
             file: PathBuf::from(file),
+            media: source,
+            content: known.content_mark(),
+        };
+        Ok(Self {
+            film,
             profile: known.color().profile(),
             length: known.duration(),
         })
@@ -113,27 +127,55 @@ impl Footage {
 /// Файл, каким он был перед счётом. Проект подмены на диске не замечает: путь тот же, а видео уже другое, и половина найденного была бы не о нём.
 #[derive(Clone)]
 pub(super) struct Witnessed {
-    file: PathBuf,
-    media: MediaId,
+    film: Film,
     /// `None` — файла нет или диск о нём не говорит. Почему он не открылся, скажет тот, кто его откроет.
     stamp: Option<FileStamp>,
 }
 
-impl Witnessed {
-    pub fn before(file: &Path, media: MediaId) -> Self {
-        Self {
-            file: file.to_owned(),
-            media,
-            stamp: FileStamp::at(file),
+impl Film {
+    /// Каким файл лежит сейчас, до счёта. Ходит на диск.
+    pub fn witnessed(&self) -> Witnessed {
+        Witnessed {
+            stamp: FileStamp::at(&self.file),
+            film: self.clone(),
         }
     }
 
+    /// То же, но лежать там обязан тот самый ролик, о котором просили. Документ его в лицо не знает — верят месту: сравнить не с чем. Ходит на диск.
+    pub fn witnessed_as_known(&self) -> Result<Witnessed, Refusal> {
+        let witnessed = self.witnessed();
+        let now = self.content_now()?;
+        match self.content {
+            Some(known) if known != now => Err(file_changed(self.media)),
+            _ => Ok(witnessed),
+        }
+    }
+
+    /// Что в файле на самом деле. Ходит на диск.
+    pub fn content_now(&self) -> Result<ContentMark, Refusal> {
+        ContentMark::at(&self.file).ok_or_else(|| self.unknown())
+    }
+
+    /// О файле ничего не узнать: его нет или он не читается. «Неизвестно» — не «прежний».
+    fn unknown(&self) -> Refusal {
+        let reason = if self.file.exists() {
+            reasons::MEDIA_FILE_UNREADABLE
+        } else {
+            reasons::MEDIA_FILE_MISSING
+        };
+        let refusal = Refusal::new(RefusalCode::NotAllowedHere).because(reason);
+        refusal.with("media", self.media.name())
+    }
+}
+
+impl Witnessed {
     /// Тот ли он и теперь. Ходит на диск.
     pub fn is_same(&self) -> Result<(), Refusal> {
-        if FileStamp::at(&self.file) == self.stamp {
-            return Ok(());
+        match FileStamp::at(&self.film.file) {
+            None => Err(self.film.unknown()),
+            now if now == self.stamp => Ok(()),
+            Some(_) => Err(file_changed(self.film.media)),
         }
-        Err(file_changed(self.media))
     }
 }
 

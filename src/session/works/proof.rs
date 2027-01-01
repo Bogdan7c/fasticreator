@@ -15,6 +15,7 @@
 //! Документ для этого читают заново, как после перезапуска: версии файлов библиотеки в нём начинаются сначала.
 //!
 //! У той, что берётся за дело сама, сверяют и ключи: вход у дела прежний, а ключ стал другим — после каждой правки его заказывали бы заново, и неудачное тоже.
+use super::target::Kept;
 use super::{
     craft::{About, Asking, Craft, End, Goods, Inputs, Made, RequestNumber, inputs_of},
     drafts::Ready,
@@ -393,11 +394,14 @@ impl<'a> Lab<'a> {
             jobs_at_most: usize::MAX,
         };
         let models = self.stage.tools.models.known().catalogue();
-        let asking = Asking::new(
-            (&asked, RequestNumber::next()),
+        let asking = Asking {
+            asked: &asked,
             models,
-            &self.stage.settings,
-        );
+            settings: &self.stage.settings,
+            memory: &self.stage.tools.memory(),
+            number: RequestNumber::next(),
+            kept: &Kept::default(),
+        };
         let orders = match compose(service, &self.stage.input, &asking)? {
             Acted::Ordered(order) => vec![*order],
             Acted::OrderedAll(series) => series.jobs.into_iter().map(|own| own.order).collect(),

@@ -4,21 +4,20 @@
 //! прежний: рамку обводили в том ролике, а не в любом, что встанет на его место, и ради целого клипа, а не половины. Поэтому повтор называет ключ прежней просьбы, и служба сверяет
 //! его с нею. Повторяют и повтор: спрос у всей цепочки один, сколько бы в ней ни было просьб и начались ли по ним работы.
 use super::{
-    footage::{file_changed, print_of},
+    footage::{Film, file_changed, print_of},
     uncut::Uncut,
 };
 use crate::model::{
-    ids::MediaId,
     keyframe::StyleParameter,
-    project::{Clip, Project},
+    project::{Clip, Follower, Project},
 };
-use crate::session::works::craft::PriorEdit;
+use crate::session::works::craft::{Asking, PriorEdit, Replaced};
 use document::file_stamp::ContentMark;
 use kernel::{Asked, reasons};
 use protocol::{ClientId, OperationId, Refusal, RefusalCode};
 use std::{
     collections::VecDeque,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
@@ -54,6 +53,39 @@ impl Stood {
     }
 }
 
+/// За чем кто-то ехал, когда о нём попросили: найденный путь заменит эту привязку своей.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Tied {
+    who: Follower,
+    print: u64,
+}
+
+impl Tied {
+    /// `None` — того, кого ведут, здесь нет.
+    pub fn of(document: &Project, who: Follower) -> Option<Self> {
+        let mut clips = document.clips_everywhere();
+        let clip = clips.find(|clip| clip.id() == who.clip())?;
+        let told = match who {
+            Follower::Clip(_) => format!("{:?}", clip.follow()),
+            Follower::Mask { mask, .. } => format!("{:?}", clip.mask(mask)?.follow()),
+            Follower::LineEnd { end, .. } => format!("{:?}", clip.shape()?.tie(end)),
+            Follower::Frame(_) => format!("{:?}", clip.steadiness().map(|own| own.mode())),
+        };
+        let print = print_of(&told);
+        Some(Self { who, print })
+    }
+
+    /// То же, что было бы заменено теперь. Ведомого убрали — и затирать нечего.
+    pub fn now_in(self, document: &Project) -> Self {
+        Self::of(document, self.who).unwrap_or(self)
+    }
+
+    /// Имя одно у всех, кто ведёт: его называют отказ и окно.
+    pub fn replaced(self) -> Replaced {
+        Replaced::of("follow", &self.print)
+    }
+}
+
 /// Первая просьба цепочки.
 pub(super) struct First {
     /// Каким был клип, ради которого просили. `None` — просили не ради него.
@@ -64,18 +96,43 @@ pub(super) struct First {
     seen: Mutex<Option<ContentMark>>,
     /// Где стоял клип, которому ищут место. `None` — места ему не ищут.
     stood: Option<Stood>,
+    /// За чем ехал тот, кого поведут. Работ в цепочке бывает две, а отсчёт один, этот: привязанное рукой между ними сделано позже просьбы. `None` — вести некого или его ещё не завели.
+    tied: Mutex<Option<Tied>>,
     joins: Mutex<Joins>,
 }
 
 impl First {
-    pub fn about(file: PathBuf, uncut: Option<Uncut>) -> Self {
+    /// Обводили и показывали в этом ролике: знает его документ в лицо — другой с него не сойдёт и при первом же взгляде.
+    pub fn about(film: &Film, uncut: Option<Uncut>) -> Self {
         Self {
             uncut,
-            file,
-            seen: Mutex::default(),
+            file: film.file.clone(),
+            seen: Mutex::new(film.content),
             stood: None,
+            tied: Mutex::default(),
             joins: Mutex::default(),
         }
+    }
+
+    /// Поведут того, кто сейчас едет вот так.
+    pub fn leading(self, tied: Option<Tied>) -> Self {
+        let tied = Mutex::new(tied);
+        Self { tied, ..self }
+    }
+
+    /// Тот, кого поведут, появился только теперь: его завела сама эта просьба.
+    pub fn leads(&self, tied: Option<Tied>) {
+        *self.tied() = tied;
+    }
+
+    /// За чем он ехал, когда просили впервые. `None` — тогда речь шла не о нём.
+    pub fn tied_of(&self, who: Follower) -> Option<Tied> {
+        self.tied().filter(|own| own.who == who)
+    }
+
+    fn tied(&self) -> MutexGuard<'_, Option<Tied>> {
+        // Под замком одно значение: паника соседа его не портит.
+        self.tied.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Просят поставить клип, который сейчас стоит здесь.
@@ -101,9 +158,12 @@ impl First {
         Ok(())
     }
 
-    /// Предмет нашли на кадре этого файла: искать его дальше — в том же ролике, куда бы тот ни переехал. Ходит на диск.
-    pub fn found_in(&self, file: &Path) {
-        *self.seen() = ContentMark::at(file);
+    /// На кадр посмотрели сами, и предмет нашли на нём: искать его дальше — в том же ролике, куда бы тот ни переехал и что бы ни думал о нём документ. Ходит на диск.
+    pub fn found_in(&self, film: &Film) {
+        // Ролик в лицо не узнать — прежнего знания это не отменяет.
+        if let Ok(now) = film.content_now() {
+            *self.seen() = Some(now);
+        }
     }
 
     /// Работа ложится в документ. `completes` — правка, к которой просили дописать её саму.
@@ -132,18 +192,18 @@ impl First {
         self.seen.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Тот ли ролик лежит в этом файле. Ходит на диск.
-    pub fn check_footage(&self, file: &Path, media: MediaId) -> Result<(), Refusal> {
-        let mark = ContentMark::at(file);
+    /// Тот ли ролик лежит в этом файле. Ответ — он сам: путь найдут в нём. Ходит на диск.
+    pub fn check_footage(&self, film: &Film) -> Result<ContentMark, Refusal> {
+        let now = film.content_now()?;
         let mut seen = self.seen();
         match *seen {
-            Some(_) if *seen == mark => Ok(()),
-            // Ролика ещё никто не открывал. Лежит он там же — верят месту, а переехал — сказать, прежний ли он, некому.
-            None if file == self.file => {
-                *seen = mark;
-                Ok(())
+            Some(own) if own == now => Ok(now),
+            // В лицо его не знает никто. Лежит он там же — верят месту, а переехал — сказать, прежний ли он, некому.
+            None if film.file == self.file => {
+                *seen = Some(now);
+                Ok(now)
             }
-            _ => Err(file_changed(media)),
+            _ => Err(file_changed(film.media)),
         }
     }
 }
@@ -182,7 +242,7 @@ pub(super) struct Firsts(Arc<Mutex<VecDeque<Chain>>>);
 
 impl Firsts {
     /// Сколько помнят тех, чья работа кончилась. Не настройка: повторяют сразу за концом прежней, а цепочка здесь стоит сотни байт. Идущие сюда не входят: поиск длится минутами, и чужие просьбы
-    /// вытеснили бы его собственную раньше, чем её повторят.
+    /// вытеснили бы его собственную раньше, чем её повторят. Не входят и те, кого заказчик повторит сам: он держит их, пока ждёт ([`Asking::keep`]).
     const REMEMBERED: usize = 64;
 
     fn list(&self) -> MutexGuard<'_, VecDeque<Chain>> {
@@ -200,7 +260,9 @@ impl Firsts {
     }
 
     /// Запоминает просьбу: повторить могут и её.
-    pub fn remember(&self, asked: &Asked, first: &Arc<First>) {
+    pub fn remember(&self, asking: &Asking<'_>, first: &Arc<First>) {
+        asking.keep(first.clone());
+        let asked = asking.asked;
         self.keep((asked.client, asked.operation.clone()), first);
     }
 
@@ -234,7 +296,12 @@ mod tests {
     }
 
     fn first() -> Arc<First> {
-        Arc::new(First::about(PathBuf::from("/films/street.mp4"), None))
+        let film = Film {
+            file: PathBuf::from("/films/street.mp4"),
+            media: crate::model::ids::MediaId::from_value(1),
+            content: None,
+        };
+        Arc::new(First::about(&film, None))
     }
 
     impl Firsts {

@@ -20,6 +20,7 @@ mod frames;
 mod hands;
 mod hearing;
 mod importing;
+mod last_look;
 mod lasting;
 mod masks;
 mod matching;
@@ -340,12 +341,10 @@ impl Bench {
     /// Оба итога отложены, пока человек расстаётся с проектом. Он остался, а диск умер, и понесённый снова завис. Ответ — кто завис и кто стоит за ним: отложенное
     /// носят по кругу, и первым мог оказаться любой.
     fn hangs_handing_in(&self, [one, two]: [JobId; 2]) -> [JobId; 2] {
+        // На диск смотрят, только когда правка уже готова и её берут: пока править нельзя, ни один из них до него не дошёл, и зависнет первый же, кого понесут.
         self.is_dead.store(true, Ordering::SeqCst);
-        // Их ещё могли нести с прошлого звонка: разреши править сейчас — и такой итог успел бы лечь. Сначала дожидаются, что завис первый же, кого понесли потом.
-        self.host.refuse_edits(NoEdits::Ending);
-        self.host.accept_edits(NoEdits::Ending);
-        self.lingers.wait_for_work();
         self.host.accept_edits(NoEdits::Parting);
+        self.lingers.wait_for_work();
         let row = self.engine.works.row.as_ref().unwrap();
         if row.crew().handed_in() == Some(one) {
             [one, two]

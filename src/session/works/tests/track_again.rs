@@ -20,7 +20,7 @@ use document::file_stamp::ContentMark;
 use media_engine::tracking::{Sighting, Trust};
 use std::time::{Duration, Instant};
 
-/// Содержимое файла под этим номером.
+/// Содержимое файла под этим номером, каким о нём знает проект. На диске всё это время лежит одно и то же: заметь подмену ещё и слежение за файлами, проект узнал бы о ней дважды.
 fn film(number: u64) -> ContentMark {
     format!("{number}-{number:032x}").parse().unwrap()
 }
@@ -82,11 +82,7 @@ impl Street {
 
 /// Стенд, где за найденным предметом едет титр, а содержимое файла известно с самого начала.
 pub(super) fn led() -> (Street, String) {
-    let street = Street::new();
-    street.bench.person(EditorCommand::RecognizeMediaSource {
-        media: street.video,
-        mark: film(1),
-    });
+    let street = lasting(8.0);
     let job = street.searches(street.leading_title());
     street.finds(240, Some(Ok(())));
     let object = told(street.bench.ended(job))["object"].clone();

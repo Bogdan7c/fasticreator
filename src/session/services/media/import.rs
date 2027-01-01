@@ -2,6 +2,8 @@
 //!
 //! На файл — своя работа и своя запись истории: один не прочитался — остальные лягут, лёг первый — им уже можно пользоваться. Чем файл станет, решает служба, а не
 //! тот, кто просит: рисунок — графикой, таблица — таблицей, остальное — источником. Файл, который в проекте уже есть, второй раз не ложится, и отказом это не зовут.
+#[cfg(test)]
+use super::wishes::picture_of;
 use super::{
     files_input::NamedFile,
     pages::{CHANGED, drawings::Drawings, importing::page_from, tables::Tables},
@@ -228,6 +230,16 @@ impl Craft for Import {
         };
         let is_there = sequence_with(document, clip) == Some(sequence);
         Inputs::of([(clip.name().to_string(), u64::from(is_there))])
+    }
+
+    /// Картинка частиц. Выбрали её тем временем рукой — такой она и останется, а файл станет просто источником: итог называет клип, только если картинка досталась ему.
+    #[cfg(test)]
+    fn keeps(&self, errand: &ImportErrand, document: &Project, _: &Knowledge) -> Option<u64> {
+        use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+        let wish = errand.particles.as_ref()?;
+        let mut hasher = DefaultHasher::new();
+        format!("{:?}", picture_of(document, wish.sequence, wish.clip)).hash(&mut hasher);
+        Some(hasher.finish())
     }
 
     fn make(&self, errand: &ImportErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {

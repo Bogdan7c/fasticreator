@@ -6,7 +6,7 @@
 //! До сдачи в документе лежит прежний путь: маска на нём может закрывать лицо, и без неё его увидят. Новый ложится вместо него одной правкой, привязанное при этом никто не трогает.
 use super::{
     claims::{Claim, Claims},
-    footage::{Footage, Part, Witnessed, out_of_range, print_of},
+    footage::{Film, Footage, Part, Witnessed, out_of_range, print_of},
     known_paths::{OwnPath, Seeker},
     networks::{Called, NetworkInput},
     repair::{PATH, known_object, repairing},
@@ -46,7 +46,7 @@ use protocol::{ActsOn, HistoryEffect, Refusal, RefusalCode, Right, VariantId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, json};
-use std::{path::PathBuf, sync::Arc};
+use std::sync::Arc;
 
 pub const TRACK_AGAIN: &str = "tracking.object.track_again";
 
@@ -82,7 +82,7 @@ pub struct TrackAgainErrand {
     sought: Sought,
     /// Часть файла назвал заказчик. Иначе её берут у прежнего пути и длины видео, и она меняется вместе с ними.
     is_part_named: bool,
-    file: PathBuf,
+    film: Film,
     profile: Option<color::Profile>,
     network: Option<Called>,
     /// Пока она жива, ни починку этого предмета, ни второй такой поиск не возьмут.
@@ -125,6 +125,7 @@ impl Craft for TrackAgain {
                 MEDIA_HAS_NO_PICTURE,
                 VALUE_OUT_OF_RANGE,
                 reasons::MEDIA_FILE_MISSING,
+                reasons::MEDIA_FILE_UNREADABLE,
                 reasons::MEDIA_FILE_CHANGED,
                 reasons::MODEL_UNKNOWN,
                 reasons::TRACKING_MODEL_ABSENT,
@@ -179,7 +180,7 @@ impl Craft for TrackAgain {
             is_part_named,
             claim: claim.map_err(repairing)?,
             variant: frozen.variant,
-            file: footage.file,
+            film: footage.film,
             profile: footage.profile,
             network,
         };
@@ -243,7 +244,7 @@ impl TrackAgainErrand {
     /// Что искать в том, что лежит в файле на самом деле. Документ обещает не меньше материала, чем берут клипы, а видео могло стать и короче.
     fn sought_in_file(&self, underway: &Underway<'_>) -> Result<Sought, Refusal> {
         let media = self.sought.source.name();
-        let path = MediaPath::new(&self.file.to_string_lossy()).map_err(|_| {
+        let path = MediaPath::new(&self.film.file.to_string_lossy()).map_err(|_| {
             let refusal = Refusal::new(RefusalCode::NotAllowedHere);
             let refusal = refusal.because(reasons::MEDIA_FILE_MISSING);
             refusal.with("media", media.clone())
@@ -263,17 +264,18 @@ impl TrackAgainErrand {
 
     fn seek(&self, underway: &Underway<'_>) -> Result<Made, Refusal> {
         let tools = underway.tools();
+        // Ищут здесь нарочно в том видео, какое лежит в файле: рамка — от прежнего. Сменится ещё раз — поищут снова.
+        let file = self.film.witnessed();
         // Раньше сетей: видео, в котором искать не от чего, узнают сразу.
         let sought = self.sought_in_file(underway)?;
         let called = self.network.as_ref();
         let recognition = called.map(|own| own.recognition(tools)).transpose()?;
         let order = order_for(
             &sought,
-            self.file.clone(),
+            self.film.file.clone(),
             self.profile,
             recognition.flatten(),
         );
-        let file = Witnessed::before(&self.file, sought.source);
         let own_path = tools.objects.memory.paths.begin(Seeker {
             job: underway.job(),
             variant: self.variant,

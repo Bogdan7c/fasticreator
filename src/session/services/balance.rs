@@ -10,15 +10,19 @@ use crate::session::works::{
     underway::Underway,
 };
 use crate::{
-    engine::{plan::PlaybackPlan, ports::input},
+    engine::{
+        automation::{Hearing, TrackRoles},
+        plan::PlaybackPlan,
+        ports::input,
+    },
     model::{
         knowledge::Knowledge,
-        project::{Place, Project, SequenceId, TrackKind},
-        sound_care::{RoleChoice, SoundRole},
+        project::{Place, Project, SequenceId},
+        sound_care::VoiceCare,
         sound_mix::TrackMix,
     },
     project_file::unresolved_sources,
-    sound_balance::{Balanced, Montage, Unbalanced, Watch, balance},
+    sound_balance::{Balanced, Montage, Reach, Reached, Unbalanced, Watch, balance},
 };
 use kernel::{ProjectTurn, WhileInHand, reasons};
 use operations::wire::ids::Numbered as _;
@@ -26,7 +30,7 @@ use protocol::{ActsOn, HistoryEffect, Refusal, RefusalCode, Right, VariantId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, json};
-use std::ops::RangeInclusive;
+use std::{fmt::Debug, ops::RangeInclusive};
 
 pub const BALANCE: &str = "sound.balance";
 /// Под каким именем в итоге лежит громкость, которая вышла.
@@ -58,6 +62,8 @@ pub struct BalanceErrand {
     document: Project,
     knowledge: Knowledge,
     project: ProjectTurn,
+    /// Что в файлах уже слышали к мигу просьбы: по этому видно, чем заняты дорожки. Услышанное позже сюда не попадает, иначе входы менялись бы сами собой.
+    hearing: Hearing,
     loudness: f64,
 }
 
@@ -111,6 +117,7 @@ impl Craft for Balance {
                 document: root_of(&frozen.document)?,
                 knowledge: frozen.knowledge,
                 project: frozen.project,
+                hearing: asking.memory.heard.in_project(frozen.project),
                 loudness: input.loudness,
             },
         ))
@@ -135,36 +142,39 @@ impl Craft for Balance {
         Inputs::of(sound.into_iter().chain(locks))
     }
 
-    /// Громкость и потолок общего выхода, громкость и приглушение дорожек, ровность голосов. Чем дорожка занята, узнают, только прослушав её, поэтому названы все, кроме отданных звукам: тех баланс не ставит.
-    fn replaces(&self, _: &BalanceErrand, document: &Project, _: &Knowledge) -> Vec<Replaced> {
+    /// Громкость и потолок общего выхода — всегда, а громкость и приглушение дорожек и ровность голосов — где баланс их и правда поставит: отвечает об этом он сам, [`Reached`]. Остальное помнят:
+    /// посчитав заново, он мог бы поставить и его.
+    fn replaces(&self, errand: &BalanceErrand, document: &Project, _: &Knowledge) -> Vec<Replaced> {
         let audio = document.project_settings().audio();
         let output = format!("{:?} {:?}", audio.master(), audio.ceiling());
         let output = Replaced::of("output", &output);
-        let Ok(root) = root_of(document) else {
+        let root = root_of(document).ok();
+        // Монтаж, который не собирается, не сведёт и сам расчёт.
+        let plan = root
+            .as_ref()
+            .and_then(|root| PlaybackPlan::snapshot(root).ok());
+        let (Some(root), Some(plan)) = (root, plan) else {
             return vec![output];
         };
-        let tracks = root.tracks().iter();
-        let placed = tracks.filter(|track| {
-            let role = track.mix().role;
-            track.kind() == TrackKind::Audio && role != RoleChoice::Chosen(SoundRole::Effects)
+        let roles = TrackRoles::of(&plan, &errand.hearing);
+        let reached = Reached::in_montage(&root, &roles);
+        let tracks = reached.tracks.iter().flat_map(|own| {
+            let mix = root.track(own.track).map(|track| track.mix());
+            mix.into_iter().flat_map(|mix| {
+                let (name, usual) = (own.track.name(), TrackMix::default());
+                let ducking = format!("{name}/ducking");
+                [
+                    told(own.volume, name, mix.volume, usual.volume),
+                    told(own.ducking, ducking, mix.ducking, usual.ducking),
+                ]
+            })
         });
-        let placed = placed.map(|track| {
-            let set = |mix: TrackMix| (mix.volume, mix.ducking);
-            let (name, now) = (track.id().name(), set(track.mix()));
-            match now == set(TrackMix::default()) {
-                true => Replaced::as_new(name),
-                false => Replaced::of(name, &format!("{now:?}")),
-            }
+        let voices = reached.voices.iter().filter_map(|(clip, reach)| {
+            let care = root.track_of_clip(*clip)?.clip(*clip)?.voice_care();
+            let (now, usual) = (care.evenness(), VoiceCare::default().evenness());
+            Some(told(*reach, clip.name(), now.to_bits(), usual.to_bits()))
         });
-        let clips = root.tracks().iter().flat_map(|track| track.clips());
-        let voices = clips.filter(|clip| clip.has_own_voice()).map(|clip| {
-            let (name, care) = (clip.id().name(), clip.voice_care());
-            match care.is_even_needed() {
-                false => Replaced::as_new(name),
-                true => Replaced::of(name, &care.evenness().to_bits()),
-            }
-        });
-        placed.chain(voices).chain([output]).collect()
+        tracks.chain(voices).chain([output]).collect()
     }
 
     fn make(&self, errand: &BalanceErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
@@ -224,6 +234,24 @@ impl Craft for Balance {
             &[kinds::ANSWERS],
         ];
         proof::Stage::of(film, input, lacks)
+    }
+}
+
+/// Настройка монтажа глазами того, кто её, может быть, заменит. `usual` — какой она бывает, пока её никто не трогал.
+fn told<Own: PartialEq + Debug>(
+    reach: Reach,
+    name: impl Into<String>,
+    now: Own,
+    usual: Own,
+) -> Replaced {
+    let own = if now == usual {
+        Replaced::as_new(name)
+    } else {
+        Replaced::of(name, &format!("{now:?}"))
+    };
+    match reach {
+        Reach::Sets | Reach::MaySet => own,
+        Reach::Leaves => own.spared(),
     }
 }
 
