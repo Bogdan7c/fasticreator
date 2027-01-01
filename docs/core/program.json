@@ -6325,6 +6325,29 @@
     {
       "acts_on": "one_variant",
       "can_cancel": true,
+      "history": "none",
+      "id": "media.source.check",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "variant": {
+            "description": "Ветка. Не названа — та, которую вы показываете.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": ["integer","null"]
+          }
+        },
+        "type": "object"
+      },
+      "kind": "job",
+      "output": {"properties":{"job":{"type":"integer"}},"required":["job"],"type":"object"},
+      "refusals": ["kernel.crashed","project.replaced","works.stuck","session.closing","job.silent"],
+      "rights": ["edit_directly","read_files"],
+      "summary": "Сверяет файлы источников с тем, что о них помнит проект: размер и отпечаток содержимого. Служба делает это сама, когда проект открыли. Итог: `same` — сколько файлов на месте и те же, `changed` — источники, у которых под прежним именем лежит другой файл (его тут же перечитает `media.source.renew`), `unread` — источники, чей файл не прочесть. Старому проекту, который отпечатков ещё не знает, их дописывают; шага отмены у этого нет."
+    },
+    {
+      "acts_on": "one_variant",
+      "can_cancel": true,
       "history": "one_step",
       "id": "media.source.relink",
       "input": {

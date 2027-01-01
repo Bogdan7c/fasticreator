@@ -37,9 +37,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, json};
 use std::{
     collections::{BTreeMap, HashSet},
-    fs,
     hash::{DefaultHasher, Hash, Hasher as _},
-    path::{Path, PathBuf},
+    path::PathBuf,
 };
 
 pub const CHECK: &str = "media.source.check";
@@ -254,7 +253,11 @@ fn check(
         Err(_) => return Ok(None),
     };
     if let Some(known) = source.content_mark() {
-        return Ok(Some(compared(known, real.as_path())));
+        return Ok(Some(match known.is_in(real.as_path()) {
+            Some(true) => Checked::Same(known),
+            Some(false) => Checked::Other,
+            None => Checked::Unclear,
+        }));
     }
     let report = match examined(&real, underway) {
         Ok((_, examined)) => examined.report,
@@ -280,19 +283,6 @@ fn is_about_rights(refusal: &Refusal) -> bool {
         refusal.code,
         RefusalCode::Forbidden | RefusalCode::NeedsConfirmation
     )
-}
-
-fn compared(known: ContentMark, path: &Path) -> Checked {
-    // Почти всегда довольно размера, и файла ради него не открывают.
-    let size = fs::metadata(path).map(|facts| facts.len());
-    if size.is_ok_and(|size| size != known.size()) {
-        return Checked::Other;
-    }
-    match ContentMark::at(path) {
-        Some(mark) if mark == known => Checked::Same(mark),
-        Some(_) => Checked::Other,
-        None => Checked::Unclear,
-    }
 }
 
 fn told(found: &[Finding], mut unread: Vec<MediaId>) -> Map<String, Value> {
