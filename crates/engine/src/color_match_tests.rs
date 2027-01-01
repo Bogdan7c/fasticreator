@@ -3,7 +3,7 @@ use super::FrameLook;
 use crate::shelves::Shelves;
 use crate::test_support::DirectEdits;
 use crate::{
-    editor::color_match::matched_knobs,
+    editor::color_match::{MatchedKnob, Portrait, matched_knobs},
     model::{
         creative::EffectKind,
         effects::BuiltInEffect,
@@ -108,6 +108,11 @@ fn gap(left: &Tones, right: &Tones) -> f32 {
     gaps.fold(0.0, f32::max)
 }
 
+fn knobs_between(shot: &Tones, sample: &Tones) -> Vec<MatchedKnob> {
+    let [shot, sample] = [shot, sample].map(|tones| Portrait::of(tones).unwrap());
+    matched_knobs(&shot, &sample)
+}
+
 fn spread(tones: &Tones) -> f32 {
     tones.band(0.45, 0.55).unwrap().spread
 }
@@ -126,7 +131,7 @@ fn a_matched_shot_looks_like_the_sample() {
     let sample = tones(&sample, &evening);
     let before = tones(&shot, &[]);
     assert!(gap(&before, &sample) > 0.12, "кадры должны различаться");
-    let knobs = matched_knobs(&before, &sample).unwrap();
+    let knobs = knobs_between(&before, &sample);
     let after = tones(&shot, &knobs);
     let left = gap(&after, &sample);
     assert!(left < 0.035, "разница {left}: {knobs:?}");
@@ -143,7 +148,7 @@ fn a_matched_shot_looks_like_the_sample() {
 fn a_shot_already_like_the_sample_stays_as_it_is() {
     let shot = picture("match-shot.png", 0.4);
     let before = tones(&shot, &[]);
-    let knobs = matched_knobs(&before, &before).unwrap();
+    let knobs = knobs_between(&before, &before);
     let after = tones(&shot, &knobs);
     assert!(gap(&before, &after) < 0.01, "{knobs:?}");
 }

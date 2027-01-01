@@ -20,6 +20,7 @@ mod ending;
 mod lut_file;
 // Показ папки средствами рабочего стола.
 mod desktop;
+mod disk_news;
 mod file_watch;
 // Декларируем кадры движка внутри интерфейса без копирования.
 mod gpu_textures;

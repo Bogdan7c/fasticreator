@@ -6,6 +6,7 @@ use super::{
     super::{Clip, ClipContent, Project, SequenceId, Track},
     FrameFormat, SafeZone,
     fit::{Care, Target, bundles, free_line_end, refit, touched, whole},
+    laid::{Grounds, Laid, LaidClips},
 };
 use crate::model::{
     belonging::Belonging,
@@ -13,15 +14,15 @@ use crate::model::{
     frame_place::{Fitted, PlacePart, Placement, Refit},
     ids::ClipId,
     knowledge::Knowledge,
-    project::{LaidArea, place::Standing},
+    project::{LaidArea, place::Standing, writing::Earlier},
     ruler,
     settings::FrameSize,
-    shape::LineEnd,
+    shape::{LineEnd, Shape},
     text::{Overflow, TextRoom},
     tracking::Follow,
 };
 use property::Id;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// С такой точностью место нового клипа считается тем же, что посчитал редактор: в пикселях, процентах и
 /// градусах.
@@ -129,6 +130,15 @@ impl Clip {
         }
     }
 
+    /// Держится ли он хоть за кого-нибудь.
+    fn is_tied(&self) -> bool {
+        let is_line_tied = |shape: &Shape| shape.ties().iter().any(Option::is_some);
+        self.belonging.is_some()
+            || self.beside.is_some()
+            || self.follow.is_some()
+            || self.shape().is_some_and(is_line_tied)
+    }
+
     /// Возвращает связи, которых правка не касалась: `shown` — какими они были на экране, `stored` — в
     /// документе. Пересчитанные туда и обратно, они отличались бы в последнем знаке.
     fn restore_ties(&mut self, seen: &Ties, shown: &Ties, stored: &Ties) {
@@ -210,6 +220,13 @@ impl Project {
     fn framed(&self, format: &FrameFormat, knowledge: &Knowledge) -> Self {
         // Место в другом кадре вещь получает там, откуда её отпустили: тела считают уже по этой раскладке.
         let knowledge = &knowledge.without_bodies();
+        let grounds = Grounds::of(self, format);
+        let known = knowledge.layouts().known(&grounds);
+        let bundles = bundles(self);
+        let settled = self.settled_among(&bundles, &known);
+        let is_changed =
+            |bundle: &&Vec<ClipId>| !bundle.iter().any(|clip| settled.contains_key(clip));
+        let mut changed: Vec<&Vec<ClipId>> = bundles.iter().filter(is_changed).collect();
         let mut raw = self.clone();
         let main = self.settings.frame_size();
         raw.settings = self
@@ -218,7 +235,9 @@ impl Project {
             .with_material_frame(main);
         // Ширина строк меняет размер титра, поэтому стоит уже при замере.
         let mut rooms: HashMap<ClipId, TextRoom> = HashMap::new();
-        for clip in raw.clips_mut() {
+        let is_unsettled_title =
+            |clip: &Clip| clip.text_presentation.is_some() && !settled.contains_key(&clip.id);
+        for clip in raw.clips_where(is_unsettled_title) {
             let usual = clip.whole_words(main, format.size);
             rooms.extend(usual.map(|room| (clip.id, room)));
             let own = clip.frames.own(format.id);
@@ -232,13 +251,16 @@ impl Project {
             project: &raw,
             free: format.free_area(),
         };
-        let mut refits: HashMap<ClipId, Refit> = HashMap::new();
+        let settled_refits = settled.iter().filter_map(|(clip, laid)| {
+            let fitted = laid.shown.frames.fitted.as_ref()?;
+            Some((*clip, fitted.refit))
+        });
+        let mut refits: HashMap<ClipId, Refit> = settled_refits.collect();
         // Место клипа, которому размер поставили руками.
         let mut resized: HashMap<ClipId, Refit> = HashMap::new();
-        let mut bundles = bundles(self);
         // Линия со свободным концом едет с тем, чего этот конец касается, поэтому считается последней.
-        bundles.sort_by_key(|bundle| free_line_end(self, bundle).is_some());
-        for bundle in &bundles {
+        changed.sort_by_key(|bundle| free_line_end(self, bundle).is_some());
+        for bundle in changed.iter().copied() {
             let touched =
                 free_line_end(self, bundle).and_then(|end| touched(self, &bundles, end, knowledge));
             if let Some(refit) = touched.and_then(|clip| refits.get(&clip).copied()) {
@@ -257,7 +279,11 @@ impl Project {
 
         let mut shown = raw;
         // Сначала все клипы встают туда, куда их поставил редактор: с этим сравнивают поправленное.
-        for clip in shown.clips_mut() {
+        for clip in shown.clips_where(|clip| refits.contains_key(&clip.id)) {
+            if let Some(laid) = settled.get(&clip.id) {
+                *clip = laid.auto.clone();
+                continue;
+            }
             let Some(refit) = refits.get(&clip.id).copied() else {
                 continue;
             };
@@ -289,13 +315,75 @@ impl Project {
         }
         shown.standing.beneath = Some(shown.montage.clone());
         shown.standing.is_laid_out = true;
-        for clip in shown.clips_mut() {
-            if let Some(fitted) = clip.frames.fitted.clone() {
+        for clip in shown.clips_where(|clip| refits.contains_key(&clip.id)) {
+            if let Some(laid) = settled.get(&clip.id) {
+                *clip = laid.shown.clone();
+            } else if let Some(fitted) = clip.frames.fitted.clone() {
                 clip.stand(&fitted.shown);
             }
         }
+        let alone = changed.into_iter().filter(|bundle| bundle.len() == 1);
+        let laid = self.laid_like(&shown, &settled, &alone.flatten().copied().collect());
+        knowledge.layouts().keep(grounds, laid);
         shown.tie_together(knowledge);
         shown
+    }
+
+    /// Клипы, которые с прошлого раза не менялись и в связке ни с кем не едут: место у них прежнее.
+    fn settled_among<'a>(
+        &self,
+        bundles: &[Vec<ClipId>],
+        known: &'a LaidClips,
+    ) -> HashMap<ClipId, &'a Laid> {
+        if known.is_empty() {
+            return HashMap::new();
+        }
+        let clips = self.tracks().iter().flat_map(Track::clips);
+        let same = clips.filter_map(|clip| {
+            let laid = known.get(&clip.id)?;
+            laid.stored.is_same(clip).then_some((clip.id, laid))
+        });
+        let mut settled: HashMap<ClipId, &Laid> = same.collect();
+        // Клип прежний, но за него теперь держится другой, и едут они вместе.
+        for bundle in bundles.iter().filter(|bundle| bundle.len() > 1) {
+            for clip in bundle {
+                settled.remove(clip);
+            }
+        }
+        settled
+    }
+
+    /// Что запомнить о раскладке `shown`: места прежних и тех из `alone`, кто стоит сам по себе. Зовут до того, как клипы свяжут друг с другом.
+    fn laid_like(
+        &self,
+        shown: &Self,
+        settled: &HashMap<ClipId, &Laid>,
+        alone: &HashSet<ClipId>,
+    ) -> LaidClips {
+        let Some(beneath) = &shown.standing.beneath else {
+            return LaidClips::new();
+        };
+        let rows = self.tracks().iter().zip(&beneath.tracks);
+        let rows = rows.zip(shown.tracks());
+        // Раскладка ни порядка клипов, ни дорожек не меняет.
+        let clips = rows.flat_map(|((stored, auto), shown)| {
+            let laid = auto.clips.iter().zip(&shown.clips);
+            stored.clips.iter().zip(laid)
+        });
+        let laid = clips.filter_map(|(stored, (auto, shown))| {
+            if let Some(laid) = settled.get(&stored.id) {
+                return Some((stored.id, Laid::clone(laid)));
+            }
+            (alone.contains(&stored.id) && stored.stands_alone()).then(|| {
+                let laid = Laid {
+                    stored: stored.clone(),
+                    auto: auto.clone(),
+                    shown: shown.clone(),
+                };
+                (stored.id, laid)
+            })
+        });
+        laid.collect()
     }
 
     fn has_own_size(&self, clip: ClipId, format: Id) -> bool {
@@ -333,16 +421,23 @@ impl Project {
             }
             return Ok(told);
         };
-        let mut shown = self.framed(&format, knowledge);
+        let seen = self.framed(&format, knowledge);
+        let mut shown = seen.clone();
         let told = shown.edit_seen(run, &did_change)?;
         if did_change(&told) {
-            *self = shown.unframed(self, &format, knowledge);
+            *self = shown.unframed((self, &seen), &format, knowledge);
         }
         Ok(told)
     }
 
-    /// Возвращает поправленный документ в основной кадр. `before` — каким он хранился до правки.
-    fn unframed(mut self, before: &Self, format: &FrameFormat, knowledge: &Knowledge) -> Self {
+    /// Возвращает поправленный документ в основной кадр. `before` — каким он хранился до правки, `seen` — каким его при этом показывали: чего правка не коснулась,
+    /// то и возвращать не надо, оно лежит в `before`.
+    fn unframed(
+        mut self,
+        (before, seen): (&Self, &Self),
+        format: &FrameFormat,
+        knowledge: &Knowledge,
+    ) -> Self {
         let knowledge = &knowledge.without_bodies();
         let size = self.settings.frame_size();
         self.settings = self
@@ -355,72 +450,92 @@ impl Project {
         if let Ok(known) = self.formats.get_mut(format.id) {
             known.size = size;
         }
-        let fresh = self.take_fresh(before, format, knowledge);
-        for clip in self.clips_mut() {
-            clip.settle_place();
-        }
-        self.keep_fresh_places(&fresh, format.id, knowledge);
+        let touched = self.edited_since(seen);
+        let fresh = self.take_fresh((before, seen), &touched, knowledge);
+        self.settle_places(before, &touched);
+        self.keep_fresh_places(&fresh, format, knowledge);
         self
+    }
+
+    /// Клипы, которых правка коснулась: в показанном до неё документе `seen` они были другими или их не было вовсе.
+    fn edited_since(&self, seen: &Self) -> HashSet<ClipId> {
+        let earlier = Earlier::new(seen.tracks());
+        let rows = self.tracks().iter().enumerate();
+        let clips = rows.flat_map(|(row, track)| {
+            let places = track.clips.iter().enumerate();
+            places.map(move |(place, clip)| (row, place, clip))
+        });
+        let touched = clips.filter(|(row, place, clip)| {
+            let was = earlier.clip(*row, *place, clip);
+            !was.is_some_and(|was| was.is_same(clip))
+        });
+        touched.map(|(.., clip)| clip.id).collect()
+    }
+
+    /// Возвращает на место то, чего правка не коснулась, а остальное ставит в основной кадр.
+    fn settle_places(&mut self, before: &Self, touched: &HashSet<ClipId>) {
+        let stored = Earlier::new(before.tracks());
+        for (row, track) in self.tracks_mut().iter_mut().enumerate() {
+            for (place, clip) in track.clips.iter_mut().enumerate() {
+                match stored.clip(row, place, clip) {
+                    Some(stored) if !touched.contains(&clip.id) => *clip = stored.clone(),
+                    _ => clip.settle_place(),
+                }
+            }
+        }
     }
 
     /// Ставит в основной кадр клипы, которых до правки не было, и связи, которых у клипов не было. Отдаёт
     /// места новых клипов на экране.
     fn take_fresh(
         &mut self,
-        before: &Self,
-        format: &FrameFormat,
+        (before, seen): (&Self, &Self),
+        touched: &HashSet<ClipId>,
         knowledge: &Knowledge,
     ) -> Vec<(ClipId, Placement)> {
-        let refits: HashMap<ClipId, Refit> = self
-            .tracks()
-            .iter()
-            .flat_map(|track| &track.clips)
-            .filter_map(|clip| Some((clip.id, clip.frames.fitted.as_ref()?.refit)))
-            .collect();
+        let clips = self.tracks().iter().flat_map(Track::clips);
+        let mut touched_clips = clips.filter(|clip| touched.contains(&clip.id));
+        let has_work = touched_clips.any(|clip| clip.frames.fitted.is_none() || clip.is_tied());
+        if !has_work {
+            return Vec::new();
+        }
         // Тот же монтаж глазами показанного формата: из него новые клипы переезжают в основной кадр.
-        let mut seen = self.clone();
-        seen.settings = seen
+        let mut edited = self.clone();
+        edited.settings = edited
             .settings
-            .with_frame_size(format.size)
+            .with_frame_size(seen.settings.frame_size())
             .with_material_frame(before.settings.frame_size());
         let target = Target {
             project: self,
             free: whole(before.settings.frame_size()),
         };
+        let refit_of = |clip: &ClipId| Some(self.clip(*clip)?.frames.fitted.as_ref()?.refit);
         let mut backs: HashMap<ClipId, Refit> = HashMap::new();
         let mut fresh = Vec::new();
-        for bundle in bundles(&seen) {
-            let known = bundle.iter().find_map(|clip| refits.get(clip));
-            let news: Vec<ClipId> = bundle
-                .iter()
-                .copied()
-                .filter(|clip| !refits.contains_key(clip))
-                .collect();
+        for bundle in bundles(&edited) {
+            if !bundle.iter().any(|clip| touched.contains(clip)) {
+                continue;
+            }
+            let known = bundle.iter().find_map(refit_of);
+            let news = bundle.iter().copied();
+            let news: Vec<ClipId> = news.filter(|clip| refit_of(clip).is_none()).collect();
             let back = match known {
                 Some(refit) => refit.back(),
-                None if news.iter().all(|id| seen.is_untouched(*id)) => Refit::NONE,
-                None => refit(&seen, &bundle, &target, Care::Usual, knowledge),
+                None if news.iter().all(|id| edited.is_untouched(*id)) => Refit::NONE,
+                None => refit(&edited, &bundle, &target, Care::Usual, knowledge),
             };
             backs.extend(bundle.iter().map(|clip| (*clip, back)));
             fresh.extend(news);
         }
-        let shown_ties: HashMap<ClipId, Clip> = before
-            .framed(format, knowledge)
-            .tracks()
-            .iter()
-            .flat_map(Track::clips)
-            .map(|clip| (clip.id, clip.clone()))
-            .collect();
         let mut places = Vec::new();
-        for clip in self.clips_mut() {
+        for clip in self.clips_where(|clip| touched.contains(&clip.id)) {
             let back = backs.get(&clip.id).copied().unwrap_or(Refit::NONE);
-            let is_known = shown_ties.get(&clip.id);
-            let stored = before.clip(clip.id);
+            let known = seen.clip(clip.id).zip(before.clip(clip.id));
             // Прежняя связь возвращается точь-в-точь, новая пересчитывается.
-            let seen = clip.ties();
+            let now = clip.ties();
             clip.refit_ties(back, back);
-            if let Some((shown, stored)) = is_known.zip(stored) {
-                clip.restore_ties(&seen, &shown.ties(), &stored.ties());
+            if let Some((shown, stored)) = known {
+                clip.restore_ties(&now, &shown.ties(), &stored.ties());
             }
             if fresh.contains(&clip.id) {
                 let place = clip.placement();
@@ -447,15 +562,13 @@ impl Project {
     fn keep_fresh_places(
         &mut self,
         fresh: &[(ClipId, Placement)],
-        format: Id,
+        format: &FrameFormat,
         knowledge: &Knowledge,
     ) {
         if fresh.is_empty() {
             return;
         }
-        let Some(shown) = self.in_format(format, knowledge) else {
-            return;
-        };
+        let shown = self.framed(format, knowledge);
         for (id, wanted) in fresh {
             let Some(auto) = shown.clip(*id).map(Clip::placement) else {
                 continue;
@@ -463,10 +576,10 @@ impl Project {
             if self.is_untouched(*id) {
                 continue;
             }
-            for clip in self.clips_mut().filter(|clip| clip.id == *id) {
+            for clip in self.clips_where(|clip| clip.id == *id) {
                 for part in [PlacePart::Position, PlacePart::Size] {
                     if !is_near(&auto, wanted, part) {
-                        clip.frames.change(format, |own| own.keep(part, wanted));
+                        clip.frames.change(format.id, |own| own.keep(part, wanted));
                     }
                 }
             }

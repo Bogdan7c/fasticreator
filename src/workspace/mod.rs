@@ -57,7 +57,7 @@ mod tests;
 
 pub use crate::preferences::{
     DetailSettings, FrameFormatSettings, FrameSnapSettings, KeepCare, ProxyWish, RecordingSettings,
-    scopes,
+    VoiceSettings, scopes,
 };
 pub use asked::{as_asked, chosen_in};
 pub use black_box::{BlackBoxSettings, Detail, usual_folder as usual_diagnostics_folder};

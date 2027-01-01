@@ -1,5 +1,5 @@
 //! Системный микрофон.
-use super::{FeedMaker, feed::Feed};
+use super::{feed::Feed, intake::FeedMaker};
 use crate::error::{EngineError, Result};
 use cpal::{
     FromSample, SampleFormat, SizedSample,

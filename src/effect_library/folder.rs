@@ -12,7 +12,7 @@ use std::{
     io,
     path::{Path, PathBuf},
     sync::Arc,
-    time::SystemTime,
+    time::{Instant, SystemTime},
 };
 
 /// Размер и время правки каждого файла эффекта.
@@ -73,6 +73,21 @@ impl EffectFolder {
 
     pub(crate) fn path(&self) -> &Path {
         &self.root
+    }
+
+    /// Папки, которые обходит [`look`](Self::look): сама, папки эффектов и всё, где искали таблицы.
+    pub(crate) fn folders(&self) -> impl Iterator<Item = &Path> {
+        let effects = self
+            .known
+            .values()
+            .map(|watched| watched.found.path.as_path());
+        let own = std::iter::once(self.root.as_path());
+        own.chain(effects).chain(self.luts.folders())
+    }
+
+    /// Когда таблицы обойдут снова. `None` — прошлый взгляд их не пропустил.
+    pub(crate) fn next_walk_for_luts(&self) -> Option<Instant> {
+        self.luts.next_walk()
     }
 
     /// То же, но и таблицы ищут заново, как бы недавно их ни искали: в папку только что положили.

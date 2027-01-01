@@ -56,7 +56,7 @@ impl Rounds {
         }
         match self.collector.turn(&Requests::new()) {
             Rest::For(length) => length,
-            Rest::UntilWoken => panic!("триггер включён, и заглядывать надо"),
+            Rest::UntilNews(_) => panic!("только что писали, и заглядывать надо"),
         }
     }
 }

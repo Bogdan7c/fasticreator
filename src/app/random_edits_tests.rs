@@ -1109,6 +1109,15 @@ fn play_run(seed: u64, montage: Montage) {
         if let Some(problem) = documents.iter().find_map(|it| damage(it, montage)) {
             panic!("прогон {seed}: {problem}\n{}", story.join("\n"));
         }
+        // Клипы, которых правка не касалась, в другом формате стоят по памяти. Разложенное заново обязано быть тем же.
+        let knowledge = app.controller.knowledge().forgetting_layouts();
+        let stored = app.controller.stored_document();
+        let afresh = stored.seen_from(app.document().place(), &knowledge);
+        assert!(
+            afresh.is_ok_and(|afresh| afresh == *app.document()),
+            "прогон {seed}: память раскладки разошлась с документом\n{}",
+            story.join("\n")
+        );
         // Список изменений называет ровно то, что изменилось, сколько бы правок ни было в шаге.
         if let Some(problem) = misnamed(&before, documents[1]) {
             panic!("прогон {seed}: {problem}\n{}", story.join("\n"));

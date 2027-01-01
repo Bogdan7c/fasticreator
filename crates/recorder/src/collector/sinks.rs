@@ -4,6 +4,7 @@ use crate::{
     disk::{DiskSink, DiskState, DiskStatus, FormerFolder, Marks, Watching},
     fragments::FragmentId,
 };
+use std::time::Duration;
 
 impl Collector {
     pub(super) fn open_disk(&mut self) {
@@ -65,9 +66,23 @@ impl Collector {
         self.mark_in_the_former_folder(|former| former.is_time_to_retry(&settings));
     }
 
-    pub(super) fn awaits_former_marks(&self) -> bool {
+    /// Через сколько вернуться к отметкам в прежней папке. `None` — там всё отмечено или в неё пишут и сейчас.
+    pub(super) fn next_look_at_former(&self) -> Option<Duration> {
         let former = self.former.as_ref();
-        former.is_some_and(|former| !self.is_written_now(former) && former.awaits_marks())
+        let former = former.filter(|former| !self.is_written_now(former));
+        former.and_then(|former| former.next_look(&self.settings))
+    }
+
+    /// Через сколько пора отдать диску собранное или закончить запись на диск. `None` — ни того, ни другого не ждут.
+    pub(super) fn next_disk_duty(&self) -> Option<Duration> {
+        self.disk.as_ref()?;
+        let outbox = &self.outbox;
+        let waiting = outbox.waiting_since.filter(|_| !outbox.chapter.is_empty());
+        let flush = waiting.map(|since| since + self.settings.disk.flush_every);
+        let length = self.settings.disk.stop_after;
+        let stop = length.map(|length| self.disk_since + length);
+        let next = flush.into_iter().chain(stop).min()?;
+        Some(next.since(self.recorder.now()).unwrap_or_default())
     }
 
     fn mark_in_the_former_folder(&mut self, is_needed: impl FnOnce(&FormerFolder) -> bool) {

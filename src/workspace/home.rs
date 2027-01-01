@@ -22,6 +22,7 @@ use super::{
 };
 use crate::{
     config::BackgroundProgressConfig,
+    disk_news::{LookPace, Looks},
     preferences::{
         described::Audience,
         tree::{at, put, settings_of, tree_of},
@@ -47,7 +48,7 @@ pub struct Pace {
     /// остановиться.
     pub written_within: Duration,
     /// Как часто смотреть, не записал ли файл кто-то другой. Чужая правка видна через два взгляда.
-    pub looks_every: Duration,
+    pub looks: LookPace,
     /// Сколько копить следующие перемены, прежде чем рассказать о них клиентам: ползунок меняет настройку сотни раз.
     pub news_every: Duration,
 }
@@ -57,7 +58,10 @@ impl From<&BackgroundProgressConfig> for Pace {
         Self {
             written_after: config.settings_write_delay,
             written_within: config.settings_write_deadline,
-            looks_every: config.settings_check_interval,
+            looks: LookPace {
+                settling: config.settings_check_interval,
+                quiet: config.quiet_check_interval,
+            },
             news_every: config.settings_news_interval,
         }
     }
@@ -101,7 +105,8 @@ struct Known {
     write_at: Option<Instant>,
     /// С какого мига ждёт самая старая из этих перемен.
     waits_since: Option<Instant>,
-    look_at: Instant,
+    /// Когда смотреть на файл снова.
+    looks: Looks,
     /// Каким файл видели, когда читали или писали его в последний раз.
     seen: Option<FileStamp>,
     /// Каким он был при прошлом взгляде, если с тех пор его ещё не читали.
@@ -207,7 +212,7 @@ impl SettingsHome {
             unwritten: Changes::new(),
             write_at: None,
             waits_since: None,
-            look_at: Instant::now() + pace.looks_every,
+            looks: Looks::new(pace.looks),
             seen: stamp,
             glimpsed: None,
             in_file: written,
@@ -559,7 +564,7 @@ impl SettingsHome {
         if now == known.seen || std::mem::replace(&mut known.glimpsed, now) == now {
             return false;
         }
-        known.write_at = Some(Instant::now() + self.0.pace.looks_every);
+        known.write_at = Some(Instant::now() + self.0.pace.looks.settling);
         true
     }
 }

@@ -33,6 +33,9 @@ use std::{
 /// сберечь работу, если главный поток так и не ответил.
 pub(super) const ENDS_WITHIN: Duration = Duration::from_secs(8);
 
+/// Сколько из этого времени остаётся тем, кто прощается после голоса: проекту, настройкам и помощникам.
+const REST_AFTER_VOICE: Duration = Duration::from_secs(2);
+
 /// Сколько из этого времени у помощника экспорта, чтобы убрать недописанное. Зависшего останавливают силой.
 const HELPER_LEAVES_WITHIN: Duration = Duration::from_secs(3);
 
@@ -133,6 +136,19 @@ impl LastWork {
         self.host.accept_edits(NoEdits::Ending);
         self.settings.accept_again();
         self.shelves.accept_again();
+    }
+
+    /// До какого мига ждать файл записи голоса. Срок общий со всем прощанием: система не ждёт микрофон отдельно. А не торопит никто — столько же, чтобы зависший диск не держал окна.
+    pub(super) fn voice_is_kept_until(&self) -> Instant {
+        let until = *self.signs.until();
+        let until = until.unwrap_or_else(|| Instant::now() + ENDS_WITHIN);
+        until.checked_sub(REST_AFTER_VOICE).unwrap_or(until)
+    }
+
+    /// Столько осталось у окна, как если бы его торопила система.
+    #[cfg(test)]
+    pub(super) fn ends_within(&self, left: Duration) {
+        *self.signs.until() = Some(Instant::now() + left);
     }
 
     /// Бережёт то, чего ещё не сберегли. Ошибка — надёжного места нет.
@@ -269,7 +285,7 @@ impl EditorApp {
         }
         // Дальше ждут микрофона и чужих программ, а времени может и не хватить. О неудаче скажет вторая попытка.
         let _ = self.last_work.keep();
-        self.keep_voice_take_now();
+        self.keep_voice_at_the_end();
         self.errands.give_up();
         self.engine_ports.pause();
         self.last_work.stop_accepting();

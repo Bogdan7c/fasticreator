@@ -343,7 +343,7 @@ impl EditorApp {
     /// Показывает ветку. Отвечает, на экране ли она.
     pub(super) fn show_variant(&mut self, variant: VariantId) -> bool {
         // Дубль принадлежит ветке, под которую говорили, а открытая обрезка — тому, что на экране.
-        self.keep_voice_take_now();
+        self.keep_voice_take_soon();
         self.finish_open_crop();
         match self.controller.show_variant(variant) {
             Ok(()) => {

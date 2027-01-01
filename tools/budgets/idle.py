@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import limits
 from guest import Guest, Service, let_in
 from probe import watch
-from report import Section, repeated, unknown
+from report import Section, repeated, told_awake, unknown
 from stats import FEWEST_BLOCKS
 
 CONNECTORS_NAME = "Budgets idle"
@@ -66,15 +66,16 @@ def measure(program, home, project, quiet, clock):
 
 def rows(seen):
     """Закрытая дверь показана как есть, а у остальных — сколько они прибавили к ней в том же круге."""
-    told = []
+    found = []
     for name, what, unit, ceiling in _NUMBERS:
         base = [getattr(own, name) for own in seen[STATES[0].key]]
         if any(value is None for value in base):
-            told.append(unknown(f"idle_{name}", what, "узла видеокарты в /dev/dri не видно"))
+            found.append(unknown(f"idle_{name}", what, "узла видеокарты в /dev/dri не видно"))
             continue
-        told.append(repeated(f"idle_{name}.closed", f"{what}: {STATES[0].what}", unit, base))
+        whole, offenders = (limits.AWAKE, told_awake([own.awake for own in seen[STATES[0].key]])) if name == "wakes" else (None, "")
+        found.append(repeated(f"idle_{name}.closed", f"{what}: {STATES[0].what}", unit, base, whole, offenders))
         for state in STATES[1:]:
             extra = [getattr(own, name) - before for own, before in zip(seen[state.key], base)]
             key, words = f"idle_{name}.{state.key}", f"{what}: {state.what}, прибавка"
-            told.append(repeated(key, words, unit, extra, ceiling))
-    return told
+            found.append(repeated(key, words, unit, extra, ceiling))
+    return found

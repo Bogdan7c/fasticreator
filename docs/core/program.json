@@ -4663,6 +4663,161 @@
       "acts_on": "one_variant",
       "can_cancel": true,
       "history": "one_step",
+      "id": "color.match",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "description": "Момент монтажа, в который на него смотрят.",
+            "pattern": "^-?[0-9]+(\\.[0-9]+)?(/[0-9]+)?s$",
+            "type": "string",
+            "x-clock": "timeline",
+            "x-unit": "seconds"
+          },
+          "clip": {
+            "description": "Клип, который подгоняют.",
+            "oneOf": [
+              {"pattern":"^clip:[0-9]+$","type":"string","x-object":"clip"},
+              {
+                "additionalProperties": false,
+                "properties": {"$created":{"type":"string"},"which":{"default":0,"minimum":0,"type":"integer"}},
+                "required": ["$created"],
+                "type": "object"
+              }
+            ],
+            "x-object": "clip"
+          },
+          "place": {
+            "additionalProperties": false,
+            "description": "Где это: ветка, монтаж и формат кадра. Не названо — главный монтаж ветки, которую вы показываете, в основном кадре.",
+            "properties": {
+              "format": {
+                "description": "`None` — основной формат кадра.",
+                "maxLength": 128,
+                "minLength": 1,
+                "type": ["string","null"]
+              },
+              "look": {"description":"`None` — основной вид.","maxLength":128,"minLength":1,"type":["string","null"]},
+              "sequence": {
+                "default": "root",
+                "description": "В каком монтаже действует правка.",
+                "oneOf": [
+                  {"const":"root","description":"Главный монтаж проекта.","type":"string"},
+                  {
+                    "additionalProperties": false,
+                    "description": "Внутренность составного клипа или графики.",
+                    "properties": {"compound":{"format":"uint64","minimum":0,"type":"integer"}},
+                    "required": ["compound"],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "description": "Внутренность графики, которую создала бы проба: счёт тот же, что в её имени «compound:new-1».",
+                    "properties": {"new":{"format":"uint64","minimum":0,"type":"integer"}},
+                    "required": ["new"],
+                    "type": "object"
+                  }
+                ]
+              },
+              "variant": {"format":"uint64","minimum":0,"type":"integer"}
+            },
+            "required": ["variant"],
+            "type": ["object","null"]
+          },
+          "sample": {
+            "description": "Под что подгоняют.",
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "description": "План того же монтажа со всеми его правками, какой он сейчас.",
+                "properties": {
+                  "at": {
+                    "description": "Момент монтажа, в который на него смотрят.",
+                    "pattern": "^-?[0-9]+(\\.[0-9]+)?(/[0-9]+)?s$",
+                    "type": "string",
+                    "x-clock": "timeline",
+                    "x-unit": "seconds"
+                  },
+                  "clip": {
+                    "oneOf": [
+                      {"pattern":"^clip:[0-9]+$","type":"string","x-object":"clip"},
+                      {
+                        "additionalProperties": false,
+                        "properties": {"$created":{"type":"string"},"which":{"default":0,"minimum":0,"type":"integer"}},
+                        "required": ["$created"],
+                        "type": "object"
+                      }
+                    ],
+                    "x-object": "clip"
+                  },
+                  "from": {"const":"shot","type":"string"}
+                },
+                "required": ["from","clip","at"],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "Цвет, измеренный раньше: `sample` из прежнего итога. Самого плана может уже не быть, а десять клипов подгоняют под один и тот же образец.",
+                "properties": {
+                  "bands": {
+                    "description": "Шесть частей кадра, от самой тёмной к самой светлой.",
+                    "items": {
+                      "additionalProperties": false,
+                      "description": "Часть точек кадра, соседних по яркости.",
+                      "properties": {
+                        "color": {
+                          "description": "Средний цвет: красный, зелёный и синий, каждый от нуля до единицы.",
+                          "items": {"format":"float","type":"number"},
+                          "maxItems": 3,
+                          "minItems": 3,
+                          "type": "array"
+                        },
+                        "spread": {
+                          "description": "Насколько цвета расходятся вокруг среднего: ноль — серое, больше — пестрее.",
+                          "format": "float",
+                          "type": "number"
+                        }
+                      },
+                      "required": ["color","spread"],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "from": {"const":"measured","type":"string"}
+                },
+                "required": ["from","bands"],
+                "type": "object"
+              }
+            ]
+          }
+        },
+        "required": ["clip","at","sample"],
+        "type": "object"
+      },
+      "kind": "job",
+      "output": {"properties":{"job":{"type":"integer"}},"required":["job"],"type":"object"},
+      "refusals": [
+        "clip.not_found",
+        "value.out_of_range",
+        "color.no_shot",
+        "color.nothing_to_match",
+        "media.file_missing",
+        "resource.lacking",
+        "engine.not_available_here",
+        "engine.failed",
+        "kernel.crashed",
+        "project.replaced",
+        "works.stuck",
+        "session.closing",
+        "job.silent"
+      ],
+      "rights": ["edit_directly","read_frames"],
+      "summary": "Подгоняет цвет клипа под образец: другой план монтажа или цвет, измеренный раньше. Выходит одной правкой: обычная коррекция «Color match», её видно и можно подвинуть. Повторная подгонка того же клипа меняет её же. Итог называет коррекцию и цвет образца: под него можно подогнать и другие клипы."
+    },
+    {
+      "acts_on": "one_variant",
+      "can_cancel": true,
+      "history": "one_step",
       "id": "drawing.import",
       "input": {
         "additionalProperties": false,
@@ -6962,6 +7117,59 @@
       ],
       "rights": ["read_content"],
       "summary": "Чистит от шума голос клипа, у которого включена очистка. Редактор делает это сам, минуту за минутой от плейхеда: просить нужно, только чтобы дождаться одного клипа или попробовать снова после неудачи. Монтажа готовое не меняет: до него звучит исходный звук."
+    },
+    {
+      "acts_on": "whole",
+      "can_cancel": true,
+      "history": "none",
+      "id": "voice.find_unfinished",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "folders": {
+            "description": "Полные пути папок. Записи проекта лежат в «Voice recordings» рядом с его файлом.",
+            "items": {"type":"string"},
+            "type": "array"
+          }
+        },
+        "required": ["folders"],
+        "type": "object"
+      },
+      "kind": "job",
+      "output": {"properties":{"job":{"type":"integer"}},"required":["job"],"type":"object"},
+      "refusals": ["engine.failed","kernel.crashed","project.replaced","works.stuck","session.closing","job.silent"],
+      "rights": ["microphone","read_files"],
+      "summary": "Ищет в этих папках записи голоса, которые никто не дописал: программа упала или погас свет. Идущую прямо сейчас не называет, папки нет — нет и записей. Итог — `found`, последние первыми: `file`, сколько в нём `seconds` звука и `written_at`. Файлов не меняет: обычной запись делает `voice.restore`."
+    },
+    {
+      "acts_on": "whole",
+      "can_cancel": true,
+      "history": "none",
+      "id": "voice.restore",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "description": "Полный путь незаконченной записи, как его назвал `voice.find_unfinished`.",
+            "type": "string"
+          }
+        },
+        "required": ["file"],
+        "type": "object"
+      },
+      "kind": "job",
+      "output": {"properties":{"job":{"type":"integer"}},"required":["job"],"type":"object"},
+      "refusals": [
+        "engine.failed",
+        "media.file_missing",
+        "kernel.crashed",
+        "project.replaced",
+        "works.stuck",
+        "session.closing",
+        "job.silent"
+      ],
+      "rights": ["microphone","write_files"],
+      "summary": "Делает незаконченную запись голоса обычным файлом: чинит заголовок по тому звуку, который в ней есть, и даёт постоянное имя. Чужого файла не заменяет. Итог — `file`, новый путь; в проект его кладёт `media.import`."
     }
   ],
   "readings": [
@@ -12572,6 +12780,11 @@
         "description": "Запись голоса: идёт ли она, слышно ли микрофон и чем кончилась прошлая.",
         "properties": {
           "from": {"description":"Место монтажа, с которого пойдёт дубль.","type":["string","null"]},
+          "is_microphone_open": {
+            "default": false,
+            "description": "Открыт ли микрофон на самом деле. Бывает и после записи: устройство закрывается, когда может.",
+            "type": "boolean"
+          },
           "is_silent": {"description":"Давно полная тишина: микрофон выключен или выбран не тот.","type":"boolean"},
           "last": {
             "anyOf": [{"$ref":"#/$defs/VoiceRecordingEnd"},{"type":"null"}],
@@ -12583,6 +12796,10 @@
             "format": "float",
             "type": ["number","null"]
           },
+          "lost": {
+            "description": "Сколько сказанного пропало: диск не поспевал или звуковая карта пропустила. На этих местах тишина той же длины. Нет записи — о последней.",
+            "type": ["string","null"]
+          },
           "stage": {"$ref":"#/$defs/VoiceRecordingStage"},
           "starts_in": {
             "description": "Сколько секунд осталось до начала.",
@@ -12591,7 +12808,7 @@
             "type": ["integer","null"]
           }
         },
-        "required": ["stage","is_silent"],
+        "required": ["stage","is_silent","is_microphone_open"],
         "title": "VoiceRecordingState",
         "type": "object"
       },

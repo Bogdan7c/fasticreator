@@ -202,9 +202,14 @@ impl Speech {
             progress,
         } = self.0.ear.heard();
         let settled = known.settled.as_ref().map(|settled| &settled.view);
+        // Файл пропал, вернулся или сменился — прежнее «всё» к нему не относится с этого самого мига, а не с того, когда за дело возьмётся служба.
+        let is_known = |view: &Arc<View>| {
+            view.heard == heard
+                && view.files == known.files
+                && view.prints.contains(&(variant, print))
+        };
         let is_whole = known.project == Some(project)
-            && settled
-                .is_some_and(|view| view.heard == heard && view.prints.contains(&(variant, print)))
+            && settled.is_some_and(is_known)
             && progress == Some(SpeechProgress::Ready);
         SpeechLook {
             transcripts,
@@ -246,6 +251,10 @@ impl Speech {
     ) -> Option<Talk> {
         let mut known = self.known();
         self.turn_to(&mut known, project);
+        if known.project != Some(project) {
+            // Взгляд на прежний проект опоздал: новый уже открыт.
+            return None;
+        }
         known.rules = Some(rules);
         known.choose(&view.listener.model);
         // Файлов модели не стало: пусть об этом скажет тот, кто попросит снова.
@@ -265,8 +274,9 @@ impl Speech {
         Some(*known.ahead.get_or_insert_with(|| Talk::begin(project)))
     }
 
+    /// Который проект открыт позже, решил хозяин, когда его открывал: разговор идёт за этим счётом и только вперёд. Опоздавший со своим прежним проектом не меняет ничего.
     fn turn_to(&self, known: &mut Known, project: ProjectTurn) {
-        if known.project == Some(project) {
+        if known.project.is_some_and(|own| own >= project) {
             return;
         }
         self.0.ear.stop();
@@ -277,13 +287,13 @@ impl Speech {
         };
     }
 
-    /// Просят слушать всё. Просьба жива, пока жив ответ. `None` — пока она ждала очереди, велели перестать.
+    /// Просят слушать всё. Просьба жива, пока жив ответ. `None` — пока она ждала очереди, велели перестать или открыли другой проект.
     pub(super) fn begin(&self, talk: Talk, view: View) -> Option<InHands<'_>> {
         let mut known = self.known();
-        if talk.number <= known.stopped {
+        self.turn_to(&mut known, talk.project);
+        if !known.obeys(talk) {
             return None;
         }
-        self.turn_to(&mut known, talk.project);
         known.choose(&view.listener.model);
         let was_listening = std::mem::replace(&mut known.listens, true);
         known.refusal = None;
@@ -539,5 +549,46 @@ mod tests {
         assert!(!speech.listens());
         let run = speech.follow(host.project_turn(), view(&host), (true, rules));
         assert!(run.is_some(), "за готовым нового проекта идут");
+    }
+
+    /// Файл с голосом вернулся на место или стал другим. С этого мига готовое — уже не вся речь: на месте ещё не расслышанного нашли бы паузу. Ждать, пока это заметит служба, нельзя.
+    #[test]
+    fn a_returned_file_unsettles_the_text_at_once() {
+        let film = Project::new(Default::default());
+        let settings = ClientSettings::default();
+        let host = crate::session::open(film, &settings, Default::default()).unwrap();
+        let ear = Arc::new(FakeSpeech::default());
+        let speech = Speech::new(ear.clone(), PathBuf::new(), Afresh::default());
+        let talk = Talk::begin(host.project_turn());
+        let _in_hands = speech.begin(talk, view(&host)).unwrap();
+        let asked = speech.news(talk, None).unwrap();
+        assert!(matches!(speech.settle(talk, &asked, None), Settled::Done));
+        ear.state().progress = Some(SpeechProgress::Ready);
+        let place = asked.view.prints[0];
+        let is_whole = || speech.look(host.project_turn(), place, 0).is_whole;
+        assert!(is_whole());
+        speech.files_have_changed();
+        assert!(!is_whole());
+    }
+
+    /// Просьба прежнего проекта висела на диске с файлами модели и дошла до дела уже при новом. Проект меняет только хозяин, а она уходит ни с чем.
+    #[test]
+    fn a_late_hand_does_not_bring_its_project_back() {
+        let film = Project::new(Default::default());
+        let settings = ClientSettings::default();
+        let host = crate::session::open(film.clone(), &settings, Default::default()).unwrap();
+        let speech = Speech::new(
+            Arc::new(FakeSpeech::default()),
+            PathBuf::new(),
+            Afresh::default(),
+        );
+        let (late, its_view) = (Talk::begin(host.project_turn()), view(&host));
+        host.open(Opened::new(film)).unwrap();
+        let rules = crate::session::works::fake::settings().now().media.gaps;
+        speech.is_needed();
+        speech.follow(host.project_turn(), view(&host), (true, rules));
+        let present = Talk::begin(host.project_turn());
+        assert!(speech.begin(late, its_view).is_none());
+        assert!(speech.is_in_force(present) && !speech.is_in_force(late));
     }
 }

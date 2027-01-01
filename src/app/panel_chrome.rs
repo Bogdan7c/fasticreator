@@ -7,13 +7,25 @@
 //! внутри зазора, а не на поверхности панели.
 
 // Импортируем прямоугольник, отступ, цвет и интерфейс egui.
-use egui::{Color32, Margin, Rect, Stroke, StrokeKind, Ui};
+use egui::{Color32, Margin, Rect, Stroke, StrokeKind, Ui, UiBuilder};
 
 // Импортируем токены оправы: числа живут в конфиге, а не здесь.
 use crate::config::PanelChrome;
 use crate::workspace::PanelId;
 // Импортируем painter углов: он общий для всех панелей.
 use fasticreator_ui::panel_surface::paint_corner_masks;
+
+/// Рисует содержимое боковой панели на отведённом ей месте. Что бы оно ни занимало, панель шире не станет: ширину
+/// меняет только человек. Без этого egui запомнил бы за панелью ширину самой длинной надписи.
+pub(super) fn contained<R>(ui: &mut Ui, name: &str, show: impl FnOnce(&mut Ui) -> R) -> R {
+    let place = ui.max_rect();
+    // Без этого egui измерил бы панель по содержимому и сжал её.
+    ui.take_available_space();
+    // Дочернее место не сообщает родителю, сколько заняло.
+    let mut content = ui.new_child(UiBuilder::new().id_salt(name).max_rect(place));
+    content.shrink_clip_rect(place);
+    show(&mut content)
+}
 
 /// Внешние отступы рамок трёх панелей, выведенные из токенов оправы.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

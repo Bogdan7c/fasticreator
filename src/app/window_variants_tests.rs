@@ -49,7 +49,7 @@ fn opacity(window: &mut Window, clip: ClipId) -> f32 {
 }
 
 /// Убрать ветку в той версии, какая у неё сейчас: окно о своих же правках узнаёт только со следующим кадром.
-fn removal(session: &Session, link: Link, variant: VariantId) -> RemoveVariant {
+pub(super) fn removal(session: &Session, link: Link, variant: VariantId) -> RemoveVariant {
     let known = session.variants(link).unwrap().into_iter();
     let mut found = known.filter(|own| own.id == variant);
     let at = found.next().expect("ветка на месте").revision;

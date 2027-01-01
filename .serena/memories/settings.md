@@ -30,3 +30,4 @@ Binding contract: `docs/core/contracts.md` §8 "Настройки". For outside
 
 ## Tests
 `src/app/door_tests/settings.rs` and `settings/at_the_window.rs` (real socket + live window), `src/app/ending_tests.rs` (window as a process), `tests/serve_settings.rs` (real processes, one file), `src/workspace/{home/tests,file_tests,tests}.rs`, `registry.rs`, `tests/guide.rs` (dialog `with the settings`). A window under test does not start the keeper thread: call `app.keep_settings()` when the test needs the file, the news or another program, and `shut_down()` + `settings_home()` + `write_last` when it needs the end.
+- `SettingsKeeper` sleeps until news of the folder (`mem:core`, Rest), a deadline of a write, or `quiet_check_interval` (10 s). `Known.looks` decides when to look; `DiskNews::keep` is called without any lock that `ring` takes.

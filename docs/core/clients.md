@@ -301,6 +301,8 @@ macOS отвечает «connection refused» и живому редактору
 | `speech.transcribe` | — | `read_content` |
 | `speech.stop` | — | `read_content` |
 | `voice.clean` | `clip`, `variant` | `read_content` |
+| `voice.find_unfinished` | `folders` | `microphone`, `read_files` |
+| `voice.restore` | `file` | `microphone`, `write_files` |
 | `shelf.put` | `shelf`, `name`, `effect`, `content` или `from` с `at` и `variant`, `if_exists`, `expected` | `change_shelves`; с `from` — ещё `read_project` и `read_content`; присланному эффекту — `compile_shaders` |
 | `shelf.rename` | `shelf`, `name`, `effect`, `to`, `expected` | `change_shelves` |
 | `shelf.remove` | `shelf`, `name`, `effect`, `expected` | `change_shelves` |
@@ -310,6 +312,7 @@ macOS отвечает «connection refused» и живому редактору
 | `export.retry` | `export`, `agreed` | `export`, `write_files` |
 | `masks.cut_out` | `clip`, `mask`, `variant` | `edit_directly` |
 | `stabilize.study` | `clip`, `variant` | `read_project` |
+| `color.match` | `clip`, `at`, `sample`, `place` | `edit_directly`, `read_frames` |
 | `tracking.object.repair` | `object`, `at`, `pose`, `within`, `network`, `variant` | `edit_directly` |
 | `tracking.surface.cover` | `clip`, `variant` | `edit_directly` |
 | `tracking.object.search` | `source`, `drawn_at`, `outline`, `surface`, `span`, `subject`, `name`, `network`, `attach`, `place`, `repeats` | `edit_directly` |
@@ -485,6 +488,11 @@ macOS отвечает «connection refused» и живому редактору
   были бы видны края, `hold_zoom`, если штативу его не хватило, и `unseen` — доля кадров, где держаться было не за что. Стабилизация выключена — `clip.not_steadied`.
 - То же о клипе в любой миг говорит чтение **`stabilize.progress`** (`{"clip": …}`, право `read_project`): `state` — `queued`, `working` с `progress`, `ready` с теми же числами или `failed`
   с причиной. Правка, которой нужен путь камеры, дожидается его сама. Пока новый путь считают, на кадре стоит прежний.
+- **`color.match`** подгоняет цвет клипа под образец. Кадр клипа называет `at`, а образец бывает двух видов: другой план того же монтажа — `{"from": "shot", "clip": …, "at": …}` — или
+  цвет, измеренный раньше: `{"from": "measured", "bands": […]}`. Второй приходит в `sample` каждого итога, поэтому десять клипов подгоняют под один образец, даже когда самого плана уже нет.
+  Слои коррекции над планами в счёт не идут. Выходит обычная коррекция «Color match», одной правкой; повторная подгонка меняет её же, а переименованную не трогает. В итоге — `effect` и
+  `lacking`: чего не хватило кадрам, по которым мерили. План выключен, скрыт или стоит в другое время — `color.no_shot`, кадр чёрный — `color.nothing_to_match`. Поменяли картинку монтажа,
+  пока считали, — `outdated`: попросите снова.
 - Не путайте с командой `tracking.follow`: она привязывает клип к предмету, который уже есть.
 
 #### Работа впрок и видео
@@ -575,8 +583,14 @@ macOS отвечает «connection refused» и живому редактору
 
 Как идёт запись, говорит чтение `voice.recording` (право `read_project`): `stage` — `idle`, `preparing`, `counting`, `recording`, `saving`; `starts_in` — сколько секунд до начала;
 `length` — сколько записано; `level` — громкость от 0 до 1, видна уже на отсчёте; `is_silent` — давно полная тишина. Самого звука здесь нет. Чем кончилась прошлая запись, сказано в
-`last`: `placed` (номер клипа, а в `interrupted` — почему раньше времени), `nothing_said`, `cancelled`, `failed`, `still_saving`. Записанное не пропадает: не встало на монтаж — файл
-лежит в папке записей рядом с проектом. Новостей о громкости нет, её читают, когда нужна.
+`last`: `placed` (номер клипа, а в `interrupted` — почему раньше времени), `nothing_said`, `cancelled`, `failed`, `still_saving` — диск не ответил вовремя, и дубль встанет, когда
+допишется. `is_microphone_open` говорит, открыт ли микрофон на самом деле: бывает и после записи, пока устройство не отпустило. `lost` — сколько сказанного пропало; на этих местах
+тишина той же длины, поэтому остальное не съехало. Записанное не пропадает: не встало на монтаж — файл лежит в папке записей рядом с проектом. Новостей о громкости нет, её читают,
+когда нужна.
+
+Программа упала посреди записи — файл остался недописанным. `voice.find_unfinished` (права `microphone` и `read_files`, вход `folders` — полные пути; записи проекта лежат в «Voice recordings» рядом
+с его файлом) называет такие в `found`: `file`, `seconds`, `written_at`. Ту, что идёт прямо сейчас, он не назовёт. `voice.restore` (права `microphone` и `write_files`, вход `file`) чинит заголовок,
+даёт постоянное имя и отвечает новым путём, а в проект его кладёт `media.import`.
 
 ### Что на экране сейчас
 

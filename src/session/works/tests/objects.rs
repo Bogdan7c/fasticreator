@@ -474,8 +474,15 @@ impl Street {
 
     /// Починка увидела предмет на всём куске, который ей дали: он ниже, чем думали.
     fn mends(&self) {
+        assert!(self.mends_if_asked(), "чинить никто не просит");
+    }
+
+    /// То же, если ответа ещё ждут. Чинить стало нечего — служба уходит сама, не дожидаясь его.
+    fn mends_if_asked(&self) -> bool {
         let mut state = self.tracker.state();
-        let (number, order) = state.orders.iter().next().unwrap();
+        let Some((number, order)) = state.orders.iter().next() else {
+            return false;
+        };
         let (number, order) = (*number, order.clone());
         let frame = media_engine::time::TICKS_PER_SECOND / 30;
         let frames = order.span.start.ticks() / frame..order.span.end.ticks() / frame;
@@ -489,6 +496,7 @@ impl Street {
             outcome: Some(Ok(())),
         };
         state.progress.insert(number, progress);
+        true
     }
 
     /// Насколько верят кадру и насколько предмет ниже середины.
@@ -609,29 +617,72 @@ fn a_repair_is_late_only_for_its_own_part() {
     assert_eq!(reason(&refused.unwrap_err()), "tracked_object.not_found");
 }
 
-/// Пока чинили, точки того же куска поправили рукой: границы у него прежние, рамка тоже, а путь уже другой. Рукой поставленное важнее найденного.
+/// Когда рука успевает поправить точки.
+#[derive(Clone, Copy, Debug)]
+enum ByHand {
+    /// Служба ещё ищет и о правке не узнала, а трекер уже отвечает.
+    BeforeTheAnswer,
+    /// Служба заметила правку сама и ушла: ответа трекера никто не ждёт.
+    NoticedByTheService,
+    /// Всё найдено, но ложиться некуда: рука как раз ведёт эти точки.
+    WhileTheAnswerWaits,
+}
+
+/// Пока чинили, точки того же куска поправили рукой: границы у него прежние, рамка тоже, а путь уже другой. Рукой поставленное важнее найденного, в какой бы миг это ни случилось.
 #[test]
 fn points_put_by_hand_meanwhile_are_not_covered_by_a_repair() {
-    let (street, object) = Street::with_an_object();
-    let own = street.bench.document();
-    let own = own.tracked_objects().iter().next().unwrap();
-    let (id, path) = (own.id(), own.path().clone());
-    let job = street.repairs(put_back(&object));
-    let at = Time::try_from_secs_f64(7.5).unwrap();
-    let mut points = path.points().to_vec();
-    let by_hand = points.iter_mut().find(|point| point.from >= at).unwrap();
-    by_hand.pose.place.y = 0.3;
-    let mend = TrackingEdit::Mend {
-        object: id,
-        path: MotionPath::new(points).unwrap(),
-        checked: None,
-    };
-    street.bench.person(EditorCommand::EditTracking(mend));
-    street.mends();
-    assert_eq!(street.bench.ended(job), JobState::Outdated);
-    let after = street.bench.document();
-    let after = after.tracked_objects().get(id).unwrap().path().clone();
-    assert!((after.pose_at(at).place.y - 0.3).abs() < 1e-3);
+    for moment in [
+        ByHand::BeforeTheAnswer,
+        ByHand::NoticedByTheService,
+        ByHand::WhileTheAnswerWaits,
+    ] {
+        let (street, object) = Street::with_an_object();
+        let bench = &street.bench;
+        let own = bench.document();
+        let own = own.tracked_objects().iter().next().unwrap();
+        let (id, path) = (own.id(), own.path().clone());
+        let at = Time::try_from_secs_f64(7.5).unwrap();
+        let mut points = path.points().to_vec();
+        let by_hand = points.iter_mut().find(|point| point.from >= at).unwrap();
+        by_hand.pose.place.y = 0.3;
+        let mend = EditorCommand::EditTracking(TrackingEdit::Mend {
+            object: id,
+            path: MotionPath::new(points).unwrap(),
+            checked: None,
+        });
+        let session = bench.host.session();
+        let job = street.repairs(put_back(&object));
+        match moment {
+            ByHand::BeforeTheAnswer => {
+                bench.person(mend);
+                // Не успели: служба уже ушла сама, и это второй случай.
+                street.mends_if_asked();
+            }
+            ByHand::NoticedByTheService => {
+                bench.person(mend);
+                bench.ended(job);
+            }
+            ByHand::WhileTheAnswerWaits => {
+                session.begin_gesture(bench.owner, Place::MAIN).unwrap();
+                street.mends();
+                let deadline = Instant::now() + PATIENCE;
+                while bench.engine.works.is_making(REPAIR) {
+                    assert!(Instant::now() < deadline, "починка так и не кончилась");
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                assert!(!bench.job(job).state.is_over(), "сдали посреди жеста");
+                let drags = |batch: &mut crate::editor::Batch| batch.take(mend.clone()).map(drop);
+                session.preview(bench.owner, drags).unwrap();
+                session.commit_gesture(bench.owner).unwrap();
+            }
+        }
+        assert_eq!(bench.ended(job), JobState::Outdated, "{moment:?}");
+        let after = bench.document();
+        let after = after.tracked_objects().get(id).unwrap().path().clone();
+        let below = after.pose_at(at).place.y;
+        assert!((below - 0.3).abs() < 1e-3, "{moment:?}: {below}");
+        assert_eq!(street.seen_at(7.0).0, SeenTrust::Hidden, "{moment:?}");
+    }
 }
 
 /// Файл подменили на диске, пока его смотрели: половина пути была бы из одного видео, половина из другого. Проект при этом прежний, и сам он подмены не заметит.

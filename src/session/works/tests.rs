@@ -17,6 +17,7 @@ mod hands;
 mod hearing;
 mod importing;
 mod masks;
+mod matching;
 mod moved_footage;
 mod objects;
 mod orders;
@@ -33,6 +34,7 @@ mod sound;
 mod speech;
 mod stands;
 mod steady;
+mod unfinished;
 mod voices;
 
 use super::{

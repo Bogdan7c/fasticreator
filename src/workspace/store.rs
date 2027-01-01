@@ -10,6 +10,7 @@ use super::{
     registry::{self, Key, Setting},
 };
 use crate::{
+    disk_news::Places,
     personal_file::{self, Next, NoPlace, Rewritten, Unwritten, read_text as text_of, real_place},
     personal_home::{self, Home},
     preferences::tree::{at, put, settings_of, tree_of},
@@ -224,6 +225,15 @@ impl WorkspaceStore {
                 ..Loaded::default()
             },
         }
+    }
+
+    /// За чем следить, чтобы заметить чужую запись.
+    pub(super) fn watched(&self) -> Places {
+        let mut places = Places::default();
+        self.path()
+            .into_iter()
+            .for_each(|path| places.add_file(path));
+        places
     }
 
     /// Приметы файла сейчас. `None` — файла нет.

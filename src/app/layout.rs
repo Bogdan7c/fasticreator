@@ -23,7 +23,7 @@ use crate::workspace::{PanelId, panel_axis_size};
 
 // Импортируем оправу панелей: отступы рамок, подложку окна и скруглённые углы.
 use super::panel_chrome::{
-    PanelMargins, paint_surface_corners, paint_window_background, surface_rect,
+    PanelMargins, contained, paint_surface_corners, paint_window_background, surface_rect,
 };
 
 // Импортируем владельца интерфейса: компоновка работает с его полями.
@@ -203,9 +203,9 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
             ))
             .show_separator_line(false)
             .show(ui, |ui| {
-                let changed = scopes::show(ui, scopes, &mut app.state.scopes, &app.config);
-                ui.take_available_space();
-                changed
+                contained(ui, "scopes", |ui| {
+                    scopes::show(ui, scopes, &mut app.state.scopes, &app.config)
+                })
             })
             .inner;
         if let Some(settings) = changed {
@@ -251,11 +251,9 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
             .show_separator_line(false)
             .show(ui, |ui| {
                 // Панель читает документ и возвращает намерения и видимую часть: менять документ она не может.
-                let frame = left_library::show(ui, state, config, controller.document(), inputs);
-                // Панель забирает отведённое ей место: так её ширина не зависит от содержимого.
-                ui.take_available_space();
-                // Отдаём итог панели наружу.
-                frame
+                contained(ui, "library", |ui| {
+                    left_library::show(ui, state, config, controller.document(), inputs)
+                })
             })
             // Итог панели.
             .inner
