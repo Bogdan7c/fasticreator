@@ -22,6 +22,29 @@ fn read(file: &Value) -> Result<Project, LoadError> {
     decode(&serde_json::to_vec(file).unwrap())
 }
 
+/// Клип, на котором предмет показали, сохраняется вместе с ним. В проекте, записанном раньше, его нет: предмет читается как прежде, и при новой записи о клипе ничего не выдумывают.
+#[test]
+fn the_clip_an_object_was_shown_on_survives_the_file() {
+    let scene = Scene::new();
+    let shown_on = |project: &Project| {
+        let object = project.tracked_objects().iter().next().unwrap();
+        object.shown_on()
+    };
+    let mut file = file_of(&scene.project);
+    assert!(
+        file["project"]["objects"][0].get("shown_on").is_none(),
+        "{file}"
+    );
+    assert_eq!(shown_on(&read(&file).unwrap()), None);
+    file["project"]["objects"][0]["shown_on"] = json!(scene.clip.value());
+    let project = read(&file).unwrap();
+    assert_eq!(shown_on(&project), Some(scene.clip));
+    assert_eq!(
+        file_of(&project)["project"]["objects"],
+        file["project"]["objects"]
+    );
+}
+
 #[test]
 fn objects_and_links_survive_the_file() {
     let mut scene = Scene::tilting();

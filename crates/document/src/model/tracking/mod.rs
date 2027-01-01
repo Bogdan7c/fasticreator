@@ -30,7 +30,7 @@ pub(in crate::model) use path::{Absence, NOWHERE};
 
 use crate::model::{
     difference::{Compare, DocumentObject, Property, compares},
-    ids::{MediaId, ObjectId},
+    ids::{ClipId, MediaId, ObjectId},
     mask::MaskVector,
     time::Time,
     wanted::{Picked, Wanted},
@@ -89,10 +89,12 @@ pub struct ObjectSpec {
     pub checked: Vec<Time>,
     /// По какому содержимому файла найден путь. Ставит его документ, когда предмет добавляют и когда ищут заново целиком.
     pub made_from: Option<ContentMark>,
+    /// Клип, на котором предмет показали. Один ролик бывает в кадре дважды, и едут тогда за той копией, что выбрал человек. `None` — не сказано: так в проектах, сделанных раньше.
+    pub shown_on: Option<ClipId>,
 }
 
 essence::essence! {
-    struct ObjectSpec { source, drawn_at, outline, surface, path }
+    struct ObjectSpec { source, drawn_at, outline, surface, path, shown_on }
     apart {
         name: "подпись человека",
         checked: "что человек уже посмотрел",
@@ -100,7 +102,7 @@ essence::essence! {
     }
 }
 
-compares!(ObjectSpec { name, source, drawn_at, outline, surface, path, checked, made_from; });
+compares!(ObjectSpec { name, source, drawn_at, outline, surface, path, checked, made_from, shown_on; });
 
 impl ObjectSpec {
     /// Углы ставят на показанном кадре, а не между кадрами: повторная правка того же кадра меняет
@@ -173,6 +175,11 @@ impl TrackedObject {
 
     pub const fn path(&self) -> &MotionPath {
         &self.spec.path
+    }
+
+    /// Клип, на котором его показали. Клипа с этим номером может уже и не быть.
+    pub const fn shown_on(&self) -> Option<ClipId> {
+        self.spec.shown_on
     }
 
     pub const fn made_from(&self) -> Option<ContentMark> {

@@ -17,11 +17,29 @@ pub enum ShownFor {
 }
 
 impl ShownFor {
-    /// Правка, которой предмет достаётся маске клипа.
-    pub fn edit(self, clip: &Clip, object: MaskObject) -> MaskEdit {
-        match self {
-            Self::Known(mask) => MaskEdit::Object { mask, object },
+    /// Правка, которой предмет достаётся маске клипа. Показ меняет только показ: кадры, закрашенные кистью, и край — другие решения человека, и у прежней маски они остаются такими, какие в ней сейчас.
+    /// Пока смотрели на кадр, их могли и поменять. `edge` — край, если его выбрали вместе с показом. `None` — такой маски на клипе больше нет.
+    pub fn edit(
+        self,
+        clip: &Clip,
+        object: MaskObject,
+        edge: Option<ObjectEdge>,
+    ) -> Option<MaskEdit> {
+        Some(match self {
+            Self::Known(mask) => {
+                let now = clip.mask(mask)?.object()?;
+                let object = MaskObject {
+                    fixes: now.fixes.clone(),
+                    edge: edge.unwrap_or(now.edge),
+                    ..object
+                };
+                MaskEdit::Object { mask, object }
+            }
             Self::New(owner) => {
+                let object = MaskObject {
+                    edge: edge.unwrap_or(object.edge),
+                    ..object
+                };
                 let template = MaskTemplate::cut_out(object);
                 let template = match clip.masks_of(owner) {
                     Some(stack) => template.joining(stack),
@@ -29,7 +47,7 @@ impl ShownFor {
                 };
                 MaskEdit::Add { owner, template }
             }
-        }
+        })
     }
 }
 
