@@ -533,7 +533,7 @@ fn unknown_things_survive_the_file() {
 fn an_older_project_gets_the_usual_music() {
     let document = scene().document;
     let mut file: serde_json::Value = serde_json::from_slice(&encode(&document).unwrap()).unwrap();
-    assert_eq!(file["version"], 53);
+    assert_eq!(file["version"], 54);
     file["version"] = 51.into();
     file["project"].as_object_mut().unwrap().remove("music");
     let older = decode(&serde_json::to_vec(&file).unwrap()).unwrap();

@@ -1,5 +1,6 @@
 //! Маски клипа и его эффектов: правка документа и поиск маски по номеру.
 use super::{Clip, ClipContent, ClipOpError, ClipSights, EditOutcome, Project, parts};
+use crate::file_stamp::ContentMark;
 use crate::model::{
     clip_style::ClipStyle,
     effects::EffectTarget,
@@ -53,6 +54,10 @@ pub enum MaskEdit {
     Object {
         mask: MaskId,
         object: MaskObject,
+    },
+    /// Предмет показали на прежнем видео, а человек посмотрел и сказал, что вырезан он верно и на нынешнем.
+    LooksRight {
+        mask: MaskId,
     },
     /// Точка контура добавлена или убрана.
     Points {
@@ -140,12 +145,13 @@ impl Clip {
         }
     }
 
-    /// `sights` — где сейчас предметы, за которыми едут клип и его маски.
+    /// `sights` — где сейчас предметы, за которыми едут клип и его маски; `content` — что сейчас в файле клипа.
     fn edit_mask(
         &mut self,
         edit: MaskEdit,
         new_id: MaskId,
         sights: &ClipSights,
+        content: Option<ContentMark>,
     ) -> Result<(), ClipOpError> {
         let has_file = matches!(self.content, ClipContent::Media(_));
         match edit {
@@ -164,7 +170,11 @@ impl Clip {
                 if !template.is_complete() || !template.shape.fits(owner) || !has_source {
                     return Err(ClipOpError::MaskShapeRejected);
                 }
+                let is_cut_out = template.shape == MaskShape::Object;
                 stack.add(new_id, template);
+                if let Some(mask) = stack.mask_mut(new_id).filter(|_| is_cut_out) {
+                    mask.set_made_from(content);
+                }
             }
             MaskEdit::Remove { mask } => {
                 let mut stacks = self.mask_stacks_mut();
@@ -213,9 +223,16 @@ impl Clip {
                 mask.set_follow(follow);
             }
             MaskEdit::Object { mask, object } => {
-                if !self.known_mask(mask)?.set_object(object) {
+                if !self.known_mask(mask)?.set_object(object, content) {
                     return Err(ClipOpError::MaskShapeRejected);
                 }
+            }
+            MaskEdit::LooksRight { mask } => {
+                let mask = self.known_mask(mask)?;
+                if mask.object().is_none() {
+                    return Err(ClipOpError::MaskShapeRejected);
+                }
+                mask.set_made_from(content);
             }
             MaskEdit::Points { mask, edit } => {
                 if !self.known_mask(mask)?.edit_contour(edit) {
@@ -242,6 +259,7 @@ impl Clip {
             | MaskEdit::Shape { mask, .. }
             | MaskEdit::Follow { mask, .. }
             | MaskEdit::Object { mask, .. }
+            | MaskEdit::LooksRight { mask }
             | MaskEdit::Points { mask, .. } => *mask,
         };
         let mut masks = self.all_masks();
@@ -285,13 +303,19 @@ impl Project {
         {
             self.ensure_object(follow.object)?;
         }
+        if let MaskEdit::LooksRight { mask } = edit
+            && !self.is_cut_out_former(clip, mask)
+        {
+            return Ok(EditOutcome::Unchanged);
+        }
         let sights = self.sights_of(clip, knowledge);
+        let content = self.footage_in(clip);
         let clip = self.editable_clip_mut(clip)?;
         if !clip.accepts_masks() {
             return Err(ClipOpError::MaskTargetMismatch);
         }
         let mut changed = clip.clone();
-        changed.edit_mask(edit, new_id, &sights)?;
+        changed.edit_mask(edit, new_id, &sights, content)?;
         if changed == *clip {
             return Ok(EditOutcome::Unchanged);
         }

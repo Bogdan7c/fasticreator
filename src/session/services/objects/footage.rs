@@ -5,6 +5,7 @@ use crate::{
         ids::MediaId,
         project::Project,
         time::{Time, TimeSpan},
+        tracking::TrackedObject,
     },
 };
 use document::file_stamp::{ContentMark, FileStamp};
@@ -93,6 +94,14 @@ impl Footage {
         } else {
             Err(out_of_range(at_field))
         }
+    }
+
+    /// Та часть, в которой предмет искали прежде, насколько она есть в нынешнем видео. `None` — кончилось оно раньше кадра, на котором предмет обвели.
+    pub fn same_part(&self, known: &TrackedObject) -> Option<TimeSpan> {
+        let (was, drawn_at) = (known.path().span(), known.drawn_at());
+        // Единственный кадр пути конца не знает, и предмет ищут до конца видео.
+        let end = was.end().min(self.length);
+        (drawn_at < end).then(|| TimeSpan::new(was.start().min(drawn_at), end))
     }
 
     /// Вход каждой службы, которая ищет в этом файле. Пропал он или стал другим — это перемена; не видео — следить не за чем.

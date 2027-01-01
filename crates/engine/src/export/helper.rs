@@ -1,7 +1,7 @@
 //! Процесс-помощник: читает задание, собирает тот же монтаж, что показывает превью, и пишет файл.
 use super::protocol::ExportTask;
 use super::request::{ExportCodec, ExportContainer};
-use super::shortfall::unimproved;
+use super::shortfall::{unimproved, with_contents_seen_now};
 use crate::black_box::{Errand, Settings};
 use crate::broken_physics::{PhysicsGuard, PhysicsWatch};
 use crate::cache_making::{self, CacheTask, Control, lacks_masks, make};
@@ -148,7 +148,7 @@ fn read_task() -> Result<(ExportTask, Arc<Control>), Stop> {
 
 fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
     let cancel = &control.cancel;
-    let project = task.montage()?;
+    let project = with_contents_seen_now(task.montage()?);
     // Движения под звук нужны уже первому снимку монтажа: по нему видно, что показать.
     let (project, knowledge) = hear_for_motions(project, &Knowledge::default(), cancel)?;
     let range = TimeRange::new(
@@ -226,7 +226,7 @@ fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
         report(before + done);
     })?;
     // Всё, что могли, уже сделано. Чего не вышло, того в файле не будет, и узнать об этом надо не от зрителей.
-    let left = unimproved(&project, (&timeline, settings.range), &shelves);
+    let left = unimproved(&project, (&timeline, settings.range), range, &shelves);
     if !left.is_empty() && send(&HelperMessage::Unimproved(left)).is_err() {
         cancel.store(true, Ordering::Relaxed);
     }

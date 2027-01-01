@@ -1,7 +1,8 @@
 [
   { "op": "media.add", "as": "media:1", "input": { "file": {
     "name": "interview.mp4", "path": "/project/interview.mp4", "has_video": true, "has_audio": true,
-    "duration": "60s", "frame_size": { "width": 1920, "height": 1080 }, "frame_rate": "25" } } },
+    "duration": "60s", "frame_size": { "width": 1920, "height": 1080 }, "frame_rate": "25",
+    "content": "73400320-000102030405060708090a0b0c0d0e0f" } } },
   { "op": "media.add", "as": "media:2", "input": { "file": {
     "name": "music.wav", "path": "/project/music.wav", "has_audio": true, "duration": "45s" } } },
   { "op": "media.add", "as": "media:3", "input": { "file": {
@@ -164,5 +165,9 @@
     "hits": { "of": [ { "$created": "clip:15" } ], "pitch": 72 } } },
   { "op": "instrument.place", "as": "clip:27", "input": { "new": {
     "sound": { "provider": "vst3", "name": "Serum 3" }, "timeline": { "start": "0s", "end": "2s" },
-    "name": "Лид", "values": { "cutoff": 0.7 }, "state": "AAECAw==", "output": "Bus 1" } } }
+    "name": "Лид", "values": { "cutoff": 0.7 }, "state": "AAECAw==", "output": "Bus 1" } } },
+
+  { "op": "media.renew", "input": { "media": { "$created": "media:1" }, "file": {
+    "has_video": true, "has_audio": true, "duration": "60s", "frame_size": { "width": 1920, "height": 1080 }, "frame_rate": "25",
+    "content": "73400320-101112131415161718191a1b1c1d1e1f" } } }
 ]

@@ -64,7 +64,7 @@ pub enum Skipped {
     TooEarly,
 }
 
-/// Клип, который пойдёт в файл без улучшения, о котором просили.
+/// Клип, который пойдёт в файл не таким, каким его просили: без улучшения или с тем, что посчитано по прежнему видео.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Unimproved {
     /// Номер клипа.
@@ -73,6 +73,9 @@ pub struct Unimproved {
     pub name: String,
     /// Чего ему не хватило: по имени полки, на которую легло бы готовое.
     pub lacks: Vec<CacheKind>,
+    /// Файл подменили, а путь предмета или вырезанный предмет остались от прежнего видео.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_from_former_video: bool,
 }
 
 /// Почему помощник не доделал работу.

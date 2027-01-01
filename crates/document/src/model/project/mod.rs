@@ -82,6 +82,7 @@ mod apart;
 pub(in crate::model) mod ears;
 mod fine_trim;
 mod first_clip;
+mod former;
 mod formulas;
 mod frames;
 mod keyframes;
@@ -184,6 +185,7 @@ pub use compound::{
 pub use difference::compared_fields;
 pub use ends::{ClipEnds, EndLengths, EndMarks};
 pub use fine_trim::{FineTrim, FineTrimKind, Part as FineTrimPart};
+pub use former::FormerWork;
 pub(in crate::model) use frames::Layouts;
 pub use frames::{Formats, FrameEdit, FrameFormat, SafeZone};
 pub use lay::{LaidArea, Laying};

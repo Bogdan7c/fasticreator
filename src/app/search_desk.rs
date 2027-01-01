@@ -8,18 +8,19 @@ use crate::{
     editor::DocumentChange,
     engine::object_tracking::Sought,
     model::{
-        ids::ClipId,
+        ids::{ClipId, ObjectId},
         media::{MediaContentKey, MediaSource},
         project::{
             DrawnBox, Follower, Place, Project, RepairSpot, TrackFor, TrackPlace, TrackRepair,
         },
         time::Time,
-        tracking::{Corners, MotionPath, Outline, Pose, WhenHidden},
+        tracking::{Corners, MotionPath, Outline, Pose, TrackedObject, WhenHidden},
     },
     session::{
         services::objects::{
             repair::{REPAIR, RepairInput},
             search::{self, Followed, SEARCH, SearchInput, Subject},
+            track_again::{TRACK_AGAIN, TrackAgainInput},
             uncut::Uncut,
         },
         works::{PriorEdit, Ticket},
@@ -183,6 +184,7 @@ impl EditorApp {
             }
         }
         self.forget_needless_questions();
+        self.withdraw_needless_offer();
         self.show_searches();
     }
 
@@ -195,7 +197,10 @@ impl EditorApp {
             // В соседней ветке путь у предмета свой. Пока смотрят её, показывать починку негде.
             Wish::Mend(mending) if mending.variant == self.controller.variant() => {
                 let document = self.controller.document();
-                document.repaired_path(&mending.repair, &found)
+                match &mending.repair {
+                    Some(repair) => document.repaired_path(repair, &found),
+                    None => Some(found),
+                }
             }
             Wish::Mend(_) => None,
         }
@@ -240,7 +245,7 @@ impl EditorApp {
                     outline: mending.outline,
                     stage,
                     path,
-                    repairs: Some(mending.repair.object),
+                    repairs: Some(mending.object),
                     is_laying: false,
                 },
             });
@@ -510,8 +515,9 @@ impl EditorApp {
 pub(super) struct Mending {
     /// Рамка, поставленная рукой: момент монтажа и место на его кадре.
     moved: Option<(Time, Pose)>,
-    /// Что для этого ищут: по нему найденное вшивают в прежний путь.
-    repair: TrackRepair,
+    object: ObjectId,
+    /// Какой кусок ищут: по нему найденное вшивают в прежний путь. `None` — весь путь, по новому видео.
+    repair: Option<TrackRepair>,
     variant: VariantId,
     name: String,
     /// Первая рамка предмета.
@@ -550,7 +556,8 @@ impl EditorApp {
         };
         let wish = Wish::Mend(Mending {
             moved: self.state.track_tool.moved_anywhere(),
-            repair,
+            object: spot.object,
+            repair: Some(repair),
             variant,
             name: known.name().to_owned(),
             outline: *known.outline(),
@@ -567,6 +574,30 @@ impl EditorApp {
         true
     }
 
+    /// Просит найти весь путь предмета заново, по тому видео, которое в файле теперь.
+    pub(super) fn track_whole(
+        &mut self,
+        known: &TrackedObject,
+        AskedAt { asked_by, host }: AskedAt,
+    ) {
+        let variant = self.controller.variant();
+        let wish = Wish::Mend(Mending {
+            moved: self.state.track_tool.moved_anywhere(),
+            object: known.id(),
+            repair: None,
+            variant,
+            name: known.name().to_owned(),
+            outline: *known.outline(),
+            asked_by,
+            host,
+        });
+        let path = known.path().clone();
+        let input = TrackAgainInput::of(variant, known.id());
+        let work = self.controller.order(TRACK_AGAIN, &input);
+        let number = self.searches.next_number();
+        self.await_search(number, work, wish, Some(path));
+    }
+
     /// Пока чинили, сам кусок стал другим: его поправили рукой, отменили прежнюю правку или сменили файл. Рукой сделанное починка не трогает и сама за неё не берётся:
     /// решает человек, а рамка и кнопка остаются, где были. Предмета не стало — и говорить не о чем.
     fn leave_as_put(&mut self, mending: &Mending) {
@@ -576,7 +607,7 @@ impl EditorApp {
             place: Place::MAIN,
         };
         let document = self.controller.read_near(seat);
-        let object = mending.repair.object;
+        let object = mending.object;
         if document.is_ok_and(|document| document.tracked_objects().get(object).is_some()) {
             self.state.notify(CHANGED_MEANWHILE);
         }
@@ -588,7 +619,7 @@ impl EditorApp {
         self.follow_others();
         let tool = &mut self.state.track_tool;
         let is_here = mending.variant == self.controller.variant()
-            && tool.fixed_object() == Some(mending.repair.object);
+            && tool.fixed_object() == Some(mending.object);
         if is_here && tool.moved_anywhere() == mending.moved {
             tool.forget_moved_box();
         }

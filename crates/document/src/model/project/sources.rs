@@ -22,8 +22,8 @@ use crate::model::error::ModelError;
 use crate::model::ids::{ClipId, MediaId, TrackId};
 // Импортируем вид содержимого, описание источника, политику удаления и план удаления.
 use crate::model::media::{
-    FileContent, MediaKind, MediaOpError, MediaRemovalPlan, MediaRemovalPolicy, MediaSource,
-    MediaSourceSpec, MediaStreams, UsedMaterial,
+    FileContent, KnownContent, MediaKind, MediaOpError, MediaRemovalPlan, MediaRemovalPolicy,
+    MediaSource, MediaSourceSpec, MediaStreams, UsedMaterial,
 };
 use crate::model::physics::Physics;
 use crate::model::simulation::Simulation;
@@ -76,7 +76,7 @@ impl Project {
             // Пути нет: источник описывает материал, файла у которого ещё нет.
             None => built,
         };
-        let source = source.with_content(spec.mark(), None);
+        let source = source.with_content(KnownContent::imported(spec.mark()));
         // Кладём источник в реестр документа.
         self.media.add(source)?;
         // Возвращаем идентификатор для привязки клипов.

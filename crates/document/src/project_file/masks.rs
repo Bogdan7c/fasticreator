@@ -1,5 +1,6 @@
 //! Маски в файле проекта. Клип и эффект хранят их одинаково.
 use super::numbers::Number;
+use super::read::mark_of;
 use super::{
     error::LoadError,
     keyframes::{AnimatedParameterFile, mask_animation_file, mask_animation_of},
@@ -7,6 +8,7 @@ use super::{
     seen_cells,
     tracking::{FollowFile, follow_file, follow_of},
 };
+use crate::file_stamp::ContentMark;
 use crate::model::{
     ids::MaskId,
     mask::{
@@ -71,6 +73,9 @@ pub struct MaskObjectFile {
     /// Кадры, поправленные руками.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fixes: Vec<ObjectFixFile>,
+    /// Примета содержимого файла, на котором предмет показали. В старых проектах её нет.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made_from: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -168,11 +173,13 @@ fn mask_file(mask: &Mask) -> MaskFile {
         animation: mask_animation_file(mask.keyframes()),
         poses: mask.poses().iter().map(contour_file).collect(),
         follow: mask.follow().map(follow_file),
-        object: mask.object().map(object_file),
+        object: mask
+            .object()
+            .map(|object| object_file(object, mask.made_from())),
     }
 }
 
-fn object_file(object: &MaskObject) -> MaskObjectFile {
+fn object_file(object: &MaskObject, made_from: Option<ContentMark>) -> MaskObjectFile {
     let points = |side| {
         let own = object.clues.iter().filter(move |clue| clue.side == side);
         own.map(|clue| clue.at).collect()
@@ -189,6 +196,7 @@ fn object_file(object: &MaskObject) -> MaskObjectFile {
             ObjectEdge::Hair => ObjectEdgeFile::Hair,
         },
         fixes: object.fixes.iter().map(fix_file).collect(),
+        made_from: made_from.map(|mark| mark.to_string()),
     }
 }
 
@@ -355,6 +363,8 @@ fn mask_of(file: &MaskFile) -> Result<Mask, LoadError> {
     )
     .ok_or_else(broken)?;
     mask.set_follow(file.follow.as_ref().map(follow_of).transpose()?);
+    let object = file.object.as_ref();
+    mask.set_made_from(object.and_then(|own| mark_of(own.made_from.as_deref())));
     Ok(mask)
 }
 

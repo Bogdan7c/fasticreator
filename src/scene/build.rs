@@ -560,6 +560,7 @@ impl Builder {
             surface: SurfaceFit::default(),
             path,
             checked: Vec::new(),
+            made_from: None,
         });
         let change = self.apply(EditorCommand::EditTracking(TrackingEdit::Add {
             object,

@@ -16,7 +16,7 @@ use crate::{
     model::{
         ids::{ClipId, ObjectId},
         knowledge::Told,
-        media::{MediaKind, MediaSourceSpec, MediaStreams},
+        media::{FileContent, MediaKind, MediaSourceSpec, MediaStreams},
         project::{ClipSpec, Speed, TrackKind, TrackingEdit},
         settings::FrameSize,
         steadiness::{Steadiness, SteadyMode, SteadyPicture},
@@ -281,6 +281,33 @@ fn edges_that_arrive_make_a_better_path() {
     studio.until("нового пути", || studio.progress()["zoom"] == 1.1);
     assert!(steady.lacking_edges().is_empty());
     assert_eq!((studio.measured(), studio.asked()), (1, 2));
+}
+
+/// Путь камеры готов, а файл под тем же именем стал другим видео. Прежний под новое не ложится и на время: вопрос теперь о другом файле. Новый считают без просьбы.
+#[test]
+fn a_ready_path_is_not_laid_over_another_film() {
+    let studio = Studio::new();
+    studio.answers(path_of(1.3));
+    studio.smooths(50.0);
+    studio.is("ready");
+    let told = || studio.told_in(VariantId::MAIN);
+    assert!(matches!(told(), Told::Exact(Some(_))));
+    studio.making.state().progress = None;
+    let source = studio.bench.document().media_sources()[0].clone();
+    let found = FileContent::new(source.streams(), source.duration()).unwrap();
+    let found = found.with_frame_size(source.frame_size().unwrap()).unwrap();
+    studio.bench.person(EditorCommand::RenewMediaSource {
+        media: source.id(),
+        found: Some(found),
+    });
+    assert!(
+        matches!(told(), Told::NotReady),
+        "прежний путь под новым видео"
+    );
+    assert_ne!(studio.progress()["state"], "ready");
+    studio.answers(path_of(1.1));
+    studio.until("нового пути", || studio.progress()["zoom"] == 1.1);
+    assert!(matches!(told(), Told::Exact(Some(_))));
 }
 
 /// Кусок лёг на диск, как раз пока придумывали путь без него. Второй раз о нём не скажут, а путь всё равно считают заново.

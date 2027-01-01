@@ -315,10 +315,13 @@ both_ways! {
             = (Command::EditClipMask { clip, edit: MaskEdit::Follow { mask, follow, seen_at } });
         ShowObject { clip, mask, object }
             = (Command::EditClipMask { clip, edit: MaskEdit::Object { mask, object } });
+        MaskLooksRight { clip, mask } = (Command::EditClipMask { clip, edit: MaskEdit::LooksRight { mask } });
         AddObject { object, attach, at, lay, when_hidden }
             = (Command::EditTracking(TrackingEdit::Add { object, attach, at, lay, when_hidden }));
         Lay { clip, laying, area, at } = (Command::EditTracking(TrackingEdit::Lay { clip, laying, area, at }));
         Mend { object, path, checked } = (Command::EditTracking(TrackingEdit::Mend { object, path, checked }));
+        Retrack { object, path } = (Command::EditTracking(TrackingEdit::Retrack { object, path }));
+        PathLooksRight { object } = (Command::EditTracking(TrackingEdit::LooksRight { object }));
         EditSurface { object, edit } = (Command::EditTracking(TrackingEdit::Surface { object, edit }));
         RenameObject { object, name } = (Command::EditTracking(TrackingEdit::Rename { object, name }));
         RemoveObject { object } = (Command::EditTracking(TrackingEdit::Remove { object }));

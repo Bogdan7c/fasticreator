@@ -127,6 +127,7 @@ const DECLARED: &[(&str, &[Right])] = &[
     ("tracking.attach", &[Right::EditDirectly]),
     ("tracking.object.search", &[Right::EditDirectly]),
     ("tracking.object.repair", &[Right::EditDirectly]),
+    ("tracking.object.track_again", &[Right::EditDirectly]),
     ("masks.cut_out", &[Right::EditDirectly]),
     ("masks.pick", &[Right::EditDirectly]),
     ("tracking.surface.cover", &[Right::EditDirectly]),

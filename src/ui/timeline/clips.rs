@@ -61,8 +61,8 @@ use crate::state::timeline::TimelineTool;
 use super::keyframes;
 use super::volume_line::{self, VolumeLineView};
 use super::{
-    blade, clip_menu, fade_handles, fall_marks, fine_trim, groups, pointing_marks, speed_line,
-    variant_marks,
+    blade, clip_menu, fade_handles, fall_marks, fine_trim, former_marks, groups, pointing_marks,
+    speed_line, variant_marks,
 };
 use crate::ui::timeline::TimelineAction;
 use crate::ui::timeline::clip_body::{ClipBody, ClipVisuals};
@@ -242,6 +242,7 @@ pub fn show_clips(
             let key = key.map(|key| ctx.frame.screen_x(ctx.view, clip.key_on_timeline(key.at)));
             pointing_marks::around_clip(&painter, edge, name, key, ctx.config);
         }
+        former_marks::show(ui, &painter, rect, (&**ctx.document, clip), ctx.config);
         // Полосы захвата видны там, где пользователь может взяться за край.
         draw_edge_handles(&painter, rect, &response, ctx.config);
         // Рамка выделения отмечает клип, которого коснулась, — прямо во время рисования.

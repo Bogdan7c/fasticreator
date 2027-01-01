@@ -2,6 +2,7 @@
 use super::{
     TrackRequest,
     creative::small_button,
+    former::former_path,
     network::{NetworkAnswer, network_rows},
     rows::{Edits, HeaderButton, TALL_ROW_HEIGHT, label_column, section_header_with},
     selection_view::InspectorSelection,
@@ -133,6 +134,7 @@ fn object_row(
             }
         });
     });
+    former_path(ui, config, panel, object.id(), availability, edits);
     if is_open {
         edits.in_sight.push(LastChoice::Tracked(object.id()));
         name_row(ui, config, object, availability, edits);

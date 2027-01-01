@@ -1,4 +1,5 @@
 //! Вещи, которые живут на клипах и дорожках: эффекты, маски, движения, булавки, зоны, силы, переходы.
+use super::library::MadeFrom;
 use crate::wire::{
     Wire,
     amounts::ClipPoint,
@@ -20,7 +21,7 @@ use document::model::{
     mask::{Mask, MaskOwner as ModelOwner, MaskParameter},
     motion::Motion,
     pins::{PinKnob, PinNumber, Pins},
-    project::Project,
+    project::{Clip, Project},
     simulation::{ForceKnob, ForceNumber, Simulation},
     sound_nodes::known_effect,
 };
@@ -257,13 +258,21 @@ pub struct MaskView {
     pub follow: Option<Follow>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub object: Option<MaskObject>,
+    /// По какому видео найден путь, за которым она едет, или на каком показали то, что она вырезает. Нет этого — от видео она не зависит.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub made_from: Option<MadeFrom>,
 }
 
 impl MaskView {
-    pub(crate) fn of(mask: &Mask, owner: ModelOwner, clip: ClipId) -> Self {
+    pub(crate) fn of(project: &Project, clip: &Clip, (owner, mask): (ModelOwner, &Mask)) -> Self {
+        let led_by = mask.follow().map(|follow| follow.object);
+        let led_by = led_by.and_then(|object| project.tracked_objects().get(object));
+        let made_from = project.cut_out_made_from(clip, mask);
+        let made_from = made_from.or_else(|| led_by.map(|own| project.path_made_from(own)));
         Self {
             mask: ObjectId::Mask(mask.id().value()),
-            clip: ObjectId::Clip(clip.value()),
+            clip: ObjectId::Clip(clip.id().value()),
+            made_from: made_from.map(MadeFrom::from),
             owner: match owner {
                 ModelOwner::Clip => MaskOwnerView::Clip,
                 ModelOwner::Silhouette => MaskOwnerView::Silhouette,
@@ -410,7 +419,7 @@ pub(crate) fn find_mask(project: &Project, number: u64) -> Option<MaskView> {
     let mut clips = project.tracks().iter().flat_map(|track| track.clips());
     clips.find_map(|clip| {
         let mut masks = clip.all_masks();
-        let (owner, mask) = masks.find(|(_, mask)| mask.id().value() == number)?;
-        Some(MaskView::of(mask, owner, clip.id()))
+        let own = masks.find(|(_, mask)| mask.id().value() == number)?;
+        Some(MaskView::of(project, clip, own))
     })
 }

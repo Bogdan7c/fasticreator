@@ -17,6 +17,7 @@ use std::path::Path;
 /// Замена, которую ещё проверяют.
 #[derive(Debug)]
 pub(super) struct AwaitedRelink {
+    media: MediaId,
     work: Ticket,
     project: ProjectTurn,
     /// Имя файла: им называют неподходящий.
@@ -33,6 +34,7 @@ impl EditorApp {
         }
         let input = RelinkInput::of(media, path, self.controller.variant());
         self.relinks.push(AwaitedRelink {
+            media,
             work: self.controller.order(RELINK, &input),
             project: self.controller.project_turn(),
             file: file
@@ -51,7 +53,10 @@ impl EditorApp {
             }
             let state = self.controller.work_state(&awaited.work);
             match state {
-                JobState::Done { .. } => self.state.notify("Media relinked."),
+                JobState::Done { .. } => {
+                    self.state.notify("Media relinked.");
+                    self.warn_of_former_video(awaited.media);
+                }
                 JobState::Failed { refusal } => {
                     let notice = notices::not_relinked_text(&awaited.file, &refusal);
                     self.state.notify(notice);

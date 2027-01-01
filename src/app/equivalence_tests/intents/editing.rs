@@ -11,6 +11,7 @@ checked! {
     a_graphic_is_the_same_by_every_way: FOLD,
     a_graphic_is_broken_apart_by_every_way: BREAK,
     an_end_is_cut_off_by_every_way: CUT_OFF,
+    copies_are_gone_by_every_way: NO_COPIES,
     an_opacity_is_the_same_by_every_way: DIM,
     a_clip_is_switched_off_by_every_way: OFF,
     a_sound_goes_backward_by_every_way: BACKWARD,
@@ -119,6 +120,26 @@ const CUT_OFF: Intent = Intent {
     program: |speaker, start| {
         let input = json!({ "clips": [id(start.shape)], "edge": "end", "at": "1s" });
         ask(speaker, "clip.trim_to", input)
+    },
+    ends: DONE,
+};
+
+/// Копии фигуры больше не нужны: она снова одна.
+const NO_COPIES: Intent = Intent {
+    name: "без копий",
+    covers: &["copies.remove"],
+    start: || {
+        let start = Start::plain();
+        let copies = json!({ "clip": id(start.shape), "copies": { "values": { "count": 5.0 } } });
+        start.prepared(&[("copies.add", copies)])
+    },
+    hand: |window, _| {
+        click_chip(window, "Rectangle");
+        click_shown(window, "Remove copies");
+    },
+    program: |speaker, start| {
+        let input = json!({ "clip": id(start.shape) });
+        ask(speaker, "copies.remove", input)
     },
     ends: DONE,
 };

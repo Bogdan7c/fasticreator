@@ -246,8 +246,11 @@ fn drawn_by_hand_and_played_is_not_there() {
         reading: Some(1),
         edge: ObjectEdgeFile::Hair,
         fixes: vec![fix],
+        made_from: Some("12-0123456789abcdef0123456789abcdef".to_owned()),
     };
     let shown = blanked(&object);
+    // По примете узнали бы, какой это файл.
+    assert!(!shown.to_string().contains("0123456789abcdef"));
     assert_eq!(shown["shown_at"], 3);
     assert_eq!(shown.get("fixes"), None);
     assert_eq!(shown["points"].as_array().unwrap().len(), 2);

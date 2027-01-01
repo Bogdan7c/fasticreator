@@ -332,7 +332,7 @@ impl Query {
             Self::Masks { clip } => {
                 let clip = clip_of(project, field(clip, &around, "clip")?)?;
                 let masks = clip.all_masks();
-                let masks = masks.map(|(owner, mask)| MaskView::of(mask, owner, clip.id()));
+                let masks = masks.map(|own| MaskView::of(project, clip, own));
                 paged(masks.collect(), page)
             }
             Self::Transitions {} => {
@@ -377,7 +377,8 @@ impl Query {
             }
             Self::TrackedObjects {} => {
                 let objects = project.tracked_objects().iter();
-                paged(objects.map(TrackedObjectView::of).collect(), page)
+                let objects = objects.map(|own| TrackedObjectView::of(own, project));
+                paged(objects.collect(), page)
             }
             Self::TrackedPath { object } => {
                 let id: TrackedId = field(object, &around, "object")?;
@@ -555,7 +556,7 @@ fn object_view(project: &Project, object: &ObjectId) -> Result<ObjectView, Fault
             let own = project
                 .tracked_objects()
                 .get(TrackedId::from_value(*number));
-            own.map(|own| ObjectView::TrackedObject(Box::new(TrackedObjectView::of(own))))
+            own.map(|own| ObjectView::TrackedObject(Box::new(TrackedObjectView::of(own, project))))
         }
         ObjectId::LinkGroup(number) => {
             let linked = placed(project)

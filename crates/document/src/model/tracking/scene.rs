@@ -87,6 +87,7 @@ pub fn object_spec(source: MediaId) -> ObjectSpec {
         surface: SurfaceFit::default(),
         path: path(),
         checked: Vec::new(),
+        made_from: None,
     }
 }
 

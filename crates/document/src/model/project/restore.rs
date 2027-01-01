@@ -8,7 +8,6 @@
 // Импортируем стандартные коллекции: множество занятых номеров и дорожки групп связей.
 use super::frames::Formats;
 use super::{ClipEnds, EndLengths, TemplateMark};
-use crate::file_stamp::ContentMark;
 use crate::model::belonging::Belonging;
 use crate::model::beside::Beside;
 use crate::model::copies::{Copies, ZoneNumber};
@@ -51,7 +50,7 @@ use crate::model::ids::{
 // Импортируем маркер линейки: он принадлежит документу, а не дорожке.
 use crate::model::marker::{Marker, MarkerOpError, normalize_marker_name};
 // Импортируем источник и его реестр: уникальность источников держит реестр.
-use crate::model::media::{MediaKind, MediaLibrary, MediaSource, MediaStreams};
+use crate::model::media::{KnownContent, MediaKind, MediaLibrary, MediaSource, MediaStreams};
 // Импортируем настройки и размер видеокадра: source geometry уже проверена при чтении файла.
 use crate::model::settings::{FrameRate, FrameSize, ProjectSettings};
 use crate::model::speed_curve::{SpeedCurve, SpeedRendering};
@@ -91,8 +90,7 @@ pub struct SourceRestore {
     pub corrections: EffectStack,
     // Путь к файлу материала, если он записан в файле проекта.
     pub asset_path: Option<String>,
-    /// Каким содержимое файла видели в последний раз и каким — впервые.
-    pub content: [Option<ContentMark>; 2],
+    pub content: KnownContent,
 }
 
 // Описание клипа в прочитанном файле.
@@ -345,8 +343,7 @@ impl Project {
                 // Источник без пути остаётся непривязанным к файлу.
                 None => built,
             };
-            let [now, first] = source.content;
-            let built = built.with_content(now, first);
+            let built = built.with_content(source.content);
             // Кладём источник в реестр: повтор номера отсекает и сам реестр.
             media.add(built).map_err(RestoreError::SourceRejected)?;
         }
@@ -845,7 +842,7 @@ mod tests {
             // Путь запишем отдельным тестом.
             corrections: Default::default(),
             asset_path: None,
-            content: [None; 2],
+            content: KnownContent::default(),
         }
     }
 

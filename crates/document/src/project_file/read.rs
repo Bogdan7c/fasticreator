@@ -63,8 +63,8 @@ use crate::model::ids::{
 use crate::model::mask::MaskOwner;
 // Импортируем маркер и его реестр в документе.
 // Импортируем вид содержимого источника.
-use crate::model::media::MediaKind;
 use crate::model::media::MediaStreams;
+use crate::model::media::{KnownContent, MediaKind};
 // Импортируем типы документа.
 use crate::model::creative::Joint;
 use crate::model::project::{ClipContent, ClipOpError, Project, TrackKind};
@@ -481,12 +481,12 @@ fn source_of(file: &SourceFile, shelf: &Shelf) -> Result<SourceRestore, LoadErro
         corrections: effects_of(&file.corrections, &[], shelf)?,
         // Путь к файлу материала, если он записан.
         asset_path: file.path.clone(),
-        content: [&file.content, &file.first_content].map(|text| mark_of(text.as_deref())),
+        content: KnownContent::read(file.content.as_deref(), file.first_content.as_deref()),
     })
 }
 
 /// Испорченная примета — то же, что неизвестная: снимут её заново, и терять из-за неё проект незачем.
-fn mark_of(text: Option<&str>) -> Option<ContentMark> {
+pub(super) fn mark_of(text: Option<&str>) -> Option<ContentMark> {
     text?.parse().ok()
 }
 
