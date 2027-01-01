@@ -5,7 +5,7 @@ use crate::model::{
     ids::ClipId,
     keyframe::{KeyframeError, KeyframeParameter},
     mask::MaskVector,
-    shape::{EndShifts, PenPath, Shape, ShapeBuild, ShapeEdit, ShapeKnob},
+    shape::{EndShifts, LineEnd, PenPath, Shape, ShapeBuild, ShapeEdit, ShapeKnob},
     time::Time,
 };
 use property::{Id, KnobValue};
@@ -50,6 +50,17 @@ impl Clip {
     /// Концы линии стоят там, куда их увели предметы.
     pub fn shape_area(&self, at: Time, sights: &ClipSights) -> Option<LaidArea> {
         self.shape_area_with(at, self.held_ends_at(at, sights).shifts)
+    }
+
+    /// Та же рамка, пока концов линии никто не уводил.
+    pub(super) fn area_before_ends_are_led(&self, at: Time) -> Option<LaidArea> {
+        self.shape_area_with(at, EndShifts::default())
+    }
+
+    /// Держит ли что-нибудь концы линии: предмет в кадре, верёвка или пружина.
+    pub(super) fn has_led_ends(&self) -> bool {
+        let is_tied = |shape: &Shape| LineEnd::BOTH.iter().any(|end| shape.tie(*end).is_some());
+        self.shape().is_some_and(is_tied) || self.tether().is_some()
     }
 
     fn shape_area_with(&self, at: Time, shifts: EndShifts) -> Option<LaidArea> {
