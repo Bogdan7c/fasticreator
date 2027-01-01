@@ -445,6 +445,7 @@ impl Craft for Search {
     }
 
     /// Место того, что бросили на поверхность. Не тронули — ляжет на неё, а сдвинули, пока искали, — останется, где поставили.
+    #[cfg(test)]
     fn keeps(&self, errand: &SearchErrand, document: &Project, _: &Knowledge) -> Option<u64> {
         let own = errand.followed.filter(|_| errand.surface.is_some())?;
         let mut clips = document.clips_everywhere();
