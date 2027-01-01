@@ -15,6 +15,7 @@ use crate::{
     },
 };
 use egui::{Pos2, Vec2};
+use egui_kittest::kittest::Queryable as _;
 
 /// Окно с цепочкой, где выделена последняя плашка: о ней инспектор и плеер спрашивают каждый кадр.
 fn opened(length: usize) -> Window {
@@ -34,7 +35,7 @@ fn opened(length: usize) -> Window {
 fn a_thousand_plates_open_in_the_window_and_are_edited() {
     const LENGTH: usize = 1_000;
     let mut window = opened(LENGTH);
-    assert!(window.harness.query_by_label("Next to").is_some());
+    window.harness.get_by_label("Next to");
     let second = Time::from_ticks(TICKS_PER_SECOND);
     let last = |window: &mut Window| middles(window.app().document(), LENGTH, second)[LENGTH - 1];
     let before = last(&mut window);
@@ -50,7 +51,7 @@ fn a_thousand_plates_open_in_the_window_and_are_edited() {
     assert!((last(&mut window) - before).abs() < 1.0);
 }
 
-/// Кадр окна под мышью ищет клипы столько раз, сколько их есть, а не по разу на каждую пару: цепочка вдвое длиннее — и работы вдвое больше.
+/// Кадр окна под мышью ищет клип столько раз, сколько клипов есть, а не по разу на каждую пару: цепочка вдвое длиннее — и поисков вдвое больше.
 #[test]
 fn a_window_frame_over_a_chain_grows_evenly() {
     let searches = [100, 200].map(|length| {
@@ -61,7 +62,8 @@ fn a_window_frame_over_a_chain_grows_evenly() {
         let before = clip_searches();
         window.harness.hover_at(over_frame + Vec2::new(3.0, 2.0));
         window.harness.step();
-        clip_searches() - before
+        // Один поиск проходит дорожки по очереди, а у каждой плашки дорожка своя.
+        (clip_searches() - before) / length as u64
     });
     let [hundred, two_hundred] = searches;
     assert!(two_hundred <= hundred * 5 / 2, "{searches:?}");

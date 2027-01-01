@@ -28,6 +28,7 @@ mod agreement;
 pub(crate) mod answers;
 mod circles;
 pub(crate) mod likeness;
+mod needs;
 mod seeing;
 mod telling;
 
