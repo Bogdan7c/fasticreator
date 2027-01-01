@@ -31,7 +31,7 @@ pub use profiles::Profile;
 pub use roles::{RightChoice, RoleId, counts_bytes, needs_folders};
 pub use settings::DoorSettings;
 pub use view::{ClientView, ConnectorView, DoorQuestion, DoorView, GateView, RoleView};
-pub use watch::{Deed, OwnerIs, What};
+pub use watch::{Deed, Hurry, OwnerIs, What};
 
 use super::settings::ClientSettings;
 use admission::Admission;
@@ -46,7 +46,7 @@ use std::{
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use watch::Watch;
+use watch::{Urgency, Watch};
 
 /// Просьба владельца. Настройки каналов меняют не здесь, а в файле настроек: [`DoorDesk::follow`].
 #[derive(Debug, Clone, PartialEq)]
@@ -197,6 +197,8 @@ pub struct DoorDesk {
     folder: Option<PathBuf>,
     gates: Gates,
     owner_is: OwnerIs,
+    /// Кому отзыв из другой программы нужен без задержки: [`Self::watch_closely`].
+    urgency: Urgency,
     /// Есть, только пока открыт хоть один канал.
     watch: Option<Watch>,
 }
@@ -222,6 +224,7 @@ impl DoorDesk {
             clients,
             gates: Gates::default(),
             owner_is,
+            urgency: Urgency::default(),
             watch: None,
         }
     }
@@ -272,7 +275,17 @@ impl DoorDesk {
             &self.admission,
             folder,
             self.owner_is.clone(),
+            &self.urgency,
         )
+    }
+
+    /// Пока отданное живо, список прав сверяют не реже раза в секунду, даже если новость о перемене на диске потерялась.
+    pub fn watch_closely(&self) -> Hurry {
+        let hurry = self.urgency.take();
+        if let Some(watch) = &self.watch {
+            watch.wake();
+        }
+        hurry
     }
 
     /// Права того, за кого ручается сама программа: секрета у него нет, и в список он не попадает.
