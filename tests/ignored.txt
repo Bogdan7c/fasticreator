@@ -90,6 +90,7 @@ crates/engine/src/solids/waves_tests.rs::wave_scenes | рисует картин
 crates/engine/src/tool_tests.rs::waiting_for_the_first_frame | замер, а не проверка
 src/shell/gpu_tests.rs::native_empty_demo_refuse_and_submit | Requires Linux desktop and Vulkan/NV12 GPU; run explicitly for S19 acceptance
 src/shell/gpu_tests.rs::native_input_platform_editor_submit | Requires X11/XWayland desktop and Vulkan/NV12 GPU; synthetic WindowEvent IME is not OS candidates
+tests/export_helper.rs::a_finished_film_waits_for_the_word_of_the_editor | нужен кодер видеокарты; запускать отдельно от остальных
 tests/export_helper.rs::av1_full_hd_has_no_black_edge | нужен кодер видеокарты; запускать отдельно от остальных
 tests/export_helper.rs::av1_mp4_is_written_by_a_separate_process | нужен кодер видеокарты; запускать отдельно от остальных
 tests/export_helper.rs::closed_channel_stops_the_export_and_keeps_the_previous_file | нужен кодер видеокарты; запускать отдельно от остальных
