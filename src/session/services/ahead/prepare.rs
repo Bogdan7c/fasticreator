@@ -269,6 +269,11 @@ impl Craft for Prepare {
     }
 
     fn make(&self, errand: &PrepareErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
+        // Память о готовом переходит на проект работы раньше, чем та в неё напишет. Поток служб узнаёт о новом проекте позже,
+        // и тогда он стёр бы план и отложенную просьбу, записанные этой же работой.
+        if let Some(project) = underway.project() {
+            underway.tools().ahead.known.opens(project);
+        }
         match errand {
             PrepareErrand::Own { piece, document } => {
                 let obstacles = underway.tools().ahead.known.preparing.obstacles();
