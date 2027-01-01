@@ -18,11 +18,6 @@ use std::{
     path::PathBuf,
 };
 
-const IN_MAIN: Pursuit = Pursuit {
-    variant: VariantId::MAIN,
-    former: Former::Unnamed,
-};
-
 /// Столько правят без остановки: дольше срока, который повтор ждёт покоя.
 const RESTLESS_FOR: Duration = Duration::from_secs(4);
 /// Пауза между такими правками: меньше покоя, которого ждёт повтор.
@@ -190,7 +185,7 @@ impl<'a> World<'a> {
             Asker::Window => {
                 let window = Customer::of(bench);
                 let action = window.action(action, "meddled", self.input.clone());
-                let ticket = window.clerk.pursue(action, IN_MAIN);
+                let ticket = window.clerk.pursue(action, self.pursuit());
                 (
                     bench.owner,
                     Awaited::Ticket {
@@ -199,6 +194,19 @@ impl<'a> World<'a> {
                     },
                 )
             }
+        }
+    }
+
+    /// Как окно повторяет такую просьбу. Служба, которой важно, что её просят снова, принимает во входе имя прежней просьбы.
+    fn pursuit(&self) -> Pursuit {
+        const REPEATS: &str = "repeats";
+        let fields = &self.own.capability.input["properties"];
+        Pursuit {
+            variant: VariantId::MAIN,
+            former: match fields.get(REPEATS) {
+                Some(_) => Former::NamedIn(REPEATS),
+                None => Former::Unnamed,
+            },
         }
     }
 
@@ -310,17 +318,25 @@ impl<'a> World<'a> {
         u64::from(number)
     }
 
-    /// Снимает просьбу, пока она ждёт покоя или повторяется. Кончается она в тот же миг и больше не повторяется.
+    /// Снимает просьбу, пока она ждёт покоя или повторяется. Кончается она в тот же миг и больше не повторяется. Иная успела кончиться и сама.
     fn gives_up_for_good(&self, awaited: &Awaited<'_>) {
         let Awaited::Ticket { ticket, .. } = awaited else {
             unreachable!("так снимает только окно");
         };
+        if self.state(awaited).is_over() {
+            return;
+        }
         ticket.give_up(&self.bench.host.session(), self.bench.owner);
-        let state = self.state(awaited);
-        assert!(
-            state.is_over() || matches!(state, JobState::Stopping),
-            "сняли, а она {state:?}"
-        );
+        let state = self.end(awaited);
+        // Последняя попытка могла кончиться и сама, пока её снимали.
+        let is_named = match &state {
+            JobState::Failed { refusal } => {
+                refusal.reason.as_deref() == Some(reasons::DOCUMENT_MOVES_ON)
+            }
+            JobState::Done { .. } | JobState::Cancelled => true,
+            _ => false,
+        };
+        assert!(is_named, "сняли, а она {state:?}");
         let made = self.halt.made().len();
         std::thread::sleep(NOT_ASKED_AGAIN);
         assert_eq!(self.halt.made().len(), made, "снятое попросили снова");

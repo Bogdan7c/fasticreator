@@ -137,6 +137,15 @@ impl<Own: Craft> Craft for Halted<Own> {
         self.own.0.replaces(errand, document, knowledge)
     }
 
+    fn keeps(
+        &self,
+        errand: &Self::Errand,
+        document: &Project,
+        knowledge: &Knowledge,
+    ) -> Option<u64> {
+        self.own.0.keeps(errand, document, knowledge)
+    }
+
     fn make(&self, errand: &Self::Errand, underway: &Underway<'_>) -> Result<Made, Refusal> {
         let made = self.halt.0.made.lock();
         made.unwrap_or_else(PoisonError::into_inner)

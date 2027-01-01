@@ -87,12 +87,8 @@ impl World<'_> {
             | Change::Swapped
             | Change::Removed
             | Change::Held
-            | Change::Restless => {}
-            // Сделать её могли и раньше, чем сняли.
-            Change::RestlessGivenUp => {
-                let is_stopped = *state == JobState::Cancelled;
-                assert!(is_stopped || is_done, "просьбу сняли, а она {state:?}");
-            }
+            | Change::Restless
+            | Change::RestlessGivenUp => {}
         }
         if self.asker == Asker::Window && *change != Change::Project {
             // Монтаж тот же — просьба в силе, и окну говорят, чем она кончилась, а не что вход устарел.
