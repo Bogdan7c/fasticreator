@@ -86,6 +86,7 @@ mod former;
 mod formulas;
 mod frames;
 mod keyframes;
+mod knots;
 pub(in crate::model) mod leads;
 mod leaning;
 mod matter;
@@ -172,6 +173,7 @@ mod tests;
 // Отдаём наружу план правки и его шаги: их читают интерфейс и жест таймлайна.
 pub use adjustment::stream_of;
 pub use animate::MotionEdit;
+pub(in crate::model) use belongs::members_among;
 pub use beside::LineUp;
 pub use captions::{Caption, CaptionDress, CaptionEdit};
 use choice::take_montage;
@@ -216,7 +218,12 @@ pub use retime::ClipPace;
 pub use rules::{Breach, Crowded, Rule};
 pub use seating::Seating;
 pub use shared_effects::ShareTarget;
-pub use sights::{ClipSights, HeldEnds, WatchedSurface};
+pub(in crate::model) use sights::Sighted;
+pub use sights::{ClipSights, HeldEnds, Lookout, WatchedSurface, describe_together};
+#[cfg(test)]
+pub(crate) use sights::{
+    answers::counted as answers_counted, likeness::compared as clips_compared,
+};
 pub use source_edits::{Material, SourceEdit};
 pub use speech_edit::CutPlace;
 pub use tables::{CellEdit, TableEdit, TableOutcome};

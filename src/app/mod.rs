@@ -2420,6 +2420,8 @@ mod media_identity_tests;
 mod track_drag_tests;
 // Нагрузочные сценарии шага 20: работа кадра следует за видимой частью, а не за размером проекта.
 #[cfg(test)]
+mod chain_tests;
+#[cfg(test)]
 mod load_tests;
 #[cfg(test)]
 mod still_frame_tests;

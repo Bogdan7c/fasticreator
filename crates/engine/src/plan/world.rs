@@ -12,7 +12,9 @@ use crate::{
         mask::{MaskStack, MaskVector},
         media::MediaSource,
         physics::{Bodies, ComesFrom, Physics, PhysicsRole, Pieces},
-        project::{Clip, ClipContent, Joined, LaidArea, MontageView, Project, Surrounded, Track},
+        project::{
+            Clip, ClipContent, Joined, LaidArea, Lookout, MontageView, Project, Surrounded, Track,
+        },
         settings::FrameSize,
         time::Time,
     },
@@ -97,23 +99,21 @@ essence::essence! {
 }
 
 /// Клип среди своих соседей.
-struct Seat<'a> {
-    project: &'a Project,
-    tracks: &'a [Track],
+struct Seat<'v, 'a> {
+    views: &'v Lookout<'a>,
     track: &'a Track,
     clip: &'a Clip,
-    knowledge: &'a Knowledge,
 }
 
-impl Seat<'_> {
+impl Seat<'_, '_> {
     fn alone(&self) -> PlaybackClip {
-        PlaybackClip::alone(
-            self.project,
-            self.track,
-            self.tracks,
-            self.clip,
-            self.knowledge,
-        )
+        PlaybackClip::alone(self.views, self.track, self.clip)
+    }
+
+    /// Рамка клипа, пока он никуда не упал.
+    fn resting_area(&self) -> Option<LaidArea> {
+        let (project, knowledge) = (self.views.document(), self.views.knowledge());
+        resting_area(project, self.clip, self.clip.start(), knowledge)
     }
 }
 
@@ -232,13 +232,14 @@ impl World {
             return Vec::new();
         }
         let tracks = montage.tracks();
+        let views = &project.lookout(tracks, knowledge);
         let shown = tracks.iter().filter(|track| track.visible());
         let clips = shown.flat_map(|track| track.clips().iter().map(move |clip| (track, clip)));
         clips
             .filter(|(_, clip)| {
                 clip.enabled() && clip.physics().is_some_and(|own| own.force().is_some())
             })
-            .map(|(track, clip)| PlaybackClip::alone(project, track, tracks, clip, knowledge))
+            .map(|(track, clip)| PlaybackClip::alone(views, track, clip))
             .collect()
     }
 
@@ -269,16 +270,11 @@ impl World {
         // Место участников считается без физики: её ответ от него и зависит.
         let knowledge = &knowledge.without_bodies();
         let (project, tracks) = (around.project(), around.tracks());
-        let seat = |track, clip| Seat {
-            project,
-            tracks,
-            track,
-            clip,
-            knowledge,
-        };
+        let views = &project.lookout(tracks, knowledge);
+        let seat = |track, clip| Seat { views, track, clip };
         // Детали стоят на том слое, где лежит их графика.
         let shown = montage.tracks().iter().filter(|track| track.visible());
-        let seats: Vec<Seat<'_>> = shown
+        let seats: Vec<Seat<'_, '_>> = shown
             .flat_map(|track| track.clips().iter().map(move |clip| (track, clip)))
             .filter(|(_, clip)| clip.enabled())
             .flat_map(|(track, clip)| {
@@ -317,7 +313,7 @@ impl World {
         Some(world)
     }
 
-    fn add(&mut self, seat: &Seat<'_>) {
+    fn add(&mut self, seat: &Seat<'_, '_>) {
         let clip = seat.clip;
         if clip.has_ripples() {
             self.rippled.push(seat.alone());
@@ -333,11 +329,11 @@ impl World {
             PhysicsRole::Link(_) if own.tether().is_some() => self.links.push(own),
             PhysicsRole::Link(_) => {}
             _ if own.body_pieces().is_some() => {
-                let area = resting_area(seat.project, clip, clip.start(), seat.knowledge);
+                let area = seat.resting_area();
                 // Ткань — вся картинка целиком: силуэт ей ни к чему.
                 let has_form = physics.role() != PhysicsRole::Cloth;
                 let bare = area.filter(|_| has_form);
-                let bare = bare.and_then(|area| Bare::of(seat.project, clip, area));
+                let bare = bare.and_then(|area| Bare::of(seat.views.document(), clip, area));
                 self.members.push(Member {
                     clip: own,
                     area,
@@ -351,7 +347,7 @@ impl World {
     }
 
     /// Предметы, форму которых берёт вещество. Кто участвует в физике одним твёрдым телом, тот здесь уже есть.
-    fn add_forms(&mut self, seats: &[Seat<'_>]) {
+    fn add_forms(&mut self, seats: &[Seat<'_, '_>]) {
         let mut wanted: Vec<(ClipId, ComesFrom)> = Vec::new();
         for physics in self.matters.iter().filter_map(PlaybackClip::physics) {
             let from = physics.comes_from();
@@ -369,11 +365,11 @@ impl World {
                 if !clip.has_form() || (part == Part::GivesForm && self.has_firm(clip)) {
                     continue;
                 }
-                let area = resting_area(seat.project, clip, clip.start(), seat.knowledge);
+                let area = seat.resting_area();
                 self.members.push(Member {
                     clip: seat.alone(),
                     area,
-                    bare: area.and_then(|area| Bare::of(seat.project, clip, area)),
+                    bare: area.and_then(|area| Bare::of(seat.views.document(), clip, area)),
                     look: None,
                     part,
                 });

@@ -1,8 +1,7 @@
 //! Для проверок: видит ли клип других там же, где их видят все.
 //!
-//! Место чужого клипа считают заново внутри каждого взгляда, и ответ обязан быть тем же, что у самого этого клипа. Разойтись они вправе лишь в
-//! круге.
-use super::{ClipSights, Stage, seeing::Around};
+//! Место чужого клипа считают внутри каждого взгляда, и ответ обязан быть тем же, что у самого этого клипа. И в круге тоже: его рвут для всех одинаково.
+use super::Stage;
 use crate::model::{
     clip_style::ClipStyle,
     knowledge::Knowledge,
@@ -11,6 +10,7 @@ use crate::model::{
     ruler::{self, letters_corners},
     time::Time,
 };
+use std::sync::Arc;
 
 /// Ближе этого, в точках кадра, места считаются одним: при сильном увеличении числа с плавающей точкой дают заметный остаток.
 const SAME: f32 = 0.5;
@@ -38,31 +38,19 @@ fn lies_alike(one: Option<LaidArea>, other: Option<LaidArea>) -> bool {
     }
 }
 
-impl ClipSights {
-    /// Сколько чужих клипов стоит в этом взгляде, вместе с теми, кого спрашивали они.
-    fn weight(&self) -> usize {
-        self.stages_around()
-            .map(|stage| 1 + stage.sights.weight())
-            .sum()
-    }
-}
-
 impl Project {
     /// Во сколько чужих клипов приходится заглянуть, чтобы поставить на место клип `clip`.
     pub(crate) fn looks_around_from(&self, clip: &Clip) -> usize {
-        self.sights_of(clip.id(), &Knowledge::default()).weight()
+        let sights = self.sights_of(clip.id(), &Knowledge::default());
+        sights.stages_deep().len()
     }
 
-    /// Чьё место клип `clip` видит не там, где оно на самом деле. Пусто — все согласны, или во взгляде есть круг.
+    /// Чьё место клип `clip` видит не там, где оно на самом деле. Пусто — все согласны.
     pub(crate) fn disagreements_of(&self, clip: &Clip, at: Time) -> Vec<String> {
         let knowledge = Knowledge::default();
-        let around = Around::new(self.tracks(), &knowledge);
-        let (sights, circles) = self.look_with_circles(around, clip);
-        if !circles.is_empty() {
-            return Vec::new();
-        }
+        let sights = self.sights_of(clip.id(), &knowledge);
         let mut wrong = Vec::new();
-        let own_sights = |stage: &Stage| self.sights_of(stage.clip.id(), &knowledge);
+        let own_sights = |stage: &Arc<Stage>| self.sights_of(stage.clip.id(), &knowledge);
         let held = [&sights.parent].into_iter().chain(&sights.grips).flatten();
         let held = held.filter_map(|view| view.piece_at(at));
         let objects = sights.ends.iter().chain([&sights.carrier]).flatten();
