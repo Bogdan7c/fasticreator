@@ -1,9 +1,14 @@
 //! Граница записи с микрофона: приложение проверяется без звуковой карты.
+mod folder;
+
+pub use folder::{folder_for, is_take};
+
 use media_engine::{
+    error::EngineError,
     playback::Wake,
     recording::{Recorder, RecordingPhase},
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Идущая запись. Уходя, дописывает файл и оставляет его на диске.
 pub trait VoiceRun {
@@ -14,11 +19,21 @@ pub trait VoiceRun {
     fn finish(&self);
     /// Бросает запись, не дожидаясь микрофона. Файл исчезнет сам.
     fn abandon(self: Box<Self>);
+    /// Больше не ждёт запись: она допишет файл сама, и он останется на диске.
+    fn leave(self: Box<Self>);
 }
 
 pub trait VoiceInput {
-    /// Начинает писать в новый файл. Отказ микрофона приходит через [`VoiceRun::phase`].
-    fn start(&mut self, path: PathBuf) -> Box<dyn VoiceRun>;
+    /// Начинает писать в новый файл этой папки: заводит её и выбирает имя поток записи. Отказ диска или микрофона приходит через [`VoiceRun::phase`].
+    fn start(&mut self, folder: PathBuf) -> Box<dyn VoiceRun>;
+}
+
+/// Свободное место в папке записей. Ходит на диск.
+fn new_place_in(folder: &Path) -> Result<PathBuf, EngineError> {
+    folder::new_take_in(folder).map_err(|error| EngineError::Output {
+        path: folder.to_owned(),
+        reason: error.to_string(),
+    })
 }
 
 /// Микрофон, выбранный в системе.
@@ -31,8 +46,9 @@ impl SystemMicrophone {
 }
 
 impl VoiceInput for SystemMicrophone {
-    fn start(&mut self, path: PathBuf) -> Box<dyn VoiceRun> {
-        Box::new(Recorder::start(path, self.0.clone()))
+    fn start(&mut self, folder: PathBuf) -> Box<dyn VoiceRun> {
+        let place = move || new_place_in(&folder);
+        Box::new(Recorder::start(place, self.0.clone()))
     }
 }
 
@@ -51,6 +67,10 @@ impl VoiceRun for Recorder {
 
     fn abandon(self: Box<Self>) {
         Recorder::abandon(*self);
+    }
+
+    fn leave(self: Box<Self>) {
+        Recorder::leave(*self);
     }
 }
 
@@ -92,13 +112,18 @@ pub mod fake {
     }
 
     impl VoiceInput for FakeMicrophone {
-        fn start(&mut self, path: PathBuf) -> Box<dyn VoiceRun> {
+        fn start(&mut self, folder: PathBuf) -> Box<dyn VoiceRun> {
             let mut state = self.state();
-            // Настоящая запись сразу занимает имя на диске.
-            std::fs::write(&path, b"").unwrap();
-            state.started.push(path);
-            state.phase = RecordingPhase::Opening;
             state.peaks.clear();
+            state.phase = match new_place_in(&folder) {
+                Ok(path) => {
+                    // Настоящая запись сразу занимает имя на диске.
+                    std::fs::write(&path, b"").unwrap();
+                    state.started.push(path);
+                    RecordingPhase::Opening
+                }
+                Err(error) => RecordingPhase::Failed(error),
+            };
             Box::new(self.clone())
         }
     }
@@ -124,5 +149,7 @@ pub mod fake {
             let state = self.state();
             std::fs::remove_file(state.started.last().unwrap()).unwrap();
         }
+
+        fn leave(self: Box<Self>) {}
     }
 }

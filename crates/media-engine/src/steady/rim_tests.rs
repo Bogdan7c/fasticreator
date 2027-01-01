@@ -1,7 +1,8 @@
 #![allow(clippy::unwrap_used)]
 //! Края из соседних кадров на роликах, где настоящий цвет за краем известен точно.
 use super::{
-    EdgePart, Filmed, HeldFrame, Hold, Steadied, SteadyBy, SteadyNeed, SteadyShelf, SteadyWish,
+    CameraPath, EdgePart, Filmed, HeldFrame, Hold, Steadied, SteadyBy, SteadyNeed, SteadyShelf,
+    SteadyWish,
     edges::keep_ready,
     make_edges,
     rim::{Donor, MARGIN, RimPainter, Seen},
@@ -198,7 +199,7 @@ fn places_beyond_the_edge_are_taken_from_neighbours() {
 fn alone(source: &Path, steadied: &Arc<Steadied>) -> Pixels {
     let content = VisualContent::Media(segment(source.to_owned(), 0.0));
     let mut only = clip(1, content, VisualStyle::default());
-    only.steady = Some(steadied.clone());
+    only.steady = CameraPath::Ready(steadied.clone());
     let montage = timeline(vec![vec![only]]);
     let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
     let frame = renderer.render(&montage, seconds(0.1), CANVAS).unwrap();
@@ -352,7 +353,7 @@ fn hold_with_edges(name: &str, source: PathBuf) {
     let mut shown = |steady: &Arc<Steadied>, frame: usize| {
         let content = VisualContent::Media(segment(filmed.source.clone(), 0.0));
         let mut only = clip(1, content, VisualStyle::default());
-        only.steady = Some(steady.clone());
+        only.steady = CameraPath::Ready(steady.clone());
         let montage = timeline(vec![vec![only]]);
         let frame = renderer.render(&montage, moment(frame), CANVAS).unwrap();
         assert!(frame.issues.is_empty(), "{:?}", frame.issues);

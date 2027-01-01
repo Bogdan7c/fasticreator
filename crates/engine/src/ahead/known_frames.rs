@@ -158,6 +158,16 @@ impl KnownFrames {
         self.planned.tell(News::Arrived);
     }
 
+    /// Готово то, из чего рисуют: улучшенный файл, маска, накидка. Кадр, который его ждал, теперь другой, и рисовать его уже можно.
+    pub fn sources_arrived(&self) {
+        self.planned.tell(News::SourcesArrived);
+    }
+
+    /// Недостающее пишут теперь так: прежний формат не дался, или выбрали другой. Зовёт служба: окно могли и свернуть.
+    pub fn writes_with(&self, style: FilmStyle) {
+        self.planned.asks_again(|asked| asked.wish.style = style);
+    }
+
     /// Этим форматом кусок не вышел.
     pub fn lost(&self, print: StackPrint, format: FilmFormat) {
         self.planned.tell(News::Lost(print, format));
@@ -263,6 +273,8 @@ enum News {
     Weighed(Vec<StackPrint>, SeenAs),
     /// На полке прибавилось.
     Arrived,
+    /// Прибавилось того, из чего рисуют.
+    SourcesArrived,
     Lost(StackPrint, FilmFormat),
     Asked(u64, AskedRange),
     Unasked(u64),
@@ -278,6 +290,8 @@ struct Planner {
     costs: Option<FrameCosts>,
     /// Монтаж, который разобран последним.
     surveyed: Option<(Arc<Timeline>, Arc<Survey>)>,
+    /// С тех пор прибавилось того, из чего рисуют.
+    is_overdue: bool,
     /// Разбор до последней правки.
     before: Option<Arc<Survey>>,
     /// Что было известно о кусках до правок, по номерам.
@@ -305,6 +319,7 @@ impl Planner {
             from: Arc::clone(&from),
             costs: None,
             surveyed: None,
+            is_overdue: false,
             before: None,
             paces: HashMap::new(),
             seen: None,
@@ -317,18 +332,26 @@ impl Planner {
         }
     }
 
-    /// Разбирает монтаж, если он другой. `None` — спросили уже о следующем.
+    /// Разбирает монтаж, если он другой, а в прежнем — куски, которые ждали готового. `None` — спросили уже о следующем.
     fn survey(
         &mut self,
         montage: &Arc<Timeline>,
         is_stale: &dyn Fn() -> bool,
     ) -> Option<Arc<Survey>> {
-        if let Some((known, survey)) = &self.surveyed
+        if let Some((known, survey)) = &mut self.surveyed
             && Arc::ptr_eq(known, montage)
         {
+            // Правкой это не считают, и разбор до неё остаётся прежним.
+            if std::mem::take(&mut self.is_overdue)
+                && let Some(fresh) = survey.again(montage)
+            {
+                *survey = Arc::new(fresh);
+                self.marked_at = None;
+            }
             return Some(Arc::clone(survey));
         }
         let survey = Arc::new(Survey::until(montage, is_stale)?);
+        self.is_overdue = false;
         self.remember_paces();
         let known = self
             .surveyed
@@ -465,6 +488,7 @@ impl Planning for Planner {
             }
             // Считать заново велит уже сама новость.
             News::Arrived => {}
+            News::SourcesArrived => self.is_overdue = true,
             News::Lost(print, format) => {
                 self.failed.insert((print, format));
             }
@@ -483,6 +507,7 @@ impl Planning for Planner {
                 (self.surveyed, self.before) = (None, None);
                 self.paces.clear();
                 self.asked.clear();
+                self.unweighed.clear();
                 self.failed.clear();
                 self.marked_at = None;
                 let shelves = lock(&self.shelves).clone();

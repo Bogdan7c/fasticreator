@@ -43,11 +43,17 @@ fn words_of(
             "prepare the montage for playback",
         ),
         "sound.hear" => ("Listened to a sound", "listen to a sound"),
+        "cache.forget" => (
+            "Called off a part waiting to be prepared",
+            "call off a part waiting to be prepared",
+        ),
         "cache.clear" => ("Cleared part of the cache", "clear part of the cache"),
         "cache.tidy" => ("Tidied the cache", "tidy the cache"),
         "speech.transcribe" => ("Transcribed the speech", "transcribe the speech"),
         "speech.stop" => ("Stopped transcribing", "stop transcribing"),
         "voice.clean" => ("Cleaned a voice", "clean a voice"),
+        "voice.record" => ("Started a voice recording", "start a voice recording"),
+        "voice.stop" => ("Stopped the voice recording", "stop the voice recording"),
         "media.import" => ("Added files", "add files"),
         "drawing.import" => ("Added a drawing", "add a drawing"),
         "drawing.refresh" => (

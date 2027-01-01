@@ -343,7 +343,14 @@ pub enum VoiceAnswer {
     Cleaned,
     /// Дошла до этой доли и стоит, пока её не бросят или проверка не передумает.
     Stuck(f32),
+    /// Прежние минуты файла готовы, а на этой стоит.
+    StuckAt {
+        minute: u64,
+        share: f32,
+    },
     Failed(EngineError),
+    /// Падает.
+    Crashes,
 }
 
 /// Чистка голосов, которой распоряжается проверка: на диск ничего не ложится. Копия — та же самая чистка.
@@ -383,10 +390,18 @@ impl FakeVoices {
         Arc::new(move |_, voice, minute, watch| {
             own.now().asked.push((voice.source.clone(), minute));
             loop {
-                let answer = own.now().answer.clone();
+                let answer = match own.now().answer.clone() {
+                    VoiceAnswer::StuckAt { minute: last, .. } if minute < last => {
+                        VoiceAnswer::Cleaned
+                    }
+                    VoiceAnswer::StuckAt { share, .. } => VoiceAnswer::Stuck(share),
+                    answer => answer,
+                };
                 match answer {
+                    VoiceAnswer::StuckAt { .. } => unreachable!("разобрано выше"),
                     VoiceAnswer::Cleaned => return Ok(Box::new(|| Ok(()))),
                     VoiceAnswer::Failed(error) => return Err(NotCleaned::Engine(error)),
+                    VoiceAnswer::Crashes => panic!("проверка велела упасть"),
                     VoiceAnswer::Stuck(share) => {
                         if !watch(share) {
                             return Err(NotCleaned::Engine(EngineError::Cancelled));

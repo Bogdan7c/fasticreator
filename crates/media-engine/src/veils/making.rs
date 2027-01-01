@@ -4,18 +4,16 @@ use super::{
     cover::cover,
     flat::{FlatView, Gains, SAMPLES},
     optics::{Filming, FrameEdges, filming},
-    shelf::{Laid, Weaver, condemn, laid_on, path_of, tidy},
+    shelf::{Laid, Weaver, condemn, laid_on, path_by, tidy},
 };
 use crate::{
     error::{EngineError, Result},
+    fingerprint::SeenFile,
     render::study::{StudyDirection, StudyFit, StudyReader},
     timeline::{Veil, VeilFrame, VeilNeed},
 };
 use gpu::Gpu;
-use std::{
-    path::PathBuf,
-    sync::atomic::{AtomicBool, Ordering},
-};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Крупнее кадр не нужен: распрямлённый вид всё равно меньше.
 const LONGEST_SIDE: u32 = 1920;
@@ -73,25 +71,34 @@ pub fn make_now(
 
 /// Считает одну накидку, если её ещё нет. `watch` получает готовую долю и отвечает, продолжать ли.
 fn make(gpu: &Gpu, veil: &Veil, watch: &mut dyn FnMut(f32) -> bool) -> Result<()> {
+    let file = SeenFile::of(&veil.source)?;
     // Испорченную считают заново: одного имени на полке мало.
     match laid_on(veil) {
         Ok(Some(Laid::Ready(_))) => return Ok(()),
         Ok(Some(Laid::Hopeless(why))) => return Err(why),
         Ok(None) | Err(_) => {}
     }
-    let made = weave(gpu, veil, watch);
+    let made = weave(gpu, (veil, &file), watch);
     if let Err(why) = &made
-        && let Err(error) = condemn(veil, why)
+        && *why != EngineError::Cancelled
     {
-        // Ответ от этого не меняется: ролик просто посмотрят ещё раз.
-        eprintln!("Приговор накидке не записан: {error}");
+        // Ролик заменили посреди дела: неудача говорит о том, чего на месте уже нет.
+        file.check()?;
+        if let Err(error) = condemn((veil, &file), why) {
+            // Ответ от этого не меняется: ролик просто посмотрят ещё раз.
+            eprintln!("Приговор накидке не записан: {error}");
+        }
     }
     made
 }
 
-/// Смотрит весь ролик и кладёт накидку на полку.
-fn weave(gpu: &Gpu, veil: &Veil, watch: &mut dyn FnMut(f32) -> bool) -> Result<()> {
-    let path: PathBuf = path_of(veil)?;
+/// Смотрит весь ролик и кладёт накидку на полку. `file` — каким его застали.
+fn weave(
+    gpu: &Gpu,
+    (veil, file): (&Veil, &SeenFile),
+    watch: &mut dyn FnMut(f32) -> bool,
+) -> Result<()> {
+    let path = path_by(file, veil);
     let sure: Vec<VeilFrame> = veil
         .frames
         .iter()
@@ -161,6 +168,7 @@ fn weave(gpu: &Gpu, veil: &Veil, watch: &mut dyn FnMut(f32) -> bool) -> Result<(
         softness,
         ..filming
     };
+    file.check()?;
     weaver.write(&path, &filming, &without_blinks(&gains))
 }
 

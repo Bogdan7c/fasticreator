@@ -180,6 +180,23 @@ fn a_shown_montage_gets_its_copies_by_itself() {
     lab.stays_with(4);
 }
 
+/// Окно показало монтаж один раз и свернулось. О том, что копии готовы, узнают и без него: их ждёт следующее дело.
+#[test]
+fn a_hidden_window_learns_that_its_copies_are_ready() {
+    let lab = Lab::with_a_heavy_film();
+    lab.shows();
+    lab.weighs(1);
+    for started in 2..5 {
+        let part = lab.copies(started);
+        lab.writes(&part);
+    }
+    until("всё готово", || {
+        let plan = lab.known().proxies.settled();
+        plan.is_some_and(|plan| !plan.has_work() && plan.ready() == 3)
+    });
+    lab.stays_with(4);
+}
+
 /// Человек попросил о пробе, пока пишется копия. Копию бросают сразу, а когда проба кончилась, берутся за неё снова.
 #[test]
 fn a_copy_yields_to_what_a_person_asks_for() {
@@ -224,15 +241,12 @@ fn obstacles_hold_the_next_copy() {
     lab.shows();
     lab.weighs(1);
     let first = lab.copies(2);
-    lab.meets(Obstacles {
-        is_cache_full: true,
-        ..Default::default()
-    });
+    lab.fills_cache(true);
     lab.stays_with(2);
     assert_eq!(lab.maker.state().dropped, 0, "начатое доделывают");
     lab.writes(&first);
     lab.stays_with(2);
-    lab.meets(Obstacles::default());
+    lab.fills_cache(false);
     lab.copies(3);
     lab.meets(Obstacles {
         window_needs_helper: true,

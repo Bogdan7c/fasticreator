@@ -49,7 +49,10 @@ fn only_what_is_heard_makes_the_balance_outdated() {
         let gate = Gate::default();
         let bench = Bench::with(|tools| {
             let gate = Some(gate.clone());
-            tools.workshop = Arc::new(NoCard { gate });
+            tools.workshop = Arc::new(NoCard {
+                gate,
+                ..NoCard::default()
+            });
         });
         let before = bench.master();
         let job = bench.orders(bench.owner, balance::BALANCE, podcast());

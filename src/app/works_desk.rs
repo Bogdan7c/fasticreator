@@ -1,14 +1,22 @@
 //! Работы служб в кадре окна: что замечают, когда кончилась чья-нибудь работа, и чем делятся с фоном.
 use super::EditorApp;
-use crate::session::{
-    services::{
-        media::{
-            hear::HEAR,
-            pages::{drawings, tables},
+use crate::{
+    session::{
+        services::{
+            ahead::{
+                postponed::{FORGET, ForgetInput, Lack, Stage},
+                prepare::PREPARE,
+            },
+            media::{
+                hear::HEAR,
+                import::IMPORT,
+                pages::{drawings, tables},
+            },
+            relink::RELINK,
         },
-        relink::RELINK,
+        works::attention::{LookedAt, Sight},
     },
-    works::attention::{LookedAt, Sight},
+    state::works::{AwaitedNumber, AwaitedWork, WorkStage},
 };
 use std::time::Duration;
 
@@ -29,7 +37,8 @@ impl EditorApp {
                 RELINK => self.follow_done_relink(&done),
                 HEAR => self.follow_heard(&done),
                 drawings::REFRESH => self.follow_refreshed_drawing(&done),
-                tables::IMPORT | tables::REFRESH => self.follow_read_table(&done),
+                // Таблицей файл становится и при обычном ввозе, в том числе в ветку, которой на экране нет.
+                IMPORT | tables::IMPORT | tables::REFRESH => self.follow_read_table(&done),
                 _ => {}
             }
         }
@@ -48,6 +57,39 @@ impl EditorApp {
             // Программа могла и уйти, а работа её ещё считается.
             connector.map_or_else(|| "another program".to_owned(), |own| own.name)
         });
+        self.state.works.extend(self.waiting_ranges());
+    }
+
+    /// Отрезки, которым не хватило места или масок. Работы за ними сейчас нет, а просьба жива, и снять её можно тут же.
+    fn waiting_ranges(&self) -> Vec<AwaitedWork> {
+        let Some(doing) = self.engine_ports.works().doing(PREPARE) else {
+            return Vec::new();
+        };
+        let ranges = self.engine_ports.ahead().postponed.listed().into_iter();
+        let ranges = ranges.map(|own| AwaitedWork {
+            number: AwaitedNumber::Range(own.number),
+            doing,
+            stage: match own.stage {
+                Stage::Waits(Lack::Room) => WorkStage::LacksRoom,
+                Stage::Waits(Lack::Masks(_)) => WorkStage::LacksMasks,
+                Stage::Underway(share) => WorkStage::Underway { share },
+            },
+            counted: None,
+            // Просьба уже показывалась работой: мелькать здесь нечему.
+            age: Duration::MAX,
+        });
+        ranges.collect()
+    }
+
+    /// Stop в общей полосе.
+    pub(super) fn stop_awaited(&mut self, number: AwaitedNumber) {
+        match number {
+            AwaitedNumber::Order(number) => self.stop_order(number),
+            AwaitedNumber::Range(request) => {
+                // Чем кончилось, видно по самой полосе: просьба из неё уйдёт.
+                let _ = self.controller.order(FORGET, &ForgetInput { request });
+            }
+        }
     }
 
     /// Говорит фону, что сейчас на экране: можно ли занимать видеокарту, решает он сам. `now` — время окна в секундах.

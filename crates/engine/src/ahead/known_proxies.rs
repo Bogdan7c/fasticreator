@@ -103,6 +103,11 @@ impl KnownProxies {
         self.planned.of_shown()
     }
 
+    /// То же, но `None`, пока считают: за новое берутся только по досчитанному.
+    pub fn settled_of_shown(&self) -> Option<Arc<ProxyPlan>> {
+        self.planned.settled_of_shown()
+    }
+
     /// Последний составленный план, о каком бы монтаже ни спрашивали.
     pub fn plan(&self) -> Arc<ProxyPlan> {
         self.planned.plan()
@@ -148,8 +153,18 @@ impl KnownProxies {
 
     pub fn arrived(&self, part: &ProxyPart) {
         self.shelf().arrived(part);
-        // Новый план окно спросит само: перемену видно по номеру полки.
-        self.planned.call();
+        // План пересчитают сразу: от готового зависит следующее дело, а кадра окна можно и не дождаться.
+        let is_shown = self
+            .planned
+            .asks_again(|asked| asked.edition = asked.shelf.edition());
+        if !is_shown {
+            self.planned.call();
+        }
+    }
+
+    /// Лучший из форматов видеокарты теперь этот. Зовёт служба: окно могли и свернуть.
+    pub fn writes_with(&self, best: FilmFormat) {
+        self.planned.asks_again(|asked| asked.best = Some(best));
     }
 
     pub fn lost(&self, part: ProxyPart, recipe: FilmRecipe, why: HelperFailure) {
@@ -165,6 +180,13 @@ impl KnownProxies {
         self.kept().loss.take()
     }
 
+    /// С полки убрали лишнее: что на ней осталось, смотрят заново. Неудачи помнят дальше.
+    pub fn look_again(&self) {
+        self.shelf().look_again();
+        self.planned
+            .asks_again(|asked| asked.edition = asked.shelf.edition());
+    }
+
     /// Кеш чистили: и копии, и неудачи забываются.
     pub fn look_at_disk(&self) {
         self.shelf().look_again();
@@ -174,6 +196,7 @@ impl KnownProxies {
     /// Открыли другой проект: прежний монтаж ничего больше не просит.
     pub fn forget_project(&self) {
         self.planned.forget();
+        self.planned.tell(News::Closed);
         self.kept().loss = None;
     }
 
@@ -212,6 +235,8 @@ enum News {
     Lost(ProxyPart, FilmRecipe),
     /// Кеш чистили.
     Afresh,
+    /// Проект закрыли.
+    Closed,
 }
 
 struct Planner {
@@ -269,6 +294,8 @@ impl Planning for Planner {
                 }
             }
             News::Lost(part, recipe) => self.troubles.lost(part, recipe),
+            // Причину могли и устранить: в другом проекте с тем же файлом пробуют снова.
+            News::Closed => self.troubles = Troubles::default(),
             News::Afresh => {
                 self.troubles = Troubles::default();
                 if let Some(card) = &mut self.card {
@@ -437,15 +464,18 @@ mod tests {
         };
         bench.known.shelf().keep_unmade(part).unwrap();
         bench.known.arrived(part);
-        bench.known.seek(None, &rules());
+        // Окно молчит, а план всё равно новый.
         bench.until("готового", |plan| {
             plan.in_order(MediaTime::ZERO).is_empty()
         });
-        // Три плана и готовая копия.
-        assert_eq!(bench.called.load(Ordering::SeqCst), 4);
-        bench.known.seek(Some(&montage), &rules());
-        std::thread::sleep(Duration::from_millis(30));
-        assert_eq!(bench.called.load(Ordering::SeqCst), 4);
+        assert_eq!(bench.called.load(Ordering::SeqCst), 3, "по разу на план");
+        // Первый вопрос задали раньше, чем узнали видеокарту: вопрос теперь другой, и отвечают на него ещё раз, но только один.
+        for _ in 0..2 {
+            bench.known.seek(None, &rules());
+            bench.known.seek(Some(&montage), &rules());
+            std::thread::sleep(Duration::from_millis(30));
+            assert_eq!(bench.called.load(Ordering::SeqCst), 4);
+        }
         assert_eq!(bench.known.settled(), bench.known.of_shown());
     }
 

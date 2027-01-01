@@ -112,6 +112,13 @@ impl<P: Planning> Planned<P> {
         Arc::clone(&self.kept().plan)
     }
 
+    /// План монтажа на экране, если его уже досчитали. За новое берутся только по такому: в прежнем стоит и то, что с тех пор сделали.
+    pub fn settled_of_shown(&self) -> Option<Arc<P::Plan>> {
+        let kept = self.kept();
+        let is_settled = kept.asked.is_some() && kept.given == kept.heard;
+        is_settled.then(|| Arc::clone(&kept.plan))
+    }
+
     /// То же, но `None`, пока считают: судить по прежнему рано.
     pub fn settled(&self) -> Option<Arc<P::Plan>> {
         let kept = self.kept();
@@ -125,6 +132,21 @@ impl<P: Planning> Planned<P> {
             kept.asked = Some(question);
             self.ask(&mut kept, Ask::Shown);
         }
+    }
+
+    /// То же, но спрашивает не окно: переменилось то, что в прежнем вопросе записано. Окно могли и свернуть, и другого вопроса от него не дождаться. Ответ — есть ли монтаж на
+    /// экране: если нет, спрашивать не о чем. `change` зовут под замком, ему можно только помнить.
+    pub fn asks_again(&self, change: impl FnOnce(&mut P::Question)) -> bool {
+        let mut kept = self.kept();
+        let Some(mut question) = kept.asked.clone() else {
+            return false;
+        };
+        change(&mut question);
+        if kept.asked.as_ref() != Some(&question) {
+            kept.asked = Some(question);
+            self.ask(&mut kept, Ask::Shown);
+        }
+        true
     }
 
     /// Спрашивает о монтаже, которого на экране нет: ответ придёт один раз. Не пришёл — считать нечем.

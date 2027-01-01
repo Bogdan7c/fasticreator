@@ -7,7 +7,10 @@
 use super::nurse::ByTheRow;
 use crate::{
     cache_making::{CacheTask, Minder, Stop, Wish},
-    engine::{helper_channel::HelperFailure, helpers::Nurse},
+    engine::{
+        helper_channel::{HelperFailure, Skipped},
+        helpers::Nurse,
+    },
     session::works::underway::{Underway, left},
 };
 use kernel::reasons;
@@ -48,6 +51,14 @@ impl Watch for () {
     fn holds(&self, _: bool) {}
 }
 
+/// Чем помощник кончил, если ничего не сломалось.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Done {
+    Written,
+    /// Писать было нечего или рано.
+    Skipped(Skipped),
+}
+
 /// Делает дело от начала до конца. Внутренний ответ — чем кончил сам помощник, внешний отказ — ему и не дали: остановили работу или он не завёлся.
 pub(super) fn make(
     underway: &Underway<'_>,
@@ -55,7 +66,7 @@ pub(super) fn make(
     pace: Pace,
     watch: &dyn Watch,
     say: &mut dyn FnMut(f32),
-) -> Result<Result<(), HelperFailure>, Refusal> {
+) -> Result<Result<Done, HelperFailure>, Refusal> {
     let tools = underway.tools();
     let minder = ByTheRules {
         nurse: ByTheRow(underway),
@@ -73,7 +84,8 @@ pub(super) fn make(
         };
         watch.begins();
         match (tools.ahead.making)(task, &minder, say) {
-            Ok(()) => return Ok(Ok(())),
+            Ok(()) => return Ok(Ok(Done::Written)),
+            Err(Stop::Skipped(why)) => return Ok(Ok(Done::Skipped(why))),
             Err(Stop::Failed(failure)) => return Ok(Err(failure)),
             Err(Stop::NotStarted(why)) => {
                 let refusal = Refusal::new(RefusalCode::Failed);

@@ -104,6 +104,8 @@ pub struct UiState {
     pub last_notice: Option<String>,
     /// Подробность к нему: видна, когда на сообщение наведут мышь. В самой строке места мало.
     notice_detail: Option<String>,
+    /// Итог видео, который ждёт человека: пока эта строка висит, она не гаснет, а щелчок по ней открывает список.
+    pub exports_told: Option<String>,
     /// Идёт ли запись дороже обычной. Знак об этом виден всегда, а не только на странице «Diagnostics».
     pub is_recording_deeply: bool,
     /// Доля сделанного, пока считается баланс звука.
@@ -283,6 +285,7 @@ impl UiState {
             effect_source: _,
             shortcuts_open: _,
             last_notice: _,
+            exports_told: _,
             notice_detail: _,
             notice_since: _,
             // Ответы служб и имя файла: хозяин каждого заменяет его сам, как только посмотрит на новый документ.
@@ -489,7 +492,10 @@ impl UiState {
     /// Убирает прочитанное сообщение и говорит, сколько ещё висеть нынешнему.
     /// Отсчёт идёт с кадра, в котором сообщение впервые увидели.
     pub fn fade_notice(&mut self, now: f64) -> Option<std::time::Duration> {
-        self.last_notice.as_ref()?;
+        let shown = self.last_notice.as_ref()?;
+        if self.exports_told.as_ref() == Some(shown) {
+            return None;
+        }
         let since = *self.notice_since.get_or_insert(now);
         let left = NOTICE_SECONDS - (now - since);
         if left <= 0.0 {

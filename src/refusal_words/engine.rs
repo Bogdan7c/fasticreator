@@ -28,6 +28,9 @@ pub(super) fn engine_refusal_text(refusal: &EngineRefusal) -> String {
         EngineRefusal::NoPicture { file } => return format!("No picture in {file}"),
         EngineRefusal::NoSound { file } => return format!("No sound in {file}"),
         EngineRefusal::CannotDecode { file } => return format!("Cannot decode {file}"),
+        EngineRefusal::FileChanged { file } => {
+            return format!("{file} was replaced while it was being read. Try again.");
+        }
         EngineRefusal::BrokenEffect { effect } => {
             return format!("There is a mistake in the effect {effect}.");
         }
@@ -47,6 +50,7 @@ pub(super) fn engine_refusal_text(refusal: &EngineRefusal) -> String {
             );
         }
         EngineRefusal::FolderChanged => "The folder for this file was moved or replaced.",
+        EngineRefusal::OverSource => "The open project uses this file, so it was not replaced.",
         EngineRefusal::NotPlayable => "This project cannot be played.",
         EngineRefusal::NothingToTrack => {
             "There is too little detail here to track. Draw a box around a more distinct part."
@@ -73,6 +77,12 @@ pub(super) fn engine_refusal_text(refusal: &EngineRefusal) -> String {
             return format!(
                 "What passes in front of “{clip}” is not ready, and in the file the clip would lie on top of it. Select this clip, let it \
                  finish, then try again."
+            );
+        }
+        EngineRefusal::NotSteadied { clip, .. } => {
+            return format!(
+                "“{clip}” is not stabilized yet, and in the file it would shake. Select this clip, let its stabilization finish, or turn it off, \
+                 then try again."
             );
         }
         EngineRefusal::Cancelled => "Cancelled.",
@@ -164,6 +174,11 @@ mod tests {
         assert!(
             covered.starts_with("What passes in front of “Dancer” is not ready"),
             "{covered}"
+        );
+        let shaky = words(EngineError::NotSteadied { clip });
+        assert!(
+            shaky.starts_with("“Dancer” is not stabilized yet"),
+            "{shaky}"
         );
     }
 

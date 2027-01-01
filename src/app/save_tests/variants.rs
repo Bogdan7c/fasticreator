@@ -71,6 +71,7 @@ fn work_in_a_branch_that_is_not_shown_is_asked_about() {
     assert_eq!(app.save.question(), Some(PendingIntent::CloseWindow));
     app.apply_unsaved_answer(UnsavedAnswer::Cancel);
     app.apply_file_choice(FileMenuChoice::Open);
+    app.wait_for_opening();
     assert_eq!(app.save.question(), Some(PendingIntent::OpenProject));
     app.apply_unsaved_answer(UnsavedAnswer::Save);
     wait_for_save(&mut app);
@@ -119,6 +120,7 @@ fn every_branch_is_kept_before_their_version_is_opened() {
     let mut next = app_with_files(None, None, writer());
     next.keep_copies_in(places);
     next.answer_copy_question(CopyAnswer::Open);
+    next.wait_for_opening();
     assert_eq!(next.controller.variant(), made);
     assert_eq!(next.document().markers().len(), 2);
 }
@@ -183,7 +185,7 @@ fn closing_anyway_does_not_cover_the_next_edit_of_a_branch() {
             edit_by_another(&helper, made, 2.0).unwrap();
         }
         app.answer_homeless(HomelessAnswer::CloseAnyway);
-        assert_eq!(app.save.has_new_work(&app.controller), is_edited);
+        assert_eq!(app.save.has_new_work(), is_edited);
         let late = edit_by_another(&helper, made, 3.0).unwrap_err();
         let Refused::ByKernel(late) = late else {
             panic!("{late:?}");

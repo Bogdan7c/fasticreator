@@ -13,9 +13,10 @@ use super::{
     row::{AtOnce, Silence, Staff},
     service::{Service, WantedOrder, limit},
     tools::{Choices, Chosen, Memory},
+    underway::left,
 };
-use kernel::{Ear, Ending, Everywhere, Host, OwnJob, ProjectTurn, Waker, WeakHost};
-use protocol::RefusalCode;
+use kernel::{Ear, Ending, Everywhere, Host, OwnJob, ProjectTurn, Waker, WeakHost, reasons};
+use protocol::{Refusal, RefusalCode};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     panic::{AssertUnwindSafe, catch_unwind},
@@ -253,7 +254,7 @@ impl Follower {
                 self.forget();
             }
         }
-        self.note_ends();
+        self.note_ends(now.memory);
         let afresh = now.memory.afresh.told_to(&self.kind);
         if std::mem::replace(&mut self.afresh, afresh) != afresh {
             self.has_crashed = false;
@@ -340,8 +341,8 @@ impl Follower {
     }
 
     /// Чем кончилось начатое.
-    fn note_ends(&mut self) {
-        let (done, failures) = (&mut self.done, &mut self.failures);
+    fn note_ends(&mut self, memory: &Memory) {
+        let (done, failures, service) = (&mut self.done, &mut self.failures, &self.service);
         self.begun.retain(|key, job| {
             let Some(ending) = job.ending() else {
                 return true;
@@ -351,12 +352,25 @@ impl Follower {
                 Ending::Outdated => {}
                 // Делать было некому, и дело тут ни при чём.
                 Ending::Failed(refusal) if refusal.code == RefusalCode::Busy => {}
+                // Убрали ветку, для которой взялись, а само дело не сорвалось. Нужно ли оно ещё кому-нибудь, решат заново, и закажут его уже для одной из живых.
+                Ending::Failed(refusal) if is_about_a_gone_variant(refusal) => {}
                 Ending::Done => {
                     done.insert(key.clone());
                 }
-                Ending::Failed(_) | Ending::Cancelled => failures.note(key),
+                Ending::Failed(refusal) => {
+                    failures.note(key);
+                    service.will_not_retry(key, memory, refusal);
+                }
+                Ending::Cancelled => {
+                    failures.note(key);
+                    service.will_not_retry(key, memory, &left());
+                }
             }
             false
         });
     }
+}
+
+fn is_about_a_gone_variant(refusal: &Refusal) -> bool {
+    refusal.reason.as_deref() == Some(reasons::VARIANT_NOT_FOUND)
 }

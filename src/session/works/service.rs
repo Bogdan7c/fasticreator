@@ -30,7 +30,7 @@ use std::{
 };
 
 /// Под этим именем в итоге готовой работы лежит то, что заказчику стоит знать: `reason` и `why`, как у отказа.
-const WARNING: &str = "warning";
+pub const WARNING: &str = "warning";
 
 pub(super) trait Service: Send + Sync {
     fn capability(&self) -> Capability;
@@ -46,6 +46,8 @@ pub(super) trait Service: Send + Sync {
     fn read(&self, asked: &ReadingAsked<'_>, memory: &Memory) -> Result<Reading, Refusal>;
     /// За что она взялась бы сама.
     fn wanted<'a>(&'a self, now: &Situation<'a>) -> Vec<WantedOrder<'a>>;
+    /// Дело с этим ключом не вышло, и само за него ряд больше не возьмётся.
+    fn will_not_retry(&self, key: &str, memory: &Memory, why: &Refusal);
     /// Делает работу и сдаёт её. Осталось то, что сейчас не взяли, — отдаёт это.
     fn work(self: Arc<Self>, host: &Host, run: JobRun, desk: &Desk<'_>) -> Option<Held>;
     /// Называют ли входы всё, что служба прочитала: [`super::proof`].
@@ -339,6 +341,10 @@ impl<Own: Craft> Service for Of<Own> {
 
     fn read(&self, asked: &ReadingAsked<'_>, memory: &Memory) -> Result<Reading, Refusal> {
         self.0.read(asked, memory)
+    }
+
+    fn will_not_retry(&self, key: &str, memory: &Memory, why: &Refusal) {
+        self.0.will_not_retry(key, memory, why);
     }
 
     fn wanted<'a>(&'a self, now: &Situation<'a>) -> Vec<WantedOrder<'a>> {

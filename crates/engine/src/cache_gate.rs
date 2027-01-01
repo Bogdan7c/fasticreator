@@ -6,6 +6,8 @@
 //!
 //! Занимают полку на мгновение: перед новой попыткой, чтобы не начать её посреди стирания, и на время, пока готовое ищут на диске и объявляют. На всю работу занимать нельзя: она
 //! ждёт и видеокарту, и конца показа, а очистка простояла бы вместе с ней.
+//!
+//! Экспорт — другая программа, и номера полки она не видит. Поэтому за неё полки занимает редактор: [`CacheGates::keep_for_export`] — от просьбы вывести видео до его конца.
 use crate::cache_kind::CacheKind;
 use std::{
     cell::Cell,
@@ -31,6 +33,8 @@ struct Gates {
 #[derive(Clone, Copy, Debug, Default)]
 struct Gate {
     writers: usize,
+    /// Скольким экспортам нужна эта полка.
+    exports: usize,
     is_closed: bool,
     era: u64,
 }
@@ -53,9 +57,22 @@ impl CacheGates {
         self.shelves()[kind as usize].era
     }
 
-    /// То же обо всех полках сразу: стало другим — какую-то из них очищали.
-    pub fn eras(&self) -> u64 {
-        self.shelves().iter().map(|gate| gate.era).sum()
+    /// Занимает для экспорта все полки, откуда он берёт готовое, пока жив ответ. Ни очистка, ни уборка их не тронут, а начатая раньше уступит. Никого не ждёт и на диск не ходит:
+    /// звать можно и под кадром, в тот миг, когда просьбу взяли в очередь.
+    pub fn keep_for_export(&self) -> KeptForExport {
+        for gate in wanted_by_export(&mut self.shelves()) {
+            gate.exports += 1;
+        }
+        // Очистка, которая ещё ждёт своей полки, узнаёт об этом сразу.
+        self.0.changed.notify_all();
+        KeptForExport {
+            gates: self.clone(),
+        }
+    }
+
+    /// Нужна ли полка экспорту прямо сейчас.
+    pub(crate) fn is_kept_for_export(&self, kind: CacheKind) -> bool {
+        self.shelves()[kind as usize].exports > 0
     }
 
     /// Закрывает полку и ждёт, пока её отпустят, но не дольше `patience`. Отказ — полка снова открыта, и на ней всё по-прежнему.
@@ -71,22 +88,29 @@ impl CacheGates {
             is_late.set(Instant::now() >= until);
             is_late.get() || should_stop()
         };
-        let why = |()| match is_late.get() {
-            true => NotClosed::Held,
-            false => NotClosed::Stopped,
-        };
         let at = kind as usize;
+        // Экспорт ждать нечего: он идёт и часами. Спрашивают о нём под тем же замком, под которым полку закрывают: принятый в этот самый миг её уже занял.
+        let wait_for = |is_free: fn(&Gate) -> bool| {
+            let shelves =
+                self.wait_until(&gives_up, |all| all[at].exports > 0 || is_free(&all[at]));
+            match shelves {
+                Some(shelves) if shelves[at].exports > 0 => Err(NotClosed::Exporting),
+                Some(shelves) => Ok(shelves),
+                None if is_late.get() => Err(NotClosed::Held),
+                None => Err(NotClosed::Stopped),
+            }
+        };
         // Чужая очистка той же полки: стирают по очереди.
-        let shelves = self.wait_until(&gives_up, |all| !all[at].is_closed);
-        shelves.ok_or(()).map_err(why)?[at].is_closed = true;
+        wait_for(|gate| !gate.is_closed)?[at].is_closed = true;
         let mut closed = Closed {
             gates: self.clone(),
             kind,
             has_begun: false,
         };
-        let shelves = self.wait_until(&gives_up, |all| all[at].writers == 0);
-        drop(shelves.ok_or(()).map_err(why)?);
-        closed.begin();
+        let mut shelves = wait_for(|gate| gate.writers == 0)?;
+        shelves[at].era += 1;
+        closed.has_begun = true;
+        drop(shelves);
         Ok(closed)
     }
 
@@ -153,6 +177,43 @@ impl Drop for Writing {
     }
 }
 
+/// Полки, нужные экспорту, заняты: пока это значение живо, готового на них не стирают. Держат его от приёма просьбы до конца видео, чем бы оно ни кончилось.
+#[derive(Debug)]
+#[must_use = "полки свободны, как только это значение пропадёт"]
+pub struct KeptForExport {
+    gates: CacheGates,
+}
+
+impl KeptForExport {
+    /// Ждёт, пока с этих полок уйдёт очистка, начатая раньше: уступает она сразу, но уже стёртое экспорт обязан не застать наполовину. Зовут перед самым запуском экспорта и не
+    /// под кадром. `false` — бросить велели раньше.
+    #[must_use = "без этого экспорт читал бы то, что стирают"]
+    pub fn settle(&self, should_stop: &dyn Fn() -> bool) -> bool {
+        let is_open = |all: &Shelves<Gate>| {
+            let mut own = CacheKind::ALL
+                .into_iter()
+                .filter(|kind| kind.is_used_by_export());
+            own.all(|kind| !all[kind as usize].is_closed)
+        };
+        self.gates.wait_until(should_stop, is_open).is_some()
+    }
+}
+
+impl Drop for KeptForExport {
+    fn drop(&mut self) {
+        for gate in wanted_by_export(&mut self.gates.shelves()) {
+            gate.exports = gate.exports.saturating_sub(1);
+        }
+        self.gates.0.changed.notify_all();
+    }
+}
+
+fn wanted_by_export(shelves: &mut Shelves<Gate>) -> impl Iterator<Item = &mut Gate> {
+    let gates = CacheKind::ALL.into_iter().zip(shelves);
+    let own = gates.filter(|(kind, _)| kind.is_used_by_export());
+    own.map(|(_, gate)| gate)
+}
+
 /// Почему полку не закрыли.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NotClosed {
@@ -160,6 +221,8 @@ pub(crate) enum NotClosed {
     Stopped,
     /// Её так и не отпустили.
     Held,
+    /// Она нужна экспорту.
+    Exporting,
 }
 
 /// Полка закрыта: на ней стирают. Открывается сама, чем бы очистка ни кончилась.
@@ -169,13 +232,6 @@ pub(crate) struct Closed {
     kind: CacheKind,
     /// Дождались ли, пока её отпустят. Нет — на ней ничего и не тронули.
     has_begun: bool,
-}
-
-impl Closed {
-    fn begin(&mut self) {
-        self.has_begun = true;
-        self.gates.shelves()[self.kind as usize].era += 1;
-    }
 }
 
 impl Drop for Closed {
@@ -227,7 +283,11 @@ mod tests {
                 assert!(Instant::now() < deadline, "полку так и не закрыли");
                 thread::yield_now();
             }
-            assert_eq!(gates.eras(), 0, "полку ещё пишут, и стирать рано");
+            assert_eq!(
+                gates.era(CacheKind::Cutouts),
+                0,
+                "полку ещё пишут, и стирать рано"
+            );
             drop(gates.write(CacheKind::Frames, &never).unwrap());
             drop(writing);
             let closed = clearing.join().unwrap().unwrap();

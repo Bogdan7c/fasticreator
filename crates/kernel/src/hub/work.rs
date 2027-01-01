@@ -172,12 +172,33 @@ impl Hub {
     pub(crate) fn warrant_of(&mut self, run: &JobRun, now: Now) -> Option<Warrant> {
         let now = self.advance(now);
         let permit = self.jobs.permit_of(run)?;
-        self.confirm(&permit, now).ok()?;
+        self.warrant_on(permit, now).ok()
+    }
+
+    /// Разрешение дела на проверенном праве. Дальше ядро помнит его и пометит, когда право отберут или выйдет срок.
+    pub(crate) fn warrant_on(&mut self, permit: Permit, now: Now) -> Result<Warrant, Refusal> {
+        self.confirm(&permit, now)?;
         let warrant = Warrant::new(permit);
-        let client = self.clients.get_mut(warrant.client())?;
+        let closed = || Refusal::new(RefusalCode::Forbidden).because(reasons::CONNECTION_CLOSED);
+        let client = self.clients.get_mut(warrant.client()).ok_or_else(closed)?;
         client.warrants.retain(Warrant::is_held);
         client.warrants.push(warrant.clone());
-        Some(warrant)
+        Ok(warrant)
+    }
+
+    /// Чем кончилось разрешение дела. `None` — оно в силе.
+    pub(crate) fn lapse_of(&mut self, warrant: &Warrant, now: Now) -> Option<Refusal> {
+        let now = self.advance(now);
+        if !warrant.is_void() {
+            return None;
+        }
+        // Право могли уже вернуть: прежнему делу оно не достаётся, а причина тогда общая.
+        let returned = || Refusal::new(RefusalCode::Forbidden).because(reasons::NOT_GRANTED);
+        Some(
+            self.confirm(warrant.permit(), now)
+                .err()
+                .unwrap_or_else(returned),
+        )
     }
 
     /// Кто заказал эту работу. `None` — служба взялась сама.

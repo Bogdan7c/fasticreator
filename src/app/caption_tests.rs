@@ -237,6 +237,36 @@ fn subtitles_are_saved_as_the_viewer_sees_them() {
     assert!(message.contains("not saved"), "{message}");
 }
 
+/// Файл заменён, а диск не подтвердил, что новый переживёт обрыв питания. Человек узнаёт и то, что файл на месте, и это.
+#[cfg(unix)]
+#[test]
+fn doubts_of_the_disk_about_saved_subtitles_are_told() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let mut window = heard();
+    create(&mut window, "Full phrases");
+    let folder = TempDir::new("captions-doubt");
+    let file = folder.path().join("фильм.srt");
+    std::fs::write(&file, "прежние").unwrap();
+    let shut = |mode| {
+        let shut = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(folder.path(), shut).unwrap();
+    };
+    // Писать в папку можно, а открыть её саму, чтобы дождаться записи, — нет.
+    shut(0o300);
+    if std::fs::File::open(folder.path()).is_ok() {
+        // Администратору открыто всё.
+        return shut(0o700);
+    }
+    save_as(&mut window, vec![file.clone()]);
+    shut(0o700);
+    assert!(std::fs::read_to_string(&file).unwrap().contains("раз два"));
+    let notice = window.app().state.last_notice.clone().unwrap_or_default();
+    assert!(
+        notice.contains("Subtitles saved") && notice.contains("did not confirm"),
+        "{notice}"
+    );
+}
+
 /// Системное окно, в котором человек раз за разом набирает одно из заготовленных имён. Помнит, что ему предлагали.
 struct TypedNames {
     names: Mutex<VecDeque<PathBuf>>,

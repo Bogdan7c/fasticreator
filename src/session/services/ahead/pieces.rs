@@ -13,7 +13,12 @@ use crate::{
     },
     model::project::Project,
 };
-use media_engine::{detail::DetailLook, films::FilmStyle, stacks::StackPrint, timeline::PixelSize};
+use media_engine::{
+    detail::DetailLook,
+    films::{FilmCoder, FilmFormat, FilmStyle},
+    stacks::StackOrder,
+    timeline::PixelSize,
+};
 use std::path::Path;
 
 /// Плёнки, из которых рисуют готовые кадры.
@@ -118,17 +123,31 @@ impl Piece {
     }
 
     /// Какой кусок каких кадров рисуют. `None` — дело не о них, или каким он выйдет, ещё неизвестно.
-    pub const fn drawn(&self) -> Option<(FramesShelf, StackPrint)> {
+    pub const fn drawn(&self) -> Option<(FramesShelf, StackOrder)> {
         match self {
-            Self::Frames(FrameJob::Render(shelf, order)) => Some((*shelf, order.print)),
+            Self::Frames(FrameJob::Render(shelf, order)) => Some((*shelf, *order)),
             _ => None,
+        }
+    }
+
+    /// Каким форматом видеокарты это пишут. `None` — ничего не пишут или пишет процессор.
+    pub const fn written_by(&self) -> Option<FilmFormat> {
+        match self {
+            Self::Footage(_, style) => Some(style.format),
+            Self::Proxy(ProxyJob::Make { recipe, .. }) => match recipe.coder {
+                FilmCoder::Card(format) => Some(format),
+                FilmCoder::Processor(_) => None,
+            },
+            Self::Frames(FrameJob::Render(_, order)) => Some(order.style.format),
+            Self::UnseenFrames(own) => Some(own.style.format),
+            Self::Proxy(ProxyJob::Weigh { .. }) | Self::Frames(FrameJob::Weigh { .. }) => None,
         }
     }
 
     /// На какую полку это ляжет. `None` — дело ничего не пишет.
     pub const fn shelf(&self) -> Option<CacheKind> {
         match self {
-            Self::Footage(job, _) => Some(shelf_of(job.kind())),
+            Self::Footage(job, _) => Some(job.kind().shelf()),
             Self::Proxy(ProxyJob::Make { .. }) => Some(CacheKind::Proxies),
             Self::Frames(FrameJob::Render(shelf, _)) => Some(shelf.kind()),
             Self::UnseenFrames(own) => Some(own.shelf.kind()),
@@ -178,13 +197,5 @@ impl Piece {
     /// Мерят ли скорость кадра. Пока видеокарта занята другим, замер солжёт.
     pub const fn is_weighing_frames(&self) -> bool {
         matches!(self, Self::Frames(FrameJob::Weigh { .. }))
-    }
-}
-
-pub const fn shelf_of(kind: FootageKind) -> CacheKind {
-    match kind {
-        FootageKind::Clean => CacheKind::CleanFootage,
-        FootageKind::Detail => CacheKind::DetailedFootage,
-        FootageKind::Smooth => CacheKind::SmoothFrames,
     }
 }

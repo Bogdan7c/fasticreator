@@ -2,12 +2,17 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
 use crate::{
+    error::EngineError,
     films::{FilmCoder, FilmFormat, FilmQuality, FilmRate, FilmRecipe},
     render::{Detail, FrameRenderer, RenderPace},
     test_support::*,
     timeline::{MediaSegment, VisualStyle},
 };
-use std::{path::Path, sync::atomic::AtomicBool};
+use std::{
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
 
 const fn share(divisor: u32) -> ProxyScale {
     ProxyScale::Share {
@@ -336,16 +341,45 @@ fn a_wrong_coder_name_is_refused_and_leaves_nothing() {
 #[test]
 fn a_file_is_weighed_against_its_own_frame_rate() {
     let cancel = AtomicBool::new(false);
-    let pace = file_pace(&gpu(), &counter(), MediaTime::ZERO, &cancel).unwrap();
+    let mut quiet = |_| ();
+    let pace = file_pace(&gpu(), &counter(), MediaTime::ZERO, &cancel, &mut quiet).unwrap();
     let pace = pace.unwrap();
     let frame = pace.frame.as_secs_f64();
     assert!((frame - 1.0 / 30.0).abs() < 1e-3, "{frame}");
     assert!(!pace.takes.is_zero());
     // По одной картинке о темпе не судят.
     assert_eq!(
-        file_pace(&gpu(), &solid("FF0000"), MediaTime::ZERO, &cancel),
+        file_pace(
+            &gpu(),
+            &solid("FF0000"),
+            MediaTime::ZERO,
+            &cancel,
+            &mut quiet
+        ),
         Ok(None)
     );
+}
+
+/// Замер задерживают на каждом кадре, как это делает показ. Стояние кадру не приписывают: иначе лёгкий файл показался бы тяжёлым и получил бы ненужную копию. А остановка
+/// слышна сразу.
+#[test]
+fn a_weighed_file_does_not_answer_for_the_pauses() {
+    const PAUSE: Duration = Duration::from_millis(40);
+    let cancel = AtomicBool::new(false);
+    let mut told = 0;
+    let pace = file_pace(&gpu(), &counter(), MediaTime::ZERO, &cancel, &mut |_| {
+        told += 1;
+        std::thread::sleep(PAUSE);
+    });
+    let pace = pace.unwrap().unwrap();
+    assert!(told > 10, "о ходе сказано {told} раз");
+    assert!(pace.takes < PAUSE, "{pace:?}");
+    let mut told = 0;
+    let stopped = file_pace(&gpu(), &counter(), MediaTime::ZERO, &cancel, &mut |_| {
+        told += 1;
+        cancel.store(true, Ordering::Relaxed);
+    });
+    assert_eq!((stopped, told), (Err(EngineError::Cancelled), 1));
 }
 
 /// Настоящий кусок посреди файла, у которого кадры не попадают на границу.

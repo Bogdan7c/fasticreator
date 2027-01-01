@@ -8,7 +8,7 @@ mod section;
 mod shelf;
 mod worker;
 
-pub use worker::{Hearing, ListeningMeans, Sign, SpeechProgress};
+pub use worker::{HeardSpeech, Hearing, ListeningMeans, ListeningTurn, Sign, SpeechProgress};
 
 use crate::time::{MediaRange, MediaTime};
 use section::Section;
@@ -119,6 +119,12 @@ impl Transcripts {
     pub fn knows_hums(&self) -> bool {
         let sections = self.0.values().flat_map(BTreeMap::values);
         sections.flatten().all(|spoken| spoken.hums.is_some())
+    }
+
+    fn forget(&mut self, source: &Path) {
+        if self.0.contains_key(source) {
+            Arc::make_mut(&mut self.0).remove(source);
+        }
     }
 
     fn put(&mut self, source: &Path, section: Section, spoken: Vec<Spoken>) {

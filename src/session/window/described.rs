@@ -3,7 +3,7 @@ use kernel::reasons;
 use protocol::{
     ActsOn, Capability, CapabilityKind, HistoryEffect, NoInput, Right, Value, input_schema,
     output_schema,
-    window::{PlayerPlay, PlayerSeek, PointAt, WindowState},
+    window::{PlayerPlay, PlayerSeek, PointAt, RecordVoice, VoiceRecordingState, WindowState},
 };
 
 pub(super) const STATE: &str = "window.state";
@@ -11,8 +11,11 @@ pub(super) const POINT: &str = "window.point_at";
 pub(super) const PLAY: &str = "player.play";
 pub(super) const PAUSE: &str = "player.pause";
 pub(super) const SEEK: &str = "player.seek";
+pub(super) const RECORD: &str = "voice.record";
+pub(super) const STOP_RECORDING: &str = "voice.stop";
+pub(super) const VOICE: &str = "voice.recording";
 
-const ACTIONS: [&str; 4] = [POINT, PLAY, PAUSE, SEEK];
+const ACTIONS: [&str; 6] = [POINT, PLAY, PAUSE, SEEK, RECORD, STOP_RECORDING];
 
 pub(super) fn is_action(name: &str) -> bool {
     ACTIONS.contains(&name)
@@ -97,11 +100,48 @@ pub(super) fn actions() -> Vec<Capability> {
             input_schema::<PlayerSeek>(),
             &[&of_player, &[reasons::WINDOW_MOVED]],
         ),
+        Capability {
+            // Дубль ложится на монтаж сам, поэтому одного микрофона мало.
+            rights: vec![Right::Microphone, Right::EditDirectly],
+            ..action(
+                RECORD,
+                "Начинает запись голоса с места, где стоит плейхед: включает микрофон, отсчитывает три секунды и пускает монтаж. Человек видит отсчёт и подпись, кто её начал, и \
+                 обрывает её в любой миг. Дубль встаёт на монтаж одной правкой. Как идёт запись и чем кончилась, говорит voice.recording.",
+                input_schema::<RecordVoice>(),
+                &[&[
+                    reasons::WINDOW_BUSY,
+                    reasons::WINDOW_MOVED,
+                    reasons::VOICE_NO_PLACE,
+                ]],
+            )
+        },
+        Capability {
+            // Своё останавливают без прав, как и свою работу.
+            rights: Vec::new(),
+            ..action(
+                STOP_RECORDING,
+                "Заканчивает запись, которую вы же и начали: сказанное встаёт на монтаж, а во время отсчёта запись отменяется. Записи нет — ничего не меняет. Начатую человеком или \
+                 другой программой не трогает: window.busy.",
+                input_schema::<NoInput>(),
+                &[&[reasons::WINDOW_BUSY]],
+            )
+        },
     ]
 }
 
 pub(super) fn readings() -> Vec<Capability> {
-    vec![Capability {
+    let voice = Capability {
+        kind: CapabilityKind::Query,
+        output: output_schema::<VoiceRecordingState>(),
+        rights: vec![Right::ReadProject],
+        ..action(
+            VOICE,
+            "Идёт ли запись голоса, слышно ли микрофон и чем кончилась прошлая запись в этом проекте. Самого звука здесь нет, только его громкость.",
+            input_schema::<NoInput>(),
+            &[],
+        )
+    };
+    let state = Capability {
         kind: CapabilityKind::Query,
         output: output_schema::<WindowState>(),
         rights: vec![Right::ReadProject],
@@ -112,7 +152,8 @@ pub(super) fn readings() -> Vec<Capability> {
             input_schema::<NoInput>(),
             &[],
         )
-    }]
+    };
+    vec![state, voice]
 }
 
 /// Общая причина отказа у всех одна: окно ещё не показало ни одного кадра.

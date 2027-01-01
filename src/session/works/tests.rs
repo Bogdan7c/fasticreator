@@ -165,7 +165,7 @@ impl Bench {
         more: Option<Arc<dyn Service>>,
         change: impl FnOnce(&mut Tools),
     ) -> Self {
-        let desk = ExportDesk::new(Box::new(FakeRunner::default()), limits.exports_kept());
+        let desk = ExportDesk::alone(Box::new(FakeRunner::default()), limits.exports_kept());
         let models = FakeModels::default();
         let mut tools = fake::tools(Arc::new(NoCard::default()), &desk);
         tools.models = ModelShelf::new(Arc::new(models.clone()));
@@ -359,6 +359,20 @@ impl Bench {
             ServerMessage::Refused { refusal, .. } => Err(refusal),
             other => panic!("ждали ответа: {other:?}"),
         }
+    }
+
+    /// Просьба, которую приняли, а составить ещё не успели: окно просит именно так, и составляют их в своих потоках.
+    fn accepts(&self, action: &str, input: Value) -> kernel::Placing {
+        self.asked.set(self.asked.get() + 1);
+        let session = self.host.session();
+        let action = Action {
+            operation: OperationId::new(format!("ask-{}", self.asked.get())).unwrap(),
+            seen: Some(session.view(self.owner).unwrap().event),
+            action: action.to_owned(),
+            input,
+        };
+        let accepted = session.begin_order(self.owner, action, Default::default());
+        accepted.unwrap()
     }
 
     fn orders(&self, link: Link, action: &str, input: Value) -> JobId {

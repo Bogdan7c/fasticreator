@@ -240,6 +240,20 @@ fn what_only_the_owner_may_touch_stays_closed() {
     assert_eq!(entry("noise.strength")["schema"]["maximum"], 100);
     // О памяти окна не говорят вовсе.
     assert!(!list.to_string().contains("library_width"));
+    // Описание ответа называет все поля, которые в нём бывают: иначе пропажу поля разница описаний не покажет.
+    let known = helper.capabilities().unwrap().list;
+    let known = known.iter().find(|own| own.id == "settings.list").unwrap();
+    let described = known.output["items"]["properties"].as_object().unwrap();
+    let required = known.output["items"]["required"].as_array().unwrap();
+    for entry in list.as_array().unwrap() {
+        let fields = entry.as_object().unwrap();
+        assert!(
+            fields.keys().all(|name| described.contains_key(name)),
+            "{entry}"
+        );
+        let is_there = |name: &Value| fields.contains_key(name.as_str().unwrap());
+        assert!(required.iter().all(is_there), "{entry}");
+    }
 
     let app = bench.window.app();
     app.change_settings(|own| own.black_box.keep_last_seconds = 90);

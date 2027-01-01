@@ -14,7 +14,7 @@
 //!
 //! У той, что берётся за дело сама, сверяют и ключи: вход у дела прежний, а ключ стал другим — после каждой правки его заказывали бы заново, и неудачное тоже.
 use super::{
-    craft::{About, Asking, Craft, End, Goods, Inputs, Made},
+    craft::{About, Asking, Craft, End, Goods, Inputs, Made, RequestNumber},
     drafts::Ready,
     fake::{self, NoCard},
     helpers::Helpers,
@@ -77,7 +77,7 @@ impl Stage {
         lacks: impl IntoIterator<Item = &'a [&'a str]>,
     ) -> Trial {
         let lacks = lacks.into_iter().flatten();
-        let desk = ExportDesk::new(Box::new(FakeRunner::default()), 1);
+        let desk = ExportDesk::alone(Box::new(FakeRunner::default()), 1);
         Trial::On(Box::new(Self {
             film,
             input,
@@ -333,7 +333,7 @@ fn why(refusal: &Refusal) -> Option<String> {
 impl<'a> Lab<'a> {
     fn of(stage: &'a Stage) -> Self {
         let limits = ClientSettings::default();
-        let desk = ExportDesk::new(Box::new(FakeRunner::default()), 1);
+        let desk = ExportDesk::alone(Box::new(FakeRunner::default()), 1);
         let engine = EnginePorts::new(stage.tools.clone(), fake::settings(), desk, &limits);
         let host = crate::session::start(
             Opened::new(stage.film.clone()),
@@ -373,10 +373,15 @@ impl<'a> Lab<'a> {
             remembered: None,
             files: Vec::new(),
             rights: Vec::new(),
+            permit: None,
             jobs_at_most: usize::MAX,
         };
         let models = self.stage.tools.models.known().catalogue();
-        let asking = Asking::new(&asked, models, &self.stage.settings);
+        let asking = Asking::new(
+            (&asked, RequestNumber::next()),
+            models,
+            &self.stage.settings,
+        );
         let orders = match compose(service, &self.stage.input, &asking)? {
             Acted::Ordered(order) => vec![*order],
             Acted::OrderedAll(series) => series.jobs.into_iter().map(|own| own.order).collect(),

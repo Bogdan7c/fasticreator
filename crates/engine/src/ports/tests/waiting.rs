@@ -4,7 +4,10 @@ use super::{
     orders::listed,
     *,
 };
-use crate::export::{ExportPhase, RunEvent};
+use crate::{
+    cache_kind::CacheKind,
+    export::{ExportPhase, RunEvent, Unimproved},
+};
 use media_engine::error::EngineError;
 use std::{os::unix::fs::symlink, path::PathBuf};
 
@@ -159,6 +162,32 @@ fn a_video_that_is_already_written_is_done_despite_a_cancel() {
     bench.runner.send(RunEvent::Finished);
     let done = program.wait_for_job(job, JobState::is_over);
     assert!(matches!(done.state, JobState::Done { .. }), "{done:?}");
+}
+
+/// Файл вышел, но не всё в нём улучшено: заказчик узнаёт об этом из итога, а имён клипов в нём нет.
+#[test]
+fn a_video_says_which_clips_were_left_as_filmed() {
+    let bench = Bench::new(drawn_film());
+    let program = bench.program("maker", &TO_EXPORT);
+    let input = json!({ "path": target(&bench, "film.mp4") });
+    let job = job_of(&program.act("one", "export.video", input).unwrap());
+    wait_for_start(&bench, 1);
+    let left = Unimproved {
+        clip: 7,
+        name: "Отпуск".to_owned(),
+        lacks: vec![CacheKind::CleanFootage, CacheKind::DetailedFootage],
+    };
+    bench.runner.send(RunEvent::Unimproved(vec![left]));
+    bench.runner.send(RunEvent::Finished);
+    let done = program.wait_for_job(job, JobState::is_over);
+    let JobState::Done {
+        result: Some(result),
+    } = done.state
+    else {
+        panic!("ждали готового");
+    };
+    let expected = json!([{ "clip": "clip:7", "lacks": ["clean-footage", "detailed-footage"] }]);
+    assert_eq!(result["unimproved"], expected);
 }
 
 /// Экспорт программы сорвался, человек запустил его снова из своего списка. Программа узнаёт о своём срыве, а не о чужом

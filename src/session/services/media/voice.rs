@@ -38,7 +38,10 @@ use protocol::{ActsOn, HistoryEffect, Refusal, RefusalCode, Right, VariantId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 pub const CLEAN: &str = "voice.clean";
 const STATUS: &str = "voice.status";
@@ -104,12 +107,12 @@ fn look_at_shelf(
     file: &VoiceFile,
     minutes: &[u64],
     underway: &Underway<'_>,
-) -> Result<(), Refusal> {
+) -> Result<(), NotCleaned> {
     let voices = &underway.tools().media.memory.voices;
-    let _writing = shelf_for(underway).map_err(|_| left())?;
+    let _writing = shelf_for(underway)?;
     for minute in voices.missing(voice, minutes) {
         if underway.should_stop() {
-            return Err(left());
+            return Err(NotCleaned::Engine(EngineError::Cancelled));
         }
         if is_clean(file, minute) {
             voices.is_ready(voice, minute);
@@ -118,7 +121,7 @@ fn look_at_shelf(
     Ok(())
 }
 
-/// Чем кончится работа, если минуты нет.
+/// Чем кончится работа, если минуты нет. Сюда сходятся все отказы: память о голосе не должна остаться при «ещё идёт».
 fn not_cleaned(why: NotCleaned, errand: &VoiceErrand, voices: &CleanVoices) -> Refusal {
     let refusal = match why {
         NotCleaned::Engine(EngineError::Cancelled) => {
@@ -145,6 +148,43 @@ fn need_of(document: &Project, clip: ClipId) -> Option<VoiceToClean> {
 fn print(minutes: &[u64]) -> u64 {
     let ends = minutes.iter().min().zip(minutes.iter().max());
     ends.map_or(0, |(first, last)| first << 32 | last)
+}
+
+/// Начало ключа всех дел этого голоса.
+fn key_of(voice: &Voice) -> String {
+    let file = voice.source.display();
+    let Voice {
+        channels, revision, ..
+    } = voice;
+    format!("{file}@{revision}x{channels}/")
+}
+
+/// Чистит всё заказанное, чего на полке ещё нет.
+fn clean(errand: &VoiceErrand, underway: &Underway<'_>) -> Result<(), NotCleaned> {
+    let tools = underway.tools();
+    let (voices, voice) = (&tools.media.memory.voices, &errand.voice);
+    let shelves = tools.workshop.shelves().map_err(NotCleaned::Refused)?;
+    let file = voice.on(&shelves.voices);
+    look_at_shelf(voice, &file, &errand.around, underway)?;
+    loop {
+        // Полку могли очистить и посреди дела: пока чистили одну минуту, пропали прежние.
+        let missing = voices.missing(voice, &errand.minutes);
+        if missing.is_empty() {
+            return Ok(());
+        }
+        for (done, minute) in missing.iter().copied().enumerate() {
+            let before = done as f32 / missing.len() as f32;
+            let mut watch = |share: f32| {
+                voices.is_at(voice, minute, share);
+                underway.report_in_loop(before + share / missing.len() as f32);
+                !underway.should_stop()
+            };
+            let keep = (tools.media.cleaner)(underway, &file, minute, &mut watch)?;
+            let _writing = shelf_for(underway)?;
+            keep().map_err(NotCleaned::Engine)?;
+            voices.is_ready(voice, minute);
+        }
+    }
 }
 
 impl Craft for CleanVoice {
@@ -208,8 +248,12 @@ impl Craft for CleanVoice {
             needs.map(move |need| (frozen, need))
         });
         let needs: Vec<_> = needs.collect();
-        let asked = needs.iter().map(|(_, need)| need.voice.clone()).collect();
-        voices.turn_to(now.open.project, &asked);
+        let mut asked = HashMap::<Voice, HashSet<_>>::new();
+        for (frozen, need) in &needs {
+            let clips = asked.entry(need.voice.clone()).or_default();
+            clips.insert((frozen.variant, need.clip));
+        }
+        voices.turn_to(now.open.project, asked);
         let mut seen = HashSet::new();
         let mut wanted = Vec::new();
         for (frozen, need) in needs {
@@ -222,11 +266,7 @@ impl Craft for CleanVoice {
                 if !seen.insert((voice.clone(), minute)) {
                     continue;
                 }
-                let file = voice.source.display();
-                let Voice {
-                    channels, revision, ..
-                } = &voice;
-                let key = format!("{file}@{revision}x{channels}/{minute}#{attempt}");
+                let key = format!("{}{minute}#{attempt}", key_of(&voice));
                 let around = Arc::clone(&missing);
                 wanted.push(Wanted::new(key, move || {
                     let errand = VoiceErrand {
@@ -241,6 +281,11 @@ impl Craft for CleanVoice {
             }
         }
         wanted
+    }
+
+    fn will_not_retry(&self, key: &str, memory: &Memory, why: &Refusal) {
+        let is_own = |voice: &Voice| key.starts_with(&key_of(voice));
+        memory.media.voices.is_given_up(is_own, why);
     }
 
     /// Сам файл и то, что эти минуты ещё велено чистить.
@@ -271,33 +316,9 @@ impl Craft for CleanVoice {
     }
 
     fn make(&self, errand: &VoiceErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
-        let tools = underway.tools();
-        let (voices, voice) = (&tools.media.memory.voices, &errand.voice);
-        let file = voice.on(&tools.workshop.shelves()?.voices);
-        look_at_shelf(voice, &file, &errand.around, underway)?;
-        loop {
-            // Полку могли очистить и посреди дела: пока чистили одну минуту, пропали прежние.
-            let missing = voices.missing(voice, &errand.minutes);
-            if missing.is_empty() {
-                break;
-            }
-            for (done, minute) in missing.iter().copied().enumerate() {
-                let before = done as f32 / missing.len() as f32;
-                let mut watch = |share: f32| {
-                    voices.is_at(voice, minute, share);
-                    underway.report_in_loop(before + share / missing.len() as f32);
-                    !underway.should_stop()
-                };
-                let cleaned = (tools.media.cleaner)(underway, &file, minute, &mut watch);
-                let kept = cleaned.and_then(|keep| {
-                    let _writing = shelf_for(underway)?;
-                    keep().map_err(NotCleaned::Engine)?;
-                    voices.is_ready(voice, minute);
-                    Ok(())
-                });
-                kept.map_err(|why| not_cleaned(why, errand, voices))?;
-            }
-        }
+        let memory = &underway.tools().media.memory;
+        let cleaned = clean(errand, underway);
+        cleaned.map_err(|why| not_cleaned(why, errand, &memory.voices))?;
         let mut told = Map::from_iter([(MINUTES.to_owned(), json!(errand.minutes))]);
         told.extend(
             errand
@@ -305,7 +326,7 @@ impl Craft for CleanVoice {
                 .map(|clip| (CLIP.to_owned(), json!(clip.name()))),
         );
         // Час голоса — больше гигабайта: пора посмотреть, умещается ли кеш в предел.
-        tools.media.memory.cache.has_grown();
+        memory.cache.has_grown();
         Ok(Made::told(told))
     }
 

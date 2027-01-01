@@ -185,7 +185,7 @@ impl LastWork {
     }
 
     /// Останавливает экспорты и ждёт, пока помощник уйдёт.
-    fn stop_exports(&self) {
+    pub(super) fn stop_exports(&self) {
         self.exports.queue().stop_all(HELPER_LEAVES_WITHIN);
         // Очередь двигают и дальше: зависшего помощника останавливает она.
         let until = Instant::now() + HELPER_LEAVES_WITHIN + Duration::from_millis(500);
@@ -279,7 +279,6 @@ impl EditorApp {
             return Farewell::PersonDecides;
         }
         self.shut_down();
-        self.last_work.stop_exports();
         Farewell::Done
     }
 
@@ -288,7 +287,6 @@ impl EditorApp {
     pub(crate) fn end_without_a_window(&mut self) {
         if self.end_by_system() == Farewell::PersonDecides {
             self.shut_down();
-            self.last_work.stop_exports();
         }
     }
 }

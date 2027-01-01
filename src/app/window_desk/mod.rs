@@ -10,11 +10,13 @@
 //! | `named` | Объекты, которые назвала программа: где они и открыты ли |
 //! | `wishes` | Дорога просьбы: тот ли проект, свободен ли человек и там ли он, где его видели |
 //! | `playing` | Пустить показ и встать на время: проверяют всё заранее и кончают той же функцией, что рука |
+//! | `recording` | Запись голоса по просьбе: на виду у человека, и обрывает её он |
 //! | `pointing` | Указать на что-то: подсветка, подпись и то, что человек делает, нажав на неё |
 mod busy;
 mod named;
 mod playing;
 mod pointing;
+mod recording;
 mod sight;
 mod wishes;
 
@@ -108,6 +110,7 @@ impl EditorApp {
     }
 
     fn tell_window_because(&mut self, context: &Context, cause: Cause) {
+        self.tell_voice();
         let settings = self.workspace.settings();
         // Снимок готов раньше, чем дверь впустит первого: за открывающейся дверью ждать первого кадра не приходится.
         if !settings.door.lets_someone_in() && !self.door.is_open() {

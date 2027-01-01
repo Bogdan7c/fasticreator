@@ -170,10 +170,17 @@ fn a_file_that_cannot_be_enlarged_says_so_and_does_not_stop_the_rest() {
     toggle(&mut window, "Restore detail");
     window.click("Smooth");
     calm(&mut window);
-    ordered(&mut window);
+    let first = ordered(&mut window);
+    ends(&mut window, Err(Stop::from("Broken".to_owned())));
+    // После неудачи формат записи проверяют заново.
+    ends(&mut window, Ok(()));
+    calm(&mut window);
+    // Не вышел один кусок, и о соседнем это ничего не говорит: пробуют и его.
+    let second = ordered(&mut window);
+    assert_ne!(first.number, second.number);
     ends(&mut window, Err(Stop::from("Broken".to_owned())));
     says(&mut window, "Detail cannot be restored in this file.");
-    // После неудачи формат записи проверяют заново.
+    // Подставной помощник итогов пробы не пишет, и формат снова под подозрением.
     ends(&mut window, Ok(()));
     calm(&mut window);
     // Плавность не ждёт вечно.

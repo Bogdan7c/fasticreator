@@ -8,7 +8,7 @@ use crate::{
         creative::{EffectKind, UnknownEffect},
         ids::ClipId,
     },
-    saving::SaveEvent,
+    session::project::{ProjectFile, SaveEvent},
     test_support::sample_effect,
 };
 use egui::Vec2;
@@ -139,13 +139,15 @@ fn an_opened_project_names_its_missing_effects_once() {
     }
     let parting = app.controller.host().parting_with_all();
     app.apply_save_events(&mut vec![SaveEvent::ProjectOpened {
-        path: "film.fcreator".into(),
-        place: crate::project_file::OwnFile::at("film.fcreator".as_ref()).into(),
-        document: Box::new(document.into()),
-        identity: None,
-        view: Default::default(),
-        written_at: None,
-        lost: Vec::new(),
+        file: Box::new(ProjectFile {
+            path: "film.fcreator".into(),
+            place: crate::project_file::OwnFile::at("film.fcreator".as_ref()).into(),
+            document: document.into(),
+            identity: None,
+            view: Default::default(),
+            written_at: None,
+            lost: Vec::new(),
+        }),
         parting,
     }]);
     let notice = app.state.last_notice.clone().unwrap();

@@ -139,8 +139,8 @@ pub struct Settings {
     pub handles_from: u64,
 }
 
-/// Каким по счёту в этой сессии открыт проект. По нему отличают ответы о нынешнем от опоздавших ответов о прежнем.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// Каким по счёту в этой сессии открыт проект. По нему отличают ответы о нынешнем от опоздавших ответов о прежнем: больше тот, что открыт позже.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ProjectTurn(pub(super) u64);
 
 impl ProjectTurn {

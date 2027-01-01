@@ -16,8 +16,8 @@ use crate::{
     editor::{EditorAction, EditorCommand},
     model::time::Time,
     project_file::AtomicProjectWriter,
-    saving::{PendingIntent, UnsavedChoice},
     session::door::{Access, DoorAction, DoorAnswer, DoorSettings, GateView, Level, Profile, What},
+    session::project::{PendingIntent, UnsavedChoice},
     state::settings_window::SettingsPage,
     test_support::TempDir,
     ui::{
@@ -600,7 +600,10 @@ fn an_edit_confirmed_just_before_the_replacement_is_not_lost() {
             PendingIntent::OpenProject => app.save.request_open(controller, events),
             _ => app.save.request_new(controller, events),
         }
-        assert!(!app.save_events.is_empty(), "замена уже решена");
+        // Файл уже прочитан, и замена решена, но окно её ещё не исполнило.
+        while app.save_events.is_empty() {
+            app.save.pump(&mut app.controller, &mut app.save_events);
+        }
         let before = app.document().markers().len();
         let refused = mark(&helper, "4s").unwrap_err();
         assert_eq!(refused.reason(), Some(reasons::WINDOW_BUSY));
@@ -691,6 +694,7 @@ fn an_edit_made_while_the_person_picks_a_file_is_not_lost() {
     assert_eq!(app.save.question(), Some(PendingIntent::OpenProject));
     // Человек согласился её потерять: второй раз не спрашивают.
     answer(app, UnsavedChoice::Discard);
+    app.wait_for_opening();
     bench.window.settle();
     assert_eq!(bench.window.app().save.question(), None);
     assert_eq!(bench.markers(), before);

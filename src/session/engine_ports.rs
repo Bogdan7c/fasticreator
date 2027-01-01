@@ -72,9 +72,10 @@ impl EnginePorts {
     pub fn absent(settings: Choices) -> anyhow::Result<Self> {
         let limits = ClientSettings::default();
         let runner = HelperProcess::new(Arc::new(|| ()));
-        let desk = ExportDesk::new(Box::new(runner), limits.exports_kept());
-        let attention = Attention::new(desk.clone());
         let cache = CacheCare::of("/nonexistent".into());
+        let gates = cache.gates().clone();
+        let desk = ExportDesk::new(Box::new(runner), limits.exports_kept(), gates);
+        let attention = Attention::new(desk.clone());
         let afresh = Afresh::default();
         let tools = Tools {
             ahead: Ahead::of_helpers(

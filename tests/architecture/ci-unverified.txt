@@ -46,6 +46,7 @@ media-engine::proxies::tests::a_file_that_changed_gets_no_old_copy | видео�
 media-engine::proxies::tests::a_forbidden_file_is_shown_from_the_original_even_with_a_copy | видеоблок | кадры из файла декодируются только через VAAPI
 media-engine::proxies::tests::a_frame_is_found_by_its_own_time_across_the_joint_of_parts | видеоблок | кадры из файла декодируются только через VAAPI
 media-engine::proxies::tests::a_spoiled_copy_gives_way_to_the_original | видеоблок | кадры из файла декодируются только через VAAPI
+media-engine::proxies::tests::a_weighed_file_does_not_answer_for_the_pauses | видеоблок | кадры из файла декодируются только через VAAPI
 media-engine::render::exposure_tests::fast_frames_melt_together_in_video_memory_too | видеоблок | кадры из файла декодируются только через VAAPI
 media-engine::render::exposure_tests::slow_motion_flows_in_video_memory_too | видеоблок | кадры из файла декодируются только через VAAPI
 media-engine::render::nested_tests::copies_of_a_compound_read_a_file_each_in_its_own_place | видеоблок | кадры из файла декодируются только через VAAPI
@@ -98,7 +99,6 @@ media-engine::render::catalog_tests::the_trial_finds_the_heaviest_option | на�
 media-engine::render::machine::tests::the_trial_knows_the_price_of_a_step | нагрузка | замеренная цена шага растёт, когда ядра заняты
 media-engine::a_frozen_program_a_lost_window_and_a_silent_card_are_each_told | нагрузка | голодный проигрыватель запинается и там, где его не просили
 media-engine::the_records_name_the_stage_that_was_slow | нагрузка | голодный проигрыватель перескакивает нарочно замедленный кадр
-media-engine::tracking::tests::worker_reports_on_the_way_and_can_be_stopped | нагрузка | фоновый счёт успевает дойти до конца раньше, чем его остановят
 media-engine::transcript::tests::a_heard_file_is_never_heard_again | нагрузка | крошечная сеть распознавания на программной карте не укладывается в ожидание
 media-engine::transcript::tests::closing_at_once_keeps_the_heard_text | нагрузка | крошечная сеть распознавания на программной карте не укладывается в ожидание
 media-engine::transcript::tests::stored_text_is_shown_without_listening | нагрузка | крошечная сеть распознавания на программной карте не укладывается в ожидание

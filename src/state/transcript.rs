@@ -79,6 +79,8 @@ pub struct GapsView {
     pub skipped: Arc<HashSet<GapKey>>,
     /// Сейчас звучит монтаж, каким он станет.
     pub is_on_trial: bool,
+    /// Расслышано ли всё, что в монтаже есть сейчас.
+    pub is_heard: bool,
 }
 
 /// Есть ли на монтаже музыка и что с ней делать, когда вырезают слова.

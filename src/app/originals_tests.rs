@@ -2,11 +2,13 @@
 use super::*;
 use crate::{
     app::{
-        cache_stand::{ends, until},
+        cache_stand::{does, ends, until},
         editing_tests::Window,
         frames_desk::tests::Bench,
     },
     cache_making::Stop,
+    editor::EditorCommand,
+    engine::cache_kind::CacheKind,
     model::time::Time,
 };
 use egui::{Key, Modifiers};
@@ -150,4 +152,125 @@ fn a_failure_is_said_and_the_picture_stays_live() {
         started,
         "второй раз не пробуют"
     );
+}
+
+/// Монтаж поправили и тут же нажали Original. Прежний план говорит, что всё готово, но он о другом монтаже: показывать ещё нечего.
+#[test]
+fn a_plan_of_the_montage_before_the_edit_is_not_believed() {
+    let mut bench = Bench::new("originals-stale");
+    bench.window.seek(0.5);
+    bench.window.press(Modifiers::NONE, Key::I);
+    bench.window.seek(2.5);
+    bench.window.press(Modifiers::NONE, Key::O);
+    bench.window.click("Original");
+    bench.window.settle();
+    bench.finish();
+    until(&mut bench.window, "показа", |window| {
+        checked(window).is_some_and(|check| check.work == OriginalsWork::Ready)
+    });
+    bench.window.click("Original");
+    bench.window.settle();
+    let device = device(&mut bench.window);
+    bench
+        .window
+        .app()
+        .apply_transport_action(TransportAction::Pause);
+    bench.window.settle();
+    let app = bench.window.app();
+    let clip = app.document().tracks()[0].clips()[0].id();
+    let mut style = app.document().clip(clip).unwrap().style().clone();
+    style.opacity = 50.0;
+    app.apply_command(EditorCommand::SetClipStyle { clip, style });
+    app.toggle_originals();
+    bench.window.harness.step();
+    let work = checked(&mut bench.window).unwrap().work;
+    assert!(matches!(work, OriginalsWork::Rendering(_)), "{work:?}");
+    assert_ne!(device.state().phase, PlaybackPhase::Playing);
+    bench.finish();
+    until(&mut bench.window, "показа", |window| {
+        checked(window).is_some_and(|check| check.work == OriginalsWork::Ready)
+    });
+}
+
+/// Кадры посчитаны все, а файл ещё дописывают. Играть с диска пока нечего.
+#[test]
+fn everything_counted_is_not_everything_written() {
+    let mut bench = Bench::new("originals-written");
+    bench.window.seek(0.5);
+    bench.window.press(Modifiers::NONE, Key::I);
+    bench.window.seek(2.5);
+    bench.window.press(Modifiers::NONE, Key::O);
+    bench.window.click("Original");
+    bench.window.settle();
+    bench.draws();
+    does(&mut bench.window, 1.0);
+    says(&mut bench.window, "Original · rendering 100%");
+    let work = checked(&mut bench.window).unwrap().work;
+    assert_eq!(work, OriginalsWork::Rendering(1.0));
+    let device = device(&mut bench.window);
+    assert_ne!(device.state().phase, PlaybackPhase::Playing);
+    bench.finish();
+    until(&mut bench.window, "показа", |window| {
+        checked(window).is_some_and(|check| check.work == OriginalsWork::Ready)
+    });
+}
+
+/// Отрезок доиграл и должен пойти сначала, а кадров на полке уже нет. Повтор ждёт готового так же, как и первый запуск, и начинается сам.
+#[test]
+fn a_repeat_waits_for_what_was_cleared() {
+    let mut bench = Bench::new("originals-repeat");
+    bench.window.seek(0.5);
+    bench.window.press(Modifiers::NONE, Key::I);
+    bench.window.seek(2.5);
+    bench.window.press(Modifiers::NONE, Key::O);
+    bench.window.click("Original");
+    bench.window.settle();
+    let task = bench.finish();
+    let device = device(&mut bench.window);
+    until(&mut bench.window, "показа", |_| {
+        device.state().phase == PlaybackPhase::Playing
+    });
+    let print = task.print().unwrap();
+    std::fs::remove_dir_all(bench.film(FramesShelf::Originals, print)).unwrap();
+    let known = bench.window.app().engine_ports.ahead().clone();
+    known.cleared(CacheKind::Originals);
+    until(&mut bench.window, "конца отрезка", |_| {
+        device.state().phase != PlaybackPhase::Playing
+    });
+    bench.finish();
+    until(&mut bench.window, "повтора", |_| {
+        device.state().phase == PlaybackPhase::Playing
+    });
+}
+
+/// Готовность пересчитывают в своём потоке, и до ответа о ней никто не знает. Прежнее «готово» здесь не повторяют: полку могли и почистить.
+#[test]
+fn readiness_is_not_claimed_while_it_is_counted_again() {
+    let mut bench = Bench::new("originals-recount");
+    bench.window.seek(0.5);
+    bench.window.press(Modifiers::NONE, Key::I);
+    bench.window.seek(2.5);
+    bench.window.press(Modifiers::NONE, Key::O);
+    bench.window.click("Original");
+    bench.window.settle();
+    bench.finish();
+    let is_ready =
+        |window: &mut Window| checked(window).is_some_and(|own| own.work == OriginalsWork::Ready);
+    until(&mut bench.window, "готовности", is_ready);
+    let known = bench.window.app().engine_ports.ahead().clone();
+    until(
+        &mut bench.window,
+        "кадра посреди пересчёта",
+        |window| {
+            known.cleared(CacheKind::Originals);
+            window.harness.step();
+            // Ответа нет и после кадра — не было его и посреди него.
+            if known.frames.settled().is_none() {
+                assert!(!is_ready(window), "готовым назвали непосчитанное");
+                return true;
+            }
+            false
+        },
+    );
+    until(&mut bench.window, "готовности", is_ready);
 }

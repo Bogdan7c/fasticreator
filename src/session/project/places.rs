@@ -248,6 +248,8 @@ impl Lost {
 pub struct SafePlaces {
     own: Option<PathBuf>,
     temporary: Vec<PathBuf>,
+    /// Недавние проекты: копия могла лечь и рядом с ними.
+    recent: Vec<PathBuf>,
     is_in_memory: fn(&Path) -> bool,
 }
 
@@ -284,8 +286,15 @@ impl SafePlaces {
         Self {
             own,
             temporary,
+            recent: Vec::new(),
             is_in_memory,
         }
+    }
+
+    /// То же, а оставшиеся копии ищут ещё и рядом с этими проектами.
+    pub fn near(mut self, projects: &[PathBuf]) -> Self {
+        self.recent = projects.to_vec();
+        self
     }
 
     /// Временная папка самих проверок бывает и на диске, и в памяти: здесь об этом говорят прямо.
@@ -383,9 +392,11 @@ impl SafePlaces {
         })
     }
 
-    /// Копии, о которых человеку ещё не говорили, самая свежая первая. `projects` — проекты, рядом с которыми тоже стоит посмотреть.
+    /// Копии, о которых человеку ещё не говорили, самая свежая первая. `projects` — проекты, рядом с которыми стоит посмотреть, кроме
+    /// недавних.
     pub fn untold(&self, projects: &[PathBuf]) -> Vec<PathBuf> {
-        let mut folders: Vec<_> = projects.iter().filter_map(|path| path.parent()).collect();
+        let projects = projects.iter().chain(&self.recent);
+        let mut folders: Vec<_> = projects.filter_map(|path| path.parent()).collect();
         folders.sort_unstable();
         folders.dedup();
         let beside = folders.into_iter().map(|folder| self.beside(folder));

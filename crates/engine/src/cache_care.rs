@@ -3,12 +3,12 @@
 //! Своего потока здесь нет: на диск ходят в потоке того, кто попросил, а сколько там лежало в последний раз, помнит для остальных [`CacheFill`].
 pub use crate::cache_kind::CacheKind;
 
-use crate::cache_gate::{CacheGates, NotClosed, Writing};
+use crate::cache_gate::{CacheGates, KeptForExport, NotClosed, Writing};
 use media_engine::stacks::OUTDATED_MARK;
 use std::{
     fs, io,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, SystemTime},
 };
 
@@ -61,12 +61,27 @@ pub(crate) fn weigh_cache(home: &Path) -> CacheUsage {
 
 /// Сколько занято в кеше, по последнему взгляду. На диск за ответом не ходят. Копия — та же самая память.
 #[derive(Clone, Default)]
-pub struct CacheFill(Arc<Mutex<Option<CacheUsage>>>);
+pub struct CacheFill(Arc<Mutex<Filled>>);
+
+#[derive(Clone, Copy, Default)]
+struct Filled {
+    usage: Option<CacheUsage>,
+    looks: u64,
+}
 
 impl CacheFill {
+    fn filled(&self) -> MutexGuard<'_, Filled> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// `None` — ещё не смотрели.
     pub fn usage(&self) -> Option<CacheUsage> {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.filled().usage
+    }
+
+    /// Который это по счёту взгляд на диск.
+    pub fn looks(&self) -> u64 {
+        self.filled().looks
     }
 
     /// Не осталось ли в этом пределе места под новую работу. Пока не смотрели — осталось.
@@ -76,7 +91,9 @@ impl CacheFill {
     }
 
     fn learn(&self, usage: CacheUsage) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(usage);
+        let mut filled = self.filled();
+        filled.usage = Some(usage);
+        filled.looks += 1;
     }
 
     /// Проверке, которой важно не то, что на диске, а что о нём известно.
@@ -93,6 +110,8 @@ pub struct Swept {
     pub freed: u64,
     /// Полки, которых так и не отпустили: на них ничего не тронули.
     pub held: Vec<CacheKind>,
+    /// Полки, которые нужны экспорту. Он мог начаться и посреди очистки: тогда с такой полки ушла часть.
+    pub in_export: Vec<CacheKind>,
     /// Сколько занято теперь. Отказ — стёрлось не всё, бросили на полпути или не сосчитали.
     pub left: io::Result<CacheUsage>,
 }
@@ -139,13 +158,19 @@ impl CacheCare {
         self.gates.era(kind)
     }
 
+    /// Занимает для экспорта всё, что ему нужно в кеше. Подробнее — [`CacheGates::keep_for_export`].
+    pub fn keep_for_export(&self) -> KeptForExport {
+        self.gates.keep_for_export()
+    }
+
     /// Прибирает кеш по правилам. Одно не стёрлось — остальное уходит всё равно, а беду отдают в конце.
     ///
-    /// Полок для этого не закрывают: недавнего уборка не трогает, а то, что пишут, — всегда недавнее.
+    /// Полку, с которой что-нибудь стирают, закрывают, как и при очистке: иначе службы так и считали бы стёртое готовым. Занятые и нужные экспорту пропускают, и место
+    /// освобождают остальные.
     pub fn tidy(&self, allowance: &Allowance, should_stop: &dyn Fn() -> bool) -> Swept {
-        let mut freed = 0;
-        let done = tidy(&self.home, allowance, should_stop, &mut freed);
-        self.look_after(done, freed, should_stop)
+        let mut swept = Sweeping::default();
+        let done = self.sweep(allowance, should_stop, &mut swept);
+        self.look_after(done, swept, should_stop)
     }
 
     /// Стирает всё готовое этих видов. На полку ещё пишут — ждёт, пока её отпустят, а не дождалась — оставляет как есть: остальных это не касается.
@@ -160,44 +185,74 @@ impl CacheCare {
         kinds: &[CacheKind],
         should_stop: &dyn Fn() -> bool,
     ) -> Swept {
-        let (mut freed, mut held) = (0, Vec::new());
+        let mut swept = Sweeping::default();
         let mut done = Ok(());
         for kind in kinds {
             let closed = match self.gates.close(*kind, patience, should_stop) {
                 Ok(closed) => closed,
-                Err(NotClosed::Held) => {
-                    held.push(*kind);
-                    continue;
-                }
-                Err(NotClosed::Stopped) => {
+                Err(why) if swept.is_left_alone(*kind, why) => continue,
+                Err(_) => {
                     done = Err(stopped());
                     break;
                 }
             };
-            let cleared = clear(&self.home.join(kind.folder()), should_stop, &mut freed);
-            done = done.and(cleared);
+            // Видео попросили, пока мы стирали: остальное на этой полке уже его.
+            let gives_way = || self.gates.is_kept_for_export(*kind);
+            let is_over = || should_stop() || gives_way();
+            let cleared = clear(&self.home, *kind, &is_over, &mut swept.freed);
+            let is_interrupted = |error: &io::Error| error.kind() == io::ErrorKind::Interrupted;
+            if cleared.as_ref().is_err_and(is_interrupted) && gives_way() && !should_stop() {
+                swept.in_export.push(*kind);
+            } else {
+                done = done.and(cleared);
+            }
             drop(closed);
         }
-        let swept = self.look_after(done, freed, should_stop);
-        Swept { held, ..swept }
+        self.look_after(done, swept, should_stop)
     }
 
     /// Сколько занято теперь, узнают, чем бы уборка ни кончилась.
     fn look_after(
         &self,
         done: io::Result<()>,
-        freed: u64,
+        swept: Sweeping,
         should_stop: &dyn Fn() -> bool,
     ) -> Swept {
         let left = measure_until(&self.home, should_stop).and_then(|usage| {
             self.fill.learn(usage);
             done.map(|()| usage)
         });
+        let Sweeping {
+            freed,
+            held,
+            in_export,
+        } = swept;
         Swept {
             freed,
-            held: Vec::new(),
+            held,
+            in_export,
             left,
         }
+    }
+}
+
+/// Что уже вышло, пока уборка идёт.
+#[derive(Default)]
+struct Sweeping {
+    freed: u64,
+    held: Vec<CacheKind>,
+    in_export: Vec<CacheKind>,
+}
+
+impl Sweeping {
+    /// Записывает полку в нетронутые. `false` — дело не в полке: велели бросить всё.
+    fn is_left_alone(&mut self, kind: CacheKind, why: NotClosed) -> bool {
+        match why {
+            NotClosed::Held => self.held.push(kind),
+            NotClosed::Exporting => self.in_export.push(kind),
+            NotClosed::Stopped => return false,
+        }
+        true
     }
 }
 
@@ -208,6 +263,7 @@ fn stopped() -> io::Error {
 
 /// Один готовый расчёт: файл или папка.
 struct Piece {
+    kind: CacheKind,
     path: PathBuf,
     bytes: u64,
     used: SystemTime,
@@ -234,8 +290,12 @@ impl Piece {
 }
 
 /// Готовые расчёты папки. Чужого и недописанного здесь не видно, поэтому и удалить его нельзя.
-fn pieces_of(folder: &Path, should_stop: &dyn Fn() -> bool) -> io::Result<Vec<Piece>> {
-    let entries = match fs::read_dir(folder) {
+fn pieces_of(
+    home: &Path,
+    kind: CacheKind,
+    should_stop: &dyn Fn() -> bool,
+) -> io::Result<Vec<Piece>> {
+    let entries = match fs::read_dir(home.join(kind.folder())) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         entries => entries?,
     };
@@ -258,6 +318,7 @@ fn pieces_of(folder: &Path, should_stop: &dyn Fn() -> bool) -> io::Result<Vec<Pi
             let mark = fs::metadata(path.join(OUTDATED_MARK));
             let outdated = mark.and_then(|mark| mark.modified()).ok();
             pieces.push(Piece {
+                kind,
                 path,
                 bytes,
                 used,
@@ -296,7 +357,7 @@ fn measure(home: &Path) -> CacheUsage {
 fn measure_until(home: &Path, should_stop: &dyn Fn() -> bool) -> io::Result<CacheUsage> {
     let mut usage = CacheUsage::default();
     for (kind, bytes) in CacheKind::ALL.into_iter().zip(&mut usage.0) {
-        match pieces_of(&home.join(kind.folder()), should_stop) {
+        match pieces_of(home, kind, should_stop) {
             Ok(pieces) => *bytes = pieces.iter().map(|piece| piece.bytes).sum(),
             Err(error) if error.kind() == io::ErrorKind::Interrupted => return Err(error),
             Err(error) => eprintln!("Папка кеша {} не читается: {error}", kind.folder()),
@@ -305,54 +366,99 @@ fn measure_until(home: &Path, should_stop: &dyn Fn() -> bool) -> io::Result<Cach
     Ok(usage)
 }
 
-/// Убирает всё, чему вышел срок, а потом самое ненужное, пока остальное не уместится в предел.
-fn tidy(
-    home: &Path,
-    allowance: &Allowance,
-    should_stop: &dyn Fn() -> bool,
-    freed: &mut u64,
-) -> io::Result<()> {
-    let mut done = Ok(());
-    let mut pieces = Vec::new();
-    for kind in CacheKind::ALL {
-        match pieces_of(&home.join(kind.folder()), should_stop) {
-            Ok(own) => pieces.extend(own),
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => return Err(error),
-            // Одна папка не читается — остальные прибирают всё равно.
-            Err(error) => done = done.and(Err(error)),
+impl CacheCare {
+    /// Убирает всё, чему вышел срок, а потом самое ненужное, пока остальное не уместится в предел.
+    ///
+    /// Сперва решают, что уйдёт, и только потом закрывают полки: каждую один раз и на миг. Стёрлось не всё задуманное — решают заново, уже без того, чего не тронуть.
+    fn sweep(
+        &self,
+        allowance: &Allowance,
+        should_stop: &dyn Fn() -> bool,
+        swept: &mut Sweeping,
+    ) -> io::Result<()> {
+        let mut done = Ok(());
+        let mut pieces = Vec::new();
+        for kind in CacheKind::ALL {
+            match pieces_of(&self.home, kind, should_stop) {
+                Ok(own) => pieces.extend(own),
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => return Err(error),
+                // Одна папка не читается — остальные прибирают всё равно.
+                Err(error) => done = done.and(Err(error)),
+            }
+        }
+        // Сначала то, что уже не подходит монтажу, потом давно забытое.
+        pieces.sort_by_key(|piece| (piece.outdated.is_none(), piece.used));
+        let mut whole: u64 = pieces.iter().map(|piece| piece.bytes).sum();
+        loop {
+            let (spare, rest) = spare_of(pieces, whole, allowance);
+            if spare.is_empty() {
+                return done;
+            }
+            pieces = rest;
+            for kind in CacheKind::ALL {
+                let mut own = spare.iter().filter(|piece| piece.kind == kind).peekable();
+                if own.peek().is_none() {
+                    continue;
+                }
+                let _closed = match self.gates.close(kind, LET_GO_WITHIN, should_stop) {
+                    Ok(closed) => closed,
+                    Err(why) if swept.is_left_alone(kind, why) => {
+                        // Место она занимает по-прежнему, но взять с неё больше нечего.
+                        pieces.retain(|piece| piece.kind != kind);
+                        continue;
+                    }
+                    Err(_) => return Err(stopped()),
+                };
+                for piece in own {
+                    if should_stop() {
+                        return Err(stopped());
+                    }
+                    if self.gates.is_kept_for_export(kind) {
+                        // Видео попросили, пока мы стирали: остальное на этой полке уже его.
+                        swept.in_export.push(kind);
+                        pieces.retain(|piece| piece.kind != kind);
+                        break;
+                    }
+                    // Пока шли до него, он мог снова понадобиться: тогда и время у него уже другое.
+                    if weigh(&piece.path)?.is_some_and(|(_, used)| used != piece.used) {
+                        continue;
+                    }
+                    match remove(&piece.path) {
+                        Ok(()) => {
+                            whole -= piece.bytes;
+                            swept.freed += piece.bytes;
+                        }
+                        Err(error) => done = done.and(Err(error)),
+                    }
+                }
+            }
         }
     }
-    // Сначала то, что уже не подходит монтажу, потом давно забытое.
-    pieces.sort_by_key(|piece| (piece.outdated.is_none(), piece.used));
-    let mut whole: u64 = pieces.iter().map(|piece| piece.bytes).sum();
-    for piece in pieces {
-        if should_stop() {
-            return Err(stopped());
-        }
+}
+
+/// Делит готовое на то, что пора стереть, и остальное. `whole` — сколько занято сейчас, вместе с тем, чего трогать нельзя.
+fn spare_of(pieces: Vec<Piece>, mut whole: u64, allowance: &Allowance) -> (Vec<Piece>, Vec<Piece>) {
+    pieces.into_iter().partition(|piece| {
         let is_foreign = piece.used < allowance.opened && !piece.is_recent();
         let is_spare = piece.outdated.is_some() || is_foreign;
         let is_crowded = whole > allowance.limit && !piece.is_recent()
             || whole.saturating_add(allowance.room) > allowance.limit && is_spare;
-        if is_crowded || piece.has_expired(allowance) {
-            // Пока шли до него, он мог снова понадобиться: тогда и время у него уже другое.
-            if weigh(&piece.path)?.is_some_and(|(_, used)| used != piece.used) {
-                continue;
-            }
-            match remove(&piece.path) {
-                Ok(()) => {
-                    whole -= piece.bytes;
-                    *freed += piece.bytes;
-                }
-                Err(error) => done = done.and(Err(error)),
-            }
+        let goes = is_crowded || piece.has_expired(allowance);
+        if goes {
+            whole -= piece.bytes;
         }
-    }
-    done
+        goes
+    })
 }
 
-fn clear(folder: &Path, should_stop: &dyn Fn() -> bool, freed: &mut u64) -> io::Result<()> {
+fn clear(
+    home: &Path,
+    kind: CacheKind,
+    should_stop: &dyn Fn() -> bool,
+    freed: &mut u64,
+) -> io::Result<()> {
     let mut done = Ok(());
-    for piece in pieces_of(folder, should_stop)? {
+    for piece in pieces_of(home, kind, should_stop)? {
         if should_stop() {
             return Err(stopped());
         }

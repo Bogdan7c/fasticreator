@@ -7,7 +7,7 @@ use crate::{
     effect_cost::EffectCost,
     error::EngineError,
     render::trial::{TrialFailure, try_out},
-    test_support::{effect, gpu},
+    test_support::{effect, gpu, not_checked},
     time::MediaTime,
     timeline::{PixelSize, VideoEffect},
 };
@@ -233,7 +233,9 @@ fn mix_fades_the_whole_effect() {
 #[test]
 fn an_endless_loop_ends() {
     if !gpu().is_software() {
-        eprintln!("пропущено: бесконечные циклы проверяются только на программном Vulkan");
+        not_checked(
+            "бесконечный цикл в эффекте — только на программном Vulkan, настоящая карта повисла бы",
+        );
         return;
     }
     let mut bench = offline();

@@ -134,7 +134,7 @@ pub(super) fn open_menu(window: &mut Window) {
 }
 
 /// Меню шапки → «…» у ветки → «Take changes…».
-fn open_changes(window: &mut Window, name: &str) {
+pub(super) fn open_changes(window: &mut Window, name: &str) {
     open_menu(window);
     window.click(&format!("More about {name}"));
     window.click("Take changes…");

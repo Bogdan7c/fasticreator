@@ -5,7 +5,7 @@ use egui::{Align, CursorIcon, Id, Label, Layout, RichText, Sense, Ui, UiBuilder}
 use super::{program_notes, works_strip};
 use crate::config::AppConfig;
 use crate::model::project::Project;
-use crate::state::{UiState, pointing::NoteWish, proxies::ProxyProgress};
+use crate::state::{UiState, pointing::NoteWish, proxies::ProxyProgress, works::AwaitedNumber};
 
 const TEXT_SIZE: f32 = 11.0;
 /// Подписи стоят на одной линии с содержимым панелей над ними.
@@ -22,7 +22,9 @@ pub enum StatusWish {
     /// Ответ на подпись чужой программы.
     Note(NoteWish),
     /// Работа больше не нужна.
-    StopWork(u64),
+    StopWork(AwaitedNumber),
+    /// Щёлкнули по итогу видео: его хотят разглядеть.
+    Exports,
 }
 
 /// Рисует полосу. `waits_for` — что человеку закончить, прежде чем смотреть, на что указала программа.
@@ -97,9 +99,10 @@ pub fn show(
             });
             wish = answered.inner.map(StatusWish::Note).or(wish);
             // Сообщению — всё, что осталось между соседями.
-            right.with_layout(Layout::left_to_right(Align::Center), |rest| {
-                notice(rest, state, config);
+            let opened = right.with_layout(Layout::left_to_right(Align::Center), |rest| {
+                notice(rest, state, config)
             });
+            wish = opened.inner.or(wish);
         });
     });
     wish
@@ -107,17 +110,22 @@ pub fn show(
 
 /// Сообщение живёт несколько секунд и должно быть заметно, пока оно есть. Длинное обрезано, а целиком — в подсказке, вместе с
 /// подробностью.
-fn notice(ui: &mut Ui, state: &UiState, config: &AppConfig) {
-    let Some(text) = &state.last_notice else {
-        return;
-    };
+fn notice(ui: &mut Ui, state: &UiState, config: &AppConfig) -> Option<StatusWish> {
+    let text = state.last_notice.as_ref()?;
     let shown = RichText::new(text)
         .size(TEXT_SIZE)
         .color(config.theme.text_primary);
     let shown = Label::new(shown).truncate().show_tooltip_when_elided(false);
-    let label = ui.add(shown);
-    match state.notice_detail() {
+    let leads_to_exports = state.exports_told.as_ref() == Some(text);
+    let label = if leads_to_exports {
+        let label = ui.add(shown.sense(Sense::click()));
+        label.on_hover_cursor(CursorIcon::PointingHand)
+    } else {
+        ui.add(shown)
+    };
+    let label = match state.notice_detail() {
         Some(detail) => label.on_hover_text(format!("{text}\n{detail}")),
         None => label.on_hover_text(text),
     };
+    (leads_to_exports && label.clicked()).then_some(StatusWish::Exports)
 }

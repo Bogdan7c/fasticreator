@@ -14,7 +14,6 @@ use crate::model::sound_care::{Ducking, VoiceCare};
 use crate::model::sound_mix::{Balance, Volume};
 use crate::model::time::Time;
 use crate::session::services::media::fake::VoiceAnswer;
-use crate::state::voice::VoiceCleaningView;
 use egui::Vec2;
 use egui_kittest::{Harness, kittest::Queryable as _};
 use media_engine::audio::{Loudness, SoundLevels, TrackLevel};
@@ -38,25 +37,39 @@ fn cleaned_window() -> Harness<'static, EditorApp> {
     let app = ui.state_mut();
     let mut tracks = app.document().tracks().iter();
     let voice = tracks.find(|track| track.kind() == TrackKind::Audio && !track.clips().is_empty());
-    let clip = voice.unwrap().clips()[0].id();
+    let voice = &voice.unwrap().clips()[0];
+    let (clip, media) = (voice.id(), voice.media_source().unwrap());
+    // У материала этого монтажа файла нет, а без файла нечего и чистить.
+    let path = "/media/evening.mp3".to_owned();
     let care = VoiceCare::default()
         .with_cleaning(80.0)
         .with_evenness(100.0);
-    let command = EditorCommand::SetClipVoiceCare { clip, care };
-    app.fake_voices.answer(VoiceAnswer::Stuck(0.42));
-    app.controller.apply(command).unwrap();
+    // Звука здесь четыре минуты: первая готова, вторую чистят.
+    app.fake_voices.answer(VoiceAnswer::StuckAt {
+        minute: 1,
+        share: 0.68,
+    });
+    for command in [
+        EditorCommand::RelinkMediaSource { media, path },
+        EditorCommand::SetClipVoiceCare { clip, care },
+    ] {
+        app.controller.apply(command).unwrap();
+    }
     app.state.select_clip(clip);
     settle(&mut ui);
     let until = Instant::now() + Duration::from_secs(20);
-    let is_told = |ui: &Harness<'static, EditorApp>| {
-        let told = ui.state().state.voice_cleaning.get(&clip);
-        told == Some(&VoiceCleaningView::Working(0.42))
-    };
-    while !is_told(&ui) {
-        assert!(Instant::now() < until, "доля так и не показана");
+    while ui.query_by_label("Cleaning the voice: 42%").is_none() {
+        let told = &ui.state().state.voice_cleaning;
+        assert!(Instant::now() < until, "доля так и не показана: {told:?}");
         settle(&mut ui);
     }
     ui
+}
+
+/// То же окно без эталона: сверяет точки только та карта, на которой он снят, а показана ли доля, видно на любой.
+#[test]
+fn the_share_of_a_cleaned_voice_is_shown() {
+    drop(cleaned_window());
 }
 
 /// Музыке велено уступать речи, и меню её дорожки открыто.

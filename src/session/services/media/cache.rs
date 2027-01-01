@@ -13,7 +13,7 @@ use crate::{
             About, Asking, Craft, Described, Inputs, Made, Occupation, Ordered, SignsOfLife, Wanted,
         },
         standing::Situation,
-        tools::{Afresh, Tools},
+        tools::Afresh,
         underway::{Underway, left},
     },
 };
@@ -28,7 +28,7 @@ use std::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicU64, Ordering},
     },
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 pub const CLEAR: &str = "cache.clear";
@@ -53,8 +53,12 @@ struct Shelf {
     fill: CacheFill,
     /// Сколько раз в кеш положили что-то большое.
     writes: AtomicU64,
+    /// Сколько раз его очищали по просьбе.
+    clearings: AtomicU64,
     gates: CacheGates,
     choosing: Mutex<Choosing>,
+    /// `None` — страницы с числами на экране нет.
+    page: Mutex<Option<OnScreen>>,
     services: Afresh,
 }
 
@@ -68,13 +72,23 @@ enum Choosing {
     By(CacheRules),
 }
 
+/// Страница с числами открыта, и для неё считают заново.
+struct OnScreen {
+    /// Который взгляд на диск был последним, когда попросили следующий.
+    looks: u64,
+    /// Когда узнали, что следующий кончился.
+    known_since: Option<Instant>,
+}
+
 impl CacheShelf {
     pub fn new(care: &CacheCare, services: Afresh) -> Self {
         Self(Arc::new(Shelf {
             fill: care.fill().clone(),
             gates: care.gates().clone(),
             writes: AtomicU64::new(0),
+            clearings: AtomicU64::new(0),
             choosing: Mutex::default(),
+            page: Mutex::default(),
             services,
         }))
     }
@@ -95,14 +109,44 @@ impl CacheShelf {
         self.0.services.ask_again();
     }
 
-    /// Стало другим — из кеша стирали по просьбе, и на то, что готовое лежит на месте, полагаться нельзя. Стереть могли и половину: работу остановили или не всё отдал диск.
-    pub fn eras(&self) -> u64 {
-        self.0.gates.eras()
+    /// Стало другим — кеш очищали по просьбе: посчитанное забывают, а за то, что не вышло, берутся заново. Стереть могли и половину: работу остановили или не всё отдал диск.
+    ///
+    /// Уборка сюда не входит: она идёт сама после каждой большой записи, и бросать из-за неё начатое было бы незачем. Убранное тот, кому оно понадобится, просто не найдёт на диске.
+    pub fn clearings(&self) -> u64 {
+        self.0.clearings.load(Ordering::Acquire)
     }
 
-    /// То же об одной полке. С этим номером помнят готовое: у стёртого он уже другой.
+    fn was_cleared(&self) {
+        self.0.clearings.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// Номер полки: с ним помнят готовое. Со стёртым он уже другой, кто бы и зачем ни стирал.
     pub fn era(&self, kind: CacheKind) -> u64 {
         self.0.gates.era(kind)
+    }
+
+    /// Видна ли страница, где написано, сколько занимает каждая полка. Полки растут и посреди работы: плёнку пишут кадр за кадром, а о большой записи служба говорит в конце. Поэтому
+    /// занятое считают, как только страницу открыли, и дальше через `every` после каждого взгляда: на большом кеше сам он дольше. Диска здесь нет.
+    pub fn is_on_screen(&self, is_shown: bool, every: Duration) {
+        let mut page = self.0.page.lock().unwrap_or_else(PoisonError::into_inner);
+        if !is_shown {
+            *page = None;
+            return;
+        }
+        let looks = self.0.fill.looks();
+        let is_due = match &mut *page {
+            None => true,
+            Some(own) if own.looks == looks => false,
+            Some(own) => own.known_since.get_or_insert_with(Instant::now).elapsed() >= every,
+        };
+        if is_due {
+            *page = Some(OnScreen {
+                looks,
+                known_since: None,
+            });
+            drop(page);
+            self.has_grown();
+        }
     }
 
     /// Открыты ли сейчас настройки. Открыли — прибирают ещё раз: пока их не было на экране, кеш мог вырасти, а на странице должно стоять нынешнее. Дальше, что бы там ни
@@ -186,15 +230,6 @@ fn ended(swept: &Swept) -> Result<Map<String, Value>, Refusal> {
     }
 }
 
-/// Что из этого можно стереть прямо сейчас, а что — когда кончится экспорт. Он читает и дописывает свои полки другой программой: попросить её отпустить их нельзя, а стереть
-/// под ней — оставить видео без маски.
-fn beside_export(kinds: &[CacheKind], tools: &Tools) -> (Vec<CacheKind>, Vec<CacheKind>) {
-    if !tools.attention.is_exporting() {
-        return (kinds.to_vec(), Vec::new());
-    }
-    kinds.iter().partition(|kind| !kind.is_used_by_export())
-}
-
 /// Не тронули ничего: всё названное занято.
 fn all_taken(after_export: &[CacheKind], held: &[CacheKind]) -> Refusal {
     let refusal = Refusal::new(RefusalCode::NotAllowedHere).in_field(KINDS);
@@ -274,22 +309,23 @@ impl Craft for Clear {
 
     fn make(&self, input: &ClearInput, underway: &Underway<'_>) -> Result<Made, Refusal> {
         let tools = underway.tools();
-        let (kinds, after_export) = beside_export(&input.kinds, tools);
-        if kinds.is_empty() {
-            return Err(all_taken(&after_export, &[]));
-        }
         let steps = underway.steps();
-        let swept = tools.media.cache.clear(&kinds, &|| steps.should_stop());
+        let swept = tools
+            .media
+            .cache
+            .clear(&input.kinds, &|| steps.should_stop());
         // Стереть могли и половину, а потом остановиться: заново посчитают то, чего больше нет.
-        for kind in kinds.iter().filter(|kind| !swept.held.contains(kind)) {
+        tools.media.memory.cache.was_cleared();
+        for kind in input.kinds.iter().filter(|kind| !swept.held.contains(kind)) {
             tools.ahead.known.cleared(*kind);
         }
         tools.afresh.all();
         let mut told = ended(&swept)?;
-        if swept.held.len() == kinds.len() {
-            return Err(all_taken(&after_export, &swept.held));
+        let untouched = swept.held.len() + swept.in_export.len();
+        if untouched == input.kinds.len() && swept.freed == 0 {
+            return Err(all_taken(&swept.in_export, &swept.held));
         }
-        let left_alone = [(AFTER_EXPORT, after_export), (HELD, swept.held)];
+        let left_alone = [(AFTER_EXPORT, swept.in_export), (HELD, swept.held)];
         let left_alone = left_alone.into_iter().filter(|(_, own)| !own.is_empty());
         told.extend(left_alone.map(|(name, own)| (name.to_owned(), json!(own))));
         Ok(Made::told(told))
@@ -382,9 +418,21 @@ impl Craft for Tidy {
     }
 
     fn make(&self, errand: &TidyErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
-        let care = &underway.tools().media.cache;
+        let tools = underway.tools();
         let steps = underway.steps();
-        let swept = care.tidy(&errand.0, &|| steps.should_stop());
+        let eras = || CacheKind::ALL.map(|kind| tools.media.cache.era(kind));
+        let before = eras();
+        let swept = tools.media.cache.tidy(&errand.0, &|| steps.should_stop());
+        let changed = CacheKind::ALL
+            .into_iter()
+            .zip(before.into_iter().zip(eras()));
+        for (kind, _) in changed.filter(|(_, (before, now))| before != now) {
+            tools.ahead.known.swept(kind);
+        }
+        if swept.freed > 0 {
+            // Стереть могли и нужное: пусть службы посмотрят, чего теперь не хватает. Неудач при этом не забывают — о них кеш не говорит.
+            tools.afresh.ask_again();
+        }
         ended(&swept).map(Made::told)
     }
 

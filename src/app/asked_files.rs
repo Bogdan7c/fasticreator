@@ -7,9 +7,9 @@ use super::{
     file_requests::AskedIn,
 };
 use crate::{
-    library::{CardKey, ImportId, ImportJob},
+    library::{CardKey, ImportId, ImportJob, ImportPurpose},
     media::{MediaFailure, MediaPath},
-    model::ids::{ClipId, MediaId},
+    model::ids::ClipId,
     session::services::media::{
         import::{IMPORT, MediaImportInput, media_in},
         pages::{CHANGED, drawings::GRAPHIC},
@@ -27,12 +27,25 @@ use std::{
 /// О стольких файлах просьбы спрашивают за кадр. Начинают их по порядку, а рук у службы меньше, поэтому дальше этих ни один не ушёл.
 const LOOKED_AT_ONCE: usize = 16;
 
+/// Файл просьбы и его карточка. Рисунки и таблицы карточек не заводят, и у файла, который в проекте уже есть, её нет.
+#[derive(Debug)]
+pub(super) struct AskedFile {
+    path: PathBuf,
+    card: Option<ImportId>,
+}
+
+impl AskedFile {
+    pub(super) const fn without_card(path: PathBuf) -> Self {
+        Self { path, card: None }
+    }
+}
+
 /// Файлы одной просьбы.
 #[derive(Debug)]
 pub(super) struct AskedFiles {
     asked: AskedIn,
     /// На месте каждого, о чьём конце уже сказано, — пусто.
-    files: Vec<Option<PathBuf>>,
+    files: Vec<Option<AskedFile>>,
     /// От каких человек отказался раньше, чем просьба стала работами.
     unwanted: BTreeSet<usize>,
 }
@@ -46,9 +59,9 @@ impl AskedFiles {
         left.take(most).collect()
     }
 
-    fn place_of(&self, file: &Path) -> Option<usize> {
+    fn place_of(&self, card: ImportId) -> Option<usize> {
         let mut files = self.files.iter();
-        files.position(|own| own.as_deref() == Some(file))
+        files.position(|own| own.as_ref().is_some_and(|own| own.card == Some(card)))
     }
 }
 
@@ -90,14 +103,14 @@ impl EditorApp {
     /// Просит ввезти файлы одной просьбой, сколько бы их ни было. `particles` — клип частиц, которому картинка нужна сразу.
     pub(super) fn ask_to_import(
         &mut self,
-        files: Vec<PathBuf>,
+        files: Vec<AskedFile>,
         particles: Option<ClipId>,
         asked: AskedIn,
     ) {
         if files.is_empty() {
             return;
         }
-        let paths = files.iter().map(|file| written(file)).collect();
+        let paths = files.iter().map(|file| written(&file.path)).collect();
         let input = MediaImportInput::of(paths, particles, asked.variant);
         let files = AskedFiles {
             asked,
@@ -124,9 +137,12 @@ impl EditorApp {
 
     /// Заводит карточки и просит прочитать файлы. Отдаёт карточку последнего.
     pub(super) fn enqueue_imports(&mut self, paths: &[MediaPath]) -> Option<ImportId> {
-        let added = self.add_import_cards(paths);
+        let added = self.add_import_cards(paths, None);
         let files = added.iter().filter_map(|id| self.imports.get(*id));
-        let files = files.map(|job| PathBuf::from(job.path().as_str()));
+        let files = files.map(|job| AskedFile {
+            path: job.path().as_str().into(),
+            card: Some(job.id()),
+        });
         let files = files.collect();
         self.ask_to_import(
             files,
@@ -137,12 +153,21 @@ impl EditorApp {
     }
 
     /// Карточки для файлов, которых в проекте и среди читаемых ещё нет. Об остальных сказано словами.
-    fn add_import_cards(&mut self, paths: &[MediaPath]) -> Vec<ImportId> {
+    fn add_import_cards(
+        &mut self,
+        paths: &[MediaPath],
+        particles: Option<ClipId>,
+    ) -> Vec<ImportId> {
         let mut added = Vec::new();
         let sources = self.controller.document().media_sources().iter();
         let known: BTreeSet<&str> = sources.filter_map(|own| own.asset_path()).collect();
         let is_known = |path: &MediaPath| known.contains(path.as_str());
-        self.imports.enqueue(paths.iter(), is_known, &mut added);
+        let purpose = ImportPurpose {
+            variant: self.controller.variant(),
+            particles,
+        };
+        self.imports
+            .enqueue(paths.iter(), purpose, is_known, &mut added);
         if !added.is_empty() {
             self.state
                 .notify(notices::import_queued_notice(added.len()));
@@ -156,24 +181,36 @@ impl EditorApp {
     pub(super) fn import_particle_picture(&mut self, clip: ClipId, file: &Path) {
         let asked = self.asked_here(super::file_requests::UseOf::AnotherThing);
         let path = MediaPath::new(&written(file));
+        let mut card = None;
         if let Ok(path) = path {
             let sources = self.controller.document().media_sources();
             let is_known = sources
                 .iter()
                 .any(|own| own.asset_path() == Some(path.as_str()));
             if !is_known {
-                self.add_import_cards(&[path]);
+                card = self.add_import_cards(&[path], Some(clip)).pop();
             }
         }
-        self.ask_to_import(vec![file.to_owned()], Some(clip), asked);
+        let file = AskedFile {
+            path: file.to_owned(),
+            card,
+        };
+        self.ask_to_import(vec![file], Some(clip), asked);
     }
 
-    /// Снова просит о файле, который не прочитался.
+    /// Снова просит о файле, который не прочитался: в той же ветке и для того же, даже если открыта уже другая.
     pub(super) fn retry_import(&mut self, import: ImportId) {
         match self.imports.retry(import) {
-            Some(path) => {
-                let asked = self.asked_here(super::file_requests::UseOf::AnotherThing);
-                self.ask_to_import(vec![PathBuf::from(path.as_str())], None, asked);
+            Some((path, purpose)) => {
+                let file = AskedFile {
+                    path: path.as_str().into(),
+                    card: Some(import),
+                };
+                let asked = AskedIn {
+                    variant: purpose.variant,
+                    turn: None,
+                };
+                self.ask_to_import(vec![file], purpose.particles, asked);
             }
             None => self.state.notify(notices::IMPORT_RETRY_UNAVAILABLE),
         }
@@ -181,14 +218,13 @@ impl EditorApp {
 
     /// Человек передумал о файле. Карточка уйдёт, когда работа о нём и правда кончится, а отказавшая — сразу.
     pub(super) fn cancel_import(&mut self, import: ImportId) {
-        let Some(job) = self.imports.get(import) else {
+        if self.imports.get(import).is_none() {
             return;
-        };
-        let file = PathBuf::from(job.path().as_str());
+        }
         let mut is_asked = false;
         for asked in &mut self.asked_works {
             if let AskedFor::Files(files) = &mut asked.what
-                && let Some(at) = files.place_of(&file)
+                && let Some(at) = files.place_of(import)
             {
                 is_asked = true;
                 files.unwanted.insert(at);
@@ -220,8 +256,8 @@ impl EditorApp {
                 ending.state,
                 JobState::Running { .. } | JobState::Publishing { .. }
             );
-            let card = files.files[at].as_deref().filter(|_| is_read);
-            if let Some(card) = card.and_then(|file| self.card_of(file)) {
+            let file = files.files[at].as_ref().filter(|_| is_read);
+            if let Some(card) = file.and_then(|file| file.card) {
                 self.imports.mark_probing(card);
             }
             return;
@@ -230,16 +266,10 @@ impl EditorApp {
             // Карточек прежнего проекта уже нет, и говорить о нём некому.
             return;
         }
-        match self.card_of(&file) {
-            Some(card) => self.end_card(card, &file, files.asked.variant, ending),
-            None => self.end_page(&file, files.asked, ending),
+        match file.card {
+            Some(card) => self.end_card(card, &file.path, files.asked.variant, ending),
+            None => self.end_page(&file.path, files.asked, ending),
         }
-    }
-
-    /// Карточка файла, который ещё читают.
-    fn card_of(&self, file: &Path) -> Option<ImportId> {
-        let job = self.imports.of_file(file.to_str()?)?;
-        job.failure().is_none().then(|| job.id())
     }
 
     fn end_card(&mut self, card: ImportId, file: &Path, variant: VariantId, ending: Ending) {
@@ -261,7 +291,6 @@ impl EditorApp {
         };
         self.imports.remove(card);
         if let Some(media) = media_in(&told) {
-            self.remember_real_path(file, media, variant);
             if variant == self.controller.variant() {
                 // Выбрана была карточка файла — теперь выбран её материал: удалить или перетащить его можно без лишнего клика.
                 let source = CardKey::Source(media);
@@ -328,16 +357,8 @@ impl EditorApp {
             .notify(notices::not_imported_text(file, &refusal));
         None
     }
-
-    /// Служба кладёт файл под настоящим путём, а человек мог назвать его через ссылку: строки таблицы узнают картинку по обоим.
-    fn remember_real_path(&mut self, file: &Path, media: MediaId, variant: VariantId) {
-        if variant != self.controller.variant() {
-            return;
-        }
-        let source = self.controller.document().media_source(media);
-        let real = source.and_then(|own| own.asset_path());
-        if let Some(real) = real.filter(|real| Path::new(real) != file) {
-            self.real_paths.insert(file.to_owned(), PathBuf::from(real));
-        }
-    }
 }
+
+#[cfg(test)]
+#[path = "import_card_tests.rs"]
+mod tests;

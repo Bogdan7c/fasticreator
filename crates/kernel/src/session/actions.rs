@@ -605,6 +605,7 @@ impl Session {
             remembered,
             files: demands.files,
             rights: admission.rights(),
+            permit: Permit::of_all(admission.permits.clone()),
             jobs_at_most: admission.jobs_at_most,
         };
         let acted = shielded(|| port.perform(&asked, id, &action.input));

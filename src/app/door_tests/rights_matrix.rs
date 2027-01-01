@@ -49,6 +49,9 @@ const DECLARED: &[(&str, &[Right])] = &[
     ("shelf.import", &[Right::ChangeShelves]),
     ("shelf.export", &[Right::ChangeShelves]),
     ("window.point_at", &[Right::ControlPlayback]),
+    ("voice.record", &[Right::Microphone, Right::EditDirectly]),
+    ("voice.stop", &[]),
+    ("voice.recording", &[Right::ReadProject]),
     ("player.play", &[Right::ControlPlayback]),
     ("player.pause", &[Right::ControlPlayback]),
     ("player.seek", &[Right::ControlPlayback]),
@@ -92,6 +95,8 @@ const DECLARED: &[(&str, &[Right])] = &[
     ("captions.export", &[Right::ReadContent, Right::WriteFiles]),
     ("cache.clear", &[Right::Engineering]),
     ("cache.tidy", &[Right::Engineering]),
+    ("cache.forget", &[]),
+    ("cache.waiting", &[Right::ReadProject]),
     ("sound.hear", &[Right::ReadContent]),
     ("media.import", &[Right::EditDirectly, Right::ReadFiles]),
     ("drawing.import", &[Right::EditDirectly, Right::ReadFiles]),
@@ -130,6 +135,8 @@ const DECLARED: &[(&str, &[Right])] = &[
 
 /// Права сверх объявленных, которых требует названное во входе. Команды называют их пометками своих схем, остальные — здесь.
 const BY_INPUT: &[(&str, &[Right])] = &[
+    ("project.open", &[Right::SaveProject]),
+    ("project.new", &[Right::SaveProject]),
     ("export.retry", &[Right::ReadContent]),
     (
         "settings.set",
@@ -439,6 +446,11 @@ fn probe_input(id: &str, right: Right, folder: &str) -> Option<Value> {
         added
     };
     Some(match (id, right) {
+        // Сберечь работу, расставаясь с ней, — это записать её на диск.
+        ("project.open", Right::SaveProject) => {
+            json!({ "path": format!("{folder}/probe.fcreator"), "unsaved": "save" })
+        }
+        ("project.new", Right::SaveProject) => json!({ "unsaved": "save" }),
         ("settings.set", Right::Engineering) => json!({ "values": { "history.states": 50 } }),
         ("settings.set", Right::ReadFiles) => json!({ "values": { "proxies.always": [file] } }),
         ("settings.set", Right::WriteFiles) => json!({ "values": { "storage.folder": folder } }),

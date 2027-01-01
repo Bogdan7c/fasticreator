@@ -25,6 +25,10 @@ pub enum EngineRefusal {
     CannotDecode {
         file: String,
     },
+    /// Файл заменили, пока по нему считали.
+    FileChanged {
+        file: String,
+    },
     NoSoundOutput,
     NoMicrophone,
     /// Ошибка в коде эффекта. `effect` — эффект и его файл.
@@ -43,6 +47,8 @@ pub enum EngineRefusal {
     },
     /// На месте разрешённой папки теперь другая.
     FolderChanged,
+    /// Пока видео ждало или писалось, файл на его месте стал исходником открытого проекта.
+    OverSource,
     NotPlayable,
     NothingToTrack,
     SurfaceChanges,
@@ -62,6 +68,11 @@ pub enum EngineRefusal {
         clip: String,
         number: Option<u64>,
     },
+    /// Тряску у клипа просили убрать, а путь камеры не посчитан: в готовый файл она бы вернулась. `clip` и `number` — те же.
+    NotSteadied {
+        clip: String,
+        number: Option<u64>,
+    },
     Cancelled,
 }
 
@@ -77,6 +88,7 @@ impl EngineRefusal {
             Self::NoPicture { .. } => "no_picture",
             Self::NoSound { .. } => "no_sound",
             Self::CannotDecode { .. } => "cannot_decode",
+            Self::FileChanged { .. } => "file_changed",
             Self::NoSoundOutput => "no_sound_output",
             Self::NoMicrophone => "no_microphone",
             Self::BrokenEffect { .. } => "broken_effect",
@@ -87,6 +99,7 @@ impl EngineRefusal {
             Self::NotWritten => "not_written",
             Self::PlaceTaken { .. } => "place_taken",
             Self::FolderChanged => "folder_changed",
+            Self::OverSource => "over_source",
             Self::NotPlayable => "not_playable",
             Self::NothingToTrack => "nothing_to_track",
             Self::SurfaceChanges => "surface_changes",
@@ -95,6 +108,7 @@ impl EngineRefusal {
             Self::FilmDamaged => "film_damaged",
             Self::NotCutOut { .. } => "not_cut_out",
             Self::NotCovered { .. } => "not_covered",
+            Self::NotSteadied { .. } => "not_steadied",
             Self::Cancelled => "cancelled",
         }
     }
@@ -111,6 +125,7 @@ impl EngineRefusal {
             "no_picture" => about_file(|file| Self::NoPicture { file })?,
             "no_sound" => about_file(|file| Self::NoSound { file })?,
             "cannot_decode" => about_file(|file| Self::CannotDecode { file })?,
+            "file_changed" => about_file(|file| Self::FileChanged { file })?,
             "place_taken" => about_file(|file| Self::PlaceTaken { file })?,
             "broken_effect" => about_file(|effect| Self::BrokenEffect { effect })?,
             "no_sound_output" => Self::NoSoundOutput,
@@ -121,6 +136,7 @@ impl EngineRefusal {
             "filter" => Self::Filter,
             "not_written" => Self::NotWritten,
             "folder_changed" => Self::FolderChanged,
+            "over_source" => Self::OverSource,
             "not_playable" => Self::NotPlayable,
             "nothing_to_track" => Self::NothingToTrack,
             "surface_changes" => Self::SurfaceChanges,
@@ -129,6 +145,7 @@ impl EngineRefusal {
             "film_damaged" => Self::FilmDamaged,
             "not_cut_out" => about_file(|clip| Self::NotCutOut { clip, number: None })?,
             "not_covered" => about_file(|clip| Self::NotCovered { clip, number: None })?,
+            "not_steadied" => about_file(|clip| Self::NotSteadied { clip, number: None })?,
             "cancelled" => Self::Cancelled,
             _ => return None,
         })
@@ -152,6 +169,7 @@ impl From<&EngineError> for EngineRefusal {
                 }
             }
             EngineError::Decode { path, .. } => Self::CannotDecode { file: name(path) },
+            EngineError::SourceChanged(path) => Self::FileChanged { file: name(path) },
             EngineError::AudioDevice(_) => Self::NoSoundOutput,
             EngineError::Microphone(_) => Self::NoMicrophone,
             EngineError::Shader { file, .. } => Self::BrokenEffect {
@@ -177,6 +195,10 @@ impl From<&EngineError> for EngineRefusal {
                 clip: format!("clip {clip}"),
                 number: Some(*clip),
             },
+            EngineError::NotSteadied { clip } => Self::NotSteadied {
+                clip: format!("clip {clip}"),
+                number: Some(*clip),
+            },
             EngineError::Cancelled => Self::Cancelled,
         }
     }
@@ -196,6 +218,7 @@ mod tests {
             EngineRefusal::NoPicture { file: file() },
             EngineRefusal::NoSound { file: file() },
             EngineRefusal::CannotDecode { file: file() },
+            EngineRefusal::FileChanged { file: file() },
             EngineRefusal::NoSoundOutput,
             EngineRefusal::NoMicrophone,
             EngineRefusal::BrokenEffect { effect: file() },
@@ -206,6 +229,7 @@ mod tests {
             EngineRefusal::NotWritten,
             EngineRefusal::PlaceTaken { file: file() },
             EngineRefusal::FolderChanged,
+            EngineRefusal::OverSource,
             EngineRefusal::NotPlayable,
             EngineRefusal::NothingToTrack,
             EngineRefusal::SurfaceChanges,
@@ -216,6 +240,10 @@ mod tests {
                 number: None,
             },
             EngineRefusal::NotCovered {
+                clip: file(),
+                number: None,
+            },
+            EngineRefusal::NotSteadied {
                 clip: file(),
                 number: None,
             },

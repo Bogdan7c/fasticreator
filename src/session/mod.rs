@@ -139,7 +139,7 @@ pub fn start(
         engine.diagnostics.clone(),
         engine.resources.clone(),
         engine.exports.clone(),
-        Arc::new(Findings),
+        Arc::new(Findings::beside(engine.ahead().effects.clone())),
         works,
     ];
     all_readings.extend(program.readings);

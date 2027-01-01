@@ -28,6 +28,7 @@ const COPIED_FOLDERS: &[&str] = &[
     "docs/core/coverage",
     "docs/core/language.json",
     "docs/core/protocol.json",
+    "docs/core/program.json",
 ];
 const EXCEPTIONS: &str = architecture::ratchet::EXCEPTIONS;
 const IGNORED: &str = architecture::ignored::LIST;

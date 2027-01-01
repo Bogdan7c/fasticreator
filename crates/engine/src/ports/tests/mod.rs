@@ -10,11 +10,13 @@ mod measures;
 mod orders;
 mod prices;
 mod reports;
+mod shapes;
 mod sounds;
 mod waiting;
 
 use super::*;
 use crate::{
+    cache_care::CacheCare,
     export::{ExportDesk, fake::FakeRunner},
     model::{
         clip_style::ClipStyle,
@@ -75,6 +77,11 @@ impl Workshop for TestShop {
 
     fn ready(&self) -> Result<(), Refusal> {
         self.kit().map(drop)
+    }
+
+    /// Как у службы без окна: свою карту она открывает только по просьбе, и заранее о ней ничего не известно.
+    fn ready_for_file(&self) -> Result<(), Refusal> {
+        Ok(())
     }
 }
 
@@ -189,6 +196,8 @@ struct Bench {
     diagnostics: Arc<Diagnostics>,
     desk: ExportDesk,
     runner: FakeRunner,
+    /// Кеш, из которого экспорт берёт готовое.
+    cache: CacheCare,
     /// Живёт, пока жив стол: переносит экспорты в очередь.
     worker: Option<ExportWorker>,
     folder: TempDir,
@@ -260,7 +269,8 @@ impl Bench {
     ) -> Self {
         let shop: Arc<dyn Workshop> = Arc::new(TestShop { kit });
         let runner = FakeRunner::default();
-        let desk = ExportDesk::new(Box::new(runner.clone()), 100);
+        let cache = CacheCare::of(folder.path().join("cache"));
+        let desk = ExportDesk::new(Box::new(runner.clone()), 100, cache.gates().clone());
         let resources = Arc::new(MediaResources::new(Arc::clone(&shop), limits));
         let exports = Arc::new(ExportActions::new(Arc::clone(&shop), desk.clone()));
         let diagnostics = Arc::new(Diagnostics::new(shop, telling()));
@@ -275,7 +285,7 @@ impl Bench {
                 diagnostics.clone(),
                 resources.clone(),
                 exports.clone(),
-                Arc::new(Findings),
+                Arc::new(Findings::default()),
             ])),
         };
         let opened = Opened {
@@ -295,6 +305,7 @@ impl Bench {
             diagnostics,
             desk,
             runner,
+            cache,
             worker: Some(worker),
             folder,
         }
@@ -445,21 +456,50 @@ impl Program {
             page,
         });
         match self.ask(request) {
-            ServerMessage::Page { page, .. } => Ok(page),
+            ServerMessage::Page { page, .. } => {
+                self.check_shape(query, &page.items);
+                Ok(page)
+            }
             ServerMessage::Refused { refusal, .. } => Err(refusal),
             other => panic!("ждали страницы: {other:?}"),
         }
     }
 
+    /// Ответ обязан быть таким, каким его обещает описание возможности.
+    fn check_shape(&self, name: &str, told: &Value) {
+        let (all, _) = self.session.capabilities();
+        let known = all.iter().find(|one| one.id == name);
+        let known = known.unwrap_or_else(|| panic!("ответили на неописанное: {name}"));
+        shapes::assert_told_as_described(&known.output, told, name);
+    }
+
     fn act(&self, key: &str, action: &str, input: Value) -> Result<Value, Refusal> {
+        self.act_after(EventNumber(0), key, action, input)
+    }
+
+    /// То же, когда программа уже знает, что стало с проектом.
+    fn act_now(&self, key: &str, action: &str, input: Value) -> Result<Value, Refusal> {
+        self.act_after(self.situation().event, key, action, input)
+    }
+
+    fn act_after(
+        &self,
+        seen: EventNumber,
+        key: &str,
+        action: &str,
+        input: Value,
+    ) -> Result<Value, Refusal> {
         let request = Request::Act(Action {
             operation: OperationId::new(key).unwrap(),
-            seen: Some(EventNumber(0)),
+            seen: Some(seen),
             action: action.to_owned(),
             input,
         });
         match self.ask(request) {
-            ServerMessage::Done { output, .. } => Ok(output),
+            ServerMessage::Done { output, .. } => {
+                self.check_shape(action, &output);
+                Ok(output)
+            }
             ServerMessage::Refused { refusal, .. } => Err(refusal),
             other => panic!("ждали ответа: {other:?}"),
         }

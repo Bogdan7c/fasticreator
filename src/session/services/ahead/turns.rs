@@ -3,7 +3,7 @@ use super::{
     pieces::Piece,
     stopwatch::{Stopwatch, Timing},
 };
-use crate::session::works::attention::Attention;
+use crate::session::{services::media::cache::CacheShelf, works::attention::Attention};
 use kernel::ProjectTurn;
 use media_engine::time::MediaRange;
 use std::{
@@ -97,8 +97,6 @@ pub struct Obstacles {
     pub shows: Option<ProjectTurn>,
     /// Открыты настройки, и запись копий ещё описывают: полслова в ключах кодера — не выбор.
     pub is_being_set_up: bool,
-    /// Кеш полон, и убирать из него больше нечего.
-    pub is_cache_full: bool,
     /// Программа сама читает файлы: замер рядом с ней солгал бы, а верили бы ему всегда.
     pub reads_files: bool,
     /// Помощник нужен самому окну для дела, которое важнее работы впрок.
@@ -128,6 +126,8 @@ pub struct Preparing(Arc<Mutex<Now>>);
 #[derive(Default)]
 struct Now {
     obstacles: Obstacles,
+    /// Сколько места кешу можно занять по нынешним настройкам. В поручении настройки — на миг просьбы, а предел меняют как раз затем, чтобы она пошла дальше.
+    cache_limit: Option<u64>,
     begun: Option<Begun>,
 }
 
@@ -149,6 +149,16 @@ impl Preparing {
 
     pub fn obstacles(&self) -> Obstacles {
         self.now().obstacles
+    }
+
+    pub(super) fn limits_cache(&self, limit: u64) {
+        self.now().cache_limit = Some(limit);
+    }
+
+    /// Уборка сделала всё, что могла, а места нет: готовить дальше — значит выбрасывать нужное.
+    pub fn is_cache_full(&self, cache: &CacheShelf) -> bool {
+        let limit = self.now().cache_limit;
+        limit.is_some_and(|limit| cache.is_full(limit))
     }
 
     /// Чем помощник занят. `None` — ничем: дело, до которого он ещё не дошёл, ждёт в ряду.

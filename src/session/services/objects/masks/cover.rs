@@ -199,8 +199,9 @@ impl Craft for Cover {
         let own = &underway.tools().objects;
         let covers = &own.memory.masks.covers;
         let print = errand.covering.print;
+        let visit = covers.card_visit();
         let cover_up = (own.means.masks.cover_up)(underway);
-        let cover_up = cover_up.inspect_err(|_| covers.lacks(print, Lack::Card))?;
+        let cover_up = cover_up.inspect_err(|_| covers.lacks(print, Lack::Card(visit)))?;
         let failure = covers.failure_since(print, errand.ordered);
         if let Some(error) = failure {
             return Err(failed(&error, errand.covering.source));

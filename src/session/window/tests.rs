@@ -131,10 +131,13 @@ fn readiness_is_judged_by_the_last_picture() {
         WindowBusy::VoiceRecording,
     ] {
         desk.tell(standing(Some(doing)));
-        for action in [PLAY, PAUSE, SEEK] {
+        for action in [PLAY, PAUSE, SEEK, RECORD] {
             assert_eq!(reason(action), busy, "{action} {doing:?}");
         }
         assert_eq!(reason(POINT), None, "{doing:?}");
+        // Остановить запись вправе тот, кто её начал, а кто это, знает только окно.
+        let of_voice = doing == WindowBusy::VoiceRecording;
+        assert_eq!(reason(STOP_RECORDING), busy.clone().filter(|_| !of_voice));
     }
     desk.tell(standing(None));
     assert_eq!(reason(PLAY), None);
@@ -171,7 +174,8 @@ fn every_described_action_is_read() {
         let reason = broken.reason.as_deref();
         assert_eq!(reason, Some(reasons::MESSAGE_MALFORMED), "{}", action.id);
         let can_move = action.refusals.contains(&reasons::WINDOW_MOVED.to_owned());
-        assert_eq!(can_move, action.id != PAUSE, "{}", action.id);
+        let is_about_place = ![PAUSE, STOP_RECORDING].contains(&action.id.as_str());
+        assert_eq!(can_move, is_about_place, "{}", action.id);
         let is_told_busy = action.refusals.contains(&reasons::WINDOW_BUSY.to_owned());
         assert_eq!(is_told_busy, described::waits_for_the_hand(&action.id));
     }
@@ -189,7 +193,9 @@ fn a_service_has_no_window() {
     for action in described::actions() {
         assert_eq!(reason(Actions::why_absent(&NoWindow, &action.id)), absent);
     }
-    assert_eq!(reason(Readings::why_absent(&NoWindow, STATE)), absent);
+    for query in [STATE, VOICE] {
+        assert_eq!(reason(Readings::why_absent(&NoWindow, query)), absent);
+    }
     assert!(Actions::why_absent(&NoWindow, "window.dance").is_none());
     assert!(Readings::why_absent(&NoWindow, "window.dance").is_none());
 }
@@ -222,6 +228,7 @@ fn a_wish_nobody_took_is_taken_back() {
     let session = host.unwrap().session();
     let owner = crate::session::connect_window(&session).unwrap().link;
     let by = Asker {
+        permit: None,
         client: owner.client(),
         operation: protocol::OperationId::new("one").unwrap(),
         project: session.view(owner).unwrap().project,

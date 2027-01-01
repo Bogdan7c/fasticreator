@@ -2,7 +2,11 @@
 //!
 //! Читает файлы служба `media.import`, а здесь только то, что видно в библиотеке: файл выбран, его читают или он не прочитался. Готовый файл становится источником
 //! документа, и карточки у него больше нет. Несостоявшийся ввоз — не содержимое проекта: в файл проекта он не попадает.
-use crate::media::{MediaFailure, MediaPath};
+use crate::{
+    media::{MediaFailure, MediaPath},
+    model::ids::ClipId,
+};
+use protocol::VariantId;
 
 /// Номер карточки. Живёт, пока открыт проект.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -26,10 +30,19 @@ pub enum ImportStatus {
     },
 }
 
+/// Кому и где нужен файл. Повторить просьбу значит попросить о том же, даже если открыта уже другая ветка.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ImportPurpose {
+    pub variant: VariantId,
+    /// Частицы, которым он станет картинкой. `None` — он нужен библиотеке.
+    pub particles: Option<ClipId>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImportJob {
     id: ImportId,
     path: MediaPath,
+    purpose: ImportPurpose,
     status: ImportStatus,
 }
 
@@ -44,6 +57,11 @@ impl ImportJob {
 
     pub const fn path(&self) -> &MediaPath {
         &self.path
+    }
+
+    #[cfg(test)]
+    pub const fn purpose(&self) -> ImportPurpose {
+        self.purpose
     }
 
     pub const fn status(&self) -> ImportStatus {
@@ -74,15 +92,24 @@ pub struct ImportQueue {
 }
 
 impl ImportQueue {
-    /// Заводит карточки. Файл, который уже в проекте или уже здесь, второй не получает.
+    /// Заводит карточки. Файл, который уже в проекте или уже ждёт здесь для библиотеки той же ветки, второй не получает. А картинка частиц нужна именно им: у каждой просьбы
+    /// своя карточка, и прежняя неудача с тем же файлом уступает место новой.
     pub fn enqueue<'a>(
         &mut self,
         paths: impl IntoIterator<Item = &'a MediaPath>,
+        purpose: ImportPurpose,
         already_present: impl Fn(&MediaPath) -> bool,
         out: &mut Vec<ImportId>,
     ) {
         for path in paths {
-            if already_present(path) || self.of_file(path.as_str()).is_some() {
+            let is_same = |job: &ImportJob| job.path == *path && job.purpose == purpose;
+            if purpose.particles.is_some() {
+                self.jobs
+                    .retain(|job| !(is_same(job) && job.failure().is_some()));
+            } else if self.jobs.iter().any(is_same) {
+                continue;
+            }
+            if already_present(path) {
                 continue;
             }
             let id = ImportId(self.next_number);
@@ -90,6 +117,7 @@ impl ImportQueue {
             self.jobs.push(ImportJob {
                 id,
                 path: path.clone(),
+                purpose,
                 status: ImportStatus::Queued,
             });
             out.push(id);
@@ -102,11 +130,6 @@ impl ImportQueue {
 
     pub fn get(&self, id: ImportId) -> Option<&ImportJob> {
         self.jobs.iter().find(|job| job.id == id)
-    }
-
-    /// Карточка этого файла.
-    pub fn of_file(&self, path: &str) -> Option<&ImportJob> {
-        self.jobs.iter().find(|job| job.path.as_str() == path)
     }
 
     /// Ждут ли ещё чего-нибудь. Отказавшая карточка ждёт человека, а не службу.
@@ -131,12 +154,12 @@ impl ImportQueue {
         }
     }
 
-    /// Карточка снова ждёт. Отдаёт файл, о котором просят ещё раз. `None` — повторять нечего.
-    pub fn retry(&mut self, id: ImportId) -> Option<MediaPath> {
+    /// Карточка снова ждёт. Отдаёт файл, о котором просят ещё раз, и для кого. `None` — повторять нечего.
+    pub fn retry(&mut self, id: ImportId) -> Option<(MediaPath, ImportPurpose)> {
         let mut jobs = self.jobs.iter_mut();
         let job = jobs.find(|job| job.id == id && job.failure().is_some())?;
         job.status = ImportStatus::Queued;
-        Some(job.path.clone())
+        Some((job.path.clone(), job.purpose))
     }
 
     pub fn remove(&mut self, id: ImportId) -> Option<ImportJob> {

@@ -15,14 +15,14 @@ use crate::{
         project::{OutsideEdit, Project, SequenceId},
         table::Table,
     },
-    session::services::media::pages::followed::Followed,
+    session::services::media::pages::followed::{Followed, Whereabouts},
     state::row_maker::RowPlan,
     ui::{export::RowFile, inspector::LivePreview, notices, tables::RowAction},
 };
 use property::Id;
 use std::{
     cell::{Cell, RefCell},
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -44,8 +44,8 @@ struct Asked {
 #[derive(Default)]
 pub(super) struct RowDesk {
     known: Option<(Asked, RowPlan)>,
-    /// Картинки, которых в проекте нет: на диск за ними смотрит служба.
-    looked_for: BTreeSet<PathBuf>,
+    /// Картинки, которых под этим именем в проекте нет: на диск за ними смотрит служба. Рядом — что она о них ответила, когда строки проверяли: стало другим — проверяют заново.
+    looked_for: BTreeMap<PathBuf, Whereabouts>,
     /// Проверка встретила файл, о котором ещё не ответили.
     has_unanswered: bool,
     /// Строки прошли все, и теперь ждут ответов: тогда их проверят заново.
@@ -73,18 +73,18 @@ impl EditorApp {
         };
         let pages = self.engine_ports.pages();
         let news = pages.news();
-        let is_stale = news != self.rows.seen_news;
-        let waits_for_files = |plan: &RowPlan| {
-            let mut troubles = plan.rows.iter().flat_map(|fill| &fill.troubles);
-            troubles.any(|trouble| matches!(trouble, Trouble::PictureMissing { .. }))
-        };
-        let is_fresh =
-            self.rows.known.as_ref().is_some_and(|(known, plan)| {
-                *known == asked && !(waits_for_files(plan) && is_stale)
-            });
-        if is_fresh && self.rows.is_waiting {
+        // Перемену заметили, но она может быть и о чужом файле: наблюдатель у всех один.
+        let has_moved = news != self.rows.seen_news && {
             let mut files = self.rows.looked_for.iter();
-            if files.any(|file| pages.is_there(file).is_none()) {
+            files.any(|(file, seen)| pages.whereabouts(file) != *seen)
+        };
+        self.rows.seen_news = news;
+        let known = self.rows.known.as_ref();
+        let is_fresh =
+            known.is_some_and(|(known, _)| *known == asked) && (self.rows.is_waiting || !has_moved);
+        if is_fresh && self.rows.is_waiting {
+            let mut files = self.rows.looked_for.keys();
+            if files.any(|file| pages.whereabouts(file) == Whereabouts::Unknown) {
                 // Об ответе скажут: окно разбудят.
                 return;
             }
@@ -104,7 +104,6 @@ impl EditorApp {
                 total,
             };
             self.rows.known = Some((asked, plan));
-            self.rows.seen_news = news;
             self.rows.looked_for.clear();
             self.rows.has_unanswered = false;
             self.rows.is_waiting = false;
@@ -118,7 +117,6 @@ impl EditorApp {
             document,
             table,
             located: &asked.located,
-            real_paths: &self.real_paths,
             pages,
             looked_for: RefCell::new(&mut self.rows.looked_for),
             has_unanswered: &has_unanswered,
@@ -148,8 +146,8 @@ impl EditorApp {
     /// Просит смотреть на диск за этими файлами. Появится какой-нибудь или пропадёт — окно разбудят.
     fn look_for_pictures(&self) {
         let every = self.workspace.settings().files_checked_every();
-        let files = &self.rows.looked_for;
-        self.engine_ports.pages().look_for(files, every);
+        let files = self.rows.looked_for.keys().cloned().collect();
+        self.engine_ports.pages().look_for(&files, every);
     }
 
     fn asked_rows(&self) -> Option<(Asked, Vec<Field>)> {
@@ -200,9 +198,8 @@ impl EditorApp {
     /// Человек показал картинку, которой не нашлось.
     pub(super) fn locate_row_picture(&mut self, cell: String, file: PathBuf) {
         self.state.rows.located.insert(cell, file.clone());
-        let known = self.real_paths.get(&file).unwrap_or(&file);
-        let is_known = media_at(self.controller.document(), known).is_some();
-        if !is_known {
+        // Ссылку на файл, который в проекте уже есть, узнает служба: второй раз она его не положит.
+        if media_at(self.controller.document(), &file).is_none() {
             self.bring_files(&[file], UseOf::AnotherThing);
         }
     }
@@ -321,10 +318,8 @@ struct Pictures<'a> {
     table: &'a Table,
     /// Файлы, которые показал человек.
     located: &'a BTreeMap<String, PathBuf>,
-    /// Под каким именем файл знает проект.
-    real_paths: &'a BTreeMap<PathBuf, PathBuf>,
     pages: &'a Followed,
-    looked_for: RefCell<&'a mut BTreeSet<PathBuf>>,
+    looked_for: RefCell<&'a mut BTreeMap<PathBuf, Whereabouts>>,
     /// О каком-то файле ещё не ответили.
     has_unanswered: &'a Cell<bool>,
 }
@@ -362,19 +357,24 @@ impl Pictures<'_> {
 
     /// Этот самый файл. Лежит ли он на диске, спрашивают у службы, а она отвечает по памяти.
     fn at(&self, file: &Path) -> FoundPicture {
-        let known = self.real_paths.get(file).map_or(file, PathBuf::as_path);
-        if let Some(media) = media_at(self.document, known) {
+        if let Some(media) = media_at(self.document, file) {
             return FoundPicture::InLibrary(media);
         }
-        self.looked_for.borrow_mut().insert(file.to_owned());
-        match self.pages.is_there(file) {
-            Some(true) => FoundPicture::OnDisk(file.to_owned()),
-            Some(false) => FoundPicture::Missing,
-            None => {
+        let place = self.pages.whereabouts(file);
+        let found = match &place {
+            // В проекте файл лежит под настоящим путём, а строка могла назвать его через ссылку.
+            Whereabouts::At(real) => match media_at(self.document, real) {
+                Some(media) => FoundPicture::InLibrary(media),
+                None => FoundPicture::OnDisk(file.to_owned()),
+            },
+            Whereabouts::Nowhere => FoundPicture::Missing,
+            Whereabouts::Unknown => {
                 self.has_unanswered.set(true);
                 FoundPicture::Missing
             }
-        }
+        };
+        self.looked_for.borrow_mut().insert(file.to_owned(), place);
+        found
     }
 }
 

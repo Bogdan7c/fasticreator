@@ -59,7 +59,12 @@ fn every_action_of_the_program_stands_in_the_contract() {
                     "{id}: в договоре {row:?}, в программе {declared:?}"
                 ));
             }
-            None if capability.kind == CapabilityKind::Action => {
+            // Службы объявляют себя работами: без строки не проходит ни действие, ни работа.
+            None if matches!(
+                capability.kind,
+                CapabilityKind::Action | CapabilityKind::Job
+            ) =>
+            {
                 wrong.push(format!("{}: нет строки, права {declared:?}", capability.id));
             }
             _ => {}

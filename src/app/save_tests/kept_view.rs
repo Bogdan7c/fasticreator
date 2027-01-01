@@ -52,6 +52,7 @@ fn preview_quality_is_kept_by_the_file_and_is_not_an_edit() {
         PreviewQuality::Full
     );
     app.apply_file_choice(FileMenuChoice::Open);
+    app.wait_for_opening();
     assert_eq!(
         app.controller.view().preview_quality(),
         PreviewQuality::Draft

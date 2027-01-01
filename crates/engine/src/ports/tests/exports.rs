@@ -96,27 +96,34 @@ fn a_program_exports_one_revision_and_follows_it_to_the_end() {
     assert_eq!(result.unwrap()["revision"], revision.0);
 }
 
+/// Просьба этой программы, какой её отдаёт порту ядро: документ в ней снят в миг просьбы.
+pub(super) fn asked_to_write(bench: &Bench, program: &Program, path: &str) -> kernel::Asked {
+    let project = bench.host.project_turn();
+    let sent = AllowedFile {
+        right: Right::WriteFiles,
+        sent: path.to_owned(),
+        real: RealPath::find(&DiskFiles, Path::new(path)).unwrap(),
+    };
+    kernel::Asked {
+        frozen: vec![bench.host.frozen(project, VariantId::MAIN).unwrap()],
+        remembered: None,
+        client: program.link.client(),
+        operation: OperationId::new("one").unwrap(),
+        project,
+        variant: VariantId::MAIN,
+        files: vec![sent],
+        rights: TO_EXPORT.to_vec(),
+        permit: None,
+        jobs_at_most: 1,
+    }
+}
+
 /// Заменить видео разрешили прежнему проекту, а пока до него дошла очередь, открыли другой. Его в этот файл не выводят.
 #[test]
 fn a_video_of_another_project_is_not_ordered_instead() {
     let bench = Bench::new(counting_film());
     let path = target(&bench, "film.mp4");
-    let sent = AllowedFile {
-        right: Right::WriteFiles,
-        sent: path.clone(),
-        real: RealPath::find(&DiskFiles, Path::new(&path)).unwrap(),
-    };
-    let asked = kernel::Asked {
-        frozen: Vec::new(),
-        remembered: None,
-        client: bench.program("maker", &TO_EXPORT).link.client(),
-        operation: OperationId::new("one").unwrap(),
-        project: bench.host.project_turn(),
-        variant: VariantId::MAIN,
-        files: vec![sent],
-        rights: TO_EXPORT.to_vec(),
-        jobs_at_most: 1,
-    };
+    let asked = asked_to_write(&bench, &bench.program("maker", &TO_EXPORT), &path);
     let input = json!({ "path": path, "if_exists": "replace" });
     let export = || bench.exports.perform(&asked, "export.video", &input);
     assert!(matches!(export(), Ok(Acted::Ordered(_))));
@@ -364,4 +371,119 @@ fn closing_the_program_cancels_what_was_begun() {
     assert_eq!(bench.runner.script().cancelled, 1);
     assert!(!bench.exports.has_orders());
     assert!(Actions::ready(&*bench.exports, "export.video").is_ok());
+}
+
+/// Карта не открылась, и видео здесь не выйдет никак. Но сперва говорят о том, что в просьбе можно исправить: иначе, поставив драйвер, человек узнал бы об этом только теперь.
+#[test]
+fn what_can_be_put_right_is_said_before_the_card() {
+    let bench = Bench::without_card(drawn_film());
+    let program = bench.program("maker", &TO_EXPORT);
+    let film = |name: &str| target(&bench, name);
+    std::fs::write(film("old.mp4"), b"old").unwrap();
+    let twice = json!({ "path": film("same.mp4"), "also": [{ "path": film("same.mp4") }] });
+    let far = json!({ "path": film("film.mp4"), "range": { "start": "1s", "end": "60s" } });
+    let asked = [
+        (far, reasons::EXPORT_OUTSIDE),
+        (json!({ "path": film("old.mp4") }), reasons::FILE_EXISTS),
+        (
+            json!({ "path": film("нет/film.mp4") }),
+            reasons::EXPORT_NO_FOLDER,
+        ),
+        (json!({ "path": "/tmp/film.mp4" }), reasons::OUTSIDE_FOLDERS),
+        (twice, reasons::EXPORT_SAME_FILE),
+        (
+            json!({ "path": film("film.mp4") }),
+            reasons::CARD_NOT_OPENED,
+        ),
+    ];
+    for (number, (input, expected)) in asked.into_iter().enumerate() {
+        let refused = program.act(&format!("try-{number}"), "export.video", input);
+        assert_eq!(reason(&refused.unwrap_err()), expected);
+    }
+    assert!(bench.desk.queue().jobs().is_empty());
+}
+
+/// Правка доходит до файла. Помощник пишет свой журнал отдельно, поэтому путь от версии монтажа до готового файла обязан быть виден
+/// в общем: по нему `diagnostics.chain` отвечает, попала ли правка в ролик.
+#[test]
+fn a_chain_leads_from_an_edit_to_the_finished_file() {
+    let journal = crate::journal::heard::journal().clone();
+    let bench = Bench::new(counting_film());
+    let mut settings = recorder::Settings::default();
+    settings.triggers.after = Duration::ZERO;
+    let black_box = crate::black_box::BlackBox::on(journal, settings);
+    bench.diagnostics.follow(&black_box);
+    let rights = [&TO_EXPORT[..], &[Right::ReadTelemetry, Right::ReadDeep]].concat();
+    let program = bench.program("maker", &rights);
+    // Соседние проверки пишут в тот же журнал, а номера версий у них тоже с начала: уходим подальше от их номеров.
+    for step in 0..40 {
+        let input = json!({ "at": format!("{step}/25s") });
+        program.edit(&format!("mark-{step}"), "marker.add", input);
+    }
+    let revision = bench.host.revision();
+    let path = target(&bench, "chain.mp4");
+    let output = program.act("one", "export.video", json!({ "path": path }));
+    let job = job_of(&output.unwrap());
+    wait_for_start(&bench, 1);
+    bench.runner.send(RunEvent::Finished);
+    program.wait_for_job(job, JobState::is_over);
+    let about = format!("revision:{}", revision.0);
+    let chain = program
+        .read(
+            "diagnostics.chain",
+            json!({ "about": about, "seconds": 60 }),
+            None,
+        )
+        .unwrap()
+        .items;
+    let arrivals = chain["arrivals"].as_array().unwrap();
+    let file = arrivals.iter().find(|own| own["by"] == "export.finished");
+    let file = file.unwrap_or_else(|| panic!("файла в цепочке нет: {chain}"));
+    let links = chain["links"].as_array().unwrap();
+    let link = links.iter().find(|own| own["id"] == file["id"]).unwrap();
+    let causes = link["causes"].as_array().unwrap();
+    assert!(causes.iter().any(|cause| *cause == about), "{link}");
+}
+
+/// Проба под рукой ещё не правка: ни файл, ни кадр другой программе её не видят.
+#[test]
+fn what_is_in_hand_reaches_neither_the_file_nor_another_program() {
+    let bench = Bench::new(drawn_film());
+    let hand = bench.program("hand", &frames::TO_SEE);
+    let rights = [&TO_EXPORT[..], &[Right::ReadFrames]].concat();
+    let other = bench.program("other", &rights);
+    let frame = || {
+        let lease = other.lease("project.frame", json!({ "at": "1s" })).unwrap();
+        (lease.inputs.clone(), other.bytes(&lease))
+    };
+    let confirmed = bench.document();
+    let before = frame();
+    let clip = confirmed.tracks()[0].clips()[0].id().value();
+    let clip = format!("clip:{clip}");
+    let gesture = |step: Value| {
+        let step = serde_json::from_value(step).unwrap();
+        let answer = hand.ask(Request::Gesture(step));
+        assert!(
+            !matches!(answer, ServerMessage::Refused { .. }),
+            "{answer:?}"
+        );
+    };
+    let expected = bench.host.revision();
+    let place = json!({ "variant": 1 });
+    gesture(json!({ "step": "begin", "gesture": 1, "expected": expected, "place": place }));
+    let hide = json!({ "clip": clip, "look": { "opacity": 0.0 } });
+    let commands = json!([{ "op": "clip.set_look", "input": hide }]);
+    gesture(json!({ "step": "show", "gesture": 1, "number": 1, "commands": commands }));
+
+    assert_eq!(frame(), before, "кадр другой программы увидел пробу");
+    let path = target(&bench, "film.mp4");
+    let output = other.act("one", "export.video", json!({ "path": path }));
+    output.unwrap();
+    wait_for_start(&bench, 1);
+    assert_eq!(bench.runner.script().started[0].project(), &confirmed);
+    bench.runner.send(RunEvent::Finished);
+    // Проба была настоящей: подтверждённая, она меняет и документ, и кадр.
+    gesture(json!({ "step": "commit", "gesture": 1, "number": 1, "operation": "drag" }));
+    assert_ne!(bench.document(), confirmed);
+    assert_ne!(frame().1, before.1);
 }

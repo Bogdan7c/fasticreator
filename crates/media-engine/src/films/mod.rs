@@ -5,7 +5,7 @@
 //! [`crate::export`].
 use crate::{
     error::Result,
-    export::{UnfinishedFile, muxer::Muxer, video::VideoTrack},
+    export::{Step, UnfinishedFile, muxer::Muxer, video::VideoTrack},
     render::{FrameRenderer, RenderPace},
     time::{FrameRate, MediaTime},
     timeline::PixelSize,
@@ -23,7 +23,7 @@ mod trial;
 pub use format::{FilmFormat, FilmQuality, FilmStyle};
 pub use processor::{ProcessorCoder, processor_coders, usual_options};
 pub use recipe::{FilmCoder, FilmRate, FilmRecipe};
-pub use trial::{FilmTrial, try_format, try_recipe};
+pub use trial::{FilmTrial, Judged, try_format, try_recipe};
 
 use processor::ProcessorTrack;
 
@@ -58,7 +58,13 @@ pub(crate) struct FilmWriter {
 /// Куда ложатся кадры куска. Настоящий ролик пишет [`FilmWriter`], а проверкам кодер видеокарты недоступен.
 pub(crate) trait Film {
     fn add(&mut self, picture: &Texture) -> Result<()>;
-    fn finish(self: Box<Self>) -> Result<()>;
+
+    fn finish(self: Box<Self>) -> Result<()> {
+        self.finish_in_steps(&mut || Ok(()))
+    }
+
+    /// Дописывает ролик и после каждого кадра, который отдал кодер, зовёт `step`: у медленного кодера впереди бывает почти вся работа. Ошибка обрывает запись.
+    fn finish_in_steps(self: Box<Self>, step: Step<'_>) -> Result<()>;
 }
 
 /// Начинает ролик кадров такого размера. Последнее число — сколько кадров в секунде исходника.
@@ -69,8 +75,8 @@ impl Film for FilmWriter {
         Self::add(self, picture)
     }
 
-    fn finish(self: Box<Self>) -> Result<()> {
-        Self::finish(*self)
+    fn finish_in_steps(self: Box<Self>, step: Step<'_>) -> Result<()> {
+        Self::finish_in_steps(*self, step)
     }
 }
 
@@ -132,10 +138,15 @@ impl FilmWriter {
     }
 
     /// Дописывает файл и ставит его на место.
-    pub(crate) fn finish(mut self) -> Result<()> {
+    pub(crate) fn finish(self) -> Result<()> {
+        self.finish_in_steps(&mut || Ok(()))
+    }
+
+    /// То же, а после каждого дописанного кадра зовёт `step`.
+    pub(crate) fn finish_in_steps(mut self, step: Step<'_>) -> Result<()> {
         match &mut self.track {
-            Track::Card(track) => track.finish(&mut self.muxer)?,
-            Track::Processor(track) => track.finish(&mut self.muxer)?,
+            Track::Card(track) => track.finish_in_steps(&mut self.muxer, step)?,
+            Track::Processor(track) => track.finish(&mut self.muxer, step)?,
         }
         self.muxer.finish()?;
         self.file.publish()

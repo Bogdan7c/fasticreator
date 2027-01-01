@@ -196,6 +196,7 @@ fn rescued_work_goes_back_to_its_place() {
     }));
     next.keep_copies_in(places.clone());
     next.answer_copy_question(CopyAnswer::Open);
+    next.wait_for_opening();
     assert_eq!(next.document().markers().len(), 2);
     assert_eq!(next.controller.save_state(), SaveState::Dirty);
     assert_eq!(next.save.location(), None);
@@ -228,6 +229,7 @@ fn rescued_work_that_is_not_saved_again_is_not_multiplied() {
         let mut next = app_with_files(None, None, writer());
         next.keep_copies_in(places.clone());
         next.answer_copy_question(CopyAnswer::Open);
+        next.wait_for_opening();
         edit_document(&mut next, 2.0);
         if is_by_system {
             assert_eq!(next.end_by_system(), Farewell::Done);
@@ -295,6 +297,7 @@ fn a_late_save_does_not_remove_a_newer_copy() {
     let mut next = app_with_files(None, None, writer());
     next.keep_copies_in(places.clone());
     next.answer_copy_question(CopyAnswer::Open);
+    next.wait_for_opening();
     let (host, home) = (
         next.controller.host().clone(),
         next.controller.home().clone(),
@@ -363,6 +366,7 @@ fn an_ordinary_project_is_never_taken_for_a_copy() {
         let elsewhere = own.file("elsewhere.fcreator");
         let mut next = app_with_files(Some(copy.clone()), Some(elsewhere.clone()), writer());
         next.apply_file_choice(FileMenuChoice::Open);
+        next.wait_for_opening();
         assert_eq!(next.controller.save_state(), SaveState::Saved);
         assert_eq!(next.save.location(), Some(&*copy));
         next.apply_file_choice(FileMenuChoice::SaveAs);
@@ -495,6 +499,7 @@ fn only_what_was_shown_is_told() {
     .unwrap();
     let mut app = app_with_files(Some(film.clone()), None, writer());
     app.apply_file_choice(FileMenuChoice::Open);
+    app.wait_for_opening();
     edit_document(&mut app, 7.0);
     app.keep_copies_in(places.clone());
     assert_eq!(app.end_by_system(), Farewell::Done);
@@ -508,6 +513,7 @@ fn only_what_was_shown_is_told() {
     for is_opened in [false, true] {
         let mut next = app_with_files(Some(film.clone()), None, writer());
         next.apply_file_choice(FileMenuChoice::Open);
+        next.wait_for_opening();
         next.keep_copies_in(places.clone());
         // Просьбу приняли, а проводника на самом деле нет: об этом узнают только потом.
         next.folder_opener = match is_opened {

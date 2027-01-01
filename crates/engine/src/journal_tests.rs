@@ -7,6 +7,8 @@ use std::{
 use trace::{Label, Level, Limits, Record, Recorder, Subsystem};
 
 static LISTENED: Label = Label::thread(Subsystem::Tools, "test.listened");
+/// Поток послушали и отпустили.
+static HEARD: Label = Label::thread(Subsystem::Tools, "test.heard");
 
 /// Записи этого потока за время `work`. Роль у всех проверок одна, поэтому слушают они по очереди: иначе соседка, которая делает то
 /// же самое, выдала бы свои записи за чужие.
@@ -17,6 +19,8 @@ pub fn while_doing<Done>(work: impl FnOnce() -> Done) -> (Done, Vec<Record>) {
     trace::name_thread(&LISTENED);
     let since = journal.now();
     let done = work();
+    // Очередь пойдёт дальше, а поток ещё поработает: с прежней ролью его записи достались бы соседу.
+    trace::name_thread(&HEARD);
     let own = records(since).into_iter();
     let own = own.filter(|record| record.role == Some(&LISTENED));
     (done, own.collect())
@@ -54,4 +58,29 @@ pub fn whole(record: &Record, name: &str) -> i64 {
         trace::Number::Whole(number) => number,
         trace::Number::Real(_) => panic!("здесь только целые"),
     }
+}
+
+/// Поток, который уже послушали, работает дальше, а слушают теперь другой. Его записей в чужом рассказе нет: иначе одна проба выглядела бы двумя.
+#[test]
+fn a_thread_heard_before_is_not_heard_with_another() {
+    let story = || super::helper(super::Helper::EffectTrial).is_over(super::HelperIs::Done);
+    let (go_on, waits) = std::sync::mpsc::channel();
+    let (tell, done) = std::sync::mpsc::channel();
+    let former = std::thread::spawn(move || {
+        while_doing(|| ());
+        tell.send(()).unwrap();
+        waits.recv().unwrap();
+        story();
+        tell.send(()).unwrap();
+    });
+    done.recv().unwrap();
+    let ((), told) = while_doing(|| {
+        go_on.send(()).unwrap();
+        done.recv().unwrap();
+        story();
+    });
+    former.join().unwrap();
+    // Одно начало и один конец.
+    let own = told.iter().filter(|record| record.is(&super::HELPER));
+    assert_eq!(own.count(), 2);
 }
