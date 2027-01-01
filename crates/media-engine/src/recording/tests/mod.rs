@@ -154,7 +154,9 @@ fn a_file_is_readable_while_it_is_still_being_written() {
     let copy = home.join("copy.wav");
     std::fs::copy(working(&home), &copy).unwrap();
     assert!(read_back(&copy).loudness.loudness().is_some());
-    drop(recorder);
+    // Папку убирают, когда поток записи дописал: брошенный `Recorder` его не ждёт, и файл появлялся в уже почти пустой папке.
+    recorder.finish();
+    take_of(&recorder);
     std::fs::remove_dir_all(home).unwrap();
 }
 
