@@ -5,6 +5,7 @@ use super::{
     masks::cut_out::CutOutInput,
     repair::RepairInput,
     search::{Followed, SearchInput, Subject},
+    track_again::TrackAgainInput,
 };
 use crate::{
     editor::{EditorCommand, color_match::MATCH_NAME},
@@ -24,6 +25,7 @@ use crate::{
             ClueSide, FixAction, FixFigure, FixStroke, MaskObject, MaskOwner, MaskShape,
             MaskTemplate, ObjectClue, ObjectEdge, ObjectFix, SeenCells,
         },
+        media::FileContent,
         project::{
             ClipPace, Follower, FrameEdit, GapPolicy, LinkPolicy, MaskEdit, Place, Project,
             RepairSpot, Speed, TrackingEdit,
@@ -45,7 +47,7 @@ use crate::{
     },
 };
 use color::Profile;
-use document::{editor::Rehearsal, file_stamp::ContentMark};
+use document::editor::Rehearsal;
 use operations::wire::ids::Numbered as _;
 use property::{Id, KnobValue};
 use protocol::{Value, VariantId};
@@ -60,10 +62,23 @@ fn film() -> (Scene, Project) {
         clip,
         speed: Speed::from_multiplier(0.5).unwrap().into(),
     };
+    let content = |number: u64| format!("{number}-{number:032x}").parse().unwrap();
+    let source = scene.project.media_source(scene.media).unwrap();
+    let found = FileContent::new(source.streams(), source.duration()).unwrap();
+    let found = found.with_frame_size(source.frame_size().unwrap()).unwrap();
     let commands = [
+        // Видео подменили уже после того, как нашли предмет: проект помнит и прежнее содержимое, и нынешнее.
         EditorCommand::RecognizeMediaSource {
             media: scene.media,
-            mark: ContentMark::at(&fake::voice()).unwrap(),
+            mark: content(1),
+        },
+        EditorCommand::EditTracking(TrackingEdit::Retrack {
+            object: scene.object,
+            path: path(),
+        }),
+        EditorCommand::RenewMediaSource {
+            media: scene.media,
+            found: Some(found.with_mark(Some(content(2)))),
         },
         EditorCommand::EditTracking(TrackingEdit::Mend {
             object: scene.object,
@@ -205,6 +220,13 @@ pub(super) fn repair() -> Trial {
         moved: Some(pose(HIDDEN.start + 0.5)),
     };
     stage(film, json!(RepairInput::of(VariantId::MAIN, &spot)))
+}
+
+/// Весь путь ищут заново.
+pub(super) fn track_again() -> Trial {
+    let (scene, film) = film();
+    let input = TrackAgainInput::of(VariantId::MAIN, scene.object);
+    stage(film, json!(input))
 }
 
 /// Монтаж, где на замедленном клипе вырезан предмет, поправленный на одном кадре, а титр лежит на поверхности и уходит за проходящих перед ней.

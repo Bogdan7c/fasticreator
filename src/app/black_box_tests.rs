@@ -672,7 +672,10 @@ fn a_failed_export_appears_in_the_list() {
             .iter()
             .any(|one| one.happening == Happening::ExportFailed)
     });
-    let told = window.app().state.last_notice.clone().unwrap();
+    // Журнал ведёт свой поток: о провале он мог узнать раньше, чем окно о нём сказало.
     let words = "Export of film.mp4 failed. The physics could not be calculated";
-    assert!(told.starts_with(words), "{told}");
+    wait(&mut window, "слова о провале", |window| {
+        let told = window.app().state.last_notice.as_deref();
+        told.is_some_and(|told| told.starts_with(words))
+    });
 }

@@ -3,6 +3,7 @@
 //! Открыта всегда одна: у неё видны настройки здесь и ручки в просмотре.
 use super::creative::small_button;
 use super::follow::FollowSubject;
+use super::former::former_mask;
 use super::keys::keyframe_controls;
 use super::lead;
 use super::matte;
@@ -258,6 +259,7 @@ fn show_masks(
         }
         let shown = ui.push_id(("mask", mask.id().value()), |ui| {
             mask_header(ui, config, clip, mask, is_open, availability, edits);
+            former_mask(ui, config, panel.tracks, (clip, mask), availability, edits);
             if is_open {
                 let top = ui.next_widget_position().y;
                 deed::leading(ui, &["mask.set_settings"], |ui| {

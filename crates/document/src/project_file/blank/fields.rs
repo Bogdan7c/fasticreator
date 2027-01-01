@@ -445,7 +445,15 @@ pub(super) const SHOWN: &[(&str, &[&str])] = &[
     ),
     (
         "MaskObjectFile",
-        &["shown_at", "frame", "points", "extra", "reading", "edge"],
+        &[
+            "shown_at",
+            "frame",
+            "points",
+            "extra",
+            "reading",
+            "edge",
+            "made_from",
+        ],
     ),
     (
         "TrackedObjectFile",
@@ -458,6 +466,7 @@ pub(super) const SHOWN: &[(&str, &[&str])] = &[
             "fit",
             "checked_ticks",
             "path",
+            "made_from",
         ],
     ),
     ("FitKeyFile", &["at_ticks", "corners"]),

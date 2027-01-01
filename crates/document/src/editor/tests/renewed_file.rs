@@ -4,7 +4,7 @@ use super::*;
 use crate::file_stamp::ContentMark;
 use crate::model::{
     ids::MediaId,
-    media::{FileContent, MediaContentKey, MediaSource, MediaStreams},
+    media::{FileContent, MadeFrom, MediaContentKey, MediaSource, MediaStreams},
     project::{Clip, GapPolicy, LinkPolicy, Place, Sides},
     source_color::SourceColor,
 };
@@ -318,4 +318,29 @@ fn a_relinked_file_is_unknown_until_it_is_read() {
     assert_eq!(desk.known(), [None, Some(film)]);
     desk.undo();
     assert_eq!(desk.known(), [Some(film); 2]);
+}
+
+/// Старый проект: файл переписали раньше, чем успели на него посмотреть. Посчитанное в нём точно не об этом видео, и это помнит и файл проекта. А переехавшему верят.
+#[test]
+fn a_file_rewritten_before_the_first_look_was_another_one() {
+    let other = mark("other");
+    let mut desk = desk();
+    assert_eq!(desk.source().made_from(None), MadeFrom::Unknown);
+    desk.renew(Some(content(20.0).with_mark(Some(other))));
+    assert_eq!(desk.known(), [Some(other), None]);
+    assert_eq!(desk.source().made_from(None), MadeFrom::Former);
+    assert_eq!(desk.source().made_from(Some(other)), MadeFrom::Current);
+    let written = crate::project_file::encode(desk.editor.document()).unwrap();
+    let read = crate::project_file::decode(&written).unwrap();
+    let source = read.media_source(desk.film).unwrap();
+    assert_eq!(source.made_from(None), MadeFrom::Former);
+
+    let mut moved = self::desk();
+    moved.edit(EditorCommand::RelinkMediaSource {
+        media: moved.film,
+        path: "/films/moved.mp4".to_owned(),
+    });
+    moved.renew(Some(content(20.0).with_mark(Some(other))));
+    assert_eq!(moved.known(), [Some(other); 2]);
+    assert_eq!(moved.source().made_from(None), MadeFrom::Current);
 }

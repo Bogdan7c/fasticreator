@@ -1,4 +1,5 @@
 //! Привязка к предмету: за чем едет титр, клип или маска и что у предмета перенимает.
+use super::former::former_path;
 use super::{
     TrackRequest,
     rows::{
@@ -121,6 +122,10 @@ impl FollowSubject<'_> {
         let Some(follow) = self.follow else {
             return;
         };
+        // О маске это сказано у её заголовка: его видно и у закрытой.
+        if !matches!(self.follower, Follower::Mask { .. }) {
+            former_path(ui, config, panel, follow.object, availability, edits);
+        }
         let mut wanted = *follow;
         if let Follower::LineEnd { .. } = self.follower {
             // Конец — это точка: перенять размер и поворот ей нечем.

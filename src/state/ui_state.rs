@@ -7,6 +7,7 @@ use super::effect_note::{EffectNote, EffectSubject};
 use super::effect_source::EffectSource;
 use super::enhance::EnhanceView;
 use super::kept_physics::KeptPhysicsView;
+use super::notice_offer::NoticeOffer;
 use super::scopes::ScopesState;
 use super::settings_window::SettingsWindow;
 use super::speech_selection::SpeechSelection;
@@ -104,6 +105,8 @@ pub struct UiState {
     pub last_notice: Option<String>,
     /// Подробность к нему: видна, когда на сообщение наведут мышь. В самой строке места мало.
     notice_detail: Option<String>,
+    /// Что сообщение предлагает сделать: рядом с ним стоит кнопка.
+    notice_offer: Option<NoticeOffer>,
     /// Итог видео, который ждёт человека: пока эта строка висит, она не гаснет, а щелчок по ней открывает список.
     pub exports_told: Option<String>,
     /// Идёт ли запись дороже обычной. Знак об этом виден всегда, а не только на странице «Diagnostics».
@@ -289,6 +292,7 @@ impl UiState {
             last_notice: _,
             exports_told: _,
             notice_detail: _,
+            notice_offer: _,
             notice_since: _,
             // Ответы служб и имя файла: хозяин каждого заменяет его сам, как только посмотрит на новый документ.
             project_name: _,
@@ -467,6 +471,7 @@ impl UiState {
         self.last_notice = Some(text.into());
         super::journal::noticed();
         self.notice_detail = None;
+        self.notice_offer = None;
         self.notice_since = None;
     }
 
@@ -474,6 +479,18 @@ impl UiState {
     pub fn notify_with(&mut self, text: impl Into<String>, detail: impl Into<String>) {
         self.notify(text);
         self.notice_detail = Some(detail.into());
+    }
+
+    /// Добавляет к сообщению кнопку. Такое ждёт человека, сколько понадобится: уйдёт оно вместе с поводом или уступит место следующему.
+    pub fn offer_with_notice(&mut self, offer: NoticeOffer) {
+        self.notice_offer = self.last_notice.is_some().then_some(offer);
+    }
+
+    /// Что предлагает сообщение, которое висит сейчас.
+    pub fn notice_offer(&self) -> Option<&NoticeOffer> {
+        self.notice_offer
+            .as_ref()
+            .filter(|_| self.last_notice.is_some())
     }
 
     pub fn shows_notice(&self, text: &str) -> bool {
@@ -485,6 +502,7 @@ impl UiState {
         if self.shows_notice(text) {
             self.last_notice = None;
             self.notice_detail = None;
+            self.notice_offer = None;
             self.notice_since = None;
         }
     }
@@ -497,7 +515,7 @@ impl UiState {
     /// Отсчёт идёт с кадра, в котором сообщение впервые увидели.
     pub fn fade_notice(&mut self, now: f64) -> Option<std::time::Duration> {
         let shown = self.last_notice.as_ref()?;
-        if self.exports_told.as_ref() == Some(shown) {
+        if self.exports_told.as_ref() == Some(shown) || self.notice_offer.is_some() {
             return None;
         }
         let since = *self.notice_since.get_or_insert(now);

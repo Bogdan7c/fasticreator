@@ -494,6 +494,7 @@ impl SearchErrand {
                     }),
                     path,
                     checked: Vec::new(),
+                    made_from: None,
                 });
                 let edit = TrackingEdit::Add {
                     object,

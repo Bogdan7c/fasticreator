@@ -72,7 +72,7 @@ S20: save-close request is idempotent while after_write CloseWindow pending. Can
 
 ## File version (2026-12)
 - Version 53 adds `variants` (branches as diffs, absent without branches): `mem:variants`.
-- One `FORMAT_VERSION` (see `schema.rs`, 53 on 2026-12-28) for every written file; all older ones are read, newer ones are refused with `UnsupportedVersion`. The old ladder "smallest version that fits" is gone: the owner does not need older builds to open new files. Raise the number when an older build would refuse or silently lose a part of the file.
+- One `FORMAT_VERSION` (see `schema.rs`, 54 on 2027-01-01) for every written file; all older ones are read, newer ones are refused with `UnsupportedVersion`. The old ladder "smallest version that fits" is gone: the owner does not need older builds to open new files. Raise the number when an older build would refuse or silently lose a part of the file.
 - Optional parts are still skipped when unused (masks, compounds, title design, mix, speech fixes, effect copies).
 - Where parts live: `masks.rs`, `compounds.rs` (`mem:compound-clips`), `text.rs` (`mem:titles`, word times: `mem:neural`), track mix and care (`mem:sound`), `speech_fixes`, `luts.rs`, `effects.rs`, `knobs.rs`.
 - `speech_fixes` of the project (source, ticks in the file, text). Written only when there are any; removed together with the source.

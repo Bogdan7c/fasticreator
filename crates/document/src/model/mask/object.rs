@@ -124,6 +124,12 @@ pub struct ObjectFix {
 }
 
 impl MaskObject {
+    /// Показан ли здесь тот же предмет на том же кадре. Край и правки кадров не в счёт.
+    pub fn is_shown_as(&self, other: &Self) -> bool {
+        (self.shown_at, self.frame, self.reading) == (other.shown_at, other.frame, other.reading)
+            && self.clues == other.clues
+    }
+
     /// Правка этого кадра. `seen` — когда он виден: моменты внутри него — один и тот же кадр.
     pub fn fix_within(&self, seen: TimeRange) -> Option<usize> {
         self.fixes.iter().position(|fix| seen.contains(fix.at))

@@ -37,9 +37,13 @@ const ASLEEP: Duration = Duration::from_secs(3_600);
 /// Под этим именем в итоге работы лежат клипы, которым не досталось улучшения. Нет таких — нет и имени.
 const UNIMPROVED: &str = "unimproved";
 
+/// А под этим — клипы, где маски и привязки держатся на прежнем видео: файл подменили.
+const FORMER_VIDEO: &str = "former_video";
+
 /// Имени клипа чужой программе не называют, а по номеру она его найдёт.
 fn told_of(clips: &[Unimproved]) -> Value {
-    let told = clips.iter().map(|own| {
+    let told = clips.iter().filter(|own| !own.lacks.is_empty());
+    let told = told.map(|own| {
         json!({
             "clip": ClipId::from_value(own.clip).name(),
             "lacks": own.lacks,
@@ -197,8 +201,15 @@ impl Carrier {
             ExportPhase::Succeeded => {
                 let mut output = json!({ "revision": carried.revision });
                 let left = carried.attempt.unimproved();
-                if !left.is_empty() {
+                if left.iter().any(|own| !own.lacks.is_empty()) {
                     output[UNIMPROVED] = told_of(&left);
+                }
+                let former = left.iter().filter(|own| own.is_from_former_video);
+                let former: Vec<_> = former
+                    .map(|own| ClipId::from_value(own.clip).name())
+                    .collect();
+                if !former.is_empty() {
+                    output[FORMER_VIDEO] = json!(former);
                 }
                 trace::event(&EXPORT_FINISHED)
                     .about(journal_job(&carried.run))

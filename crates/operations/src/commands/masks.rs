@@ -103,6 +103,14 @@ operations! {
             "shown_at": "1s", "clues": [{ "at": [0.5, 0.4], "side": "object" }], "edge": "hair"
         } };
 
+        /// Говорит, что предмет вырезан верно и теперь, хотя показали его на прежнем видео: файл с тех пор подменили. Маску это не меняет, с неё уходит только пометка.
+        "mask.looks_right" MaskLooksRight {
+            clip: ClipRef,
+            mask: MaskRef,
+        }
+        refuses [MASK_NEEDS_PICTURE, MASK_SHAPE_WRONG, TRACK_LOCKED]
+        example { "clip": "clip:1", "mask": "mask:2" };
+
         /// Заводит отслеженный предмет, а вместе с ним, если велено, привязывает то, ради чего его отслеживали.
         "tracking.add" AddObject {
             object: Box<ObjectSpec>,
@@ -164,6 +172,27 @@ operations! {
             ],
             "is_surface_sure": true, "trust": "sure"
         }] };
+
+        /// Ставит предмету путь, найденный заново от первой рамки по тому видео, которое в файле теперь. Кадры, проверенные на прежнем, забываются. Само такое ищет работа
+        /// `tracking.object.track_again`.
+        "tracking.retrack" Retrack {
+            object: ObjectRef,
+            path: ObjectPath,
+        }
+        example { "object": "tracked_object:1", "path": [{
+            "from": "1s",
+            "pose": { "place": { "x": 0.01, "y": 0.0 }, "scale": 1.0, "rotation": 0.0 },
+            "surface": [
+                { "x": -0.09, "y": -0.05 }, { "x": 0.11, "y": -0.05 }, { "x": 0.11, "y": 0.05 }, { "x": -0.09, "y": 0.05 }
+            ],
+            "is_surface_sure": true, "trust": "sure"
+        }] };
+
+        /// Говорит, что путь предмета верен и теперь, хотя найден по прежнему видео: файл с тех пор подменили. Путь это не меняет, с него уходит только пометка.
+        "tracking.looks_right" PathLooksRight {
+            object: ObjectRef,
+        }
+        example { "object": "tracked_object:1" };
 
         /// Правит углы плоской поверхности предмета.
         "tracking.edit_surface" EditSurface {
