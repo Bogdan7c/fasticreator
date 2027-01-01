@@ -303,10 +303,10 @@ fn only_what_is_shown_is_told_before_an_export() {
     assert_eq!(shown(&street, 0.0, 1.0), both);
 }
 
-/// Видом клипа зовут файлы физики, посчитанной рядом с проектом. Примета в этот вид не входит: картинку она не меняет, а попади она туда — у всех, у кого на сцене есть маска или привязка, физика
+/// Отпечатком клипа зовут файлы физики, посчитанной рядом с проектом. Примета в него не входит: картинку она не меняет, а попади она туда — у всех, у кого на сцене есть маска или привязка, физика
 /// посчиталась бы заново, и ещё раз после каждого «Looks right».
 #[test]
-fn the_mark_is_not_in_the_view_that_names_the_physics() {
+fn the_mark_is_not_in_the_words_that_name_the_physics() {
     let mut street = Street::new();
     let (clip, media) = (street.scene.clip, street.scene.media);
     let clue = ObjectClue {
@@ -328,15 +328,16 @@ fn the_mark_is_not_in_the_view_that_names_the_physics() {
     let mask = add(&mut street.scene, cut_out);
     put(&mut street.scene.project, media, Some(film(2)));
     let object = street.object;
-    let view = |street: &Street| {
+    let words = |street: &Street| {
         let project = &street.scene.project;
         let object = project.tracked_objects().get(object).unwrap();
-        format!("{object:?} {:?}", project.clip(clip).unwrap().masks())
+        let clip = project.clip(clip).unwrap();
+        essence::text_of(object) + &essence::text_of(clip)
     };
-    let before = view(&street);
+    let before = words(&street);
     assert!(!before.contains("made_from"), "{before}");
     mask_edit(&mut street.scene, MaskEdit::LooksRight { mask });
     edit(&mut street.scene, TrackingEdit::LooksRight { object });
     assert!(street.on(clip).is_empty(), "человек ответил на всё");
-    assert_eq!(view(&street), before);
+    assert_eq!(words(&street), before);
 }
