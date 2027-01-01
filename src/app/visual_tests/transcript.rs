@@ -1,5 +1,5 @@
 //! Речь монтажа на вкладке Captions: приглашение, скачивание модели и готовый текст.
-use super::{Evidence, evidence, harness_with, settle};
+use super::{Evidence, evidence, evidence_at_work, harness_with, settle};
 use crate::app::EditorApp;
 use crate::editor::DocumentOrigin;
 use crate::library::LibraryTab;
@@ -30,14 +30,14 @@ pub(super) fn gallery(mode: Evidence) {
         settle(&mut ui);
     }
     settle(&mut ui);
-    evidence(&mut ui, "transcript-download", mode);
+    evidence_at_work(&mut ui, "transcript-download", mode);
     let mut ui = heard_window("dark");
-    evidence(&mut ui, "transcript", mode);
+    evidence_at_work(&mut ui, "transcript", mode);
     ui.get_by_label("Whisper large v3").click();
     settle(&mut ui);
-    evidence(&mut ui, "speech-model-menu", mode);
+    evidence_at_work(&mut ui, "speech-model-menu", mode);
     let mut ui = heard_window("light");
-    evidence(&mut ui, "light-transcript", mode);
+    evidence_at_work(&mut ui, "light-transcript", mode);
     captions(mode);
     by_text("dark", "speech-cut", mode);
     by_text("light", "light-speech-cut", mode);
@@ -100,14 +100,15 @@ fn by_text(theme: &str, name: &str, mode: Evidence) {
     select(&mut ui, [1, 4]);
     ui.remove_cursor();
     settle(&mut ui);
-    evidence(&mut ui, name, mode);
+    // Речь ещё слушают: о работе говорит полоса внизу.
+    evidence_at_work(&mut ui, name, mode);
     if theme == "dark" {
         select(&mut ui, [9, 9]);
         ui.get_by_label("Correct").click();
         settle(&mut ui);
         ui.remove_cursor();
         settle(&mut ui);
-        evidence(&mut ui, "speech-correction", mode);
+        evidence_at_work(&mut ui, "speech-correction", mode);
     }
 }
 

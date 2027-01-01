@@ -1,7 +1,7 @@
 //! Полоса работ внизу окна: чего ждёт человек, сколько сделано и чем это остановить.
 //!
 //! Работы настоящие: службы стоят в своём ряду, а не подставлены в состояние окна.
-use super::{Evidence, evidence, harness, settle};
+use super::{Evidence, evidence_at_work, harness, settle};
 use crate::{
     app::EditorApp,
     model::fixtures::FixtureId,
@@ -49,7 +49,7 @@ pub(super) fn gallery(mode: Evidence) {
         first.is_some_and(|own| is_told(&own.stage) && own.age > appears_after)
     });
     settle(&mut ui);
-    evidence(&mut ui, "awaited-work", mode);
+    evidence_at_work(&mut ui, "awaited-work", mode);
     ui.state_mut().request_relink(media, &file);
     wait_for(&mut ui, "второй работы", |app| {
         let second = app.state.works.get(1);
@@ -61,5 +61,5 @@ pub(super) fn gallery(mode: Evidence) {
     ui.get_by_label("1 more running").click();
     ui.remove_cursor();
     settle(&mut ui);
-    evidence(&mut ui, "awaited-works", mode);
+    evidence_at_work(&mut ui, "awaited-works", mode);
 }

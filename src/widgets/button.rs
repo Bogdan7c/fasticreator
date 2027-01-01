@@ -1,8 +1,8 @@
 //! Кнопка с подписью: одна на верхнюю полосу, библиотеку и диалоги.
 
 use egui::{
-    Align2, FontId, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, WidgetInfo,
-    WidgetType,
+    Align, Align2, Color32, FontId, Painter, Pos2, Rect, Response, Sense, Shape, Stroke,
+    StrokeKind, Ui, Vec2, WidgetInfo, WidgetType, text::LayoutJob,
 };
 
 use crate::config::{AppConfig, AppTheme};
@@ -14,6 +14,8 @@ use crate::widgets::control::{
 use crate::widgets::icons::{IconKind, draw_icon};
 
 const SIDE_INSET: f32 = 12.0;
+/// Поле над и под подписью, перенесённой на несколько строк.
+const WRAPPED_INSET: f32 = 5.0;
 const ICON_GAP: f32 = 5.0;
 const LABEL_SIZE: f32 = 12.5;
 const TOGGLE_HEIGHT: f32 = 24.0;
@@ -44,6 +46,16 @@ impl ButtonLook {
     }
 }
 
+/// Сколько занимает кнопка без значка с такой подписью.
+pub fn button_width(ui: &Ui, label: &str) -> f32 {
+    let font = FontId::proportional(LABEL_SIZE);
+    // Ширина не зависит от цвета.
+    let written = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font, Color32::PLACEHOLDER);
+    (SIDE_INSET * 2.0 + written.size().x).ceil()
+}
+
 /// Рисует кнопку по ширине подписи. Недоступная объясняет причину и не принимает ввод.
 pub fn labelled_button(
     ui: &mut Ui,
@@ -57,12 +69,8 @@ pub fn labelled_button(
     let label: &str = &crate::widgets::words::said(label);
     let theme = &config.theme;
     let font = FontId::proportional(LABEL_SIZE);
-    // Ширина не зависит от цвета, а цвет известен только после разметки.
-    let measured = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), font.clone(), theme.text_primary);
     let lead = icon.map_or(0.0, |_| TOOL_ICON + ICON_GAP);
-    let width = (SIDE_INSET * 2.0 + lead + measured.size().x).ceil();
+    let width = (lead + button_width(ui, label)).ceil();
     let response = allocate_control(
         ui,
         Vec2::new(width, BUTTON_HEIGHT),
@@ -71,18 +79,8 @@ pub fn labelled_button(
     );
     let rect = response.rect;
     let state = ControlState::of(&response, Selection::Normal, availability);
-    let style = look.style(theme);
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, CONTROL_RADIUS, style.fill(state));
-    if look == ButtonLook::Raised || !availability.is_enabled() {
-        painter.rect_stroke(
-            rect,
-            CONTROL_RADIUS,
-            Stroke::new(1.0, theme.border_control),
-            StrokeKind::Inside,
-        );
-    }
-    let ink = style.text(state);
+    let ink = paint_plate(&painter, rect, look, state, availability, theme);
     let left = rect.left() + SIDE_INSET;
     if let Some(icon) = icon {
         let center = Pos2::new(left + TOOL_ICON / 2.0, rect.center().y);
@@ -100,7 +98,80 @@ pub fn labelled_button(
         font,
         ink,
     );
-    draw_focus_ring(ui, rect, CONTROL_RADIUS, state, config);
+    finish(ui, response, state, label, availability, config)
+}
+
+/// [`labelled_button`], которая не шире отведённого места: подпись длиннее него переносится по словам, а кнопка растёт
+/// в высоту. Подпись не режется и панель не распирает.
+pub fn fitting_button(
+    ui: &mut Ui,
+    label: &str,
+    look: ButtonLook,
+    availability: Availability,
+    config: &AppConfig,
+) -> Response {
+    #[cfg(test)]
+    let said: &str = &crate::widgets::words::said(label);
+    #[cfg(not(test))]
+    let said = label;
+    let room = ui.available_width();
+    if button_width(ui, said) <= room {
+        return labelled_button(ui, None, label, look, availability, config);
+    }
+    let theme = &config.theme;
+    let mut job = LayoutJob::simple(
+        said.to_owned(),
+        FontId::proportional(LABEL_SIZE),
+        Color32::PLACEHOLDER,
+        room - SIDE_INSET * 2.0,
+    );
+    job.halign = Align::Center;
+    let written = ui.painter().layout_job(job);
+    let height = (written.size().y + WRAPPED_INSET * 2.0).max(BUTTON_HEIGHT);
+    let size = Vec2::new(room, height);
+    let response = allocate_control(ui, size, Sense::click(), availability);
+    let rect = response.rect;
+    let state = ControlState::of(&response, Selection::Normal, availability);
+    let painter = ui.painter_at(rect);
+    let ink = paint_plate(&painter, rect, look, state, availability, theme);
+    // У строк по середине точка привязки — середина, а не левый край.
+    let top = Pos2::new(rect.center().x, rect.center().y - written.size().y / 2.0);
+    painter.galley_with_override_text_color(top, written, ink);
+    finish(ui, response, state, said, availability, config)
+}
+
+/// Подложка кнопки. Отдаёт цвет, которым писать на ней.
+fn paint_plate(
+    painter: &Painter,
+    rect: Rect,
+    look: ButtonLook,
+    state: ControlState,
+    availability: Availability,
+    theme: &AppTheme,
+) -> Color32 {
+    let style = look.style(theme);
+    painter.rect_filled(rect, CONTROL_RADIUS, style.fill(state));
+    if look == ButtonLook::Raised || !availability.is_enabled() {
+        painter.rect_stroke(
+            rect,
+            CONTROL_RADIUS,
+            Stroke::new(1.0, theme.border_control),
+            StrokeKind::Inside,
+        );
+    }
+    style.text(state)
+}
+
+/// Кольцо фокуса, доступное имя и причина недоступности.
+fn finish(
+    ui: &Ui,
+    response: Response,
+    state: ControlState,
+    label: &str,
+    availability: Availability,
+    config: &AppConfig,
+) -> Response {
+    draw_focus_ring(ui, response.rect, CONTROL_RADIUS, state, config);
     report_button_accessibility(&response, availability, label);
     match availability.reason() {
         Some(reason) => response.on_disabled_hover_text(reason),
