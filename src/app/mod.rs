@@ -369,6 +369,7 @@ pub struct EditorApp {
     errands: Arc<Errands>,
     /// Что окно рассказывает о себе чужим программам.
     window_teller: window_desk::WindowTeller,
+    put_away: window_desk::PutAway,
     /// Что на экране и что слышно, для чужих программ.
     screen_teller: screen_desk::ScreenTeller,
     // Очередь импорта: выбранные файлы, которые ещё не стали источниками документа.
@@ -778,6 +779,7 @@ impl EditorApp {
             ),
             microphone: services.microphone,
             voice: None,
+            put_away: window_desk::PutAway::default(),
             leaving_voices: Vec::new(),
             take_turns: voice_takes::TakeTurns::default(),
             voice_lost: Default::default(),
@@ -1314,6 +1316,7 @@ impl EditorApp {
                 }
                 // Сворачивание окна.
                 top_bar::TopBarAction::Minimize => {
+                    self.window_is_put_away();
                     // Просим окно свернуться.
                     context.send_viewport_cmd(ViewportCommand::Minimized(true));
                 }

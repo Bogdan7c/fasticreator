@@ -228,9 +228,23 @@ impl EditorApp {
         }
         self.follow_leaving_voices(context);
         self.advance_voice(context);
-        // Один признак на всё окно, и берут его у самого устройства.
+        self.state.microphone_is_open = self.is_microphone_open();
+    }
+
+    /// Слушает ли микрофон. Один признак на всё окно, и берут его у самого устройства, поэтому верен он и без кадра: свёрнутому окну кадров не дают.
+    pub(crate) fn is_microphone_open(&self) -> bool {
         let mut runs = self.voice.iter().chain(&self.leaving_voices);
-        self.state.microphone_is_open = runs.any(VoiceRecording::is_microphone_open);
+        runs.any(VoiceRecording::is_microphone_open)
+    }
+
+    /// Заголовок окна. Система показывает его и на панели задач, поэтому знак об открытом микрофоне виден и тогда, когда самого окна не видно.
+    pub(crate) fn window_title(&self) -> String {
+        let name = &self.config.copy.app_name;
+        if self.is_microphone_open() {
+            notices::microphone_in_title(name)
+        } else {
+            name.clone()
+        }
     }
 
     fn advance_voice(&mut self, context: &Context) {

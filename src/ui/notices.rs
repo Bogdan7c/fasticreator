@@ -310,6 +310,11 @@ pub(crate) const VOICE_PROJECT_CLOSED: &str = "The project of this recording is 
 pub(crate) const VOICE_PLACE_GONE: &str = "The place this recording was made for has been removed.";
 pub(crate) const RECORDING_STUTTERED: &str =
     " Playback stuttered while recording: check that the voice is in time.";
+/// Заголовок окна `name`, пока открыт микрофон.
+pub(crate) fn microphone_in_title(name: &str) -> String {
+    format!("\u{25cf} Microphone is on \u{2014} {name}")
+}
+
 pub(crate) const NEWER_TAKE_SOUNDS: &str =
     " A newer take was recorded over this spot, so this one is silent under it.";
 pub(crate) const OLDER_TAKE_SOUNDS: &str =
