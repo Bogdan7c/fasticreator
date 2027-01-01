@@ -252,6 +252,7 @@ const fn files_of(standing: &KeptStanding) -> KeptPhysicsFiles {
                 KeptPhysicsFiles::DamagedFromElsewhere
             }
             KeptTrouble::Unreadable => KeptPhysicsFiles::Unreadable,
+            KeptTrouble::FolderUnreadable => KeptPhysicsFiles::FolderUnreadable,
         },
         own if own.outdated.is_empty() => KeptPhysicsFiles::Nothing,
         _ => KeptPhysicsFiles::Outdated,

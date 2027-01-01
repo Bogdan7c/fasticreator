@@ -11467,8 +11467,8 @@
               "type": "boolean"
             },
             "trouble": {
-              "description": "Почему файла с этим падением всё равно что нет. damaged — он испорчен; damaged_from_elsewhere — испорчен, а считали его на другом компьютере, и новый расчёт выйдет немного иначе; unreadable — диск его сейчас не отдаёт.",
-              "enum": [null,"damaged","damaged_from_elsewhere","unreadable"]
+              "description": "Почему файла с этим падением всё равно что нет. damaged — он испорчен; damaged_from_elsewhere — испорчен, а считали его на другом компьютере, и новый расчёт выйдет немного иначе; unreadable — диск его сейчас не отдаёт; folder_unreadable — не прочиталась сама папка рядом с проектом, и есть ли в ней что-нибудь, неизвестно.",
+              "enum": [null,"damaged","damaged_from_elsewhere","unreadable","folder_unreadable"]
             },
             "waits_for": {
               "description": "Чего ждёт запись: без этого падение вышло бы другим. what — силуэта (object_mask), накидки (cover) или пути камеры (steady_path), clip — на каком клипе, share — какая доля готова.",

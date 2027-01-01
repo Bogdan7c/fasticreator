@@ -1,46 +1,27 @@
 //! Описание файла с физикой: чья она, из чего посчитана и где в нём лежит каждый кусок ленты.
 use super::{
-    likeness::Shapes,
+    likeness::{Face, Shapes, Stand},
     track::{Counted, REEL_STEPS},
 };
-use physics::{Knock, News, Profile, ReelShape};
+use physics::{Contour, Knock, News, Profile, ReelShape};
 
 pub(super) type Key = [u8; 32];
 
-/// Каким файл написан. Номер растёт, когда меняется сам файл, а не расчёт: старое падение обязано играть и в новой программе.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Edition {
-    /// Ни сумм, ни облика предметов: целость такого файла видна только по длине кусков.
-    First,
-    Second,
-}
-
-impl Edition {
-    /// Начало каждого такого файла. Прежнее имя программы в нём поэтому не меняется.
-    pub(super) const fn mark(self) -> &'static [u8; 12] {
-        match self {
-            Self::First => b"FASTICUT-FL1",
-            Self::Second => b"FASTICUT-FL2",
-        }
-    }
-
-    pub(super) fn of(mark: &[u8; 12]) -> Option<Self> {
-        [Self::First, Self::Second]
-            .into_iter()
-            .find(|own| own.mark() == mark)
-    }
-}
+/// Начало каждого такого файла. Прежнее имя программы в нём поэтому не меняется, а цифра в конце растёт, когда меняется сам файл, а не расчёт.
+///
+/// Файлов прежних видов не читают: в первом нет ни сумм, ни облика предметов, во втором — краёв, и проверить, то ли это падение, по ним нельзя. Посчитать заново можно всегда.
+pub(super) const MARK: &[u8; 12] = b"FASTICUT-FL3";
 
 /// Где в файле лежит кусок ленты.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Place {
     pub(super) start: u64,
     pub(super) bytes: u64,
-    /// Сумма этих байтов. `None` — файл первого издания, и проверить их нечем.
-    pub(super) sum: Option<u32>,
+    /// Сумма этих байтов.
+    pub(super) sum: u32,
 }
 
-/// Чем и из чего посчитали. В файлах первого издания этого нет.
+/// Чем и из чего посчитали.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Origin {
     /// Отпечаток падения по одному документу, без ответов служб: по нему решают, нужен ли файл проекту.
@@ -49,6 +30,121 @@ pub(super) struct Origin {
     pub(super) solver: u64,
     /// Как выглядели предметы.
     pub(super) shapes: Shapes,
+}
+
+/// Какой записью начинается край.
+mod edge {
+    pub(super) const UNKNOWN: u64 = 0;
+    pub(super) const RINGS: u64 = 1;
+    pub(super) const KNOTS: u64 = 2;
+}
+
+fn real(number: u64) -> Option<f32> {
+    Some(f32::from_bits(u32::try_from(number).ok()?))
+}
+
+pub(super) fn write_shapes(shapes: &Shapes, long: &mut dyn FnMut(u64)) {
+    let Shapes {
+        card,
+        faces,
+        stands,
+    } = shapes;
+    let point = |own: &[f32; 2], long: &mut dyn FnMut(u64)| {
+        own.iter().for_each(|side| long(u64::from(side.to_bits())));
+    };
+    long(*card);
+    long(faces.len() as u64);
+    for face in faces {
+        let Face {
+            profile,
+            contour,
+            dot,
+        } = face;
+        let numbers = profile.numbers().into_iter().chain([*dot]);
+        numbers.for_each(|number| long(u64::from(number.to_bits())));
+        match contour {
+            None => long(edge::UNKNOWN),
+            Some(Contour::Rings(rings)) => {
+                long(edge::RINGS);
+                long(rings.len() as u64);
+                for ring in rings {
+                    long(ring.len() as u64);
+                    ring.iter().for_each(|own| point(own, long));
+                }
+            }
+            Some(Contour::Knots(knots)) => {
+                long(edge::KNOTS);
+                long(knots.len() as u64);
+                knots.iter().for_each(|own| point(own, long));
+            }
+        }
+    }
+    long(stands.len() as u64);
+    for Stand { face, middle } in stands {
+        // Ноль — формы нет.
+        long(face.map_or(0, |face| face as u64 + 1));
+        point(middle, long);
+    }
+}
+
+/// `count` не верит длине, которой в файле взяться неоткуда.
+pub(super) fn read_shapes(
+    numbers: &mut impl Iterator<Item = u64>,
+    count: &impl Fn(u64) -> Option<usize>,
+) -> Option<Shapes> {
+    let card = numbers.next()?;
+    let mut faces = Vec::new();
+    for _ in 0..count(numbers.next()?)? {
+        let mut profile = [0.0; Profile::LENGTH];
+        for number in &mut profile {
+            *number = real(numbers.next()?)?;
+        }
+        let dot = real(numbers.next()?)?;
+        let contour = match numbers.next()? {
+            edge::UNKNOWN => None,
+            edge::RINGS => {
+                let mut rings = Vec::new();
+                for _ in 0..count(numbers.next()?)? {
+                    rings.push(read_points(numbers, count)?);
+                }
+                Some(Contour::Rings(rings))
+            }
+            edge::KNOTS => Some(Contour::Knots(read_points(numbers, count)?)),
+            _ => return None,
+        };
+        faces.push(Face {
+            profile: Profile::from_numbers(profile),
+            contour,
+            dot,
+        });
+    }
+    let mut stands = Vec::new();
+    for _ in 0..count(numbers.next()?)? {
+        let face = usize::try_from(numbers.next()?).ok()?;
+        if face > faces.len() {
+            return None;
+        }
+        stands.push(Stand {
+            face: face.checked_sub(1),
+            middle: [real(numbers.next()?)?, real(numbers.next()?)?],
+        });
+    }
+    Some(Shapes {
+        card,
+        faces,
+        stands,
+    })
+}
+
+fn read_points(
+    numbers: &mut impl Iterator<Item = u64>,
+    count: &impl Fn(u64) -> Option<usize>,
+) -> Option<Vec<[f32; 2]>> {
+    let mut points = Vec::new();
+    for _ in 0..count(numbers.next()?)? {
+        points.push([real(numbers.next()?)?, real(numbers.next()?)?]);
+    }
+    Some(points)
 }
 
 /// Описание файла: всё, кроме самих мест.
@@ -64,20 +160,10 @@ pub(super) struct Head {
     pub(super) shape: ReelShape,
     pub(super) steps: Vec<Counted>,
     pub(super) reels: Vec<Place>,
-    /// `None` — первое издание.
-    pub(super) origin: Option<Origin>,
+    pub(super) origin: Origin,
 }
 
-/// Решатель, которым считали файлы первого издания: своего номера у них нет, а другого тогда и не было.
-const FIRST_SOLVER: u64 = 1;
-
 impl Head {
-    /// Каким решателем это посчитано.
-    pub(super) fn solver(&self) -> u64 {
-        let origin = self.origin.as_ref();
-        origin.map_or(FIRST_SOLVER, |own| own.solver)
-    }
-
     pub(super) fn written(&self) -> Vec<u8> {
         let mut bytes = self.key.to_vec();
         let mut long = |number: u64| bytes.extend(number.to_le_bytes());
@@ -100,9 +186,7 @@ impl Head {
         for place in &self.reels {
             long(place.start);
             long(place.bytes);
-            if let Some(sum) = place.sum {
-                long(u64::from(sum));
-            }
+            long(u64::from(place.sum));
         }
         long(self.steps.len() as u64);
         for step in &self.steps {
@@ -122,21 +206,21 @@ impl Head {
                 }
             }
         }
-        if let Some(origin) = &self.origin {
-            for word in origin.document.as_chunks().0 {
-                long(u64::from_le_bytes(*word));
-            }
-            long(origin.solver);
-            long(origin.shapes.card);
-            long(origin.shapes.profiles.len() as u64);
-            let numbers = origin.shapes.profiles.iter().flat_map(Profile::numbers);
-            numbers.for_each(|number| long(u64::from(number.to_bits())));
+        let Origin {
+            document,
+            solver,
+            shapes,
+        } = &self.origin;
+        for word in document.as_chunks().0 {
+            long(u64::from_le_bytes(*word));
         }
+        long(*solver);
+        write_shapes(shapes, &mut long);
         bytes
     }
 
     /// `None` — чисел не хватило или они нелепы.
-    pub(super) fn parse(bytes: &[u8], edition: Edition) -> Option<Self> {
+    pub(super) fn parse(bytes: &[u8]) -> Option<Self> {
         let (key, rest) = bytes.split_first_chunk::<32>()?;
         let mut numbers = rest
             .as_chunks::<8>()
@@ -168,15 +252,11 @@ impl Head {
             Some(Place {
                 start: numbers.next()?,
                 bytes: numbers.next()?,
-                sum: match edition {
-                    Edition::First => None,
-                    Edition::Second => Some(u32::try_from(numbers.next()?).ok()?),
-                },
+                sum: u32::try_from(numbers.next()?).ok()?,
             })
         });
         let reels = reels.collect::<Option<Vec<_>>>()?;
         let steps = count(numbers.next()?)?;
-        let real = |number: u64| Some(f32::from_bits(u32::try_from(number).ok()?));
         let steps = (0..steps).map(|_| {
             let [print, chain, shown] = [numbers.next()?, numbers.next()?, numbers.next()?];
             let mut next = || real(numbers.next()?);
@@ -207,29 +287,14 @@ impl Head {
             })
         });
         let steps = steps.collect::<Option<_>>()?;
-        let origin = match edition {
-            Edition::First => None,
-            Edition::Second => {
-                let mut document = Key::default();
-                for word in document.as_chunks_mut().0 {
-                    *word = numbers.next()?.to_le_bytes();
-                }
-                let (solver, card) = (numbers.next()?, numbers.next()?);
-                let count = count(numbers.next()?)?;
-                let mut profile = || {
-                    let mut own = [0.0; Profile::LENGTH];
-                    for number in &mut own {
-                        *number = real(numbers.next()?)?;
-                    }
-                    Some(Profile::from_numbers(own))
-                };
-                let profiles = (0..count).map(|_| profile()).collect::<Option<_>>()?;
-                Some(Origin {
-                    document,
-                    solver,
-                    shapes: Shapes { card, profiles },
-                })
-            }
+        let mut document = Key::default();
+        for word in document.as_chunks_mut().0 {
+            *word = numbers.next()?.to_le_bytes();
+        }
+        let origin = Origin {
+            document,
+            solver: numbers.next()?,
+            shapes: read_shapes(&mut numbers, &count)?,
         };
         Some(Self {
             key: *key,

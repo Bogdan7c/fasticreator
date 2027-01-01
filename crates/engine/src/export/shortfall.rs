@@ -57,7 +57,10 @@ fn with_former_video(
 /// Тот же проект, где о каждом файле известно, что лежит в нём прямо сейчас. Экспорт верит диску, а не тому, что успело узнать окно: подменить файл могли за миг до него. Ходит
 /// на диск, но только за видео, по которым что-то посчитано, и за картинками, по которым узнают форму падающего: с другой картинкой и падение другое.
 pub(super) fn with_contents_seen_now(mut project: Project) -> Project {
-    let physics = MontagePhysics::of(&project, &Knowledge::default());
+    // И вложенные монтажи: падают в них так же, а снаружи о них ничего не сказано.
+    let physics = MontagePhysics::everywhere(&project, &Knowledge::default());
+    // План, который не собрать, не нарисовать и файлу: об этом экспорт скажет сам.
+    let physics = physics.unwrap_or_default();
     let forms = physics.iter().flat_map(|own| own.sources(&project));
     let forms: Vec<_> = forms.map(MediaSource::id).collect();
     for source in project.sources_with_works().into_iter().chain(forms) {
@@ -79,7 +82,7 @@ mod tests {
         model::{
             media::{MediaKind, MediaSourceSpec, MediaStreams},
             physics::{Physics, PhysicsRole},
-            project::{ClipSpec, Place, Speed, TrackKind},
+            project::{ClipSpec, LinkPolicy, Place, Speed, TrackKind},
         },
         test_support::DirectEdits as _,
     };
@@ -121,6 +124,35 @@ mod tests {
         let is_replaced = |media| seen.media_source(media).unwrap().replaced_by().is_some();
         assert!(is_replaced(falling));
         assert!(!is_replaced(still));
+    }
+
+    /// Падают внутри графики, а открыт монтаж, где она просто лежит: он ролику и нужен. Подменённую картинку замечают и там, на любой глубине.
+    #[test]
+    fn a_picture_falling_inside_a_nested_montage_is_noticed_too() {
+        let folder = TempDir::new("export-former-nested");
+        let mut project = Project::new(Default::default());
+        let track = project.add_track(TrackKind::Video, "V1");
+        let file = folder.file("falling.png");
+        std::fs::write(&file, b"first picture").unwrap();
+        let streams = MediaStreams::only(MediaKind::Video);
+        let source = MediaSourceSpec::new("falling", streams, seconds(60.0));
+        let source = source.with_path(file.to_str().unwrap()).into_still_image();
+        let media = project.add_source(source).unwrap();
+        project.sees_content(media, ContentMark::at(&file).unwrap());
+        let range = TimeRange::new(seconds(0.0), seconds(2.0)).unwrap();
+        let clip = ClipSpec::media("falling", media, range, Time::ZERO, Speed::NORMAL);
+        let clip = clip.with_physics(Physics::new(PhysicsRole::Solid));
+        let mut inner = project.add_clip(track, clip).unwrap();
+        std::fs::write(&file, b"other picture").unwrap();
+        for depth in 1..=2 {
+            let links = LinkPolicy::IgnoreLinks;
+            let folded = project.fold_into_compound(&[inner], links);
+            inner = folded.unwrap().clips[0];
+            assert!(MontagePhysics::of_document(&project).is_none());
+            let seen = with_contents_seen_now(project.clone());
+            let is_replaced = seen.media_source(media).unwrap().replaced_by().is_some();
+            assert!(is_replaced, "глубина {depth}");
+        }
     }
 
     /// Видео подменили за миг до экспорта, и окно об этом ещё не узнало: помощник видит это сам. Говорит он только о клипах, которые за предметом едут.
