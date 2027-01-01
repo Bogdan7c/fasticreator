@@ -93,7 +93,9 @@ pub(super) fn action() -> Capability {
             "properties": { "incident": { "type": "integer" } },
             "required": ["incident"],
         }),
-        rights: vec![Right::ReadDeep],
+        // Снимать — вмешиваться в ход вычислений, и снятое тут же читают; уже снятое читают с одним правом на чтение.
+        rights: vec![Right::ReadDeep, Right::Engineering],
+        rights_by_input: Vec::new(),
         acts_on: ActsOn::Whole,
         history: HistoryEffect::None,
         can_cancel: false,
@@ -198,6 +200,7 @@ pub(super) fn resources() -> Vec<Capability> {
         output: json!({ "type": "null" }),
         rights: vec![right_of(id).unwrap_or(Right::ReadDeep)],
         // Снимают то, что на экране, из какой бы ветки оно ни было.
+        rights_by_input: Vec::new(),
         acts_on: ActsOn::Whole,
         history: HistoryEffect::None,
         can_cancel: false,

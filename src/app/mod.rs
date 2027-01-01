@@ -119,6 +119,7 @@ mod particle_meeting_tests;
 mod particle_silhouettes;
 mod physics_desk;
 mod physics_trouble;
+mod physics_words;
 mod picker;
 mod proxy_desk;
 mod record_desk;
@@ -240,8 +241,8 @@ use crate::session::{
     EnginePorts, Keeper,
     door::{DoorDesk, OwnerIs},
     project::{
-        Errands, KeptCopy, Leaving, Next, ProjectActions, ProjectHome, Replacement, SafePlaces,
-        SaveEvent, UnsavedChoice,
+        Beside, Errands, KeptCopy, Leaving, Next, ProjectActions, ProjectHome, Replacement,
+        SafePlaces, SaveEvent, UnsavedChoice,
     },
     screen::ScreenPort,
     services::ahead::Ahead,
@@ -636,6 +637,7 @@ impl EditorApp {
         let models = ModelShelf::new(services.models);
         let (card, file) = (lent_card.clone(), home.clone());
         let asked = as_asked(workspace.home(), models.known(), card, move || file.path());
+        let beside = Beside::of(home.clone());
         let attention = Attention::new(exports.clone());
         attention.listens_to(services.playback.sounding());
         let afresh = Afresh::default();
@@ -644,6 +646,7 @@ impl EditorApp {
             ahead: Ahead::new(
                 services.makers,
                 (services.proxies, services.frames),
+                beside.clone(),
                 services.cache_care.gates(),
                 &attention,
             ),
@@ -713,6 +716,9 @@ impl EditorApp {
         known.footage.calls(Arc::new(move || window.wake()));
         let window = controller.waker();
         known.frames.calls(Arc::new(move || window.wake()));
+        let window = controller.waker();
+        known.physics.kept.calls(Arc::new(move || window.wake()));
+        beside.serve(controller.host(), &known.physics);
         known.detail_pace.begins_with(services.detail_pace);
         engine_ports.pages().tells(controller.waker());
         engine_ports.objects().tells(controller.waker());
@@ -906,6 +912,7 @@ impl EditorApp {
                 seen: None,
                 marks: Default::default(),
                 is_older_than_its_file: false,
+                physics_left_at: Vec::new(),
             })),
         };
         let parting = self.controller.host().parting_with_all();
@@ -1167,7 +1174,7 @@ impl EditorApp {
         self.look_for_unfinished_voices();
         self.follow_voice_recording(ui.ctx());
         self.follow_cache(ui.ctx());
-        self.follow_kept_physics(ui.ctx());
+        self.follow_kept_physics();
         self.forget_drafts(ui.ctx());
         // Собираем панели по плану компоновки: их размеры и видимость задаёт пользователь.
         layout::show_panels(self, ui);
@@ -1531,7 +1538,6 @@ impl EditorApp {
                     // Копия — не место для проекта: среди недавних её не держат.
                     self.workspace.remember_project(&opened_from);
                 }
-                self.physics.is_other_document = true;
                 // Шапка показывает имя открытого файла, а не прежнее название.
                 self.state.set_project_name(name);
                 let missing = title_actions::missing_fonts(self.controller.document());

@@ -76,6 +76,9 @@ pub struct FileEnvelope {
     /// Рабочие ветки. Их нет — нет и записи.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub variants: Option<VariantsFile>,
+    /// Прежние файлы проекта, рядом с которыми осталась его посчитанная физика: проект сохранили под другим именем, а довезти её не успели.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub physics_left_at: Vec<String>,
 }
 
 /// Кто этот проект и от кого он отделился.
@@ -1114,6 +1117,7 @@ mod tests {
             view: None,
             marks: WorkMarks::default(),
             variants: None,
+            physics_left_at: Vec::new(),
             // Пустой документ с эталонными настройками.
             project: ProjectFile {
                 next_number: None,

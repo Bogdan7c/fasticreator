@@ -43,6 +43,7 @@ pub fn raise_counter(
         identity,
         view,
         marks,
+        physics_left_at,
         is_current_version,
     } = decoded;
     if !is_current_version {
@@ -57,7 +58,8 @@ pub fn raise_counter(
     let record = ProjectRecord::of_project(&document, identity)
         .seen_as(view)
         .with_variants(&variants)
-        .marked(&marks);
+        .marked(&marks)
+        .with_physics_left_at(&physics_left_at);
     let bytes = encode(record.counted_to(reached)).map_err(CounterError::Unwritable)?;
     // Заменяют ровно то, что сейчас прочли. Файл убрали — ради одного счёта его не воскрешают.
     put(&bytes, path, Over::Present(print), writer).map_err(CounterError::Unwritable)

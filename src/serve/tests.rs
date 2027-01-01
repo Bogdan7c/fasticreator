@@ -648,3 +648,18 @@ fn a_restarted_service_looks_beside_the_projects_known_here() {
     assert!(usual.untold(&[]).is_empty());
     assert_eq!(near_known_projects(usual, &known).untold(&[]), [copy]);
 }
+
+/// Список из командной строки называет роль: иначе коннектор с ролью выглядел бы как коннектор без прав.
+#[test]
+fn the_list_of_connectors_names_the_worn_role() {
+    let bench = Bench::new();
+    let name = "Colorist".to_owned();
+    let from = bench.connector.clone();
+    lock(&bench.service.desk)
+        .carry_out(DoorAction::MakeRole { name, from })
+        .unwrap();
+    let view = lock(&bench.service.desk).view();
+    let line = super::connectors::line_of(&view.connectors[0]);
+    assert!(line.contains("role Colorist"), "{line}");
+    assert!(!line.contains("none"), "{line}");
+}

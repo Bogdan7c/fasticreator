@@ -1,11 +1,11 @@
 //! Запись склейки и проверка, успевает ли кусок без неё.
 //!
-//! ВНИМАНИЕ: писать можно только в отдельном свежем процессе, один кусок на процесс: см.
-//! [`crate::films`]. Взвешивание ничего не кодирует, поэтому одному процессу по силам много кусков.
+//! ВНИМАНИЕ: писать можно только в отдельном процессе, и кодер в нём один, сколько бы кусков ни было: см. [`crate::films`] и [`StackMaker`]. Взвешивание ничего не кодирует.
 use super::{Printer, StackGrid, StackPrint, StackShelf, shelf::About, shelf::FILM};
 use crate::{
     error::{EngineError, Result},
-    films::{FilmStyle, FilmWriter},
+    films::{FilmRoll, FilmStyle},
+    fingerprint::SeenFile,
     proxies::ProxyShelf,
     render::{Detail, FrameRenderer, RenderPace},
     time::MediaTime,
@@ -13,6 +13,7 @@ use crate::{
 };
 use gpu::{Buffer, ComputePipeline, ComputeSpec, Dispatch, Gpu, Purpose, Slice, Texture};
 use std::{
+    collections::HashMap,
     path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
@@ -56,71 +57,154 @@ impl Drop for Unfinished {
     }
 }
 
-/// Сводит дорожки куска от низа до нужной высоты и кладёт ролик на полку.
-pub fn make_stack(
-    gpu: &Gpu,
-    shelf: &StackShelf,
-    timeline: &Timeline,
-    order: &StackOrder,
-    cancel: &AtomicBool,
-    progress: &mut dyn FnMut(f32),
-) -> Result<()> {
-    if shelf.has(order.print) {
-        return Ok(());
+/// Рисует и пишет куски один за другим. Кодер у него один, и читатели файлов те же: кодер открывают раньше первого декодера, закрывают последним, а файлы кусков сменяются под ним.
+pub struct StackMaker {
+    // Порядок важен: кодер кончает работу раньше, чем закроется последний читатель.
+    roll: FilmRoll,
+    renderer: FrameRenderer,
+    gpu: Gpu,
+    size: PixelSize,
+    style: FilmStyle,
+    /// Файлы монтажа, какими их увидели впервые. Читатели у кусков общие и держат открытым тот файл, который застали.
+    seen: HashMap<PathBuf, SeenFile>,
+}
+
+impl StackMaker {
+    /// Открывает кодер. Зовут раньше всего, что читает файлы, и раньше расчёта физики тоже: силуэты предметов он снимает с тех же видео.
+    pub fn open(gpu: &Gpu, size: PixelSize, style: FilmStyle) -> Result<Self> {
+        let roll = FilmRoll::open_steady(gpu.clone(), size, style)?;
+        Ok(Self::with(roll, gpu, size, style))
     }
-    let mut printer = Printer::default();
-    let prints = printer.part(timeline, order.part);
-    let height = prints.iter().position(|print| *print == order.print);
-    let Some(height) = height else {
-        return Err(EngineError::InvalidRequest(
-            "монтаж уже не тот, для которого просили кадры".into(),
-        ));
-    };
-    let lower = Timeline {
-        visual_tracks: timeline.visual_tracks[..height].to_vec(),
-        ..timeline.clone()
-    };
-    let moments = StackGrid::of(timeline).moments(order.part, timeline.duration);
-    let target = shelf.folder_of(order.print);
-    let unfinished = Unfinished(target.with_extension(format!("{}.part", std::process::id())));
-    std::fs::create_dir_all(&unfinished.0).map_err(|error| EngineError::Output {
-        path: target,
-        reason: error.to_string(),
-    })?;
-    // Кодер открывается раньше первого декодера и кончает работу раньше, чем закроется последний.
-    let film = unfinished.0.join(FILM);
-    let mut writer = FilmWriter::create(gpu.clone(), &film, order.size, order.style)?;
-    let mut renderer = FrameRenderer::new(gpu.clone(), RenderPace::Offline);
-    renderer.demand_everything_ready();
-    let mut eye = SolidEye::new(gpu, order.size)?;
-    let mut is_solid = true;
-    renderer.demand_counted_physics();
-    for (number, at) in moments.iter().enumerate() {
+
+    /// То же, но пишет процессор, кодером с этим именем: видеоблок проверкам недоступен.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn plain(gpu: &Gpu, size: PixelSize, style: FilmStyle, coder: &str) -> Result<Self> {
+        let roll = FilmRoll::plain(gpu.clone(), size, coder, 1 /* key_every */)?;
+        Ok(Self::with(roll, gpu, size, style))
+    }
+
+    fn with(roll: FilmRoll, gpu: &Gpu, size: PixelSize, style: FilmStyle) -> Self {
+        let mut renderer = FrameRenderer::new(gpu.clone(), RenderPace::Offline);
+        renderer.demand_everything_ready();
+        renderer.demand_counted_physics();
+        Self {
+            roll,
+            renderer,
+            gpu: gpu.clone(),
+            size,
+            style,
+            seen: HashMap::new(),
+        }
+    }
+
+    /// Сводит дорожки куска от низа до нужной высоты и кладёт ролик на полку, когда кодер отдал его весь. Не вышло — от куска ничего не остаётся.
+    pub fn make(
+        &mut self,
+        shelf: &StackShelf,
+        timeline: &Timeline,
+        order: &StackOrder,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(f32),
+    ) -> Result<()> {
+        if (order.size, order.style) != (self.size, self.style) {
+            return Err(EngineError::InvalidRequest(
+                "у другого размера и записи свой процесс".into(),
+            ));
+        }
+        if shelf.has(order.print) {
+            return Ok(());
+        }
+        let made = self.write(shelf, timeline, order, cancel, progress);
+        if made.is_err() {
+            self.roll.abandon();
+        }
+        made
+    }
+
+    /// Закрывает кодер. Читатели файлов закрываются после него.
+    pub fn finish(self) -> Result<()> {
+        let Self { roll, renderer, .. } = self;
+        let finished = roll.finish();
+        drop(renderer);
+        finished
+    }
+
+    /// Файл заменили между кусками — этот нарисовали бы по прежнему, а назвали по новому. Такому куску нужен свежий процесс.
+    fn reads_the_same(&mut self, printer: &Printer) -> Result<()> {
+        for file in printer.seen_files() {
+            let path = file.path();
+            let known = self.seen.entry(path.to_owned());
+            if known.or_insert_with(|| file.clone()) != file {
+                return Err(EngineError::SourceChanged(path.to_owned()));
+            }
+        }
+        Ok(())
+    }
+
+    fn write(
+        &mut self,
+        shelf: &StackShelf,
+        timeline: &Timeline,
+        order: &StackOrder,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(f32),
+    ) -> Result<()> {
+        let mut printer = Printer::default();
+        let prints = printer.part(timeline, order.part);
+        let height = prints.iter().position(|print| *print == order.print);
+        let Some(height) = height else {
+            return Err(EngineError::InvalidRequest(
+                "монтаж уже не тот, для которого просили кадры".into(),
+            ));
+        };
+        self.reads_the_same(&printer)?;
+        let lower = Timeline {
+            visual_tracks: timeline.visual_tracks[..height].to_vec(),
+            ..timeline.clone()
+        };
+        let moments = StackGrid::of(timeline).moments(order.part, timeline.duration);
+        let target = shelf.folder_of(order.print);
+        let unfinished = Unfinished(target.with_extension(format!("{}.part", std::process::id())));
+        std::fs::create_dir_all(&unfinished.0).map_err(|error| EngineError::Output {
+            path: target,
+            reason: error.to_string(),
+        })?;
+        let Self {
+            roll,
+            renderer,
+            gpu,
+            ..
+        } = self;
+        roll.begin(&unfinished.0.join(FILM))?;
+        let mut eye = SolidEye::new(gpu, order.size)?;
+        let mut is_solid = true;
+        for (number, at) in moments.iter().enumerate() {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(EngineError::Cancelled);
+            }
+            let canvas = renderer.canvas_frame(&lower, *at, order.size)?;
+            if let Some(issue) = canvas.issues.into_iter().next() {
+                // Испорченный кадр показали бы и после того, как причина исчезла.
+                return Err(issue.error);
+            }
+            is_solid = is_solid && eye.sees_solid(gpu, &canvas.texture)?;
+            roll.add(&canvas.texture)?;
+            progress((number + 1) as f32 / moments.len() as f32);
+        }
+        roll.end()?;
+        // Отменить могли и на последнем кадре: такой ролик на полку не кладут.
         if cancel.load(Ordering::Relaxed) {
             return Err(EngineError::Cancelled);
         }
-        let canvas = renderer.canvas_frame(&lower, *at, order.size)?;
-        if let Some(issue) = canvas.issues.into_iter().next() {
-            // Испорченный кадр показали бы и после того, как причина исчезла.
-            return Err(issue.error);
-        }
-        is_solid = is_solid && eye.sees_solid(gpu, &canvas.texture)?;
-        writer.add(&canvas.texture)?;
-        progress((number + 1) as f32 / moments.len() as f32);
+        let about = About {
+            width: order.size.width,
+            height: order.size.height,
+            frames: moments.len(),
+            is_solid,
+        };
+        printer.check_files()?;
+        shelf.put(order.print, about, &unfinished.0)
     }
-    writer.finish()?;
-    // Отменить могли и на последнем кадре: такой ролик на полку не кладут.
-    if cancel.load(Ordering::Relaxed) {
-        return Err(EngineError::Cancelled);
-    }
-    let about = About {
-        width: order.size.width,
-        height: order.size.height,
-        frames: moments.len(),
-        is_solid,
-    };
-    printer.check_files()?;
-    shelf.put(order.print, about, &unfinished.0)
 }
 
 /// Как кадры показывают в окне.

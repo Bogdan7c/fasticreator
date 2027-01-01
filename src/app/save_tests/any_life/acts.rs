@@ -344,7 +344,10 @@ fn killed_after_saving(life: &mut Life) {
     life.follow_the_file();
     survivors.are_still_there();
     life.ledger.is_given_up(&life.open);
+    let line = life.line;
     life.begins_again();
+    // Молчат они, пока работа лежит в файле. Сотрут её оттуда другие — и копия снова последнее, что есть.
+    life.ledger.may_be_asked_again(line);
 }
 
 /// Копии и записки, какими их застал сбой.

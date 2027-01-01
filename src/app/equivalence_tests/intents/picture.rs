@@ -3,9 +3,16 @@ use super::*;
 use crate::app::equivalence_tests::start::{WORDS, id};
 use serde_json::json;
 
-pub(super) const ALL: &[&Intent] = &[
-    &TITLE, &WIDTH, &BLUR, &SWITCH, &EXPOSURE, &KEY, &PHYSICS, &SNOW,
-];
+checked! {
+    a_title_text_is_the_same_by_every_way: TITLE,
+    a_shape_width_is_the_same_by_every_way: WIDTH,
+    an_effect_is_the_same_by_every_way: BLUR,
+    an_effect_turned_off_is_the_same_by_every_way: SWITCH,
+    an_exposure_is_the_same_by_every_way: EXPOSURE,
+    a_keyframe_is_the_same_by_every_way: KEY,
+    a_body_is_the_same_by_every_way: PHYSICS,
+    particles_are_the_same_by_every_way: SNOW,
+}
 
 /// Титр: другой текст.
 const TITLE: Intent = Intent {
@@ -174,43 +181,3 @@ const SNOW: Intent = Intent {
     },
     ends: DONE,
 };
-
-#[test]
-fn a_title_text_is_the_same_by_every_way() {
-    all_ways_agree(&TITLE);
-}
-
-#[test]
-fn a_shape_width_is_the_same_by_every_way() {
-    all_ways_agree(&WIDTH);
-}
-
-#[test]
-fn an_effect_is_the_same_by_every_way() {
-    all_ways_agree(&BLUR);
-}
-
-#[test]
-fn an_effect_turned_off_is_the_same_by_every_way() {
-    all_ways_agree(&SWITCH);
-}
-
-#[test]
-fn an_exposure_is_the_same_by_every_way() {
-    all_ways_agree(&EXPOSURE);
-}
-
-#[test]
-fn a_keyframe_is_the_same_by_every_way() {
-    all_ways_agree(&KEY);
-}
-
-#[test]
-fn a_body_is_the_same_by_every_way() {
-    all_ways_agree(&PHYSICS);
-}
-
-#[test]
-fn particles_are_the_same_by_every_way() {
-    all_ways_agree(&SNOW);
-}

@@ -1,6 +1,14 @@
 //! Язык правок и чтений проекта.
 mod blame;
 mod commands;
+#[cfg(feature = "test-support")]
+#[expect(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "это часть проверок"
+)]
+pub mod demo;
 mod fault;
 pub mod language;
 mod names;

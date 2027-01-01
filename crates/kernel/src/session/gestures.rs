@@ -5,11 +5,11 @@
 //! поэтому опоздавшая свежую не затирает, а подтверждают ровно то, что клиент видел.
 use super::{
     Session,
-    files::access_of_all,
+    files::{Purpose, access_of_all},
     hands::{Hand, HandKind, NewHand, Told, lost},
     lock::shielded,
     package::{check_size, moves_on},
-    sent::run_sent,
+    sent::{of_hand, run_sent},
     state::{Inside, Site, told},
 };
 use crate::{clients::Link, operations::Fingerprint, reasons, time::Now};
@@ -61,7 +61,7 @@ enum Look {
     /// Новая: сколько раз её пробовать положить.
     Fresh(u32, Site),
     /// Та же, что уже показана: ответ на неё не дошёл.
-    Again(Box<GestureDraft>, Arc<Account>, VariantId),
+    Again(Box<GestureDraft>, Arc<Account>, Site),
 }
 
 impl Inside {
@@ -71,7 +71,8 @@ impl Inside {
         self.hub.standing(link)?;
         let variant = begin.place.variant;
         let site = self.site(link, variant, now)?;
-        self.hub.foresee_all(link, &[site.editing()], now)?;
+        let need = site.editing().for_deed(&of_hand(begin.gesture));
+        self.hub.foresee_all(link, &[need], now)?;
         self.check_seen(variant, begin.expected)
             .map_err(|refusal| refusal.in_field("expected"))?;
         let editor = &self.branch(variant)?.editor;
@@ -105,7 +106,8 @@ impl Inside {
         }
         self.check_hand_is_free(author)?;
         self.check_sound()?;
-        let permit = self.hub.authorize(link, &site.editing(), now)?;
+        let need = site.editing().for_deed(&of_hand(begin.gesture));
+        let permit = self.hub.authorize(link, &need, now)?;
         let new = NewHand {
             link,
             gesture: Some(begin.gesture),
@@ -128,18 +130,20 @@ impl Inside {
         let most = self.limits.commands_in_edit;
         let attempts = self.limits.attempts.get();
         let (author, hand) = self.hand_of(link, show.gesture)?;
-        if hand.number == show.number && hand.shown == Some(show.fingerprint) {
-            let names = Arc::clone(&hand.names);
-            let variant = hand.variant;
-            let draft = Box::new(self.draft_of(author)?);
-            return Ok(Look::Again(draft, names, variant));
+        let is_again = hand.number == show.number && hand.shown == Some(show.fingerprint);
+        if !is_again {
+            check_number(hand, show)?;
+            check_size(&show.commands, most)?;
         }
-        check_number(hand, show)?;
-        check_size(&show.commands, most)?;
-        let variant = hand.variant;
+        let (names, variant) = (Arc::clone(&hand.names), hand.variant);
         let site = self.site(link, variant, now)?;
+        // Права проверяют и на повторе: пока ответ на прошлую такую же пробу шёл, их могли забрать.
         let rights = access.iter().map(|one| one.right);
         self.check_rights_at_all((link, site), None, rights, now)?;
+        if is_again {
+            let draft = Box::new(self.draft_of(author)?);
+            return Ok(Look::Again(draft, names, site));
+        }
         Ok(Look::Fresh(attempts, site))
     }
 
@@ -247,20 +251,28 @@ impl Session {
         let name = (show.gesture, show.number);
         let access = access_of_all(&show.commands);
         let look = self.within(|inside, now| inside.look_at_show(link, &show, &access, now))?;
-        let (attempts, site) = match look {
-            Look::Fresh(attempts, site) => (attempts, site),
-            Look::Again(draft, names, variant) => {
-                return shielded(|| preview_of(name, variant, &draft, &names));
-            }
+        let site = match &look {
+            Look::Fresh(_, site) | Look::Again(_, _, site) => *site,
         };
         // Право на саму правку клиент получил, когда нажал: из-за каждой пробы владельца заново не спрашивают.
         let mut demands = self.demands_of(site, access)?;
         demands.needs.retain(|need| *need != site.editing());
         if !demands.is_empty() {
             // Прав проба не тратит: спросят их, когда жест подтвердят.
-            self.within(|inside, now| inside.permit(link, &demands, None, EditMode::DryRun, now))?;
+            let deed = of_hand(show.gesture);
+            let asked = Purpose {
+                operation: None,
+                deed: &deed,
+            };
+            self.within(|inside, now| inside.permit(link, &demands, asked, EditMode::DryRun, now))?;
             demands.settle(&mut show.commands);
         }
+        let attempts = match look {
+            Look::Fresh(attempts, _) => attempts,
+            Look::Again(draft, names, site) => {
+                return shielded(|| preview_of(name, site.variant, &draft, &names));
+            }
+        };
         for _ in 0..attempts {
             let draft = self.within(|inside, _| {
                 let (author, _) = inside.hand_of(link, show.gesture)?;

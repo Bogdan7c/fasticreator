@@ -19,8 +19,8 @@ use crate::ui::notices;
 use crate::widgets::button::{ButtonLook, labelled_button};
 use crate::widgets::control::Availability;
 use crate::widgets::dialog::dialog;
-pub use draft::RowFile;
 use draft::{ExportDraft, refusal_text};
+pub use draft::{OpenedFrom, RowFile};
 use egui::{CornerRadius, Frame, Id, Margin, ProgressBar, Stroke, Ui};
 pub(crate) use outcome::ExportsReport;
 use std::path::{Path, PathBuf};
@@ -40,6 +40,8 @@ pub struct ExportUiState {
     refusal: Option<String>,
     /// Вопрос о занятых именах, который человек видел последним. Следующее нажатие — ответ на него, если это та же кнопка, и любое нажатие его гасит.
     question: Option<Question>,
+    /// Вопрос, на который только что ответили. Спросят о том же месте снова — значит, файл с тех пор сменился, и об этом скажут.
+    answered: Option<Question>,
     /// Видео, чем кончилось которых в прошлом кадре было видно на экране.
     in_sight: Vec<ExportJobId>,
 }
@@ -75,13 +77,26 @@ impl Answer {
 /// Занятое имя и файл под ним.
 pub type Taken = (PathBuf, FileView);
 
+fn names_of<'a>(places: impl IntoIterator<Item = &'a Taken>) -> Vec<String> {
+    let names = places.into_iter().filter_map(|(file, _)| file.file_name());
+    names
+        .map(|name| name.to_string_lossy().into_owned())
+        .collect()
+}
+
 impl ExportUiState {
-    /// Открывает окно; `target` — предложенный файл, расширение подставит формат.
-    pub fn open(&mut self, project: &Project, target: &Path, range: Option<TimeRange>) {
+    /// Открывает окно; `target` — предложенный файл, расширение подставит формат. `from` — что в нём открыто: пока проект тот же, прежний выбор остаётся.
+    pub fn open(
+        &mut self,
+        project: &Project,
+        from: OpenedFrom,
+        target: &Path,
+        range: Option<TimeRange>,
+    ) {
         self.open = true;
         self.refusal = None;
         self.question = None;
-        self.draft.fill(project, target, range);
+        self.draft.fill(project, from, target, range);
     }
 
     pub const fn is_open(&self) -> bool {
@@ -125,8 +140,12 @@ impl ExportUiState {
     /// Нажали кнопку. Согласием это будет, только если последний вопрос задала она же; а вопрос на этом кончается в любом случае.
     pub fn answer(&mut self, asker: Asker) -> Answer {
         let question = self.question.take();
-        let own = question.filter(|question| question.asker == asker);
-        Answer(own.map(|question| question.places).unwrap_or_default())
+        self.answered = question.filter(|question| question.asker == asker);
+        let own = self.answered.as_ref();
+        Answer(
+            own.map(|question| question.places.clone())
+                .unwrap_or_default(),
+        )
     }
 
     /// Имена заняты: просит подтвердить замену вторым нажатием той же кнопки. Называют все, какие заняты сейчас, и согласятся тоже на все.
@@ -135,14 +154,25 @@ impl ExportUiState {
             Asker::Form => "Export",
             Asker::Row(_) => "Retry",
         };
-        let names = places.iter().filter_map(|(file, _)| file.file_name());
-        let names: Vec<_> = names.map(|name| name.to_string_lossy()).collect();
-        self.refusal = Some(match names.as_slice() {
-            [name] => format!("{name} already exists. {button} again to replace it."),
-            several => {
+        let asked = self.answered.take().filter(|own| own.asker == asker);
+        let asked = asked.map(|own| own.places).unwrap_or_default();
+        let is_changed = |(file, _): &&Taken| asked.iter().any(|(own, _)| own == file);
+        let changed = names_of(places.iter().filter(is_changed));
+        let names = names_of(&places);
+        self.refusal = Some(match (names.as_slice(), changed.as_slice()) {
+            ([name], []) => format!("{name} already exists. {button} again to replace it."),
+            ([name], _) => format!(
+                "{name} has changed since you were asked about it. {button} again to replace the new file."
+            ),
+            (several, []) => {
                 let names = several.join(", ");
                 format!("These files already exist: {names}. {button} again to replace them.")
             }
+            (several, changed) => format!(
+                "These files already exist: {}. Changed since you were asked: {}. {button} again to replace them.",
+                several.join(", "),
+                changed.join(", ")
+            ),
         });
         self.question = Some(Question { asker, places });
     }

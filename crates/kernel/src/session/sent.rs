@@ -12,6 +12,7 @@ use super::{
     state::Where,
     waiting::{Awaited, Wanted},
 };
+use crate::rights::Deed;
 use crate::{
     clients::Link,
     operations::{BasedOn, Fingerprint, Reply},
@@ -23,8 +24,8 @@ use document::{
 };
 use operations::{Account, PackageFault, Unborn, run, unit_of};
 use protocol::{
-    Action, Edit, EditMode, EventNumber, GestureStep, OperationId, Receipt, Refusal, RefusalCode,
-    RequestId, Revision, ServerMessage, Value, VariantId,
+    Action, Edit, EditMode, EventNumber, GestureId, GestureStep, OperationId, Receipt, Refusal,
+    RefusalCode, RequestId, Revision, ServerMessage, Value, VariantId,
 };
 use std::{convert::Infallible, sync::Arc};
 
@@ -62,6 +63,20 @@ pub(super) fn run_sent(
     })
 }
 
+/// Дело действия: что делают и с чем. Примерка того же — то же дело.
+fn deed_of(action: &Action) -> Deed {
+    let mut input = action.input.clone();
+    if let Some(fields) = input.as_object_mut() {
+        fields.remove("mode");
+    }
+    Deed::new(&action.action, &input)
+}
+
+/// Дело жеста: пробы и подтверждение — одно и то же.
+pub(super) fn of_hand(gesture: GestureId) -> Deed {
+    Deed::new("gesture", &gesture.0)
+}
+
 /// Отмена или повтор.
 pub(super) struct Step {
     pub operation: OperationId,
@@ -78,7 +93,8 @@ impl Session {
         fingerprint: Fingerprint,
     ) -> Result<Receipt, Refusal> {
         let based_on = Since::Seen(BasedOn::Revision(edit.place.variant, edit.expected));
-        let mut case = Case::sent(link, &edit.operation, fingerprint, based_on);
+        let deed = Deed::of("edit", &(&edit.place, &edit.commands));
+        let mut case = Case::sent(link, &edit.operation, fingerprint, based_on, deed);
         if edit.mode == EditMode::DryRun {
             case.is_trial = true;
             case.key = None;
@@ -143,8 +159,12 @@ impl Session {
         fingerprint: Fingerprint,
     ) -> Result<Receipt, Refusal> {
         let based_on = Since::Seen(BasedOn::Revision(step.variant, step.expected));
+        let deed = Deed::of(
+            "history",
+            &(step.variant.0, step.direction == Direction::Back),
+        );
         let turn = Turn {
-            case: Case::sent(link, &step.operation, fingerprint, based_on),
+            case: Case::sent(link, &step.operation, fingerprint, based_on, deed),
             variant: Where::Named(step.variant),
             expected: Some(step.expected),
             direction: step.direction,
@@ -203,7 +223,7 @@ impl Session {
             } => {
                 let based_on = Since::Gesture(gesture);
                 let commit = Commit {
-                    case: Case::sent(link, &operation, fingerprint, based_on),
+                    case: Case::sent(link, &operation, fingerprint, based_on, of_hand(gesture)),
                     gesture,
                     number,
                     trust: Trust::WhatWasSeen,
@@ -261,7 +281,8 @@ impl Session {
                 .with("why", "this action needs the last event you have seen"));
         }
         let based_on = seen.map_or(Since::Program, |seen| Since::Seen(BasedOn::Event(seen)));
-        let case = Case::sent(link, &action.operation, fingerprint, based_on);
+        let deed = deed_of(action);
+        let case = Case::sent(link, &action.operation, fingerprint, based_on, deed);
         Ok((case, seen))
     }
 

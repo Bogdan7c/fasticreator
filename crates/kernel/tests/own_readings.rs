@@ -31,6 +31,7 @@ fn described(id: &str, right: Right) -> Capability {
         input: json!({ "type": "object" }),
         output: json!({ "type": "array" }),
         rights: vec![right],
+        rights_by_input: Vec::new(),
         acts_on: ActsOn::Whole,
         history: HistoryEffect::None,
         can_cancel: false,

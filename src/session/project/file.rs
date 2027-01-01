@@ -41,6 +41,8 @@ pub struct ProjectFile {
     pub marks: WorkMarks,
     /// Файл, где спасённая работа жила, записали уже после неё: предлагать его под сохранение нельзя.
     pub is_older_than_its_file: bool,
+    /// Прежние файлы проекта, рядом с которыми осталась его посчитанная физика.
+    pub physics_left_at: Vec<PathBuf>,
 }
 
 /// Сколько ждать файла, где спасённая работа жила. Не настройка: спрашивают одно время записи, а диск под ним, может быть, и завис, и открыть копию это
@@ -82,6 +84,7 @@ impl ProjectFile {
             view: loaded.view,
             written_at: loaded.written_at,
             lost: loaded.lost_files,
+            physics_left_at: loaded.physics_left_at,
         })
     }
 
@@ -110,12 +113,20 @@ impl ProjectFile {
             window: self.view,
             variant: VariantId(self.document.variants.shown),
         };
+        // Копия спасённой работы — не файл проекта: на неё никто не ссылается.
+        let in_file = matches!(lives, Lives::InFile { .. }).then(|| self.document.clone());
         let opened = Opened {
             document: self.document.document,
             origin,
             variants: self.document.variants,
         };
-        let marks = self.marks;
-        (opened, At { lives, look, marks })
+        let at = At {
+            lives,
+            look,
+            in_file,
+            marks: self.marks,
+            physics_left_at: self.physics_left_at,
+        };
+        (opened, at)
     }
 }

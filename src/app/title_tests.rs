@@ -298,6 +298,7 @@ fn an_absent_font_does_not_hide_absent_files() {
             seen: None,
             marks: Default::default(),
             is_older_than_its_file: false,
+            physics_left_at: Vec::new(),
         }),
         leaving: parting.into(),
     }]);

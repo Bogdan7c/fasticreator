@@ -3,7 +3,7 @@
 use super::{
     ClientSettings,
     services::{
-        ahead::{Ahead, KnownAhead},
+        ahead::{Ahead, KnownAhead, Makers, physics::place::NoHome},
         media::{
             Means, Media, cache::CacheShelf, clean_voices::CleanVoices, pages::followed::Followed,
             speech::Speech, voice::by_network,
@@ -35,7 +35,7 @@ use crate::{
 };
 use kernel::{Acted, Actions, Asked, Host, Reading, ReadingAsked, Readings, Remembered, reasons};
 use operations::Access;
-use protocol::{Capability, JobId, Refusal, RefusalCode, Value, VariantId};
+use protocol::{Capability, ClientId, JobId, Refusal, RefusalCode, Value, VariantId};
 use std::{sync::Arc, time::Duration};
 
 /// Порты движка и то, что держит их работающими.
@@ -78,8 +78,10 @@ impl EnginePorts {
         let attention = Attention::new(desk.clone());
         let afresh = Afresh::default();
         let tools = Tools {
-            ahead: Ahead::of_helpers(
+            ahead: Ahead::new(
+                Makers::of_helpers(),
                 (KnownProxies::absent(), KnownFrames::absent()),
+                Arc::new(NoHome),
                 cache.gates(),
                 &attention,
             ),
@@ -308,6 +310,15 @@ impl Actions for AllActions {
 
     fn access(&self, action: &str, input: &Value) -> Result<Vec<Access>, Refusal> {
         self.owner_of(action)?.access(action, input)
+    }
+
+    fn access_for(
+        &self,
+        client: ClientId,
+        action: &str,
+        input: &Value,
+    ) -> Result<Vec<Access>, Refusal> {
+        self.owner_of(action)?.access_for(client, action, input)
     }
 
     fn names_files_later(&self, action: &str) -> bool {

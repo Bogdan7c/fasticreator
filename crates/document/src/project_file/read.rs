@@ -47,7 +47,7 @@ use crate::model::text::TextPresentation;
 use effect_catalog::Role;
 use std::fs;
 // Импортируем путь: причины отказа называют файл.
-use std::path::Path;
+use std::path::{Path, PathBuf};
 // Импортируем системное время: время сохранения берётся у файла.
 use std::time::SystemTime;
 
@@ -121,6 +121,8 @@ pub struct LoadedProject {
     pub lost_files: Vec<LostFile>,
     /// Что лежало в файле: по этому его потом узнают.
     pub print: FilePrint,
+    /// Прежние файлы проекта, рядом с которыми осталась его посчитанная физика.
+    pub physics_left_at: Vec<PathBuf>,
 }
 
 // Читаем проект с диска.
@@ -132,6 +134,7 @@ pub fn load_document(path: &Path) -> Result<LoadedProject, LoadError> {
         identity,
         view,
         marks,
+        physics_left_at,
         is_current_version: _,
     } = decoded;
     // Время сохранения берём у самого файла.
@@ -162,6 +165,7 @@ pub fn load_document(path: &Path) -> Result<LoadedProject, LoadError> {
         // Источники без доступного файла.
         lost_files: lost,
         print,
+        physics_left_at,
     })
 }
 
@@ -217,6 +221,7 @@ pub(super) struct Decoded {
     pub(super) marks: WorkMarks,
     /// Записан ли файл этой версией формата, а не прежней.
     pub(super) is_current_version: bool,
+    pub(super) physics_left_at: Vec<PathBuf>,
 }
 
 fn decode_record(bytes: &[u8], reads: Reads) -> Result<Decoded, LoadError> {
@@ -250,6 +255,7 @@ fn decode_record(bytes: &[u8], reads: Reads) -> Result<Decoded, LoadError> {
     let view = envelope.view.unwrap_or(ViewFile {
         preview_quality: former.unwrap_or_default(),
     });
+    let left_at = envelope.physics_left_at;
     let document = document_of(envelope.project)?;
     let written = envelope.variants.filter(|_| reads == Reads::Everything);
     let variants = match written {
@@ -267,6 +273,7 @@ fn decode_record(bytes: &[u8], reads: Reads) -> Result<Decoded, LoadError> {
         identity,
         view: view.into(),
         marks: envelope.marks,
+        physics_left_at: left_at.into_iter().map(PathBuf::from).collect(),
         is_current_version: header.version == FORMAT_VERSION && header.format == FORMAT_NAME,
     })
 }

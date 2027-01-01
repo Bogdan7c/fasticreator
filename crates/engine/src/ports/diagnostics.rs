@@ -580,6 +580,7 @@ fn described(id: &str, summary: &str, input: Value, right: Right) -> Capability 
         output: answer_of(id),
         rights: vec![right],
         // Журнал, память и кеш у программы одни на все ветки. Про ветку спрашивает только физика.
+        rights_by_input: Vec::new(),
         acts_on: if id == PHYSICS {
             ActsOn::OneVariant
         } else {

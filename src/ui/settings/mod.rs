@@ -50,6 +50,12 @@ const PAGES_WIDTH: f32 = 150.0;
 const PAGE_ROW: f32 = 32.0;
 const GAP: f32 = 22.0;
 
+/// Ширина окна настроек: правее неё не должно выходить ничего.
+#[cfg(test)]
+pub const fn width() -> f32 {
+    SIZE.x
+}
+
 /// Просьбы окна настроек.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SettingsAction {

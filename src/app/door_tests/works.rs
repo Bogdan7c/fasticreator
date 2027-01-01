@@ -498,7 +498,10 @@ fn one_permission_is_enough_for_one_balance() {
     app.door.carry_out(set).unwrap();
     let before = master(&mut bench);
     let order = || helper.order("sound.balance", json!({ "loudness": -16.0 }));
-    let ordered = bench.answers(CHANGES, "Allow once", order).unwrap();
+    // Карточка называет и само дело.
+    let ordered = bench
+        .answers("To balance the sound", "Allow once", order)
+        .unwrap();
     let done = helper.wait_for_job(ordered.job, |_| ()).unwrap();
     assert!(matches!(done.state, JobState::Done { .. }), "{done:?}");
     bench.window.settle();

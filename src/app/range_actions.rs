@@ -10,6 +10,7 @@ use crate::session::services::ahead::{
     prepare::{PREPARE, PrepareInput},
     range::{FramesFor, FramesInput},
 };
+use crate::session::works::Ticket;
 use crate::state::player::{PlayOrder, TransportAction};
 use crate::ui::editor_request::RangeEdit;
 use crate::workspace::FrameChoice;
@@ -18,9 +19,11 @@ use operations::{
     place_name,
     wire::{Wire as _, time::Span},
 };
+use protocol::Place;
 
 const NO_RANGE: &str = "Set the range first: I for the start, O for the end.";
-const FRAMES_ARE_OFF: &str = "Rendering ahead is off. Turn it on in Settings › Render cache.";
+pub(super) const FRAMES_ARE_OFF: &str =
+    "Rendering ahead is off. Turn it on in Settings › Render cache.";
 const NOTHING_TO_RENDER: &str = "There is nothing to render in this range.";
 const NO_CLIP_FOR_RANGE: &str = "Select a clip or move the playhead over one.";
 
@@ -75,7 +78,14 @@ impl EditorApp {
         if is_empty {
             return self.state.notify(NOTHING_TO_RENDER);
         }
+        // Чем кончится, скажет полоса работ.
         let place = place_name(self.controller.place(), self.controller.variant());
+        let _ = self.orders_frames_of(&place, range);
+    }
+
+    /// Просит готовые кадры этого места монтажа, который виден из `place`.
+    pub(super) fn orders_frames_of(&mut self, place: &Place, range: TimeRange) -> Ticket {
+        let place = place.clone();
         let input = PrepareInput {
             variant: Some(place.variant),
             frames: Some(FramesInput {
@@ -86,8 +96,7 @@ impl EditorApp {
                 purpose: FramesFor::Playback,
             }),
         };
-        // Чем кончится, скажет полоса работ.
-        let _ = self.controller.order(PREPARE, &input);
+        self.controller.order(PREPARE, &input)
     }
 
     fn range_around_clip(&mut self) {

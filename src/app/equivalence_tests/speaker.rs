@@ -3,8 +3,8 @@ use super::*;
 use client::Client;
 use kernel::{Link, Session};
 use protocol::{
-    Action, Command, Edit, EditMode, JobId, JobState, OperationId, Place, Read, Request, RequestId,
-    Revision, ServerMessage, Variant,
+    Action, Command, Edit, EditMode, JobId, JobState, OperationId, Place, Read, Receipt, Refusal,
+    Request, RequestId, Revision, ServerMessage, Variant,
 };
 use serde_json::Value;
 use std::time::{Duration, Instant};
@@ -15,19 +15,32 @@ const PATIENCE: Duration = Duration::from_secs(60);
 /// Одна правка документа: имя операции языка и её вход.
 pub(super) type Op = (&'static str, Value);
 
-/// Просьбы программы. Отказ возвращают кодом причины: его и сравнивают.
+/// Просьбы программы и всё, что ей ответили.
 pub(super) trait Speaker {
     /// Правки одной операцией: в истории это одна запись.
-    fn edit(&mut self, variant: VariantId, commands: &[Op]) -> Result<(), String>;
+    fn package(&mut self, variant: VariantId, commands: &[Op]) -> Result<Receipt, Refusal>;
+    /// Снимает последнюю свою операцию.
+    fn take_back(&mut self, variant: VariantId) -> Result<Receipt, Refusal>;
     /// Действие вне документа.
-    fn act(&mut self, action: &str, input: Value) -> Result<Value, String>;
+    fn does(&mut self, action: &str, input: Value) -> Result<Value, Refusal>;
     /// Чем кончилась работа. Ждёт её.
     fn ended(&mut self, job: JobId) -> JobState;
     fn variants(&mut self) -> Vec<Variant>;
     /// Чтение не о монтаже: настройки, полки.
     fn read(&mut self, query: &str, input: Value) -> Value;
-    /// Снимает последнюю свою операцию.
-    fn undo(&mut self, variant: VariantId);
+
+    /// То же, а отказ — одной причиной.
+    fn edit(&mut self, variant: VariantId, commands: &[Op]) -> Result<(), String> {
+        self.package(variant, commands).map(drop).map_err(reason_of)
+    }
+
+    fn act(&mut self, action: &str, input: Value) -> Result<Value, String> {
+        self.does(action, input).map_err(reason_of)
+    }
+
+    fn undo(&mut self, variant: VariantId) {
+        self.take_back(variant).unwrap();
+    }
 
     /// То же действие, но из него выходит работа, одна или несколько: ждёт всех. Отказать может и сама просьба, и первая же из работ.
     fn work(&mut self, action: &str, input: Value) -> Result<Vec<Value>, String> {
@@ -51,25 +64,34 @@ pub(super) trait Speaker {
     }
 }
 
-fn reason_of(error: client::Error) -> String {
+fn reason_of(refusal: Refusal) -> String {
+    refusal.reason.unwrap_or_default().into()
+}
+
+fn refusal_of(error: client::Error) -> Refusal {
     match error {
-        client::Error::Refused(refusal) => refusal.reason.unwrap_or_default().into(),
+        client::Error::Refused(refusal) => *refusal,
         other => panic!("до ядра не дошли: {other}"),
     }
 }
 
 impl Speaker for &Client {
-    fn edit(&mut self, variant: VariantId, commands: &[Op]) -> Result<(), String> {
+    fn package(&mut self, variant: VariantId, commands: &[Op]) -> Result<Receipt, Refusal> {
         let revision = self.revision(variant);
         let mut edit = Client::edit(self, Place::root(variant), revision);
         for (op, input) in commands {
             edit = edit.command(op, input.clone());
         }
-        edit.send().map(drop).map_err(reason_of)
+        edit.send().map_err(refusal_of)
     }
 
-    fn act(&mut self, action: &str, input: Value) -> Result<Value, String> {
-        Client::act(self, action, input).map_err(reason_of)
+    fn take_back(&mut self, variant: VariantId) -> Result<Receipt, Refusal> {
+        let revision = self.revision(variant);
+        Client::undo(self, variant, revision).map_err(refusal_of)
+    }
+
+    fn does(&mut self, action: &str, input: Value) -> Result<Value, Refusal> {
+        Client::act(self, action, input).map_err(refusal_of)
     }
 
     fn ended(&mut self, job: JobId) -> JobState {
@@ -83,11 +105,6 @@ impl Speaker for &Client {
     fn read(&mut self, query: &str, input: Value) -> Value {
         let mut pages = self.pages(query, input, Place::root(VariantId::MAIN));
         pages.next().unwrap().unwrap().items
-    }
-
-    fn undo(&mut self, variant: VariantId) {
-        let revision = self.revision(variant);
-        Client::undo(self, variant, revision).unwrap();
     }
 }
 
@@ -118,15 +135,25 @@ impl Direct {
     }
 
     pub(super) fn ask(&mut self, request: Request) -> Result<ServerMessage, String> {
+        self.asks(request).map_err(reason_of)
+    }
+
+    /// То же, а отказ — целиком.
+    fn asks(&mut self, request: Request) -> Result<ServerMessage, Refusal> {
         self.asked += 1;
         let answer = self
             .session
             .handle(self.link, RequestId(self.asked), request);
         match answer {
-            ServerMessage::Refused { refusal, .. } => {
-                Err(refusal.reason.unwrap_or_default().into())
-            }
+            ServerMessage::Refused { refusal, .. } => Err(refusal),
             answer => Ok(answer),
+        }
+    }
+
+    fn receipt(&mut self, request: Request) -> Result<Receipt, Refusal> {
+        match self.asks(request)? {
+            ServerMessage::Receipt { receipt, .. } => Ok(receipt),
+            other => panic!("ждали квитанцию: {other:?}"),
         }
     }
 
@@ -163,7 +190,7 @@ impl Direct {
 }
 
 impl Speaker for Direct {
-    fn edit(&mut self, variant: VariantId, commands: &[Op]) -> Result<(), String> {
+    fn package(&mut self, variant: VariantId, commands: &[Op]) -> Result<Receipt, Refusal> {
         let expected = self.revision(variant);
         let commands = commands.iter().map(|(op, input)| Command {
             op: (*op).to_owned(),
@@ -179,12 +206,22 @@ impl Speaker for Direct {
             mode: EditMode::Apply,
             label: None,
         };
-        self.ask(Request::Edit(edit)).map(drop)
+        self.receipt(Request::Edit(edit))
     }
 
-    fn act(&mut self, action: &str, input: Value) -> Result<Value, String> {
+    fn take_back(&mut self, variant: VariantId) -> Result<Receipt, Refusal> {
+        let expected = self.revision(variant);
+        let operation = self.operation();
+        self.receipt(Request::Undo {
+            operation,
+            variant,
+            expected,
+        })
+    }
+
+    fn does(&mut self, action: &str, input: Value) -> Result<Value, Refusal> {
         // Решение принято сейчас: некоторые действия требуют назвать, что просящий видел.
-        let seen = match self.ask(Request::Situation)? {
+        let seen = match self.asks(Request::Situation)? {
             ServerMessage::Situation { situation, .. } => situation.event,
             other => panic!("ждали состояние: {other:?}"),
         };
@@ -194,7 +231,7 @@ impl Speaker for Direct {
             action: action.to_owned(),
             input,
         };
-        match self.ask(Request::Act(action))? {
+        match self.asks(Request::Act(action))? {
             ServerMessage::Done { output, .. } => Ok(output),
             other => panic!("ждали итога действия: {other:?}"),
         }
@@ -219,16 +256,5 @@ impl Speaker for Direct {
 
     fn read(&mut self, query: &str, input: Value) -> Value {
         self.page(VariantId::MAIN, query, input)
-    }
-
-    fn undo(&mut self, variant: VariantId) {
-        let expected = self.revision(variant);
-        let operation = self.operation();
-        let undo = Request::Undo {
-            operation,
-            variant,
-            expected,
-        };
-        self.ask(undo).unwrap();
     }
 }

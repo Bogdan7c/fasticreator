@@ -201,6 +201,8 @@ fn a_request_of_the_former_project_does_nothing_in_the_next() {
         project: parting.project,
         variant: protocol::VariantId::MAIN,
         files: Vec::new(),
+        rights: Vec::new(),
+        permit: None,
         jobs_at_most: 1,
     };
     desk.person_starts_anew();
@@ -262,10 +264,10 @@ fn a_project_that_came_while_the_place_was_looked_at_is_not_written() {
         match saving {
             Ok(saving) => {
                 written += 1;
-                let saving::What::Project { begin, .. } = &saving.what else {
+                let saving::What::Project(own) = &saving.what else {
                     panic!("пишут проект");
                 };
-                assert_eq!(begin.snapshot.markers().len(), 1, "круг {round}");
+                assert_eq!(own.begin.snapshot.markers().len(), 1, "круг {round}");
             }
             Err(why) => {
                 refused += 1;

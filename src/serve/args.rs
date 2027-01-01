@@ -28,6 +28,8 @@ pub(super) struct Extras {
     pub exports: bool,
     /// Читать записи чёрного ящика.
     pub reads_records: bool,
+    /// Заказывать захват и менять, как и сколько программа считает.
+    pub engineers: bool,
     /// Скачивать модели нейросетей.
     pub models: Allowed,
     /// Читать или менять настройки программы.
@@ -44,6 +46,7 @@ impl Extras {
         match flag {
             "--export" => self.exports = true,
             "--diagnostics" => self.reads_records = true,
+            "--engineering" => self.engineers = true,
             "--network" => self.models = Allowed::Yes,
             // Кто назвал оба ключа, просит большего из них.
             "--read-settings" if self.settings.changes() => {}
@@ -72,7 +75,9 @@ impl Extras {
             models: self.models,
             ..usual
         };
-        access.grants_with(self.reads_records.then_some(Right::ReadDeep))
+        let records = self.reads_records.then_some(Right::ReadDeep);
+        let engineering = self.engineers.then_some(Right::Engineering);
+        access.grants_with(records.into_iter().chain(engineering))
     }
 }
 
@@ -98,8 +103,8 @@ pub(super) fn read(args: &[String]) -> Result<Asked, String> {
     let has_rights = level.is_some() || !folders.is_empty() || extras != Extras::default();
     if !is_streamed && has_rights {
         return Err(
-            "--level, --folder, --export, --diagnostics, --network, --read-settings, --change-settings, \
-             --change-shelves and --own-effects describe the program at the other end of --stdin; everyone \
+            "--level, --folder, --export, --diagnostics, --engineering, --network, --read-settings, \
+             --change-settings, --change-shelves and --own-effects describe the program at the other end of --stdin; everyone \
              else is a connector with rights of its own."
                 .to_owned(),
         );

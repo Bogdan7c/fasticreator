@@ -3,7 +3,7 @@ use super::Posted;
 use crate::{
     detail::{Detail, seen_within},
     jobs::JobView,
-    rights::{Found, Need, Permit, Questions, Rights, Spending},
+    rights::{Effective, Found, Need, Permit, Questions, Spending},
     time::Now,
 };
 use protocol::{
@@ -15,7 +15,7 @@ use std::sync::Arc;
 pub(crate) struct Eyes<'a> {
     pub client: ClientId,
     pub is_owner: bool,
-    pub rights: &'a Rights,
+    pub rights: Effective<'a>,
     pub questions: &'a Questions,
     pub now: Now,
 }
@@ -87,6 +87,13 @@ impl Eyes<'_> {
         let event = &*posted.event;
         (topics.contains(&event.body.topic()) || self.is_addressed(event))
             && self.sight(posted) != Sight::Hidden
+    }
+
+    /// Его собственное: сделанное им, его работы и сказанное о нём.
+    pub fn is_own(&self, event: &Event) -> bool {
+        let is_his_job =
+            matches!(&event.body, EventBody::Job { job } if job.owner == Some(self.client));
+        event.client == Some(self.client) || is_his_job || self.is_addressed(event)
     }
 
     /// О самом клиенте: приходит ему, на какие бы темы он ни подписался.
@@ -168,8 +175,8 @@ impl Eyes<'_> {
         if job.owner != Some(self.client) {
             return self.project(variant_of_job(job), false);
         }
-        let still_permitted =
-            permit.is_none_or(|permit| self.rights.honours(permit, self.now.unix_seconds).is_ok());
+        let holds = |permit| self.rights.holds(permit, self.questions, self.now).is_ok();
+        let still_permitted = permit.is_none_or(holds);
         if still_permitted {
             Sight::Full
         } else {
@@ -235,7 +242,7 @@ impl Eyes<'_> {
             // Поток событий владельца не спрашивает: разрешение «один раз» его не открывает.
             Decision::Ask => matches!(
                 self.questions.look(need, self.now.running),
-                Found::AllowedForNow
+                Found::AllowedForNow(_)
             ),
         }
     }

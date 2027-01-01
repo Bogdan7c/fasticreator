@@ -112,6 +112,8 @@ client = { path = "crates/client" }
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 # Временные папки, готовые документы и правки мимо команд.
 document = { path = "crates/document", features = ["test-support"] }
+# Проект с примерами всех операций языка.
+operations = { path = "crates/operations", features = ["test-support"] }
 # Управляемые исполнители вместо видеокарты и помощников.
 engine = { path = "crates/engine", features = ["test-support"] }
 # Проверки с настоящей видеокартой и настоящими файлами.

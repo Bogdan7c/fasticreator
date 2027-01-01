@@ -2,7 +2,7 @@
 //! одна, поэтому исполняют их в том порядке, в каком просили.
 use super::{Leaving, Next, ReplacesProject};
 use crate::session::window::WindowWish;
-use kernel::{ProjectTurn, reasons};
+use kernel::{Permit, ProjectTurn, reasons};
 use protocol::{ClientId, OperationId, Place, Refusal, RefusalCode};
 use std::{
     sync::{
@@ -23,6 +23,8 @@ pub struct Asker {
     pub operation: OperationId,
     /// Пока просьба ждала, мог открыться другой проект: она не о нём.
     pub project: ProjectTurn,
+    /// На чьём праве просят. Берёт его тот, чьё дело продолжается и после ответа: запись с микрофона.
+    pub permit: Option<Box<Permit>>,
     /// Что было в окне открыто, когда просили: время и номера вещей в другом месте другие.
     pub place: Place,
 }

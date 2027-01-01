@@ -284,6 +284,23 @@ fn connectors_are_managed_without_a_window() {
     for words in [&*id, "Helper", "agent", "suggest", "http://localhost:5173"] {
         assert!(line.contains(words), "нет «{words}» в: {line}");
     }
+    // По каждому праву — ответ ядра и причина, по строке на право.
+    let shown = run(machine.command().args(["--connectors", "show", &id]));
+    let said = |right: &str| {
+        let line = shown
+            .lines()
+            .find(|line| line.starts_with(&format!("{right}  ")));
+        line.unwrap_or_else(|| panic!("нет права {right}: {shown}"))
+            .to_owned()
+    };
+    assert!(
+        said("read_project").contains("yes  right.granted"),
+        "{shown}"
+    );
+    assert!(
+        said("run_programs").contains("no  right.not_granted"),
+        "{shown}"
+    );
     run(machine.command().args(["--connectors", "off", &id]));
     assert!(list().contains("disconnected"));
     run(machine.command().args(["--connectors", "on", &id]));

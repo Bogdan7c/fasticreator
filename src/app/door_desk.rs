@@ -6,6 +6,7 @@ use super::{
     window_controller::ShownVersion, window_desk::has_person_acted,
 };
 use crate::{
+    engine::ports::WindowCard,
     model::project::Project,
     session::{
         door::{DoorAction, DoorAnswer, DoorView},
@@ -87,7 +88,11 @@ impl EditorApp {
 
     /// Службам и чужим программам считают на видеокарте окна, по его полкам. Как считать, порт спросит у настроек сам, в миг просьбы.
     fn lend_card(&self) {
-        let card = self.card.as_ref().map(|(gpu, neural)| (gpu, neural));
+        let card = self.card.as_ref().map(|(gpu, neural)| WindowCard {
+            gpu,
+            neural,
+            solids: self.playback.solids(),
+        });
         let shelves = self.playback.shelves();
         if self.lent_card.lend(card, shelves, &self.format_trials) {
             // Ряд начал работать раньше первого кадра окна, и кому-то карты могло не хватить. Прежний отказ к делу больше не относится.
@@ -253,8 +258,13 @@ impl EditorApp {
 
     /// Просьба владельца. Секрет в ответе показывают один раз, а отказ остаётся на странице, пока не удастся следующая.
     fn ask_door(&mut self, action: DoorAction) {
-        let answer = self.door.carry_out(action);
+        let seen = self.state.settings.connections.seen;
+        let answer = self.door.carry_out_seen(action, seen);
         let page = &mut self.state.settings.connections;
+        // Своя прошедшая правка сменила номер: следующая просьба этого же кадра — уже по новому списку.
+        if answer.is_ok() {
+            page.seen = seen.map(|_| self.door.revision());
+        }
         page.problem = answer.as_ref().err().map(ToString::to_string);
         if let Ok(DoorAnswer::Secret { connector, secret }) = answer {
             page.open = Some(connector.clone());
@@ -265,15 +275,32 @@ impl EditorApp {
     /// Добавляет папку к правам программы. Права, составленные по-своему, не трогает: ступенью их не выразить.
     pub(super) fn open_folder_to(&mut self, connector: &ConnectorId, folder: &Path) {
         let view = self.door.view();
-        let known = view.connectors.into_iter();
-        let mut known = known.filter(|known| known.connector.id == *connector);
-        let Some(mut access) = known.next().and_then(|known| known.access) else {
+        // Папки берут из только что прочитанного списка, а не из того, что был на странице до выбора.
+        self.state.settings.connections.seen = Some(view.revision);
+        let mut known = view.connectors.into_iter();
+        let Some(known) = known.find(|known| known.connector.id == *connector) else {
             return;
         };
         let folder = folder.display().to_string();
-        if !access.folders.contains(&folder) {
-            access.folders.push(folder);
+        let with_folder = |mut folders: Vec<String>| {
+            if !folders.contains(&folder) {
+                folders.push(folder.clone());
+            }
+            folders
+        };
+        // У программы с ролью ступени нет: папку записывают на неё саму.
+        if known.connector.role.is_some() {
+            let folders = with_folder(known.connector.folders);
+            self.ask_door(DoorAction::SetFolders {
+                connector: connector.clone(),
+                folders,
+            });
+            return;
         }
+        let Some(mut access) = known.access else {
+            return;
+        };
+        access.folders = with_folder(std::mem::take(&mut access.folders));
         self.ask_door(DoorAction::SetGrants {
             connector: connector.clone(),
             grants: access.grants(),

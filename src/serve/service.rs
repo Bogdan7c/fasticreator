@@ -29,7 +29,7 @@ use crate::{
         ClientSettings, EnginePorts, Keeper, ProgramPorts,
         door::{DoorDesk, DoorSettings, GateView, OwnerIs},
         project::{
-            Ended, LOOKS_EVERY, NotWritten, ProjectActions, ProjectHome, ReplacesItself,
+            Beside, Ended, LOOKS_EVERY, NotWritten, ProjectActions, ProjectHome, ReplacesItself,
             SafePlaces, Scribe, StoreError, Told,
         },
         screen::NoScreen,
@@ -200,8 +200,11 @@ impl Service {
             Some(FrameCosts::of_card(own.trials.card()))
         });
         let frames = KnownFrames::new(FrameShelves::of_system(), costs);
-        let ahead = Ahead::new(makers, (proxies, frames), cache.gates(), &attention);
+        let beside = Beside::of(home.clone());
+        let known = (proxies, frames);
+        let ahead = Ahead::new(makers, known, beside.clone(), cache.gates(), &attention);
         let effects = ahead.known.effects.clone();
+        let physics = ahead.known.physics.clone();
         let afresh = Afresh::default();
         let fonts = fonts_with(shelves_home.fonts_folder().map(std::path::Path::to_owned));
         let tools = Tools {
@@ -245,6 +248,7 @@ impl Service {
             }
         });
         replaces.serve(&host);
+        beside.serve(&host, &physics);
         engine.carry_exports(&host, OwnerReads::TheTerminal)?;
         engine.start_works(&host)?;
         home.tell_trouble(&host);

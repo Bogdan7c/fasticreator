@@ -300,8 +300,13 @@ fn rights_are_checked_again_when_events_are_shown() {
     let first = hub.read_events(link, 1, at(2)).unwrap();
     assert_eq!((first.events.len(), first.has_more), (1, true));
     let rest = hear(&mut hub, link, at(5));
-    assert_eq!(rest.events, []);
-    assert_eq!(rest.told_up_to, last);
+    // Из накопленного не осталось ничего — только весть о том, что права больше нет.
+    assert!(matches!(
+        rest.events.as_slice(),
+        [only] if matches!(only.body, EventBody::RightsChanged { .. })
+    ));
+    assert_eq!(rest.told_up_to, rest.events[0].number);
+    assert!(rest.told_up_to > last);
 
     // Глубокую запись видит только тот, у кого есть право и на неё.
     let shallow = reader(&mut hub, &[Topic::Diagnostics]);

@@ -2,6 +2,15 @@
 //! ступенью не описать, остаётся как есть и зовётся «своё».
 use protocol::{Decision, Grant, Right, Scope};
 
+/// Права, которых не называет ни ступень, ни переключатели: их выдают по одному в полном списке.
+const BEYOND_THE_STEPS: [Right; 5] = [
+    Right::ReadSources,
+    Right::ReadDeep,
+    Right::Engineering,
+    Right::Microphone,
+    Right::RunPrograms,
+];
+
 /// Сколько чужой программе позволено.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
@@ -9,7 +18,7 @@ pub enum Level {
     NoAccess,
     /// Видит проект.
     Watch,
-    /// Правит с согласия владельца. Своих вариантов у проекта ещё нет, поэтому согласия спрашивают на каждую правку.
+    /// Правит свой вариант сама, а чужое, слияние и запись — с согласия владельца.
     Suggest,
     /// Правит сама и сохраняет.
     Edit,
@@ -31,7 +40,9 @@ impl Level {
         match self {
             Self::NoAccess => "Can connect, but sees nothing.",
             Self::Watch => "Sees the project. Changes nothing.",
-            Self::Suggest => "Asks you before every change.",
+            Self::Suggest => {
+                "Changes a variant of its own. Asks you before touching yours, merging or saving."
+            }
             Self::Edit => {
                 "Changes and saves the project, points at things and plays it in the window."
             }
@@ -91,7 +102,7 @@ impl Allowed {
 }
 
 /// Выбор человека.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Access {
     pub level: Level,
     /// Секунды от начала 1970 года, после которых прав нет.
@@ -108,6 +119,8 @@ pub struct Access {
     pub own_effects: Allowed,
     /// Скачивать модели нейросетей: редактор выходит за ними в сеть и занимает место на диске.
     pub models: Allowed,
+    /// Выданное по одному сверх ступени. Переживает перемену срока и переключателей, а выбор другой ступени его снимает.
+    pub extra: Vec<Grant>,
 }
 
 impl Access {
@@ -125,7 +138,23 @@ impl Access {
             shelves: Allowed::No,
             own_effects: Allowed::No,
             models: Allowed::No,
+            extra: Vec::new(),
         }
+    }
+
+    /// Есть ли у права свой переключатель рядом со ступенью. Остальные приходят вместе со ступенью или с папками, и называет
+    /// их выбор не по отдельности.
+    pub fn has_own_switch(right: Right) -> bool {
+        let switched = matches!(
+            right,
+            Right::Export
+                | Right::ReadSettings
+                | Right::ChangeSettings
+                | Right::ChangeShelves
+                | Right::CompileShaders
+                | Right::Network
+        );
+        switched || BEYOND_THE_STEPS.contains(&right)
     }
 
     /// Выдачи ядру. Не названное не разрешено.
@@ -180,6 +209,38 @@ impl Access {
                 grants.push(self.grant(right, Allow, &[]));
             }
         }
+        grants.extend(self.extra.iter().map(|extra| {
+            let mut extra = extra.clone();
+            extra.scope.until = self.until;
+            extra
+        }));
+        grants
+    }
+
+    /// Что записать после того, как человек тронул первый уровень карточки. `before` — что она показывала, `former` — свои выдачи
+    /// коннектора. Прямое «нет» выводу видео снимает только переключатель самого вывода: «спрашивать», подставленное выбором
+    /// ступени, его не трогает.
+    pub fn grants_over(&self, before: Option<&Self>, former: &[Grant]) -> Vec<Grant> {
+        let is_switched =
+            before.is_some_and(|own| own.level == self.level && own.export != self.export);
+        let is_denied = if is_switched {
+            self.export == Decision::Deny
+        } else {
+            former
+                .iter()
+                .any(|grant| grant.right == Right::Export && grant.decision == Decision::Deny)
+        };
+        let mut grants = self.grants();
+        // Без доступа выдач нет вовсе, и прежние «нет» хранитель коннекторов бережёт сам.
+        if is_denied && self.level > Level::NoAccess {
+            grants.retain(|grant| grant.right != Right::Export);
+            // Срок коннектора на запрет не распространяется: истёкшее «нет» перестало бы быть запретом.
+            grants.push(Grant {
+                right: Right::Export,
+                decision: Decision::Deny,
+                scope: Scope::default(),
+            });
+        }
         grants
     }
 
@@ -205,17 +266,23 @@ impl Access {
     /// Узнаёт выбор человека по выдачам. `None` — права составлены по-своему.
     pub fn read(grants: &[Grant]) -> Option<Self> {
         let named = |right| grants.iter().find(|grant| grant.right == right);
-        let allowed = |right| match named(right) {
+        // Прямой запрет переключателя не включает.
+        let given = |right| named(right).filter(|grant| grant.decision != Decision::Deny);
+        let allowed = |right| match given(right) {
             Some(_) => Allowed::Yes,
             None => Allowed::No,
         };
         let folders = named(Right::WriteFiles).map(|grant| grant.scope.folders.clone());
+        let is_beyond = |grant: &&Grant| {
+            BEYOND_THE_STEPS.contains(&grant.right) && grant.decision != Decision::Deny
+        };
+        let extra: Vec<Grant> = grants.iter().filter(is_beyond).cloned().collect();
         let read = |level| Self {
             level,
             until: grants.first().and_then(|grant| grant.scope.until),
             folders: folders.clone().unwrap_or_default(),
             export: named(Right::Export).map_or(Decision::Deny, |grant| grant.decision),
-            settings: match (named(Right::ReadSettings), named(Right::ChangeSettings)) {
+            settings: match (given(Right::ReadSettings), given(Right::ChangeSettings)) {
                 (_, Some(_)) => SettingsAccess::Change,
                 (Some(_), None) => SettingsAccess::See,
                 (None, None) => SettingsAccess::Closed,
@@ -223,8 +290,26 @@ impl Access {
             shelves: allowed(Right::ChangeShelves),
             own_effects: allowed(Right::CompileShaders),
             models: allowed(Right::Network),
+            extra: extra.clone(),
         };
+        let wanted = compared(grants);
         let mut levels = Level::ALL.into_iter().map(read);
-        levels.find(|access| access.grants() == grants)
+        levels.find(|access| compared(&access.grants()) == wanted)
     }
+}
+
+/// Выдачи в виде, в котором их сравнивают со ступенью: по порядку прав и без запретов на то, о чём больше ничего не
+/// сказано, — без выдачи этого права и так нет. Запрет рядом с разрешением того же права остаётся: он что-то закрывает.
+fn compared(grants: &[Grant]) -> Vec<Grant> {
+    let says_nothing = |grant: &Grant| {
+        let mut same = grants.iter().filter(|other| other.right == grant.right);
+        same.all(|other| other.decision == Decision::Deny)
+    };
+    let mut compared: Vec<Grant> = grants
+        .iter()
+        .filter(|grant| !says_nothing(grant))
+        .cloned()
+        .collect();
+    compared.sort_by_key(|grant| grant.right);
+    compared
 }

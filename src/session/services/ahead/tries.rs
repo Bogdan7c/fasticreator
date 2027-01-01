@@ -3,7 +3,7 @@
 //! Чем писать, служба берёт из настроек, а не из просьбы: ключи кодера умеют писать файлы, и называть их вправе только хозяин.
 use super::{
     films::Tried,
-    helper::{self, Pace},
+    helper::{self, Helper, Pace},
     measure::{HAND, beside_projects, milliseconds, trial_broke},
     turns::{Drops, Urgent, Waits},
 };
@@ -91,7 +91,8 @@ impl Craft for Try {
             recipe: recipe.clone(),
         };
         let mut say = |done| underway.report_in_loop(done);
-        let made = helper::make(underway, &task, Pace::ASKED, &(), &mut say)?;
+        let mut helper = Helper::default();
+        let made = helper::make(underway, &mut helper, &task, Pace::ASKED, &(), &mut say)?;
         // Сорвалась сама проба. О записи она не сказала ничего, и прежний ответ о ней остаётся.
         made.map_err(|failure| trial_broke(&failure))?;
         // Ответ лежит на диске: его оставил помощник.

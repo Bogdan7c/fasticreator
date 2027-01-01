@@ -3173,6 +3173,7 @@ dependencies = [
  "effect-catalog",
  "figures",
  "formula",
+ "operations",
  "property",
  "protocol",
  "schemars",
