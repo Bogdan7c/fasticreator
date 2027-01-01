@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     app::voice_recording::StartedBy,
-    engine::recorder::{VoiceRun as _, fake::FakeMicrophone},
+    engine::recorder::fake::FakeMicrophone,
     session::door::{Access, Level},
     test_support::TempDir,
 };
@@ -113,6 +113,66 @@ impl Studio {
             .filter(|clip| clip.name().starts_with("Voice"))
             .count()
     }
+}
+
+impl Studio {
+    /// Что система говорит об окне: свёрнуто ли оно и не закрыто ли целиком другими.
+    fn system_says(&mut self, is_minimized: bool, is_occluded: bool) {
+        let input = self.desk.window().harness.input_mut();
+        let viewport = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+        viewport.minimized = Some(is_minimized);
+        viewport.occluded = Some(is_occluded);
+        self.step();
+    }
+}
+
+/// Кадры свёрнутому окну система может и давать, а человек отсчёта не видит. Микрофон при нём не включают, и программе названа причина.
+#[test]
+fn a_hidden_window_does_not_open_the_microphone() {
+    let mut studio = Studio::new();
+    for (is_minimized, is_occluded) in [(true, false), (false, true)] {
+        studio.system_says(is_minimized, is_occluded);
+        assert_eq!(
+            studio.desk.refused("voice.record", json!({})),
+            "window.hidden"
+        );
+        assert!(studio.microphone.state().started.is_empty());
+        assert!(!studio.desk.app().state.microphone_is_open);
+    }
+    studio.system_says(false, false);
+    studio.desk.done("voice.record", json!({}));
+    studio.counts_down();
+    // Свернули посреди записи: она идёт, а знак о ней остаётся в заголовке.
+    studio.system_says(true, false);
+    for _ in 0..20 {
+        studio.step();
+    }
+    assert_eq!(studio.stage(), VoiceRecordingStage::Recording);
+    assert!(studio.microphone.is_microphone_open());
+    let app = studio.desk.app();
+    assert!(app.window_title().contains("Microphone is on"));
+    // Устройство закрылось без единого кадра окна, и знака больше нет.
+    studio.microphone.state().is_asked_to_close = true;
+    let app = studio.desk.app();
+    assert_eq!(app.window_title(), app.config.copy.app_name);
+}
+
+/// Окно свернули кнопкой в его шапке. Wayland о свёрнутом окне молчит, и знает об этом только сама кнопка.
+#[test]
+fn a_window_put_away_by_its_button_is_hidden_until_it_is_back() {
+    let mut studio = Studio::new();
+    studio.desk.app().window_is_put_away();
+    for is_focused in [true, false] {
+        studio.desk.window().harness.input_mut().focused = is_focused;
+        studio.step();
+        assert_eq!(
+            studio.desk.refused("voice.record", json!({})),
+            "window.hidden"
+        );
+    }
+    studio.desk.window().harness.input_mut().focused = true;
+    studio.step();
+    studio.desk.done("voice.record", json!({}));
 }
 
 /// Программа начинает и заканчивает запись, и дубль стоит на монтаже. Человек видит, кто включил микрофон, а программа — уровень и номер клипа.

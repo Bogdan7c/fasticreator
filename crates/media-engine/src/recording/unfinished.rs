@@ -10,6 +10,9 @@ use crate::{
     error::{EngineError, Result},
     time::MediaTime,
 };
+use free_place::FileIdentity;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
 use std::{
     fs::{File, OpenOptions, TryLockError},
     io::{self, Read, Seek, SeekFrom, Write},
@@ -20,10 +23,50 @@ use std::{
 /// Там, где замка нет, живой считают запись, которую правили недавно. Заголовок меняют каждые несколько секунд, поэтому минуты хватает с запасом. Не настройка: ошибка здесь стоит чужой записи.
 const RECENTLY: Duration = Duration::from_secs(60);
 
+/// Занятый замок спрашивают ещё раз через столько. На миг он бывает и не у того, кто пишет: соседнее окно ищет то же самое, а запускаемой программе он достаётся вместе со всеми открытыми
+/// файлами. Поверить первому ответу — спрятать брошенную запись до следующего запуска. Не настройка: пишущий держит замок всё время, и ждать дольше незачем.
+const ASKED_AGAIN_AFTER: Duration = Duration::from_millis(25);
+
+/// Сколько от начала файла входит в примету. Не настройка: в мегабайт помещается первая пятёрка секунд речи, а двух одинаковых пятёрок микрофон не слышит.
+const SIGN_BYTES: u64 = 1024 * 1024;
+
+/// Примета записи: который это файл, какого размера и с чего начинается. Имя для этого не годится: под него к ответу человека может лечь и другая запись. Снаружи это строка, которую
+/// незачем разбирать: её только возвращают.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct RecordingSign(String);
+
+impl RecordingSign {
+    fn of(file: &mut File) -> io::Result<Self> {
+        let mut print = Sha256::new();
+        let identity = serde_json::to_vec(&FileIdentity::of(file));
+        print.update(identity.map_err(io::Error::other)?);
+        print.update(file.metadata()?.len().to_le_bytes());
+        file.seek(SeekFrom::Start(0))?;
+        let mut start = Vec::new();
+        file.take(SIGN_BYTES).read_to_end(&mut start)?;
+        print.update(&start);
+        let bytes = print.finalize();
+        Ok(Self(
+            bytes.iter().map(|byte| format!("{byte:02x}")).collect(),
+        ))
+    }
+}
+
+/// Чем кончилась просьба убрать запись.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Discarded {
+    Away,
+    /// Под этим именем лежит уже другая запись. Её не тронули.
+    AnotherIsThere,
+}
+
 /// Запись, которую никто не дописал.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unfinished {
     pub path: PathBuf,
+    /// По ней узнают, эту ли запись показывали, когда просят её убрать.
+    pub sign: RecordingSign,
     pub length: MediaTime,
     /// Когда в неё писали последний раз.
     pub written_at: SystemTime,
@@ -41,13 +84,31 @@ pub fn leave_unfinished(folder: &Path, seconds: u32) -> PathBuf {
     path
 }
 
-/// Незаконченные записи этой папки, последняя первой. Папки нет — нет и записей. Идущую прямо сейчас, в этом окне или в соседнем, не называют.
+/// Чем кончился поиск.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Search {
+    /// Последняя первой.
+    pub found: Vec<Unfinished>,
+    /// Через сколько поискать ещё раз. Диск замков не умеет, а в какой-то файл писали недавно: идёт эта запись или брошена, скажет только время.
+    pub look_again_in: Option<Duration>,
+}
+
+/// Незаконченные записи этой папки, последняя первой.
 pub fn unfinished_in(folder: &Path) -> Result<Vec<Unfinished>> {
+    look_for_unfinished(folder).map(|search| search.found)
+}
+
+/// Ищет в этой папке незаконченные записи. Папки нет — нет и записей. Идущую прямо сейчас, в этом окне или в соседнем, не называют.
+pub fn look_for_unfinished(folder: &Path) -> Result<Search> {
+    search(folder, Locks::of_this_system())
+}
+
+pub(super) fn search(folder: &Path, locks: Locks) -> Result<Search> {
     let entries = match std::fs::read_dir(folder) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Search::default()),
         entries => entries.map_err(|error| EngineError::open(folder, error))?,
     };
-    let mut found = Vec::new();
+    let (mut found, mut look_again_in) = (Vec::new(), None::<Duration>);
     for entry in entries {
         let path = entry
             .map_err(|error| EngineError::open(folder, error))?
@@ -56,9 +117,13 @@ pub fn unfinished_in(folder: &Path) -> Result<Vec<Unfinished>> {
             continue;
         }
         // Один нечитаемый файл не прячет остальных.
-        match look(&path) {
-            Ok(Some(own)) => found.push(own),
-            Ok(None) => {}
+        match look(&path, locks) {
+            Ok(Seen::Unfinished(own)) => found.push(own),
+            Ok(Seen::Nothing) => {}
+            Ok(Seen::TooEarly(wait)) => {
+                // Ждут самого свежего: к тому мигу ясно будет обо всех.
+                look_again_in = Some(look_again_in.map_or(wait, |known| known.max(wait)));
+            }
             Err(error) => eprintln!(
                 "Незаконченную запись не прочесть: {}: {error}",
                 path.display()
@@ -66,13 +131,27 @@ pub fn unfinished_in(folder: &Path) -> Result<Vec<Unfinished>> {
         }
     }
     found.sort_by_key(|own| std::cmp::Reverse(own.written_at));
-    Ok(found)
+    Ok(Search {
+        found,
+        look_again_in,
+    })
 }
 
-fn look(path: &Path) -> io::Result<Option<Unfinished>> {
+/// Что под этим именем.
+enum Seen {
+    Unfinished(Unfinished),
+    /// Возвращать нечего: запись идёт, пуста или писали её не мы.
+    Nothing,
+    /// Может быть, её ещё пишут. Ясно будет через столько.
+    TooEarly(Duration),
+}
+
+fn look(path: &Path, locks: Locks) -> io::Result<Seen> {
     let mut file = File::open(path)?;
-    if is_alive(&file)? {
-        return Ok(None);
+    match life_of(&file, locks)? {
+        Life::Over => {}
+        Life::Goes => return Ok(Seen::Nothing),
+        Life::Unclear(wait) => return Ok(Seen::TooEarly(wait)),
     }
     let about = file.metadata()?;
     let written_at = about.modified()?;
@@ -84,11 +163,14 @@ fn look(path: &Path) -> io::Result<Option<Unfinished>> {
         if is_old && is_marked(&found) {
             draft::remove(path);
         }
-        return Ok(None);
+        return Ok(Seen::Nothing);
     }
-    let found = sound_of(&mut file, about.len())?;
-    Ok(found.map(|(rate, samples)| Unfinished {
+    let Some((rate, samples)) = sound_of(&mut file, about.len())? else {
+        return Ok(Seen::Nothing);
+    };
+    Ok(Seen::Unfinished(Unfinished {
         path: path.to_owned(),
+        sign: RecordingSign::of(&mut file)?,
         length: MediaTime::from_samples(samples as i64, rate),
         written_at,
     }))
@@ -102,18 +184,51 @@ fn sound_of(file: &mut File, bytes: u64) -> io::Result<Option<(u32, u64)>> {
     Ok(rate_in(&found).map(|rate| (rate, samples.min(LARGEST_SAMPLES))))
 }
 
-/// Пишут ли в файл прямо сейчас. Замок при этом берём мы: пока файл открыт, второй такой же вопрос получит ответ «занят».
-fn is_alive(file: &File) -> io::Result<bool> {
-    if cfg!(unix) {
-        match file.try_lock() {
-            Ok(()) => return Ok(false),
-            Err(TryLockError::WouldBlock) => return Ok(true),
-            // Диск замков не умеет.
-            Err(TryLockError::Error(_)) => {}
+/// Бывает ли у живой записи замок.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Locks {
+    Kept,
+    /// Судят по времени правки.
+    Absent,
+}
+
+impl Locks {
+    const fn of_this_system() -> Self {
+        if cfg!(unix) { Self::Kept } else { Self::Absent }
+    }
+}
+
+/// Пишут ли в файл прямо сейчас.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Life {
+    Over,
+    Goes,
+    /// Замка здесь не бывает, а писали недавно. Ясно будет через столько: живую правят чаще.
+    Unclear(Duration),
+}
+
+/// Замок при этом берём мы: пока файл открыт, второй такой же вопрос получит ответ «занят».
+pub(super) fn life_of(file: &File, locks: Locks) -> io::Result<Life> {
+    if locks == Locks::Kept {
+        for is_last in [false, false, true] {
+            match file.try_lock() {
+                Ok(()) => return Ok(Life::Over),
+                Err(TryLockError::WouldBlock) if is_last => return Ok(Life::Goes),
+                Err(TryLockError::WouldBlock) => std::thread::sleep(ASKED_AGAIN_AFTER),
+                // Диск замков не умеет.
+                Err(TryLockError::Error(_)) => break,
+            }
         }
     }
     let written_at = file.metadata()?.modified()?;
-    Ok(!written_at.elapsed().is_ok_and(|passed| passed > RECENTLY))
+    // Часы диска могли и уйти вперёд: тогда файл правили только что.
+    let passed = written_at.elapsed().unwrap_or_default();
+    let left = RECENTLY.saturating_sub(passed);
+    Ok(if left.is_zero() {
+        Life::Over
+    } else {
+        Life::Unclear(left)
+    })
 }
 
 /// Делает незаконченную запись обычной: размеры в заголовке — по настоящей длине, имя — постоянное. Отдаёт новое место.
@@ -129,15 +244,25 @@ pub fn restore_in_place(path: &Path) -> Result<()> {
     with_dead_recording(path, mend)
 }
 
-/// Отдаёт незаконченную запись `away`, который её убирает. Свою и никем не записываемую: остального эта дорога не трогает.
-pub fn discard(path: &Path, away: impl FnOnce(&Path) -> io::Result<()>) -> Result<()> {
+/// Отдаёт незаконченную запись `away`, который её убирает. Свою, никем не записываемую и ту самую, которую показывали: остального эта дорога не трогает.
+pub fn discard(
+    path: &Path,
+    shown: &RecordingSign,
+    away: impl FnOnce(&Path) -> io::Result<()>,
+) -> Result<Discarded> {
     with_dead_recording(path, |file| {
         let mut found = Vec::new();
         file.take(u64::from(HEADER_BYTES)).read_to_end(&mut found)?;
         if !is_marked(&found) {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "not ours"));
         }
-        away(path)
+        // Убирают по имени, а сверяли открытый файл: под именем он и должен лежать.
+        let is_shown =
+            RecordingSign::of(file)? == *shown && FileIdentity::at(path) == FileIdentity::of(file);
+        if !is_shown {
+            return Ok(Discarded::AnotherIsThere);
+        }
+        away(path).map(|()| Discarded::Away)
     })
 }
 
@@ -152,8 +277,8 @@ fn with_dead_recording<T>(path: &Path, deed: impl FnOnce(&mut File) -> io::Resul
     }
     let opened = OpenOptions::new().read(true).write(true).open(path);
     let mut file = opened.map_err(|error| EngineError::open(path, error))?;
-    let done = is_alive(&file).and_then(|is_alive| {
-        if is_alive {
+    let done = life_of(&file, Locks::of_this_system()).and_then(|life| {
+        if life != Life::Over {
             let busy = io::ErrorKind::ResourceBusy;
             return Err(io::Error::new(busy, "still being recorded"));
         }

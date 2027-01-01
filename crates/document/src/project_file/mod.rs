@@ -35,6 +35,8 @@ mod labels;
 mod leads;
 mod locks;
 mod luts;
+/// Какая работа в файле уже лежит.
+mod marks;
 /// Маски клипов и эффектов.
 mod masks;
 pub(crate) mod motions;
@@ -84,6 +86,7 @@ pub use effects::as_opened;
 // Отдаём наружу причины отказа при работе с файлом.
 pub use error::{LoadError, WriteError};
 pub use locks::Locks;
+pub use marks::{Opening, WorkMark, WorkMarks, file_covers};
 pub use own_file::{Consent, FileTrouble, NotStored, OwnFile, Removal, WriteRight, real_place};
 pub use print::FilePrint;
 // Отдаём наружу чтение проекта с диска.

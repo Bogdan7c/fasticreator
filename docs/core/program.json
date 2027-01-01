@@ -4174,7 +4174,7 @@
       },
       "kind": "action",
       "output": {"$schema":"https://json-schema.org/draft/2020-12/schema","title":"null","type":"null"},
-      "refusals": ["window.not_ready","window.busy","window.moved","voice.no_place"],
+      "refusals": ["window.not_ready","window.busy","window.moved","window.hidden","voice.no_place"],
       "rights": ["microphone","edit_directly"],
       "summary": "Начинает запись голоса с места, где стоит плейхед: включает микрофон, отсчитывает три секунды и пускает монтаж. Человек видит отсчёт и подпись, кто её начал, и обрывает её в любой миг. Дубль встаёт на монтаж одной правкой. Как идёт запись и чем кончилась, говорит voice.recording."
     },
@@ -6552,6 +6552,8 @@
       "output": {"properties":{"job":{"type":"integer"}},"required":["job"],"type":"object"},
       "refusals": [
         "project.not_named",
+        "physics.folder_busy",
+        "physics.changed",
         "file.open_elsewhere",
         "file.not_read",
         "physics.needed_elsewhere",
@@ -6620,6 +6622,7 @@
       "refusals": [
         "physics.nothing",
         "project.not_named",
+        "physics.folder_busy",
         "file.open_elsewhere",
         "file.not_read",
         "engine.failed",
@@ -6646,6 +6649,7 @@
         "works.not_stored",
         "physics.not_brought",
         "project.not_named",
+        "physics.folder_busy",
         "file.open_elsewhere",
         "file.not_read",
         "kernel.crashed",
@@ -7969,9 +7973,13 @@
           "file": {
             "description": "Полный путь незаконченной записи, как его назвал `voice.find_unfinished`.",
             "type": "string"
+          },
+          "sign": {
+            "description": "Её примета оттуда же: под тем же именем могла лечь уже другая запись.",
+            "type": "string"
           }
         },
-        "required": ["file"],
+        "required": ["file","sign"],
         "type": "object"
       },
       "kind": "job",
@@ -7979,6 +7987,7 @@
       "refusals": [
         "engine.failed",
         "media.file_missing",
+        "voice.another_recording",
         "media.in_use",
         "kernel.crashed",
         "project.replaced",
@@ -7987,7 +7996,7 @@
         "job.silent"
       ],
       "rights": ["microphone","write_files"],
-      "summary": "Убирает незаконченную запись голоса в корзину системы: оттуда её ещё можно вернуть. Чужого файла, идущей записи и той, что стоит в открытом проекте, не трогает."
+      "summary": "Убирает незаконченную запись голоса в корзину системы: оттуда её ещё можно вернуть. `sign` — примета, с которой её нашли: лежит под этим именем уже другая запись — отказ `voice.another_recording`, и спросить надо заново. Чужого файла, идущей записи и той, что стоит в открытом проекте, не трогает."
     },
     {
       "acts_on": "whole",
@@ -8010,7 +8019,7 @@
       "output": {"properties":{"job":{"type":"integer"}},"required":["job"],"type":"object"},
       "refusals": ["engine.failed","kernel.crashed","project.replaced","works.stuck","session.closing","job.silent"],
       "rights": ["microphone","read_files"],
-      "summary": "Ищет в этих папках записи голоса, которые никто не дописал: программа упала или погас свет. Идущую прямо сейчас и ту, что уже стоит в открытом проекте, не называет, папки нет — нет и записей. Итог — `found`, последние первыми: `file`, сколько в нём `seconds` звука и `written_at`. Файлов не меняет: обычной запись делает `voice.restore`, а убирает `voice.discard`."
+      "summary": "Ищет в этих папках записи голоса, которые никто не дописал: программа упала или погас свет. Идущую прямо сейчас и ту, что уже стоит в открытом проекте, не называет, папки нет — нет и записей. Итог — `found`, последние первыми: `file`, его примета `sign`, сколько в нём `seconds` звука и `written_at`. `look_again_in` — через сколько секунд спросить ещё раз: диск замков не умеет, а в какой-то файл писали недавно, и идёт эта запись или брошена, скажет только время. Файлов не меняет: обычной запись делает `voice.restore`, а убирает `voice.discard`."
     },
     {
       "acts_on": "whole",
@@ -10217,6 +10226,505 @@
       },
       "rights": ["read_project"],
       "summary": "Видео этой ветки, которые ждут, пишутся и уже кончились: новые сверху. Заказывал их человек или программа. Своё можно повторить действием export.retry, а куда кладут чужое, здесь не сказано."
+    },
+    {
+      "acts_on": "one_variant",
+      "can_cancel": false,
+      "history": "none",
+      "id": "graphic.rows",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "clip": {
+            "description": "Графика, которую наполняют.",
+            "oneOf": [
+              {"pattern":"^clip:[0-9]+$","type":"string","x-object":"clip"},
+              {
+                "additionalProperties": false,
+                "properties": {"$created":{"type":"string"},"which":{"default":0,"minimum":0,"type":"integer"}},
+                "required": ["$created"],
+                "type": "object"
+              }
+            ],
+            "x-object": "clip"
+          },
+          "columns": {
+            "additionalProperties": {"type":["string","null"]},
+            "default": {},
+            "description": "Из какой колонки взять ручку: имя ручки и имя колонки, `null` — ручку не трогать. Неназванным колонку подбирают по имени.",
+            "type": "object"
+          },
+          "pictures": {
+            "additionalProperties": {"type":"string"},
+            "default": {},
+            "description": "Где лежит картинка, которую рядом с таблицей не нашли: что написано в ячейке и полный путь к файлу.",
+            "type": "object"
+          },
+          "table": {
+            "oneOf": [
+              {"pattern":"^table:[0-9]+$","type":"string","x-object":"table"},
+              {
+                "additionalProperties": false,
+                "properties": {"$created":{"type":"string"},"which":{"default":0,"minimum":0,"type":"integer"}},
+                "required": ["$created"],
+                "type": "object"
+              }
+            ],
+            "x-object": "table"
+          }
+        },
+        "required": ["table","clip"],
+        "type": "object"
+      },
+      "kind": "query",
+      "output": {
+        "$defs": {
+          "Form": {
+            "description": "Форма фигуры: вид по имени, путь пера или место на полпути между двумя формами.",
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "named": {
+                    "description": "Постоянное имя ручки, варианта списка, вида или формата.",
+                    "maxLength": 64,
+                    "pattern": "^[a-z][a-z0-9_-]*$",
+                    "type": "string"
+                  }
+                },
+                "required": ["named"],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "drawn": {
+                    "items": {
+                      "additionalProperties": false,
+                      "description": "Точка пути. Усы отсчитываются от неё самой.",
+                      "properties": {
+                        "after": {
+                          "default": [0.0,0.0],
+                          "items": {"type":"number","x-unit":"clip_points"},
+                          "maxItems": 2,
+                          "minItems": 2,
+                          "type": "array"
+                        },
+                        "at": {
+                          "items": {"type":"number","x-unit":"clip_points"},
+                          "maxItems": 2,
+                          "minItems": 2,
+                          "type": "array"
+                        },
+                        "before": {
+                          "default": [0.0,0.0],
+                          "items": {"type":"number","x-unit":"clip_points"},
+                          "maxItems": 2,
+                          "minItems": 2,
+                          "type": "array"
+                        }
+                      },
+                      "required": ["at"],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": ["drawn"],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "between": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "from": {"$ref":"#/$defs/Form"},
+                      "share": {
+                        "description": "Пройденная доля. Пружина уводит её за единицу.",
+                        "type": "number",
+                        "x-unit": "share"
+                      },
+                      "to": {"$ref":"#/$defs/Form"}
+                    },
+                    "required": ["from","to","share"],
+                    "type": "object"
+                  }
+                },
+                "required": ["between"],
+                "type": "object"
+              }
+            ]
+          }
+        },
+        "properties": {
+          "knobs": {
+            "description": "Ручки графики, которые может наполнить таблица.",
+            "items": {
+              "properties": {
+                "column": {
+                  "description": "Колонка, из которой её берут. Пусто — ручка остаётся, как есть.",
+                  "type": ["string","null"]
+                },
+                "knob": {"type":"string"},
+                "name": {"description":"Как её зовёт человек: этим же именем её называют беды строк.","type":"string"}
+              },
+              "required": ["knob","name","column"],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "rows": {
+            "items": {
+              "properties": {
+                "is_ready": {"description":"Можно ли сделать из неё клип или видео.","type":"boolean"},
+                "row": {"description":"Номер с нуля.","format":"uint","minimum":0,"type":"integer"},
+                "troubles": {
+                  "items": {
+                    "description": "Что не так со строкой. Ужатые и вылезшие слова и пустая ячейка — повод взглянуть, остальное строку не пускает.",
+                    "oneOf": [
+                      {
+                        "description": "Буквы ужмутся до стольких процентов.",
+                        "properties": {
+                          "knob": {"type":"string"},
+                          "percent": {"format":"uint32","minimum":0,"type":"integer"},
+                          "trouble": {"const":"shrinks","type":"string"}
+                        },
+                        "required": ["trouble","knob","percent"],
+                        "type": "object"
+                      },
+                      {
+                        "description": "Слова вылезут за край кадра.",
+                        "properties": {"knob":{"type":"string"},"trouble":{"const":"beyond_frame","type":"string"}},
+                        "required": ["trouble","knob"],
+                        "type": "object"
+                      },
+                      {
+                        "description": "Ячейка пуста.",
+                        "properties": {"knob":{"type":"string"},"trouble":{"const":"empty","type":"string"}},
+                        "required": ["trouble","knob"],
+                        "type": "object"
+                      },
+                      {
+                        "description": "Такой картинки нет ни рядом с таблицей, ни в проекте.",
+                        "properties": {"picture":{"type":"string"},"trouble":{"const":"picture_missing","type":"string"}},
+                        "required": ["trouble","picture"],
+                        "type": "object"
+                      },
+                      {
+                        "description": "Картинка на диске есть, но в проект её ещё не добавили: это делает `media.import`.",
+                        "properties": {"file":{"type":"string"},"trouble":{"const":"picture_outside","type":"string"}},
+                        "required": ["trouble","file"],
+                        "type": "object"
+                      },
+                      {
+                        "description": "Есть ли картинка на диске, этой программе не скажут: права `read_files` на это место у неё нет.",
+                        "properties": {"picture":{"type":"string"},"trouble":{"const":"picture_unseen","type":"string"}},
+                        "required": ["trouble","picture"],
+                        "type": "object"
+                      },
+                      {
+                        "description": "Число можно понять двояко: что значит запятая, говорит `table.set_decimal_mark`.",
+                        "properties": {
+                          "cell": {"type":"string"},
+                          "knob": {"type":"string"},
+                          "trouble": {"const":"two_ways","type":"string"}
+                        },
+                        "required": ["trouble","knob","cell"],
+                        "type": "object"
+                      },
+                      {
+                        "description": "В ячейке ошибка электронной таблицы.",
+                        "properties": {
+                          "cell": {"type":"string"},
+                          "knob": {"type":"string"},
+                          "trouble": {"const":"spreadsheet_error","type":"string"}
+                        },
+                        "required": ["trouble","knob","cell"],
+                        "type": "object"
+                      },
+                      {
+                        "description": "В ячейке не то, чего ждёт ручка.",
+                        "properties": {
+                          "cell": {"type":"string"},
+                          "knob": {"type":"string"},
+                          "trouble": {"const":"unreadable","type":"string"}
+                        },
+                        "required": ["trouble","knob","cell"],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "type": "array"
+                },
+                "values": {
+                  "additionalProperties": false,
+                  "description": "Что подставят: эти же значения берут `graphic.place_rows` и поле `row` у `export.video`.",
+                  "patternProperties": {
+                    "^[a-z][a-z0-9_-]*$": {
+                      "description": "Чем занята вынесенная ручка: текстом, картинкой или обычным значением.",
+                      "oneOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {"words":{"type":"string","x-content":true}},
+                          "required": ["words"],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {"picture":{"pattern":"^media:[0-9]+$","type":"string","x-object":"media"}},
+                          "required": ["picture"],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "knob": {
+                              "anyOf": [
+                                {"type":"boolean"},
+                                {"type":"number","x-unit":"of_knob"},
+                                {
+                                  "description": "Имя варианта списка.",
+                                  "maxLength": 64,
+                                  "pattern": "^[a-z][a-z0-9_-]*$",
+                                  "type": "string"
+                                },
+                                {
+                                  "description": "Значения из нескольких чисел. Цвет — какой виден на экране: красный, зелёный, синий от нуля до единицы и\nнепрозрачность.",
+                                  "oneOf": [
+                                    {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "color": {
+                                          "items": {"type":"number","x-unit":"share"},
+                                          "maxItems": 4,
+                                          "minItems": 4,
+                                          "type": "array"
+                                        }
+                                      },
+                                      "required": ["color"],
+                                      "type": "object"
+                                    },
+                                    {
+                                      "additionalProperties": false,
+                                      "description": "Два, три или четыре числа.",
+                                      "properties": {
+                                        "vector": {
+                                          "items": {"type":"number","x-unit":"of_knob"},
+                                          "maxItems": 4,
+                                          "minItems": 2,
+                                          "type": "array"
+                                        }
+                                      },
+                                      "required": ["vector"],
+                                      "type": "object"
+                                    },
+                                    {
+                                      "additionalProperties": false,
+                                      "description": "Точки кривой слева направо: вход и выход.",
+                                      "properties": {
+                                        "curve": {
+                                          "items": {
+                                            "items": {"type":"number","x-unit":"of_knob"},
+                                            "maxItems": 2,
+                                            "minItems": 2,
+                                            "type": "array"
+                                          },
+                                          "type": "array"
+                                        }
+                                      },
+                                      "required": ["curve"],
+                                      "type": "object"
+                                    },
+                                    {
+                                      "additionalProperties": false,
+                                      "description": "Кривая по кругу оттенков: правый край продолжается левым.",
+                                      "properties": {
+                                        "around_curve": {
+                                          "items": {
+                                            "items": {"type":"number","x-unit":"of_knob"},
+                                            "maxItems": 2,
+                                            "minItems": 2,
+                                            "type": "array"
+                                          },
+                                          "type": "array"
+                                        }
+                                      },
+                                      "required": ["around_curve"],
+                                      "type": "object"
+                                    },
+                                    {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "gradient": {
+                                          "items": {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "at": {
+                                                "description": "Место от нуля до единицы.",
+                                                "type": "number",
+                                                "x-unit": "share"
+                                              },
+                                              "color": {
+                                                "items": {"type":"number","x-unit":"share"},
+                                                "maxItems": 4,
+                                                "minItems": 4,
+                                                "type": "array"
+                                              }
+                                            },
+                                            "required": ["at","color"],
+                                            "type": "object"
+                                          },
+                                          "type": "array"
+                                        }
+                                      },
+                                      "required": ["gradient"],
+                                      "type": "object"
+                                    },
+                                    {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "grid": {
+                                          "additionalProperties": false,
+                                          "description": "Сетка сдвигов: узлы строками сверху вниз.",
+                                          "properties": {
+                                            "shifts": {
+                                              "description": "Сдвиг узла в долях сторон.",
+                                              "items": {
+                                                "items": {"type":"number","x-unit":"share"},
+                                                "maxItems": 2,
+                                                "minItems": 2,
+                                                "type": "array"
+                                              },
+                                              "type": "array"
+                                            },
+                                            "size": {
+                                              "description": "Столбцы и строки.",
+                                              "items": {"format":"uint","minimum":0,"type":"integer"},
+                                              "maxItems": 2,
+                                              "minItems": 2,
+                                              "type": "array"
+                                            }
+                                          },
+                                          "required": ["size","shifts"],
+                                          "type": "object"
+                                        }
+                                      },
+                                      "required": ["grid"],
+                                      "type": "object"
+                                    },
+                                    {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "form": {
+                                          "description": "Форма фигуры: вид по имени, путь пера или место на полпути между двумя формами.",
+                                          "oneOf": [
+                                            {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "named": {
+                                                  "description": "Постоянное имя ручки, варианта списка, вида или формата.",
+                                                  "maxLength": 64,
+                                                  "pattern": "^[a-z][a-z0-9_-]*$",
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": ["named"],
+                                              "type": "object"
+                                            },
+                                            {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "drawn": {
+                                                  "items": {
+                                                    "additionalProperties": false,
+                                                    "description": "Точка пути. Усы отсчитываются от неё самой.",
+                                                    "properties": {
+                                                      "after": {
+                                                        "default": [0.0,0.0],
+                                                        "items": {"type":"number","x-unit":"clip_points"},
+                                                        "maxItems": 2,
+                                                        "minItems": 2,
+                                                        "type": "array"
+                                                      },
+                                                      "at": {
+                                                        "items": {"type":"number","x-unit":"clip_points"},
+                                                        "maxItems": 2,
+                                                        "minItems": 2,
+                                                        "type": "array"
+                                                      },
+                                                      "before": {
+                                                        "default": [0.0,0.0],
+                                                        "items": {"type":"number","x-unit":"clip_points"},
+                                                        "maxItems": 2,
+                                                        "minItems": 2,
+                                                        "type": "array"
+                                                      }
+                                                    },
+                                                    "required": ["at"],
+                                                    "type": "object"
+                                                  },
+                                                  "type": "array"
+                                                }
+                                              },
+                                              "required": ["drawn"],
+                                              "type": "object"
+                                            },
+                                            {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "between": {
+                                                  "additionalProperties": false,
+                                                  "properties": {
+                                                    "from": {"$ref":"#/$defs/Form"},
+                                                    "share": {
+                                                      "description": "Пройденная доля. Пружина уводит её за единицу.",
+                                                      "type": "number",
+                                                      "x-unit": "share"
+                                                    },
+                                                    "to": {"$ref":"#/$defs/Form"}
+                                                  },
+                                                  "required": ["from","to","share"],
+                                                  "type": "object"
+                                                }
+                                              },
+                                              "required": ["between"],
+                                              "type": "object"
+                                            }
+                                          ]
+                                        }
+                                      },
+                                      "required": ["form"],
+                                      "type": "object"
+                                    }
+                                  ]
+                                }
+                              ],
+                              "description": "Значение одной ручки. Какой вид ей нужен и в каких пределах, говорит её описание в чтении и в списке ручек."
+                            }
+                          },
+                          "required": ["knob"],
+                          "type": "object"
+                        }
+                      ]
+                    }
+                  },
+                  "type": "object",
+                  "x-knobs": true
+                }
+              },
+              "required": ["row","is_ready","values","troubles"],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["knobs","rows"],
+        "type": "object"
+      },
+      "refusals": ["clip.not_compound"],
+      "rights": ["read_content"],
+      "summary": "Что выйдет из каждой строки таблицы, если наполнить ею графику: значения ручек и чего строке не хватает. Проект не меняется. Лежит ли картинка на диске, говорят только о файлах, которые программе открыты правом read_files."
     },
     {
       "acts_on": "one_variant",

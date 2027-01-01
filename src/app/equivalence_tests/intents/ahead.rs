@@ -1,6 +1,13 @@
 //! Приготовленное впрок: пробы записи и физика файлом. Документа это не касается, поэтому след каждое намерение сверяет само.
 use super::*;
-use crate::{cache_making::CacheTask, state::settings_window::RecipeCheck};
+use crate::{
+    cache_making::CacheTask,
+    engine::{cache_kind::CacheKind, effect_trial::EffectStanding},
+    session::services::media::cache::FREED,
+    state::settings_window::RecipeCheck,
+    test_support::sample_effect,
+    ui::settings::SettingsAction,
+};
 use kernel::reasons;
 use media_engine::films::FilmFormat;
 use serde_json::json;
@@ -10,6 +17,8 @@ checked! {
     a_proxy_recipe_is_tried_the_same_by_every_way: TRIED,
     a_montage_without_physics_has_nothing_to_keep_for_everyone: NOTHING_FALLS,
     there_is_nothing_to_remove_for_everyone: NOTHING_KEPT,
+    a_cache_shelf_is_cleared_the_same_by_every_way: CLEARED,
+    an_effect_is_checked_the_same_by_every_way: CHECKED,
 }
 
 /// Все форматы кеша пробуют на этой видеокарте. Проекта и настроек это не касается: след — дела помощника, и сверяют их здесь же.
@@ -88,6 +97,69 @@ const NOTHING_KEPT: Intent = Intent {
     program: |speaker, _| {
         let told = speaker.work("physics.forget", json!({}))?;
         assert_eq!(told[0]["removed"], 0);
+        Ok(())
+    },
+    ends: Ends::Outside,
+};
+
+/// Полку кеша очищают, а на ней пусто. Это не отказ: просьба кончается, и говорит она, что не стёрла ничего.
+const CLEARED: Intent = Intent {
+    name: "очистка полки кеша",
+    covers: &["cache.clear"],
+    start: Start::plain,
+    hand: |window, _| {
+        let cleared = window.app().engine_ports.cache().clearings();
+        let clear = SettingsAction::ClearCache(CacheKind::Frames);
+        let context = window.harness.ctx.clone();
+        window.app().apply_setting(clear, &context);
+        wait_until(window, "очистки", |window| {
+            window.app().engine_ports.cache().clearings() != cleared
+        });
+        wait_until(window, "ответа о месте", |window| {
+            let told = window
+                .harness
+                .query_by_label_contains("There was nothing to clear");
+            told.is_some()
+        });
+    },
+    program: |speaker, _| {
+        let told = speaker.work("cache.clear", json!({ "kinds": ["frames"] }))?;
+        assert_eq!(told[0][FREED], 0);
+        Ok(())
+    },
+    ends: Ends::Outside,
+};
+
+/// Просят проверить эффект, который пробу уже прошёл. Тот же код ответит то же, поэтому второй раз его не рисуют, а отвечают сразу.
+const CHECKED: Intent = Intent {
+    name: "проба эффекта",
+    covers: &["effect.check"],
+    start: || {
+        let mut start = Start::plain();
+        let added = start.project.add_clip_effect(start.shape, sample_effect());
+        added.expect("эффект на фигуре");
+        start
+    },
+    hand: |window, _| {
+        let known = window.app().engine_ports.ahead().effects.clone();
+        let passed = || {
+            let own = known.all().into_iter().next()?;
+            matches!(own.standing, Some(EffectStanding::Passed(_))).then_some(own.effect)
+        };
+        // Незнакомый эффект монтажа пробуют и без просьбы.
+        wait_until(window, "первой пробы", |_| passed().is_some());
+        let effect = passed().expect("эффект проверен");
+        window.app().check_effect_again(&effect);
+        wait_until(window, "ответа", |window| {
+            !window.app().effect_checks.is_asked(&effect)
+        });
+        assert!(passed().is_some());
+    },
+    program: |speaker, _| {
+        let known = speaker.read("effect.trials", json!({}));
+        let input = json!({ "effect": known[0]["effect"] });
+        let told = speaker.work("effect.check", input)?;
+        assert_eq!(told[0]["effects"][0]["state"], "passed");
         Ok(())
     },
     ends: Ends::Outside,

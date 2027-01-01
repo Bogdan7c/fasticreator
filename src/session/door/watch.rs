@@ -14,7 +14,7 @@ use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
+        Arc, Mutex, MutexGuard, PoisonError, Weak,
         atomic::{AtomicBool, Ordering},
     },
     thread::JoinHandle,
@@ -33,6 +33,25 @@ const LOOKS_AT_THE_LIST: Duration = Duration::from_secs(1);
 
 /// А расскажет — смотрят сразу после новости, и редкий взгляд остаётся на случай, если она потерялась.
 const LOOKS_IN_SILENCE: Duration = Duration::from_secs(10);
+
+/// Пока жив хоть один держатель, список сверяют не реже раза в [`LOOKS_AT_THE_LIST`], обещала система рассказывать о переменах или
+/// нет. Берёт его тот, у кого отзыв не может ждать редкого взгляда на случай потерянной новости: запись с микрофона по просьбе программы.
+#[derive(Clone)]
+pub struct Hurry(
+    /// Держат ради самого счёта ссылок.
+    #[allow(dead_code)]
+    Arc<()>,
+);
+
+/// Держатели [`Hurry`]. Живёт у двери, а не у сторожа: сторожа за это время могут остановить и завести заново.
+#[derive(Default)]
+pub(super) struct Urgency(Arc<()>);
+
+impl Urgency {
+    pub fn take(&self) -> Hurry {
+        Hurry(Arc::clone(&self.0))
+    }
+}
 
 /// Кто отвечает на вопросы ядра.
 #[derive(Clone)]
@@ -92,6 +111,7 @@ impl Watch {
         admission: &Arc<Admission>,
         folder: Option<&Path>,
         owner_is: OwnerIs,
+        urgency: &Urgency,
     ) -> anyhow::Result<Self> {
         let topics = vec![Topic::Document, Topic::Clients];
         let joined = connect_owner(session, NAME, ClientKind::Program, topics)?;
@@ -105,6 +125,7 @@ impl Watch {
             admission: Arc::clone(admission),
             folder: folder.map(Path::to_owned),
             owner_is,
+            urgency: Arc::downgrade(&urgency.0),
         };
         let over = Arc::clone(&is_over);
         let ear = joined.ear;
@@ -119,6 +140,11 @@ impl Watch {
             waker,
             thread: Some(thread),
         })
+    }
+
+    /// Сторож пересчитывает, когда смотреть на список: взяли нового держателя [`Hurry`].
+    pub fn wake(&self) {
+        self.waker.wake();
     }
 
     pub fn deed(&self, connector: &ConnectorId) -> Option<Deed> {
@@ -164,6 +190,8 @@ struct Watcher {
     /// Где лежит список коннекторов.
     folder: Option<PathBuf>,
     owner_is: OwnerIs,
+    /// Сколько держателей [`Hurry`] сверх самой двери.
+    urgency: Weak<()>,
 }
 
 impl Watcher {
@@ -177,11 +205,13 @@ impl Watcher {
             }
         });
         let mut look_at = Instant::now();
+        let mut looked_at = look_at;
         while !is_over.load(Ordering::Acquire) {
             if let Err(refusal) = self.hear() {
                 eprintln!("Новости двери не прочитались: {:?}", refusal.reason);
             }
-            if is_list_touched.swap(false, Ordering::AcqRel) || look_at <= Instant::now() {
+            let is_touched = is_list_touched.swap(false, Ordering::AcqRel);
+            if is_touched || self.due(looked_at, look_at) <= Instant::now() {
                 // Сперва слушают, потом читают: отзыв, пришедший между чтением и подпиской, пропал бы.
                 let pace = match news.keep(self.list_and_its_folder()).heard {
                     Heard::Everything => LOOKS_IN_SILENCE,
@@ -190,9 +220,21 @@ impl Watcher {
                 if self.admission.refresh() {
                     self.wake_window();
                 }
-                look_at = Instant::now() + pace;
+                looked_at = Instant::now();
+                look_at = looked_at + pace;
             }
-            ear.wait_for_news(look_at.saturating_duration_since(Instant::now()));
+            let due = self.due(looked_at, look_at);
+            ear.wait_for_news(due.saturating_duration_since(Instant::now()));
+        }
+    }
+
+    /// Когда смотреть на список в следующий раз. `planned` — по тому, рассказывает ли о нём система.
+    fn due(&self, looked_at: Instant, planned: Instant) -> Instant {
+        // Одну ссылку держит сама дверь.
+        if self.urgency.strong_count() > 1 {
+            planned.min(looked_at + LOOKS_AT_THE_LIST)
+        } else {
+            planned
         }
     }
 

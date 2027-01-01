@@ -3,12 +3,13 @@
 //! Пока человек говорит, файл носит рабочее имя: «Voice 3 (unfinished).wav» рядом с будущим «Voice 3.wav». По нему незаконченную запись узнаёт и человек, и следующий запуск.
 use super::{
     draft::{Disk, Draft, confirm_name},
-    wav::HEADER_BYTES,
+    wav::{HEADER_BYTES, is_marked},
 };
 use crate::error::{EngineError, Result};
 use free_place::FileIdentity;
 use std::{
-    io,
+    fs::File,
+    io::{self, Read as _},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
 };
@@ -86,12 +87,18 @@ impl Begun {
     pub(super) fn left(&self) -> Vec<PathBuf> {
         let begun = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let left = begun.iter().filter(|(path, identity)| {
-            let has_sound =
-                std::fs::metadata(path).is_ok_and(|about| about.len() > u64::from(HEADER_BYTES));
-            identity.is_some() && FileIdentity::at(path) == *identity && has_sound
+            identity.is_some() && FileIdentity::at(path) == *identity && has_sound(path)
         });
         left.map(|(path, _)| path.clone()).collect()
     }
+}
+
+/// Есть ли под этим именем наш звук. Сам файл может быть прежним, а лежать в нём — уже чужое.
+fn has_sound(path: &Path) -> bool {
+    let mut start = Vec::new();
+    let most = u64::from(HEADER_BYTES) + 1;
+    let read = File::open(path).and_then(|file| file.take(most).read_to_end(&mut start));
+    read.is_ok_and(|read| read as u64 == most) && is_marked(&start)
 }
 
 impl Shelf {

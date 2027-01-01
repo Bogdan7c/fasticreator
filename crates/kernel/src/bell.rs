@@ -63,6 +63,11 @@ impl Ear {
         Waker(self.bell.clone())
     }
 
+    /// Есть ли звонок, которого ещё не слушали. В отличие от [`has_news`](Self::has_news) не забирает его.
+    pub fn has_unheard(&self) -> bool {
+        *self.bell.0.count() != self.heard
+    }
+
     /// Был ли звонок с прошлого раза. Не ждёт.
     pub fn has_news(&mut self) -> bool {
         let count = *self.bell.0.count();

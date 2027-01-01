@@ -16,7 +16,8 @@
 mod last_save;
 mod signals;
 
-pub use last_save::{AtTheEnd, Kept, LastSave, NotSafe, WhyAside};
+pub use crate::session::project::NotSafe;
+pub use last_save::{AtTheEnd, Kept, LastSave, WhyAside};
 pub use signals::{Ending, Stop};
 
 use std::time::Duration;

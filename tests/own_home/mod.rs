@@ -4,7 +4,9 @@ use std::{path::Path, process::Command};
 /// Команда запуска редактора с личными папками внутри папки сборки.
 pub fn editor() -> Command {
     let home = Path::new(env!("CARGO_TARGET_TMPDIR")).join("own-home");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_fasticreator"));
+    let program = env!("CARGO_BIN_EXE_fasticreator").into();
+    let tree = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut command = Command::new(engine::test_program::editor(program, tree));
     command.env("HOME", &home);
     for (variable, folder) in [
         ("XDG_CONFIG_HOME", "config"),

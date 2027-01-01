@@ -15,7 +15,7 @@ use crate::{
     editor::{AutosaveScope, SaveState},
     model::{ids::MediaId, project::Project},
     project_file::{FileTrouble, LostFile, ProjectWriter},
-    saving::Autosaving,
+    saving::{Autosaving, SafetyCopies},
     session::project::{
         Choice, Destination, FileChoice, NotBegun, Opening, PendingIntent, Person, ProjectDesk,
         ProjectHome, Replacement, SaveEvent, Saving, UnsavedChoice, Urgency, Wanted,
@@ -199,6 +199,16 @@ impl SaveFlow {
     /// Выбор человека: сохранять ли самому и как часто.
     pub fn save_itself(&self, wanted: Autosaving) {
         self.desk.save_itself(wanted);
+    }
+
+    /// То же о страховочных копиях работы, которой нет в файле.
+    pub fn keep_copies(&self, wanted: SafetyCopies) {
+        self.desk.keep_copies(wanted);
+    }
+
+    #[cfg(test)]
+    pub fn copy_is_due(&self) {
+        self.desk.copy_is_due();
     }
 
     /// Больше ничего не пишет сам.

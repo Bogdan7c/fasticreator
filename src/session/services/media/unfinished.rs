@@ -15,8 +15,8 @@ use kernel::reasons;
 use media_engine::{
     error::EngineError,
     recording::{
-        Unfinished, discard, is_same_file, is_unfinished_name, restore, restore_in_place,
-        unfinished_in,
+        Discarded, RecordingSign, Unfinished, discard, is_same_file, is_unfinished_name,
+        look_for_unfinished, restore, restore_in_place,
     },
 };
 use operations::reasons::MEDIA_IN_USE;
@@ -27,7 +27,7 @@ use serde_json::{Map, json};
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
-    time::UNIX_EPOCH,
+    time::{Duration, UNIX_EPOCH},
 };
 
 pub const FIND: &str = "voice.find_unfinished";
@@ -37,12 +37,15 @@ pub const DISCARD: &str = "voice.discard";
 const FOLDERS: &str = "folders";
 const FILE: &str = "file";
 const FOUND: &str = "found";
+const LOOK_AGAIN_IN: &str = "look_again_in";
 
 /// Незаконченная запись глазами того, кто просил.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FoundVoice {
     /// Полный путь.
     pub file: String,
+    /// Примета: её возвращают, когда запись просят убрать.
+    pub sign: RecordingSign,
     /// Сколько в ней звука, в секундах.
     pub seconds: f64,
     /// Когда в неё писали последний раз: секунды от начала 1970 года.
@@ -54,6 +57,7 @@ impl FoundVoice {
         let written_at = own.written_at.duration_since(UNIX_EPOCH);
         Self {
             file: own.path.to_string_lossy().into_owned(),
+            sign: own.sign.clone(),
             seconds: own.length.as_secs_f64(),
             written_at: written_at.map_or(0, |passed| passed.as_secs()),
         }
@@ -65,6 +69,12 @@ pub fn found_in(told: Option<&Value>) -> Vec<FoundVoice> {
     let found = told.and_then(|told| told.get(FOUND));
     let found = found.cloned().unwrap_or_default();
     serde_json::from_value(found).unwrap_or_default()
+}
+
+/// Через сколько поискать ещё раз: о свежем файле пока не ясно, пишут ли его.
+pub fn look_again_in(told: Option<&Value>) -> Option<Duration> {
+    let wait = told?.get(LOOK_AGAIN_IN)?.as_f64()?;
+    Duration::try_from_secs_f64(wait).ok()
 }
 
 /// Куда лёг возвращённый файл.
@@ -123,7 +133,8 @@ impl Craft for FindUnfinished {
         Described {
             id: FIND,
             summary: "Ищет в этих папках записи голоса, которые никто не дописал: программа упала или погас свет. Идущую прямо сейчас и ту, что уже стоит в открытом проекте, не называет, папки \
-                      нет — нет и записей. Итог — `found`, последние первыми: `file`, сколько в нём `seconds` звука и `written_at`. Файлов не меняет: обычной запись делает `voice.restore`, \
+                      нет — нет и записей. Итог — `found`, последние первыми: `file`, его примета `sign`, сколько в нём `seconds` звука и `written_at`. `look_again_in` — через сколько секунд спросить ещё раз: диск замков не умеет, а в какой-то файл писали недавно, и идёт эта запись или брошена, скажет только \
+                      время. Файлов не меняет: обычной запись делает `voice.restore`, \
                       а убирает `voice.discard`.",
             doing: "Looking for unfinished recordings",
             occupation: Occupation::Files,
@@ -153,18 +164,21 @@ impl Craft for FindUnfinished {
 
     fn make(&self, errand: &FindErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
         let mut found = Vec::new();
+        let mut look_again_in = None;
         for folder in &errand.folders {
             underway.step();
             let real = underway.enter(Right::ReadFiles, folder)?;
-            let own = unfinished_in(real.as_path()).map_err(|error| refused(&error))?;
-            let own = own.iter().filter(|own| !errand.in_use.holds(&own.path));
+            let own = look_for_unfinished(real.as_path()).map_err(|error| refused(&error))?;
+            look_again_in = look_again_in.max(own.look_again_in);
+            let own = own.found.iter();
+            let own = own.filter(|own| !errand.in_use.holds(&own.path));
             found.extend(own.map(FoundVoice::of));
         }
         found.sort_by_key(|own| std::cmp::Reverse(own.written_at));
-        Ok(Made::told(Map::from_iter([(
-            FOUND.to_owned(),
-            json!(found),
-        )])))
+        let mut told = Map::from_iter([(FOUND.to_owned(), json!(found))]);
+        let wait = look_again_in.map(|wait| (LOOK_AGAIN_IN.to_owned(), json!(wait.as_secs_f64())));
+        told.extend(wait);
+        Ok(Made::told(told))
     }
 
     #[cfg(test)]
@@ -249,16 +263,41 @@ impl Craft for Restore {
     }
 }
 
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UnwantedVoice {
+    /// Полный путь незаконченной записи, как его назвал `voice.find_unfinished`.
+    file: String,
+    /// Её примета оттуда же: под тем же именем могла лечь уже другая запись.
+    #[schemars(with = "String")]
+    sign: RecordingSign,
+}
+
+impl UnwantedVoice {
+    pub fn of(own: FoundVoice) -> Self {
+        Self {
+            file: own.file,
+            sign: own.sign,
+        }
+    }
+}
+
+pub(super) struct DiscardErrand {
+    file: FileErrand,
+    shown: RecordingSign,
+}
+
 pub(super) struct Discard;
 
 impl Craft for Discard {
-    type Input = VoiceFile;
-    type Errand = FileErrand;
+    type Input = UnwantedVoice;
+    type Errand = DiscardErrand;
 
     fn described(&self) -> Described {
         Described {
             id: DISCARD,
-            summary: "Убирает незаконченную запись голоса в корзину системы: оттуда её ещё можно вернуть. Чужого файла, идущей записи и той, что стоит в открытом проекте, не трогает.",
+            summary: "Убирает незаконченную запись голоса в корзину системы: оттуда её ещё можно вернуть. `sign` — примета, с которой её нашли: лежит под этим именем уже другая запись — отказ \
+                      `voice.another_recording`, и спросить надо заново. Чужого файла, идущей записи и той, что стоит в открытом проекте, не трогает.",
             doing: "Removing a recording",
             occupation: Occupation::Files,
             signs: SignsOfLife::Given,
@@ -270,30 +309,45 @@ impl Craft for Discard {
             refusals: &[
                 reasons::ENGINE_FAILED,
                 reasons::MEDIA_FILE_MISSING,
+                reasons::VOICE_ANOTHER_RECORDING,
                 MEDIA_IN_USE,
             ],
         }
     }
 
-    fn order(&self, input: VoiceFile, asking: &Asking<'_>) -> Result<Ordered<FileErrand>, Refusal> {
-        Ok(beside(input.errand(asking)))
+    fn order(
+        &self,
+        input: UnwantedVoice,
+        asking: &Asking<'_>,
+    ) -> Result<Ordered<DiscardErrand>, Refusal> {
+        Ok(beside(DiscardErrand {
+            file: VoiceFile::of(input.file).errand(asking),
+            shown: input.sign,
+        }))
     }
 
-    fn inputs(&self, _: &FileErrand, _: &Project, _: &Knowledge) -> Inputs {
+    fn inputs(&self, _: &DiscardErrand, _: &Project, _: &Knowledge) -> Inputs {
         Inputs::none("запись лежит на диске, и до проекта ей дела нет")
     }
 
-    fn make(&self, errand: &FileErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
+    fn make(&self, errand: &DiscardErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
         underway.step();
-        let real = underway.enter(Right::WriteFiles, &errand.file)?;
-        if errand.in_use.holds(real.as_path()) {
+        let DiscardErrand { file, shown } = errand;
+        let real = underway.enter(Right::WriteFiles, &file.file)?;
+        if file.in_use.holds(real.as_path()) {
             let refusal = Refusal::new(RefusalCode::NotAllowedHere);
             return Err(refusal.because(MEDIA_IN_USE).in_field(FILE));
         }
         let bin = &underway.tools().media.bin;
-        let discarded = discard(real.as_path(), |path| bin(path));
-        discarded.map_err(|error| refused(&error))?;
-        Ok(Made::told(Map::new()))
+        let discarded = discard(real.as_path(), shown, |path| bin(path));
+        match discarded.map_err(|error| refused(&error))? {
+            Discarded::Away => Ok(Made::told(Map::new())),
+            Discarded::AnotherIsThere => {
+                let refusal = Refusal::new(RefusalCode::Conflict);
+                let refusal = refusal.because(reasons::VOICE_ANOTHER_RECORDING);
+                Err(refusal.in_field(FILE))
+            }
+        }
     }
 
     #[cfg(test)]

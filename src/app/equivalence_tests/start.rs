@@ -105,11 +105,11 @@ impl Start {
     /// Та же машина, но нашли её в прежнем видео: с тех пор его подменили другим той же длины и с теми же потоками.
     pub(super) fn with_a_car_from_the_former_video() -> Self {
         let former = Self::with_street_seen_as(Some(former_content()));
-        former.with_a_car().is_replaced()
+        former.with_a_car().with_the_file_replaced()
     }
 
     /// Файл на диске уже другой, и проект об этом узнал.
-    fn is_replaced(self) -> Self {
+    fn with_the_file_replaced(self) -> Self {
         let now = ContentMark::at(&street_file()).expect("видео");
         let file = json!({
             "has_video": true,
@@ -167,7 +167,7 @@ impl Start {
     /// Тот же предмет, но отметили его на прежнем видео.
     pub(super) fn with_an_object_from_the_former_video() -> Self {
         let former = Self::with_street_seen_as(Some(former_content()));
-        former.showing_an_object().is_replaced()
+        former.showing_an_object().with_the_file_replaced()
     }
 
     fn showing_an_object(self) -> Self {

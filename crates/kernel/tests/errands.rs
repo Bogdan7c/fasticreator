@@ -13,7 +13,10 @@ use document::model::{knowledge::Knowledge, project::Project};
 use kernel::*;
 use protocol::*;
 use serde_json::json;
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 /// Два действия под одним правом: одно читает тексты, другое тоже, но это другое дело.
 struct Readers;
@@ -264,4 +267,46 @@ fn a_continuation_of_a_programs_request_is_not_the_owners() {
         .unwrap();
     let own = desk.host.start_job(own.id()).unwrap();
     assert_eq!(desk.host.customer_of(&own), None);
+}
+
+/// Действие, пока составляет которое заказ, успевают отобрать право и вернуть.
+#[derive(Default)]
+struct Slow(Mutex<Option<Box<dyn FnOnce() + Send>>>);
+
+impl Actions for Slow {
+    fn list(&self) -> Vec<Capability> {
+        let read = vec![Right::ReadContent];
+        vec![capability("words.collect", CapabilityKind::Job, read)]
+    }
+
+    fn perform(&self, _: &Asked, _: &str, _: &Value) -> Result<Acted, Refusal> {
+        if let Some(meanwhile) = self.0.lock().unwrap().take() {
+            meanwhile();
+        }
+        let order = JobOrder::new("words.collect", Priority::Background);
+        Ok(Acted::Ordered(Box::new(order)))
+    }
+}
+
+/// Отзыв, пока службу ещё составляют: работа ещё не в очереди, но просьба уже принята, и возвращённое право её не оживляет.
+#[test]
+fn a_right_taken_while_the_work_is_composed_does_not_let_it_start() {
+    let slow = Arc::new(Slow::default());
+    let desk = Desk::acting(slow.clone());
+    let rights = vec![allow(Right::ReadProject), allow(Right::ReadContent)];
+    let ann = desk.join("ann", rights.clone());
+    let host = desk.host.clone();
+    let given = common::rights(rights);
+    *slow.0.lock().unwrap() = Some(Box::new(move || {
+        let connector = common::connector("ann");
+        host.set_rights(&connector, common::rights(Vec::new()));
+        host.set_rights(&connector, given);
+    }));
+
+    let refusal = ann.act("collect", "words.collect", json!({})).unwrap_err();
+    assert_eq!(refusal.code, RefusalCode::Forbidden);
+    assert!(desk.host.start_next_job(&["words.collect"]).is_none());
+    // Новая просьба идёт как обычно.
+    ann.act("again", "words.collect", json!({})).unwrap();
+    assert!(desk.host.start_next_job(&["words.collect"]).is_some());
 }

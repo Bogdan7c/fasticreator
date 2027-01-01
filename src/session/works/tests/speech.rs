@@ -442,6 +442,50 @@ fn gaps_are_never_told_about_a_montage_nobody_has_heard() {
     });
 }
 
+/// У показанной ветки файла нет, а в другой его нашли под другим именем. О другой судят по её файлам: реплику, которая там звучит, за паузу не выдают.
+#[test]
+fn another_variant_is_judged_by_its_own_files() {
+    let studio = Studio::new();
+    let bench = &studio.bench;
+    let made = bench.acts(bench.owner, "variant.make", json!({ "name": "Found" }));
+    let other = made.unwrap()["id"].as_u64().unwrap();
+    let shows = |variant: u64| {
+        let input = json!({ "variant": variant });
+        bench.acts(bench.owner, "variant.choose", input).unwrap();
+    };
+    let lost = bench.document().media_sources()[0]
+        .asset_path()
+        .unwrap()
+        .to_owned();
+    shows(other);
+    bench.person(EditorCommand::RelinkMediaSource {
+        media: bench.media,
+        path: "/found/voice.wav".to_owned(),
+    });
+    studio.has_heard(&[("раз два", 1.0), ("три пять", 5.0)]);
+    shows(VariantId::MAIN.0);
+    studio.ear.state().lost.push(lost.into());
+    let job = studio.transcribes();
+    assert!(matches!(bench.ended(job), JobState::Done { .. }));
+    let reads = |query, variant| {
+        let place = protocol::Place::root(VariantId(variant));
+        bench.reads_in(place, query, json!({})).unwrap()
+    };
+    let count = |told: Value| told.as_array().unwrap().len();
+    let main = VariantId::MAIN.0;
+    assert_eq!(
+        (
+            count(reads("speech.words", main)),
+            count(reads("speech.gaps", main))
+        ),
+        (0, 0)
+    );
+    assert_eq!(count(reads("speech.words", other)), 2);
+    let gaps = reads("speech.gaps", other);
+    let gaps = gaps.as_array().unwrap();
+    assert_eq!(gaps.len(), 1, "{gaps:?}");
+}
+
 /// Перестать — это обо всех, кто просил раньше, и о той просьбе, до которой очередь ещё не дошла. А новая после этого — уже другая.
 #[test]
 fn stopping_calls_off_the_requests_still_waiting() {
@@ -591,7 +635,7 @@ fn a_slow_disk_brings_nothing_into_another_project() {
     let of_former = of_former.filter(|own| own.reach == Reach::Everything || !own.files.is_empty());
     assert_eq!(of_former.count(), 0, "просят о файлах прежнего проекта");
     drop(state);
-    assert!(studio.speech().lost().is_empty());
+    assert!(!studio.speech().has_lost_files());
     assert!(!studio.speech().listens());
 }
 

@@ -12,6 +12,15 @@ pub struct Warrant {
     void: StopFlag,
 }
 
+/// Равны только копии одной и той же просьбы.
+impl PartialEq for Warrant {
+    fn eq(&self, other: &Self) -> bool {
+        self.is_same(other)
+    }
+}
+
+impl Eq for Warrant {}
+
 impl Warrant {
     pub(crate) fn new(permit: Permit) -> Self {
         Self {

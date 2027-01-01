@@ -6,7 +6,7 @@ use super::{Host, ProjectTurn, reads::Frozen};
 use crate::{
     bell::Ear,
     jobs::{JobOrder, JobRun, OwnJob},
-    rights::{Permit, Warrant},
+    rights::Warrant,
 };
 use document::model::knowledge::Question;
 use protocol::{ClientId, JobId, Refusal, VariantId};
@@ -71,12 +71,6 @@ impl Host {
     /// Разрешение, на котором идёт эта работа: им продолжают дело, начатое по просьбе клиента. `None` — права под ней уже нет.
     pub fn warrant_of(&self, run: &JobRun) -> Option<Warrant> {
         self.0.within(|inside, now| inside.hub.warrant_of(run, now))
-    }
-
-    /// Разрешение на праве уже принятого действия ([`Asked::permit`](super::Asked)): им держится то, что идёт и после ответа клиенту. Отказ — права к этому мигу нет.
-    pub fn warrant_on(&self, permit: &Permit) -> Result<Warrant, Refusal> {
-        self.0
-            .within(|inside, now| inside.hub.warrant_on(permit.clone(), now))
     }
 
     /// Чем кончилось разрешение дела: право отобрали или вышел срок. `None` — оно в силе.

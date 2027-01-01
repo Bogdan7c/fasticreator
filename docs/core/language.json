@@ -4642,6 +4642,12 @@
           "additionalProperties": false,
           "properties": {
             "file": {"$ref":"#/input_types/MediaFile"},
+            "newer": {
+              "default": [],
+              "description": "Дубли, которые сказали позже него: под ними он молчит.",
+              "items": {"$ref":"#/input_types/ClipRef"},
+              "type": "array"
+            },
             "older": {
               "default": [],
               "description": "Дубли, которые новый заменяет.",
@@ -4668,7 +4674,7 @@
           "settings.frame_size_zero",
           "time.negative"
         ],
-        "summary": "Ставит записанный голос: файл в библиотеку, клип на монтаж, прежние дубли под ним выключает."
+        "summary": "Ставит записанный голос: файл в библиотеку, клип на монтаж, прежние дубли под ним выключает, а под сказанными позже выключает его."
       }
     },
     "output": {"$ref":"#/output_types/Receipt"},

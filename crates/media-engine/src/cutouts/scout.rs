@@ -5,7 +5,7 @@
 use crate::{
     error::{EngineError, Result},
     facets::Study,
-    looking::{Watching, answered},
+    looking::{Watching, answered, still_wanted},
     render::study::{StudyDirection, StudyFit, StudyReader},
     time::MediaTime,
 };
@@ -291,12 +291,14 @@ fn studied(
     order: &SceneOrder,
     is_wanted: Watching<'_>,
 ) -> Result<StudiedPicture> {
+    still_wanted(is_wanted)?;
     let (file, direction) = (order.file.clone(), StudyDirection::Later);
     let opened = StudyReader::open(gpu.clone(), file, order.profile, direction, order.at, FIT)?;
     let mut reader = opened.ok_or(EngineError::NothingToTrack)?;
     let frame = reader.frame(order.at)?.ok_or(EngineError::NothingToTrack)?;
     // Декодер держит свои кадры в видеопамяти, а дальше он не нужен.
     drop(reader);
+    still_wanted(is_wanted)?;
     let ticket = StudiedPicture::study(
         gpu,
         neural,

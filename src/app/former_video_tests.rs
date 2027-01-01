@@ -10,12 +10,12 @@ use crate::{
         ids::{ClipId, MaskId, MediaId, ObjectId},
         mask::{MaskOwner, MaskShape, MaskTemplate},
         media::{MadeFrom, MediaKind, MediaSourceSpec, MediaStreams},
+        per_row::Whereabouts,
         project::{ClipSpec, Follower, MaskEdit, Project, Speed, TrackKind, TrackingEdit},
         settings::FrameSize,
         time::{Time, TimeRange},
         tracking::{WhenHidden, scene::object_spec},
     },
-    session::services::media::pages::followed::Whereabouts,
     state::notice_offer::NoticeOffer,
     test_support::{DirectEdits, TempDir},
 };

@@ -1,7 +1,9 @@
 //! Задание помощнику, который пишет ролик. Отвечает он словами [`crate::helper_channel`].
 //!
 //! Редактор пишет задание первой строкой stdin и держит канал открытым. Закрытый канал значит
-//! «отмена»: так помощник узнаёт и о кнопке Cancel, и о том, что редактора больше нет.
+//! «отмена»: так помощник узнаёт и о кнопке Cancel, и о том, что редактора больше нет. Дописав ролик, помощник спрашивает
+//! [`ReadyToPlace`](crate::helper_channel::HelperMessage::ReadyToPlace) и ставит файл на место только после строки
+//! [`PLACE_WORD`]: так право на файл редактор сверяет перед самым переездом.
 use super::queue::ExportSnapshot;
 use super::request::ExportFormat;
 use crate::model::project::Project;
@@ -21,6 +23,8 @@ use std::path::PathBuf;
 
 /// Ключ запуска программы в роли помощника.
 pub const HELPER_FLAG: &str = "--export-helper";
+/// Строка, которой редактор отвечает: ставь файл на место.
+pub(super) const PLACE_WORD: &str = "place";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct ExportTask {

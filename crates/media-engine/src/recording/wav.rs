@@ -45,10 +45,15 @@ pub(super) fn after_mark(sample_rate: u32) -> Vec<u8> {
 
 /// Наш ли это файл, даже если дальше приметы в нём ничего нет.
 pub(super) fn is_marked(found: &[u8]) -> bool {
-    let mark = mark();
+    found.len() >= RATE_AT && begins_as_ours(found)
+}
+
+/// Нет ли в этом начале чужого. От обрезанного файла остаётся и неполная примета, и совсем ничего.
+pub(super) fn begins_as_ours(found: &[u8]) -> bool {
     let is_size = |at: usize| (4..8).contains(&at);
+    let mark = mark();
     let mut pairs = mark.iter().zip(found).enumerate();
-    found.len() >= mark.len() && pairs.all(|(at, (own, found))| is_size(at) || own == found)
+    pairs.all(|(at, (own, found))| is_size(at) || own == found)
 }
 
 /// Частота звука, если заголовок писали мы. Размерам в нём не верят: запись могла оборваться, пока их меняли.

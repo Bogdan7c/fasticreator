@@ -202,7 +202,7 @@ fn a_request_of_the_former_project_does_nothing_in_the_next() {
         variant: protocol::VariantId::MAIN,
         files: Vec::new(),
         rights: Vec::new(),
-        permit: None,
+        warrant: None,
         jobs_at_most: 1,
     };
     desk.person_starts_anew();

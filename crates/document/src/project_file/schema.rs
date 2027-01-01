@@ -11,6 +11,7 @@ use super::keyframes::{AnimatedParameterFile, LegacyKeyframesFile, PathKeyFile, 
 use super::knobs::{KnobValueFile, KnobValuesFile};
 use super::labels::LabelsFile;
 use super::leads::LeadFile;
+use super::marks::WorkMarks;
 use super::masks::MaskFile;
 use super::motions::MotionFile;
 use super::music::{InstrumentFile, MusicFile, PatternFile, PerformanceFile};
@@ -67,6 +68,9 @@ pub struct FileEnvelope {
     /// Как окно смотрело на проект. Обычный вид не записывается.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub view: Option<ViewFile>,
+    /// Какая работа сюда вошла. Лежит раньше самого проекта: её узнают, не читая всего файла.
+    #[serde(default, skip_serializing_if = "WorkMarks::is_empty")]
+    pub marks: WorkMarks,
     // Описание документа.
     pub project: ProjectFile,
     /// Рабочие ветки. Их нет — нет и записи.
@@ -1117,6 +1121,7 @@ mod tests {
             version: FORMAT_VERSION,
             identity: None,
             view: None,
+            marks: WorkMarks::default(),
             variants: None,
             physics_left_at: Vec::new(),
             // Пустой документ с эталонными настройками.

@@ -1,6 +1,5 @@
-cache.clear	ещё не сделано
-cache.forget	ещё не сделано
-cache.prepare	ещё не сделано
+cache.forget	доказывают a_range_that_waits_for_room_is_stopped_by_its_button, a_range_waits_for_room_without_holding_the_helper
+cache.prepare	доказывают by_hand_renders_the_range_that_was_asked_for, a_program_renders_a_range_without_a_window
 cache.tidy	нет пути в окне
 captions.edit	ещё не сделано
 captions.place	ещё не сделано
@@ -39,7 +38,6 @@ diagnostics.save_report	ещё не сделано
 edit.group	ещё не сделано
 effect.add_layer	ещё не сделано
 effect.add_shared	ещё не сделано
-effect.check	ещё не сделано
 effect.detach	ещё не сделано
 effect.move	ещё не сделано
 effect.remove	ещё не сделано
@@ -58,7 +56,7 @@ effect_folder.remove	ещё не сделано
 effect_folder.rename	ещё не сделано
 effect_folder.set_enabled	ещё не сделано
 effect_folder.set_order	ещё не сделано
-export.retry	ещё не сделано
+export.retry	доказывают a_retry_asks_about_another_file_in_the_same_place, a_retry_never_replaces_a_file_nobody_agreed_to
 format.add	ещё не сделано
 format.fit	ещё не сделано
 format.forget	ещё не сделано

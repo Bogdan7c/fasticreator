@@ -27,7 +27,7 @@ use super::{ChosenFile, Leaving, Next, ProjectHome, Scribe, Told, Wanted, has_no
 use crate::{
     model::{project::Project, settings::ProjectSettings},
     project_file::ProjectWriter,
-    saving::Autosaving,
+    saving::{Autosaving, SafetyCopies},
 };
 use kernel::{Host, NoEdits, Parting, reasons};
 use opening::Reader;
@@ -123,6 +123,11 @@ impl ProjectDesk {
         self.scribe.save_itself(wanted);
     }
 
+    /// Выбор человека: класть ли страховочные копии работы, которой нет в файле, и как часто.
+    pub fn keep_copies(&self, wanted: SafetyCopies) {
+        self.scribe.keep_copies(wanted);
+    }
+
     /// Больше ничего не пишет сам.
     pub fn stop_saving_itself(&self) {
         let wanted = self.home.autosaving();
@@ -130,6 +135,13 @@ impl ProjectDesk {
             is_on: false,
             ..wanted
         });
+        self.scribe.keep_copies(SafetyCopies::OFF);
+    }
+
+    /// Вышел срок страховочной копии.
+    #[cfg(test)]
+    pub fn copy_is_due(&self) {
+        self.scribe.copy_is_due();
     }
 
     /// Срок автосохранения вышел: ждать настоящего проверкам некогда.
@@ -197,6 +209,7 @@ impl ProjectDesk {
                 Told::Ended(ended) => self.follow_ended(ended, events),
                 Told::Stuck(spot, trouble, reason) => self.is_stuck(spot, trouble, reason),
                 Told::PutAside(aside) => self.follow_put_aside(aside, events),
+                Told::NotSafe(why) => events.push(SaveEvent::NoSafetyCopy { why }),
             }
         }
         if !is_writing {
