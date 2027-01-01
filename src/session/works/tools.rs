@@ -193,6 +193,8 @@ pub struct Chosen {
     pub proxies: ProxyRules,
     /// Готовить ли кадры, пока о них не просили, и чем писать.
     pub ahead: AheadRules,
+    /// Сколько ждать папку с физикой рядом с проектом, пока она занята другим окном.
+    pub physics_folder_wait: Duration,
     /// Файлы, звук и речь.
     pub media: ChosenForMedia,
     /// Как искать и вырезать предметы.

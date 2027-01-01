@@ -271,6 +271,9 @@ described! {
         /// Как часто, в миллисекундах, смотреть на диск: не сменились ли файлы проекта: видео, звук, картинки, рисунки, таблицы (перемена видна через два взгляда) и сколько занято, пока открыта страница «Storage».
         #[setting(choice().named("files.check_milliseconds").within(Self::FILES_CHECKED))]
         pub files_checked_milliseconds: u32,
+        /// Сколько секунд закрепление, удаление и переезд физики ждут её папку рядом с проектом, пока туда кладёт или там прибирает другое окно. Потом — отказ, и просьбу повторяют.
+        #[setting(choice().named("physics.folder_wait_seconds").within(Self::FOLDER_WAITS_SECONDS))]
+        pub physics_folder_wait_seconds: u32,
         /// Ввоз рисунков SVG.
         #[setting(section::<DrawingSettings>())]
         pub drawings: DrawingSettings,
@@ -380,6 +383,7 @@ impl Default for WorkspaceSettings {
             frame_snap: FrameSnapSettings::default(),
             frame_formats: FrameFormatSettings::default(),
             files_checked_milliseconds: 500,
+            physics_folder_wait_seconds: 20,
             drawings: DrawingSettings::default(),
             tables: TableSettings::default(),
             charts: ChartSettings::default(),
@@ -418,6 +422,8 @@ impl WorkspaceSettings {
     const MATTER_SECONDS: RangeInclusive<f32> = 1.0..=600.0;
     /// Чаще обход мешал бы медленному диску, а реже минуты перемены ждать надоест.
     const FILES_CHECKED: RangeInclusive<u32> = 20..=60_000;
+    /// Папку держат доли секунды, но на медленном диске и копирование большого файла бывает долгим. Дольше десяти минут её держит только зависший.
+    const FOLDER_WAITS_SECONDS: RangeInclusive<u32> = 1..=600;
 
     pub fn autosaving(&self) -> Autosaving {
         let limits = Self::AUTOSAVE_SECONDS;
@@ -435,6 +441,7 @@ impl WorkspaceSettings {
             looks: self.footage_looks(),
             proxies: self.proxies.rules(),
             ahead: self.render_cache.rules(),
+            physics_folder_wait: self.physics_folder_wait(),
             media: ChosenForMedia {
                 new_drawing: NewDrawing {
                     share: self.drawings.share(),
@@ -466,6 +473,13 @@ impl WorkspaceSettings {
         let limits = Self::FILES_CHECKED;
         let milliseconds = self.files_checked_milliseconds;
         Duration::from_millis(milliseconds.clamp(*limits.start(), *limits.end()).into())
+    }
+
+    /// Сколько ждать занятую папку с физикой. Нелепое число из файла прижато.
+    fn physics_folder_wait(&self) -> Duration {
+        let limits = Self::FOLDER_WAITS_SECONDS;
+        let seconds = self.physics_folder_wait_seconds;
+        Duration::from_secs(seconds.clamp(*limits.start(), *limits.end()).into())
     }
 
     /// Как человек просил улучшать кадры файлов.

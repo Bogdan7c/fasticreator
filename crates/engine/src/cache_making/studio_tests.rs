@@ -10,12 +10,14 @@ use crate::{
         time::{Time, TimeRange},
     },
     shelves::{FootageLooks, Shelves},
+    solids::kept_tests::{Desk, Folder, spoil_piece},
     test_support::{DirectEdits as _, TempDir},
 };
 use media_engine::{
     films::FilmStyle,
     render::{FrameRenderer, RenderPace},
     test_support::{assert_color, gpu, media, read_pixels},
+    time::MediaRange,
 };
 use std::path::Path;
 
@@ -24,16 +26,17 @@ fn seconds(value: f64) -> Time {
 }
 
 /// Девять секунд: видео, которое меняет цвет, и буква, которая над ним падает. В имени — номер процесса: готовые куски прошлого запуска к этому монтажу не подходят.
-fn fall_over_a_video() -> Project {
+fn fall_over_a_video(bounce: f32) -> Project {
     // Полный цвет видеоблоку не по силам, и такой файл читает процессор: проверке хватит и программной видеокарты.
     let file = media(
         "fall-over-video.mp4",
         "-f lavfi -i color=red:s=640x360:r=30:d=9,hue=h=40*t -c:v libx264 -pix_fmt yuv444p -g 30",
     );
-    fall_over(&file)
+    fall_over(&file, bounce)
 }
 
-fn fall_over(file: &Path) -> Project {
+/// У каждой проверки падение своё, с этой упругостью: полка готовых кусков у всех одна.
+fn fall_over(file: &Path, bounce: f32) -> Project {
     let mut film = Project::new(Default::default());
     let streams = MediaStreams::only(MediaKind::Video);
     let source = MediaSourceSpec::new("under", streams, seconds(9.0));
@@ -47,7 +50,7 @@ fn fall_over(file: &Path) -> Project {
     let letter = ClipSpec::text(&std::process::id().to_string(), "O", range);
     let letter = letter.with_physics(Physics::new(PhysicsRole::Solid));
     let letter = film.add_clip(track, letter).unwrap();
-    let bouncy = [(PhysicsKnob::Bounce.id(), 80.0.into())];
+    let bouncy = [(PhysicsKnob::Bounce.id(), bounce.into())];
     film.set_physics_values(letter, &bouncy.into()).unwrap();
     film
 }
@@ -57,7 +60,7 @@ fn fall_over(file: &Path) -> Project {
 fn a_fall_over_a_video_is_drawn_by_one_coder() {
     let gpu = gpu();
     let montage = OpenMontage::of(
-        &fall_over_a_video(),
+        &fall_over_a_video(80.0),
         &Shelves::of_system(FootageLooks::usual()),
     )
     .unwrap();
@@ -122,7 +125,7 @@ fn a_file_replaced_between_parts_needs_another_helper() {
     };
     coloured("studio-red.mp4", "red");
     let montage = OpenMontage::of(
-        &fall_over(&film),
+        &fall_over(&film, 70.0),
         &Shelves::of_system(FootageLooks::usual()),
     );
     let montage = montage.unwrap();
@@ -151,4 +154,33 @@ fn a_file_replaced_between_parts_needs_another_helper() {
     // Полка у проверок общая, и своё за собой убирают.
     let own = FramesShelf::Playback.folder();
     std::fs::remove_dir_all(own.join(format!("{:016x}", print.number()))).unwrap();
+}
+
+/// Файл с готовым падением прочёлся до середины куска, а дальше испорчен. Кусок рисуют сначала, по своему расчёту: начало прежнего падения с концом нового в одном ролике не лежат.
+#[test]
+fn a_fall_lost_in_the_middle_starts_the_part_again() {
+    let (gpu, folder) = (gpu(), Folder::new("studio-lost"));
+    let film = fall_over_a_video(60.0);
+    spoil_piece(&Desk::open(&film, &folder).keep(), 1);
+    let mut shelves = Shelves::of_system(FootageLooks::usual());
+    shelves.physics = folder.shelf();
+    let montage = OpenMontage::of(&film, &shelves).unwrap();
+    let size = PixelSize {
+        width: 320,
+        height: 180,
+    };
+    let look = (size, FilmStyle::default());
+    let task = FramesTask::of_part(montage, FramesShelf::Playback, 0, look);
+    let orders = Orders::default();
+    let mut studio = Some(Studio::plain(&gpu, &task, &orders).unwrap());
+    make(&gpu, &task, &mut studio, &orders, &mut |_| ()).unwrap();
+    let studio = studio.unwrap();
+    assert_eq!(studio.let_downs, 1, "монтаж собрали снова");
+    let whole = MediaRange::new(MediaTime::ZERO, studio.montage.timeline.duration);
+    assert!(!studio.montage.physics_over(whole).is_recounted());
+    let part = SurveyedPart::alone(&studio.montage.timeline, 0);
+    let own = FramesShelf::Playback.folder();
+    let own = own.join(format!("{:016x}", part.whole().unwrap().number()));
+    // Ролик готов, несмотря ни на что. Полка у проверок общая, и своё за собой убирают.
+    std::fs::remove_dir_all(own).unwrap();
 }

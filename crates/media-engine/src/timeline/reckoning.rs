@@ -19,6 +19,16 @@ pub trait Reckoning: Debug + Send + Sync {
     fn broken_within(&self, _: MediaRange) -> Option<u64> {
         None
     }
+
+    /// Сколько раз его начинали заново. Кадры, нарисованные по обе стороны от этого, вместе не складывают: падение в них могло быть разным.
+    fn recounted(&self) -> u64 {
+        0
+    }
+
+    /// Сверяет до конца то, что он взял готовым, пока `go_on` отвечает «да». `false` — оно подвело, и монтаж собирают снова.
+    fn is_source_whole(&self, _go_on: &dyn Fn() -> bool) -> bool {
+        true
+    }
 }
 
 /// Сколько слышен ответ на удар. Длительность ноты бывает задана в долях, и при другом темпе она длится иначе, поэтому одним числом здесь не
@@ -74,6 +84,16 @@ impl Leaning {
         self.reckoning.broken_within(self.whole)?;
         let mut pieces = self.pieces.iter();
         pieces.find_map(|piece| self.reckoning.broken_within(*piece))
+    }
+
+    /// См. [`Reckoning::recounted`].
+    pub fn recounted(&self) -> u64 {
+        self.reckoning.recounted()
+    }
+
+    /// См. [`Reckoning::is_source_whole`].
+    pub fn is_source_whole(&self, go_on: &dyn Fn() -> bool) -> bool {
+        self.reckoning.is_source_whole(go_on)
     }
 
     /// Дошёл ли расчёт до всего нужного. Сорвавшийся дальше не пойдёт, и ждать от него нечего.

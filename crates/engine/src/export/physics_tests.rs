@@ -9,7 +9,6 @@ use crate::{
     test_support::TempDir,
 };
 use media_engine::{
-    export::stand::export_watched_with_ready_picture,
     films::FilmStyle,
     test_support::gpu,
     time::MediaRange,
@@ -123,16 +122,20 @@ fn written_of(
     task.end_ticks = MediaTime::from_secs_f64(seconds.end).ticks();
     (task.width, task.height) = (320, 180);
     (task.frame_rate_numerator, task.frame_rate_denominator) = (30, 1);
-    let Assembled { timeline, .. } = assemble(
-        &gpu(),
+    let (gpu, offline) = (gpu(), HashSet::new());
+    let (knowledge, automation) = (Knowledge::default(), SoundAutomation::default());
+    let cancel = AtomicBool::new(false);
+    let backstage = Backstage::new(
+        &gpu,
         &task,
-        (project, &Knowledge::default()),
+        (project, &knowledge),
         paths,
-        &HashSet::new(),
-        &SoundAutomation::default(),
-        &AtomicBool::new(false),
-    )
-    .unwrap();
+        &offline,
+        &automation,
+        &cancel,
+    );
+    let coder = ExportCoder::ready_picture();
+    let timeline = backstage.with_falls(&backstage.shelves, &coder).unwrap();
     let started = Instant::now();
     while waits_for_the_break && !has_broken_anywhere(&timeline) {
         assert!(started.elapsed() < PATIENCE, "мир так и не сорвался");
@@ -140,16 +143,9 @@ fn written_of(
     }
     let settings = settings(&task);
     let physics = foretell(&timeline, &settings);
-    let cancel = AtomicBool::new(false);
     let outcome = write_down(project, &physics, &cancel, &mut |_| {}, |watch| {
-        export_watched_with_ready_picture(
-            ExportErrand::default(),
-            &gpu(),
-            &timeline,
-            &settings,
-            &cancel,
-            watch,
-        )
+        let errand = ExportErrand::default();
+        export_for(errand, coder, &gpu, &timeline, &settings, &cancel, watch)
     });
     let left = std::fs::read_dir(output.parent().unwrap()).unwrap();
     let left = left.map(|file| file.unwrap().file_name().into_string().unwrap());

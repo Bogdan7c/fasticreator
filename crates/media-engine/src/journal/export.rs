@@ -40,6 +40,12 @@ impl ExportStory {
         Self { job, written: 0 }
     }
 
+    /// Экспорт не дошёл и до первого кадра.
+    pub(crate) fn never_began(errand: &ExportErrand, error: &EngineError) {
+        let story = Self::begin(errand, 0 /* frames */);
+        story.tell_failure(error);
+    }
+
     /// Начинает кадр файла. Части его работы пишут под номерами из ответа.
     pub(crate) fn frame(&self) -> (Span<ThisThread>, FrameTrace) {
         let frame = FrameTrace::ordered(None);
@@ -60,13 +66,18 @@ impl ExportStory {
         let label = match outcome {
             Ok(()) => &EXPORT_FINISHED,
             Err(EngineError::Cancelled) => &EXPORT_CANCELLED,
-            Err(_) => &EXPORT_FAILED,
+            Err(error) => return self.tell_failure(error),
         };
         let mut record = trace::event(label);
+        record
+            .about(self.job)
+            .value(Value::count(self.written))
+            .send();
+    }
+
+    fn tell_failure(&self, error: &EngineError) {
+        let mut record = trace::event(&EXPORT_FAILED);
         let record = record.about(self.job).value(Value::count(self.written));
-        match outcome {
-            Ok(()) | Err(EngineError::Cancelled) => record.send(),
-            Err(error) => record.value(error_code(error)).send(),
-        };
+        record.value(error_code(error)).send();
     }
 }

@@ -7,7 +7,7 @@ use crate::{
     copies::{About, FILM, Unfinished},
     course::{Course, Stopwatch},
     error::{EngineError, Result},
-    films::{FilmRecipe, FilmWriter},
+    films::{Film, FilmRecipe, FilmWriter, OpenFilm},
     render::{FootageFrame, FrameRenderer, RenderPace},
     time::MediaTime,
 };
@@ -39,6 +39,21 @@ pub fn make_proxy(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(f32),
 ) -> Result<()> {
+    let open = |path: &Path, size, rate| -> Result<Box<dyn Film>> {
+        let writer = FilmWriter::create_by(gpu.clone(), path, size, recipe, rate)?;
+        Ok(Box::new(writer))
+    };
+    proxy_part(gpu, (shelf, part), &open, cancel, progress)
+}
+
+/// То же, но чем писать ролик, решает `open`: проверкам кодер видеокарты недоступен.
+pub(crate) fn proxy_part(
+    gpu: &Gpu,
+    (shelf, part): (&ProxyShelf, &ProxyPart),
+    open: OpenFilm<'_>,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(f32),
+) -> Result<()> {
     if shelf.has(part) {
         return Ok(());
     }
@@ -47,7 +62,7 @@ pub fn make_proxy(
     };
     let unfinished = Unfinished::beside(target)?;
     let span = part.span();
-    // Читатель открыт раньше кодера и закрывается последним: иначе видеоблок виснет.
+    // Читатель здесь один на весь кусок, и закрывается он последним: после закрытого декодера кодер не открыть (`ff::video_block`).
     let mut renderer = FrameRenderer::new(gpu.clone(), RenderPace::Offline);
     // Кадр, который виден в начале куска, мог начаться раньше. Он нужен и здесь: клип бывает
     // обрезан ровно по границе, и прежнего куска у него нет.
@@ -62,7 +77,7 @@ pub fn make_proxy(
     let rate = frame.until.map_or(USUAL_RATE, |until| {
         1.0 / until.saturating_sub(frame.from).as_secs_f64().max(1e-3)
     });
-    let mut writer = FilmWriter::create_by(gpu.clone(), &film, size, recipe, rate)?;
+    let mut writer = open(&film, size, rate)?;
     let mut starts = Vec::new();
     let end = loop {
         if cancel.load(Ordering::Relaxed) {

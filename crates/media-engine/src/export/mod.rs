@@ -9,8 +9,8 @@
 //! видеоблок и в консоли, поэтому такой связки здесь быть не должно.
 //!
 //! ВНИМАНИЕ: вызывать [`export`] только в отдельном свежем процессе. В процессе, который до этого
-//! открывал и закрывал декодеры, кодер подвешивает видеоблок даже без параллельной работы.
-//! Причина внутри процесса не найдена. После сброса видеоблока Mesa завершает весь процесс
+//! открывал и закрывал декодеры, кодер подвешивает видеоблок даже без параллельной работы: за этим следит `ff::video_block`, и опоздавшему кодеру отказывают.
+//! Поэтому [`ExportCoder`] открывают раньше, чем собирают монтаж. Причина внутри процесса не найдена. После сброса видеоблока Mesa завершает весь процесс
 //! (`abort`), а вместе с редактором пропали бы несохранённые правки.
 mod audio;
 pub(crate) mod coder;
@@ -37,6 +37,7 @@ use crate::{
     time::{FrameRate, Frames, MediaRange, MediaTime},
     timeline::{PixelSize, Timeline},
 };
+use coder::PictureCoder as _;
 use ffmpeg_next::ffi;
 use muxer::{Muxer, drain};
 pub(crate) use place::UnfinishedFile;
@@ -185,8 +186,11 @@ pub fn export(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(f64),
 ) -> Result<()> {
+    let errand = ExportErrand::default();
+    let coder = ExportCoder::open(&errand, settings)?;
     export_for(
-        ExportErrand::default(),
+        errand,
+        coder,
         gpu,
         timeline,
         settings,
@@ -195,9 +199,38 @@ pub fn export(
     )
 }
 
-/// То же, что [`export`], но журнал знает, чья это просьба, а `watch` — ещё и какой файл пишут.
+/// Кодер, открытый раньше монтажа. Монтаж собирают вместе с физикой, а она снимает с видео силуэты предметов и закрывает файлы, когда они ей больше не нужны: открывать кодер после этого поздно.
+pub struct ExportCoder(Coder);
+
+enum Coder {
+    Card(Box<video::VideoTrack>),
+    /// Вместо кодера — заранее сжатая картинка: [`stand`].
+    #[cfg(any(test, feature = "test-support"))]
+    Ready,
+}
+
+impl ExportCoder {
+    /// Не открылся — журнал узнаёт и об этом: дальше экспорт не пойдёт.
+    pub fn open(errand: &ExportErrand, settings: &ExportSettings) -> Result<Self> {
+        let opened = valid_settings(settings).and_then(|()| {
+            crate::ff::ensure_initialized()?;
+            video::VideoTrack::start(&settings.into())
+        });
+        opened
+            .map(|track| Self(Coder::Card(Box::new(track))))
+            .inspect_err(|error| ExportStory::never_began(errand, error))
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub const fn ready_picture() -> Self {
+        Self(Coder::Ready)
+    }
+}
+
+/// То же, что [`export`], но кодер уже открыт, журнал знает, чья это просьба, а `watch` — ещё и какой файл пишут.
 pub fn export_for(
     errand: ExportErrand,
+    coder: ExportCoder,
     gpu: &gpu::Gpu,
     timeline: &Timeline,
     settings: &ExportSettings,
@@ -209,9 +242,14 @@ pub fn export_for(
         timeline,
         settings,
     };
-    export_by(errand, &source, cancel, watch, |muxer| {
-        video::VideoTrack::open(muxer, &settings.into())
-    })
+    match coder.0 {
+        Coder::Card(mut track) => export_by(errand, &source, cancel, watch, |muxer| {
+            track.join(muxer)?;
+            Ok(*track)
+        }),
+        #[cfg(any(test, feature = "test-support"))]
+        Coder::Ready => stand::export_ready(errand, &source, cancel, watch),
+    }
 }
 
 /// Весь экспорт, кроме выбора того, кто сжимает картинку: дорожку в готовом файле заводит `open_picture`.
@@ -243,6 +281,17 @@ fn export_by<Picture: PictureTrack>(
 }
 
 fn validate(timeline: &Timeline, settings: &ExportSettings) -> Result<()> {
+    valid_settings(settings)?;
+    if timeline.loses_clips(settings.range) {
+        return Err(EngineError::InvalidRequest(
+            "на таймлайне есть клипы без исходного файла".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Можно ли так записать хоть что-нибудь. Монтаж для этого не нужен.
+fn valid_settings(settings: &ExportSettings) -> Result<()> {
     let invalid = |reason: &str| Err(EngineError::InvalidRequest(reason.to_owned()));
     if settings.range.duration() <= MediaTime::ZERO {
         return invalid("пустой диапазон экспорта");
@@ -257,9 +306,6 @@ fn validate(timeline: &Timeline, settings: &ExportSettings) -> Result<()> {
     }
     if settings.frame_rate.numerator == 0 || settings.frame_rate.denominator == 0 {
         return invalid("нулевая частота кадров");
-    }
-    if timeline.loses_clips(settings.range) {
-        return invalid("на таймлайне есть клипы без исходного файла");
     }
     Ok(())
 }

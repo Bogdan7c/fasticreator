@@ -287,8 +287,7 @@ impl Kept {
     }
 }
 
-/// Столько ждут папку, занятую другим окном. Не настройка: держат её, только пока ставят файл на место или прибирают, а кто держит дольше, тот, похоже, завис.
-const FOLDER_PATIENCE: Duration = Duration::from_secs(20);
+/// Как часто снова спрашивать занятую папку. Не настройка: сколько её ждать, человек выбирает сам (`physics_folder_wait_seconds`), а чаще спрашивать незачем, реже — было бы заметно.
 const ASKS_FOR_FOLDER_EVERY: Duration = Duration::from_millis(50);
 
 /// Полка рядом с проектом и право на неё. Право отпускают, пока считают и пишут: за это время проект вправе переехать.
@@ -305,7 +304,7 @@ pub(super) fn beside(underway: &Underway<'_>) -> Result<(KeptShelf, Hold), Refus
                 if underway.should_stop() {
                     return Err(left());
                 }
-                if started.elapsed() > FOLDER_PATIENCE {
+                if started.elapsed() > underway.settings().physics_folder_wait {
                     return Err(refusal);
                 }
                 underway.step();
