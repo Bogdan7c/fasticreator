@@ -71,9 +71,10 @@ const WHOLE: [&str; 50] = [
 ];
 /// Дела одной ветки или тех веток, которые клиенту и так видно. Чтения и правки документа сюда не входят: место у них названо
 /// всегда.
-const ONE_VARIANT: [&str; 49] = [
+const ONE_VARIANT: [&str; 50] = [
     "cache.prepare",
     "captions.export",
+    "color.match",
     "color.path",
     "color.scopes",
     "drawing.import",

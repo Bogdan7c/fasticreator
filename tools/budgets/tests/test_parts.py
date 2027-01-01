@@ -152,7 +152,7 @@ class Doors(Stand):
 
     def test_silent_guests_cost_nothing(self):
         section = self.quiet()
-        for state in ("empty", "one", "five"):
+        for state in ("closed", "empty", "one", "five"):
             self.assertEqual(row(section, f"idle_wakes.{state}").verdict, FINE, row(section, f"idle_wakes.{state}"))
 
     def test_polling_is_seen(self):
@@ -162,6 +162,12 @@ class Doors(Stand):
             wakes = row(section, f"idle_wakes.{state}")
             self.assertEqual(wakes.verdict, RED, wakes)
             self.assertGreater(wakes.after, least)
+
+    def test_a_restless_program_is_named(self):
+        """Служба без клиентов сама не спит: виден и предел на всю программу, и чей это поток."""
+        wakes = row(self.quiet(restless=True), "idle_wakes.closed")
+        self.assertEqual(wakes.verdict, RED, wakes)
+        self.assertRegex(wakes.note, r"просыпались .+ \d\d")
 
     def crowd(self, **keys):
         program = build(self.folder, "own", **keys) / "program"

@@ -1,7 +1,7 @@
 //! Подставные исполнители служб: окно и служба без окна проверяются с ними без сети, без ожиданий и без настоящих моделей.
 use super::{
     Afresh, Choices, Chosen, DraftBook, Examine, Examined, KnownModels, ModelShelf, Tools,
-    attention::Attention, tools::Memory,
+    attention::Attention, tools::Memory, underway::Steps,
 };
 use crate::{
     cache_making::fake::FakeMaker,
@@ -13,7 +13,7 @@ use crate::{
         mask_making::fake::{FakeMaskMaking, MakingProgress},
         models::{ModelLibrary as _, fake::FakeModels},
         object_tracking::fake::FakeObjectTracking,
-        ports::{Kit, Workshop},
+        ports::{Kit, ShotAsk, ShotTones, Workshop},
         provider::examine_until,
         shelves::{FootageLooks, Shelves},
         speech::fake::FakeSpeech,
@@ -22,7 +22,7 @@ use crate::{
     export::ExportDesk,
     media::simulated_report,
     model::{
-        ids::{ClipId, MediaId, TrackId},
+        ids::{ClipId, EffectId, MediaId, TrackId},
         media::{MediaKind, MediaSourceSpec, MediaStreams},
         project::{ClipSpec, Project, Speed, TrackKind},
         time::{TICKS_PER_SECOND, Time, TimeRange},
@@ -33,6 +33,7 @@ use crate::{
         objects::{
             ObjectChoices, ObjectMeans, Objects, Seeking,
             masks::{Coverer, Cutter, Hire, MaskTools, cutting::Cutting},
+            matching::{ShotEye, ShotMeans},
             networks::Searching,
             steady::{SteadyMeans, Student},
         },
@@ -41,6 +42,7 @@ use crate::{
     test_support::DirectEdits as _,
     workspace::{ProxySettings, RenderCacheSettings},
 };
+use color::signal::{ToneStep, Tones, chroma, luma};
 use kernel::reasons;
 use media_engine::{
     Gpu, Neural,
@@ -57,7 +59,7 @@ use protocol::{Refusal, RefusalCode};
 use std::{
     path::{Path, PathBuf},
     sync::{
-        Arc, Condvar, Mutex, PoisonError,
+        Arc, Condvar, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -391,6 +393,7 @@ pub fn prompt_objects() -> ObjectMeans {
     object_means(&prompt_tracker())
         .masked_by(masks(&making))
         .steadied_by(prompt_steady())
+        .measured_by(shots(&prompt_shots()))
 }
 
 /// То же от исполнителя, который уже есть у окна.
@@ -468,6 +471,85 @@ impl Student for FakeStudent {
             std::thread::sleep(Duration::from_millis(1));
         }
     }
+}
+
+/// Планы, цвет которых задаёт проверка. Копия — о тех же самых.
+#[derive(Clone, Default)]
+pub struct FakeShots(Arc<Mutex<ShotsState>>);
+
+#[derive(Default)]
+pub struct ShotsState {
+    /// О чём спрашивали, по порядку: клип, миг и правка, до которой на него смотрят.
+    pub asked: Vec<(ClipId, Time, Option<EffectId>)>,
+    /// Левая и правая половина каждого плана. `None` — видеокарта ещё не ответила.
+    pub painted: Option<[[u8; 3]; 2]>,
+}
+
+impl FakeShots {
+    pub fn state(&self) -> MutexGuard<'_, ShotsState> {
+        self.0.lock().unwrap()
+    }
+}
+
+/// Планы, которые меряются сразу.
+pub fn prompt_shots() -> FakeShots {
+    let shots = FakeShots::default();
+    measure_at_once(&shots);
+    shots
+}
+
+/// То же от того, кто уже есть у окна: план холодный.
+pub fn measure_at_once(shots: &FakeShots) {
+    shots.state().painted = Some([[30, 40, 60], [150, 170, 200]]);
+}
+
+/// Цвет планов говорит этот.
+pub fn shots(shots: &FakeShots) -> ShotMeans {
+    let shots = shots.clone();
+    Arc::new(move |underway| {
+        let (shots, steps) = (shots.clone(), underway.steps());
+        Ok(Box::new(FakeEye { shots, steps }))
+    })
+}
+
+struct FakeEye {
+    shots: FakeShots,
+    steps: Steps,
+}
+
+impl ShotEye for FakeEye {
+    fn measure(&mut self, ask: &ShotAsk<'_>) -> Result<ShotTones, Refusal> {
+        let asked = (ask.clip, ask.at, ask.before);
+        self.shots.state().asked.push(asked);
+        while !self.steps.should_stop() {
+            // Спрашивают без замка: проверка в это время меняет ответ.
+            let painted = self.shots.state().painted;
+            if let Some(halves) = painted {
+                return Ok(ShotTones {
+                    tones: tones_of(halves),
+                    lacking: Vec::new(),
+                });
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Err(Refusal::new(RefusalCode::Cancelled))
+    }
+}
+
+/// То, что насчитала бы видеокарта на картинке из двух таких половин. Чёрных точек она не считает.
+pub fn tones_of(halves: [[u8; 3]; 2]) -> Tones {
+    let mut steps = vec![ToneStep::default(); 256];
+    for half in halves.into_iter().filter(|half| *half != [0; 3]) {
+        let color = half.map(|part| f32::from(part) / 255.0);
+        let step = &mut steps[(luma(color) * 255.0) as usize];
+        step.points += 1.0;
+        for (sum, part) in step.color.iter_mut().zip(color) {
+            *sum += f64::from(part);
+        }
+        let tint = chroma(color).map(|part| f64::from(part * part));
+        step.tint += tint[0] + tint[1];
+    }
+    Tones::of_steps(steps)
 }
 
 /// `step` слышит долю, если она есть, и отвечает, нужно ли ещё.

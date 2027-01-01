@@ -8,12 +8,18 @@ use egui::accesskit::Role;
 use egui_kittest::kittest::Queryable as _;
 use gpu::{Format, Purpose};
 use media_engine::test_support::gpu;
-use media_engine::time::MediaTime;
 use std::time::{Duration, Instant};
 
 /// Окно, в котором приборы считает видеокарта, а кадр наполовину белый, наполовину серый.
 pub(in crate::app) fn window() -> Window {
     let mut window = Window::new();
+    measures_on_card(&mut window);
+    show(&mut window, [255, 128]);
+    window
+}
+
+/// Дальше приборы и образец в этом окне считает видеокарта, а кадры даёт проверка.
+pub(in crate::app) fn measures_on_card(window: &mut Window) {
     let painter = Painter::new(gpu(), Format::Rgba8, Finish::Repeatable).unwrap();
     let session = GpuSession {
         gpu: gpu(),
@@ -27,8 +33,6 @@ pub(in crate::app) fn window() -> Window {
     );
     // Дальше кадры даёт только тест.
     window.app().fake_playback().state().delivers_frames = false;
-    show(&mut window, [255, 128]);
-    window
 }
 
 fn halves(levels: [u8; 2]) -> gpu::Texture {
@@ -75,11 +79,12 @@ pub(in crate::app) fn show_pictures(
         .map(|(purpose, picture)| (purpose.tag(), picture))
         .collect();
     let context = window.harness.ctx.clone();
+    let at = crate::engine::to_media_time(window.app().shown_moment());
     let frame = DeviceFrame {
         is_rough: false,
         lacking: Default::default(),
         picture: FramePicture::Gpu(texture),
-        at: MediaTime::ZERO,
+        at,
         issues: Vec::new(),
         views,
         trace: trace::FrameTrace::UNKNOWN,

@@ -1,6 +1,7 @@
 //! Чтение журнала. У каждого читателя своё место в каждом кольце, поэтому читатели не отбирают записи друг
 //! у друга, а пишущие о них не знают: забытый или медленный читатель никого не держит.
 use crate::{
+    bell::Nap,
     clock::Moment,
     ids::EventId,
     label::Directory,
@@ -259,6 +260,31 @@ impl Reader {
     /// начатая к этому мигу, но ещё не положенная, придёт со следующим чтением.
     pub fn read_until(&self) -> Moment {
         self.read_until
+    }
+
+    /// Право уснуть, пока в журнал не напишут. `None` — новое уже есть, и спать рано. Разбудят тот поток, который спросил, поэтому он же и
+    /// засыпает; другим читателям и пишущим его сон не мешает.
+    pub fn nap(&self) -> Option<Nap> {
+        let bell = self.recorder.lanes().bell();
+        bell.listen();
+        if self.has_news() {
+            bell.pass_on();
+            return None;
+        }
+        Some(Nap::of_this_thread(self.recorder.clone()))
+    }
+
+    /// Появилось ли что-нибудь с прошлого чтения. Начатая запись — тоже новость: её вот-вот положат.
+    fn has_news(&self) -> bool {
+        let lanes = self.recorder.lanes();
+        let mut used = lanes.used();
+        let is_new = |(lane, rings): (u16, &Rings)| {
+            let progress = rings.records.progress();
+            progress.is_writing || progress.written != self.lanes[usize::from(lane)].position
+        };
+        let mut refused = self.refusals.iter().zip(lanes.refusals().read());
+        used.any(is_new)
+            || refused.any(|(cursor, now)| now.being_counted > 0 || now.records != cursor.position)
     }
 
     /// Дождался ли читатель каждой записи, начатой до последней границы.

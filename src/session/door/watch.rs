@@ -1,7 +1,10 @@
 //! Что делают подключённые: последнее дело каждого коннектора и когда его видели. Поток слушает новости ядра от имени владельца
 //! и живёт, только пока дверь открыта.
-use super::admission::Admission;
-use crate::session::connect_owner;
+use super::{admission::Admission, connectors::FILE_NAME};
+use crate::{
+    disk_news::{DiskNews, Heard, Places},
+    session::connect_owner,
+};
 use kernel::{Answer, Ear, Link, Session, Waker};
 use protocol::{
     ClientId, ClientKind, ConnectorId, Event, EventBody, Request, RequestId, Revision,
@@ -9,12 +12,13 @@ use protocol::{
 };
 use std::{
     collections::BTreeMap,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
     thread::JoinHandle,
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 /// Как сторож представляется ядру.
@@ -23,9 +27,12 @@ const NAME: &str = "Door keeper";
 /// Сколько новостей брать за раз. Не настройка: очередь всё равно вычитывают до конца.
 const NEWS_AT_ONCE: usize = 256;
 
-/// Как часто смотреть, не поменял ли список коннекторов другой редактор. Не настройка: столько отключённая в одном окне
-/// программа продержится в другом, и дольше ей там делать нечего.
+/// Как часто смотреть, не поменял ли список коннекторов другой редактор, если система о переменах на диске не расскажет: папка на сетевом диске, и отключили программу с
+/// другого компьютера. Не настройка: столько отключённая в одном окне программа продержится в другом, и дольше ей там делать нечего.
 const LOOKS_AT_THE_LIST: Duration = Duration::from_secs(1);
+
+/// А расскажет — смотрят сразу после новости, и редкий взгляд остаётся на случай, если она потерялась.
+const LOOKS_IN_SILENCE: Duration = Duration::from_secs(10);
 
 /// Кто отвечает на вопросы ядра.
 #[derive(Clone)]
@@ -83,6 +90,7 @@ impl Watch {
     pub fn start(
         session: &Session,
         admission: &Arc<Admission>,
+        folder: Option<&Path>,
         owner_is: OwnerIs,
     ) -> anyhow::Result<Self> {
         let topics = vec![Topic::Document, Topic::Clients];
@@ -95,6 +103,7 @@ impl Watch {
             owner: joined.link,
             known: Arc::clone(&known),
             admission: Arc::clone(admission),
+            folder: folder.map(Path::to_owned),
             owner_is,
         };
         let over = Arc::clone(&is_over);
@@ -152,20 +161,47 @@ struct Watcher {
     owner: Link,
     known: Arc<Mutex<Known>>,
     admission: Arc<Admission>,
+    /// Где лежит список коннекторов.
+    folder: Option<PathBuf>,
     owner_is: OwnerIs,
 }
 
 impl Watcher {
     fn watch(&self, mut ear: Ear, is_over: &AtomicBool) {
+        let is_list_touched = Arc::<AtomicBool>::default();
+        let mut news = DiskNews::start({
+            let (waker, is_list_touched) = (ear.waker(), Arc::clone(&is_list_touched));
+            move || {
+                is_list_touched.store(true, Ordering::Release);
+                waker.wake();
+            }
+        });
+        let mut look_at = Instant::now();
         while !is_over.load(Ordering::Acquire) {
             if let Err(refusal) = self.hear() {
                 eprintln!("Новости двери не прочитались: {:?}", refusal.reason);
             }
-            ear.wait_for_news(LOOKS_AT_THE_LIST);
-            if self.admission.refresh() {
-                self.wake_window();
+            if is_list_touched.swap(false, Ordering::AcqRel) || look_at <= Instant::now() {
+                // Сперва слушают, потом читают: отзыв, пришедший между чтением и подпиской, пропал бы.
+                let pace = match news.keep(self.list_and_its_folder()).heard {
+                    Heard::Everything => LOOKS_IN_SILENCE,
+                    Heard::NotAll => LOOKS_AT_THE_LIST,
+                };
+                if self.admission.refresh() {
+                    self.wake_window();
+                }
+                look_at = Instant::now() + pace;
             }
+            ear.wait_for_news(look_at.saturating_duration_since(Instant::now()));
         }
+    }
+
+    /// Список заменяют переименованием, поэтому слушают папку, а из новостей берут только те, что о нём.
+    fn list_and_its_folder(&self) -> Places {
+        let mut places = Places::default();
+        let list = self.folder.iter().map(|folder| folder.join(FILE_NAME));
+        list.for_each(|list| places.add_file(&list));
+        places
     }
 
     fn wake_window(&self) {

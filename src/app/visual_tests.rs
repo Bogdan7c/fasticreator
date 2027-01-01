@@ -100,6 +100,10 @@ fn evidence(harness: &mut Harness<'_, EditorApp>, name: &str, mode: Evidence) {
 
 /// Картинка окна, где идёт работа: полоса о ней уже показана.
 fn evidence_at_work(harness: &mut Harness<'_, EditorApp>, name: &str, mode: Evidence) {
+    // Срок полосы выжидают без кадров, а потом рисуют всегда поровну: число кадров не должно зависеть от скорости машины,
+    // иначе мигающая чёрточка набора выходит на снимке то видна, то нет.
+    std::thread::sleep(harness.state().config.layout.works.appears_after);
+    settle(harness);
     wait_for_strip(harness, name, WorksStrip::Shown);
     capture(harness, name, mode);
 }

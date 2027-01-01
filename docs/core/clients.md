@@ -312,6 +312,7 @@ macOS отвечает «connection refused» и живому редактору
 | `export.retry` | `export`, `agreed` | `export`, `write_files` |
 | `masks.cut_out` | `clip`, `mask`, `variant` | `edit_directly` |
 | `stabilize.study` | `clip`, `variant` | `read_project` |
+| `color.match` | `clip`, `at`, `sample`, `place` | `edit_directly`, `read_frames` |
 | `tracking.object.repair` | `object`, `at`, `pose`, `within`, `network`, `variant` | `edit_directly` |
 | `tracking.surface.cover` | `clip`, `variant` | `edit_directly` |
 | `tracking.object.search` | `source`, `drawn_at`, `outline`, `surface`, `span`, `subject`, `name`, `network`, `attach`, `place`, `repeats` | `edit_directly` |
@@ -487,6 +488,11 @@ macOS отвечает «connection refused» и живому редактору
   были бы видны края, `hold_zoom`, если штативу его не хватило, и `unseen` — доля кадров, где держаться было не за что. Стабилизация выключена — `clip.not_steadied`.
 - То же о клипе в любой миг говорит чтение **`stabilize.progress`** (`{"clip": …}`, право `read_project`): `state` — `queued`, `working` с `progress`, `ready` с теми же числами или `failed`
   с причиной. Правка, которой нужен путь камеры, дожидается его сама. Пока новый путь считают, на кадре стоит прежний.
+- **`color.match`** подгоняет цвет клипа под образец. Кадр клипа называет `at`, а образец бывает двух видов: другой план того же монтажа — `{"from": "shot", "clip": …, "at": …}` — или
+  цвет, измеренный раньше: `{"from": "measured", "bands": […]}`. Второй приходит в `sample` каждого итога, поэтому десять клипов подгоняют под один образец, даже когда самого плана уже нет.
+  Слои коррекции над планами в счёт не идут. Выходит обычная коррекция «Color match», одной правкой; повторная подгонка меняет её же, а переименованную не трогает. В итоге — `effect` и
+  `lacking`: чего не хватило кадрам, по которым мерили. План выключен, скрыт или стоит в другое время — `color.no_shot`, кадр чёрный — `color.nothing_to_match`. Поменяли картинку монтажа,
+  пока считали, — `outdated`: попросите снова.
 - Не путайте с командой `tracking.follow`: она привязывает клип к предмету, который уже есть.
 
 #### Работа впрок и видео

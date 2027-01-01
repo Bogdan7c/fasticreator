@@ -1,6 +1,7 @@
 //! Сторож настроек: свой поток, который пишет файл, когда рука остановилась, замечает чужие записи и рассказывает о переменах.
 //! Кадра окна он не ждёт: свёрнутое окно кадров не рисует, а выбор человека обязан дойти до файла и тогда.
 use super::{Known, SettingsHome};
+use crate::disk_news::DiskNews;
 use std::{
     sync::{MutexGuard, PoisonError},
     time::{Duration, Instant},
@@ -55,22 +56,31 @@ impl Known {
         if self.write_at.is_some_and(|at| at <= now) {
             return Duty::Write;
         }
-        if self.look_at <= now {
-            self.look_at = now + home.0.pace.looks_every;
+        let look_at = self.looks.next(now);
+        if look_at <= now {
             return Duty::Look;
         }
         let next = [tell_at, self.write_at].into_iter().flatten();
-        let next = next.fold(self.look_at, Instant::min);
+        let next = next.fold(look_at, Instant::min);
         Duty::Sleep(next.saturating_duration_since(now))
     }
 }
 
 impl SettingsHome {
     fn keep(self) {
+        let home = self.clone();
+        let mut news = DiskNews::start(move || {
+            home.known().looks.hear_news();
+            home.0.bell.notify_all();
+        });
         let mut known = self.known();
         loop {
             match known.duty(&self, Instant::now()) {
-                Duty::Leave => return,
+                Duty::Leave => {
+                    // Новости диска берут тот же замок, и ждать их конца под ним нельзя.
+                    drop(known);
+                    return;
+                }
                 Duty::Sleep(length) => known = self.asleep(known, length),
                 duty => {
                     // Диска, ядра и чужого кода под замком не касаются.
@@ -84,7 +94,13 @@ impl SettingsHome {
                         }
                         // Беду с файлом уже записали: расскажет о ней тот, кого позовут.
                         Duty::Write if !self.is_file_busy() => drop(self.write_now()),
-                        Duty::Look => self.look(),
+                        Duty::Look => {
+                            let heard = news.keep(self.0.store.watched()).heard;
+                            let found = self.look();
+                            let looks = &mut self.known().looks;
+                            looks.rely_on(heard);
+                            looks.looked(Instant::now(), found);
+                        }
                         _ => {}
                     }
                     known = self.known();

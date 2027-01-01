@@ -29,7 +29,7 @@ const PAIRS: u32 = 1_500;
 const FRAMES: usize = 200;
 
 /// Полторы тысячи роликов встык.
-fn thousands_of_clips() -> Project {
+pub(super) fn thousands_of_clips() -> Project {
     let mut project = Project::new(Default::default());
     let streams = MediaStreams {
         video: true,

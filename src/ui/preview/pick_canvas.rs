@@ -7,7 +7,7 @@
 //! То, что меньше кадра, можно сразу потащить. Картинка во весь кадр ждёт щелчка: иначе случайное движение
 //! руки сдвигало бы съёмку.
 use super::{
-    canvas::{HANDLE_SIZE, ViewportTransform, clip_in_sight},
+    canvas::{HANDLE_SIZE, ViewportTransform, clip_in_sight, clips_in_sight},
     course::Course,
     mask_canvas::paint_accent_line,
     met_canvas,
@@ -198,13 +198,9 @@ fn offer(
 fn hits(stage: &PickStage<'_>, at: Pos2) -> Vec<Hit> {
     let mut hidden = stage.document.hidden_mattes();
     hidden.extend(stage.document.particle_clips());
-    let tracks = stage.document.tracks().iter();
-    // На одной дорожке слоёв позже начавшийся клип лежит выше.
-    let clips = tracks.flat_map(|track| track.clips().iter().rev());
-    let mut found: Vec<Hit> = clips
+    let mut found: Vec<Hit> = clips_in_sight(stage.document, stage.at)
         .filter(|clip| clip.enabled() && !clip.is_group() && clip.has_place())
         .filter(|clip| !hidden.contains(&clip.id()))
-        .filter_map(|clip| clip_in_sight(stage.document, clip.id(), stage.at))
         .filter_map(|clip| {
             let is_background = under_hand(stage, clip, at)?;
             Some(Hit {

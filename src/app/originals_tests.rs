@@ -258,20 +258,17 @@ fn readiness_is_not_claimed_while_it_is_counted_again() {
         |window: &mut Window| checked(window).is_some_and(|own| own.work == OriginalsWork::Ready);
     until(&mut bench.window, "готовности", is_ready);
     let known = bench.window.app().engine_ports.ahead().clone();
-    until(
-        &mut bench.window,
-        "кадра посреди пересчёта",
-        |window| {
-            known.cleared(CacheKind::Originals);
-            window.harness.step();
-            // Ответа нет и после кадра — не было его и посреди него.
-            if known.frames.settled().is_none() {
-                assert!(!is_ready(window), "готовым назвали непосчитанное");
-                return true;
-            }
-            false
-        },
+    // Поток планов придержан: иначе на занятой машине пересчёт кончался раньше, чем окно успевало нарисовать кадр.
+    let gate = known.frames.planning_gate();
+    let held = gate.lock().unwrap();
+    known.cleared(CacheKind::Originals);
+    bench.window.harness.step();
+    assert!(known.frames.settled().is_none(), "пересчёт не придержан");
+    assert!(
+        !is_ready(&mut bench.window),
+        "готовым назвали непосчитанное"
     );
+    drop(held);
     until(&mut bench.window, "готовности", is_ready);
 }
 

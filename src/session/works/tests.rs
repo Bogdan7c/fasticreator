@@ -17,6 +17,7 @@ mod hands;
 mod hearing;
 mod importing;
 mod masks;
+mod matching;
 mod moved_footage;
 mod objects;
 mod orders;
@@ -301,6 +302,17 @@ impl Bench {
             [one, two]
         } else {
             [two, one]
+        }
+    }
+
+    /// Ждёт, пока тот, кто несёт отложенное, кончит свой заход. Заход, начатый раньше перемены на диске, мог посмотреть на файл ещё
+    /// до неё, а лечь уже после.
+    fn nothing_is_being_handed_in(&self) {
+        let deadline = Instant::now() + PATIENCE;
+        let row = self.engine.works.row.as_ref().unwrap();
+        while row.crew().handed_in().is_some() {
+            assert!(Instant::now() < deadline, "отложенное всё несут");
+            std::thread::sleep(Duration::from_millis(1));
         }
     }
 

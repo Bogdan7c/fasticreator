@@ -132,6 +132,11 @@ pub struct FontFolder {
 }
 
 impl FontFolder {
+    /// Застал ли прошлый взгляд шрифт, которого ещё не дописали.
+    pub fn is_restless(&self) -> bool {
+        !self.unsettled.is_empty()
+    }
+
     /// Обходит папку один раз. Новые шрифты достаются `fonts`. `None` — всё по-прежнему.
     pub fn look(
         &mut self,
@@ -241,24 +246,31 @@ mod tests {
         let place = folder.file("fonts");
         let fonts = Fonts::new();
         let mut watched = FontFolder::default();
-        let mut look = || watched.look(&place, &fonts).unwrap();
+        let mut look = || {
+            let told = watched.look(&place, &fonts).unwrap();
+            (told, watched.is_restless())
+        };
+        let settled = |told| (told, false);
+        // Застали посреди записи: говорить не о чем, а вернуться надо скоро.
+        let being_written = (None, true);
         assert_eq!(
             look(),
-            Some(Vec::new()),
+            settled(Some(Vec::new())),
             "первый взгляд рассказывает и о пустой"
         );
         std::fs::create_dir(&place).unwrap();
         std::fs::write(place.join(".shelf.lock"), b"").unwrap();
         std::fs::write(place.join("mono.ttf"), &MONO[..MONO.len() / 2]).unwrap();
-        assert_eq!(look(), None);
+        assert_eq!(look(), being_written);
         std::fs::write(place.join("mono.ttf"), MONO).unwrap();
-        assert_eq!(look(), None, "ещё пишут");
-        let found = look().unwrap();
-        assert_eq!(found.len(), 1);
+        assert_eq!(look(), being_written, "ещё пишут");
+        let (found, is_restless) = look();
+        let found = found.unwrap();
+        assert!(!is_restless && found.len() == 1);
         assert!(fonts.has_family(&found[0].families[0]));
-        assert_eq!(look(), None, "второй раз о том же не говорят");
+        assert_eq!(look(), settled(None), "второй раз о том же не говорят");
         std::fs::remove_file(place.join("mono.ttf")).unwrap();
-        assert_eq!(look(), Some(Vec::new()));
+        assert_eq!(look(), settled(Some(Vec::new())));
     }
 
     #[test]
