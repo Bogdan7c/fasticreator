@@ -40,11 +40,7 @@ impl ClipSights {
     /// Расчёт, без которого клип не поставить на место: падает он сам, предмет, за который он держится, или тот, за кем он едет. У клипов
     /// одного монтажа расчёт один, и которым путём до него дошли, неважно. `None` — физика этому клипу не нужна.
     pub fn leans_on(&self) -> Option<Arc<dyn Bodies>> {
-        let around = || {
-            self.stages_around()
-                .find_map(|stage| stage.sights.leans_on())
-        };
-        self.bodies().or_else(around)
+        self.leaning.as_ref()?.stage().cloned()
     }
 
     /// Что расчёт говорит о клипе `clip` в момент `at`. `None` — клип не падает или ответа ещё нет.
@@ -314,13 +310,14 @@ impl Clip {
     /// Чьё тело везёт клип в этот момент: его собственное или того, кому он принадлежит. `None` — никто не везёт:
     /// клип стоит или распался на части.
     pub fn carried_by(&self, at: Time, sights: &ClipSights) -> Option<(ClipId, Arc<dyn Bodies>)> {
-        if self.is_let_go_at(at) {
-            let is_whole = !self.falls_apart() && !self.is_limp() && self.tether().is_none();
-            let bodies = sights.bodies().filter(|_| is_whole)?;
-            return Some((self.id(), bodies));
+        let (mut clip, mut sights) = (self, sights);
+        while !clip.is_let_go_at(at) {
+            let parent = clip.parent_at(at, sights)?;
+            (clip, sights) = (&parent.clip, &parent.sights);
         }
-        let parent = self.parent_at(at, sights)?;
-        parent.clip.carried_by(at, &parent.sights)
+        let is_whole = !clip.falls_apart() && !clip.is_limp() && clip.tether().is_none();
+        let bodies = sights.bodies().filter(|_| is_whole)?;
+        Some((clip.id(), bodies))
     }
 
     /// Ход верёвки или пружины в точках клипа, у которого концы линии стоят в `ends`. `None` — линия такая, какой её

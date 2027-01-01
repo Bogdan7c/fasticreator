@@ -53,6 +53,8 @@ pub const RESTORE_VOICES: &str = "Restore";
 pub const VOICE_NOT_RESTORED: &str =
     "The recording could not be restored. Its file is still in place.";
 
+pub const VOICE_STAYS_WITH_ITS_PROJECT: &str = "The voice recording was for the project you closed, so it was not added here. Open that project and it will be offered again.";
+
 pub const DISCARD_VOICES: &str = "Remove\u{2026}";
 pub const UNWANTED_VOICES_TITLE: &str = "Move to the trash?";
 pub const VOICES_TO_TRASH: &str = "Move to trash";
@@ -104,6 +106,15 @@ pub fn voice_restored(file: &Path) -> String {
     let name = file.file_stem().unwrap_or(file.as_os_str());
     format!(
         "{} is restored. It is in the library.",
+        name.to_string_lossy()
+    )
+}
+
+/// Лечь в свой проект она успела, а открыт уже другой.
+pub fn voice_restored_before(file: &Path) -> String {
+    let name = file.file_stem().unwrap_or(file.as_os_str());
+    format!(
+        "{} is restored. It is in the library of the project you closed.",
         name.to_string_lossy()
     )
 }

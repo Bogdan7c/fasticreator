@@ -303,6 +303,13 @@ impl Works {
         self.port.service(action).ok().map(Service::doing)
     }
 
+    /// Пропадёт ли такая работа целиком, если её оборвать. Так кончается та, чей итог — одна правка проекта или файл, который попросили. Остальные кладут готовое в кеш по
+    /// частям и в другой раз продолжают с того же места.
+    pub fn is_all_or_nothing(&self, action: &str) -> bool {
+        let service = self.port.service(action);
+        service.is_ok_and(Service::is_all_or_nothing)
+    }
+
     /// Стоят ли эти две работы в одной очереди.
     pub fn share_hands(&self, one: &str, another: &str) -> bool {
         let of = |action| self.port.service(action).ok().map(Service::occupation);

@@ -41,6 +41,13 @@ struct Terms {
 #[derive(Clone, Debug)]
 pub struct Ticket(Arc<Own>);
 
+/// Равны те, что говорят об одной просьбе.
+impl PartialEq for Ticket {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 #[derive(Debug)]
 struct Own {
     stop: StopFlag,

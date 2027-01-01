@@ -236,6 +236,7 @@ use confirm::UnsavedAnswer;
 // Импортируем pipeline, который владеет последним RequestId preview.
 use crate::gpu_textures::GpuSession;
 use crate::ui::project_settings::{self, ProjectSettingsWindow};
+pub(crate) use close::Closing;
 use editor_actions::EditorActionRequest;
 pub(crate) use ending::Farewell;
 pub(crate) use seen_sign::{SightWatch, SignNumber};
@@ -268,6 +269,8 @@ use std::{
 
 pub struct EditorApp {
     close: close::CloseState,
+    /// Окно собирались закрыть, но то, чего ждали, сорвалось. Цикл событий об этом ещё не знает.
+    closing_is_called_off: bool,
     /// Последняя запись, если закроет окно система.
     last_work: ending::LastWork,
     /// Что осталось с прошлых запусков: о копиях и о пропавшем человеку ещё не сказали.
@@ -752,6 +755,7 @@ impl EditorApp {
             screen_teller,
             keeper: None,
             close: close::CloseState::Open,
+            closing_is_called_off: false,
             last_work: ending::LastWork::of(
                 controller.host().clone(),
                 controller.home().clone(),
@@ -956,6 +960,7 @@ impl EditorApp {
             Next::New(_) => Vec::new(),
         };
         self.controller.replace_project(next, leaving.into())?;
+        self.set_voices_of_the_former_project_aside();
         self.save.is_settled(&self.controller, lost);
         // Всё, что человек выбрал и открыл, было в прежнем проекте.
         self.state.forget_project();
@@ -1155,11 +1160,6 @@ impl EditorApp {
         self.follow_exports();
         self.follow_black_box(ui.ctx());
         self.follow_picked_files();
-        // System close должен открыть modal в этом же кадре, а не после его отрисовки.
-        if ui.input(|input| input.viewport().close_requested()) {
-            self.request_close();
-            ui.ctx().send_viewport_cmd(ViewportCommand::CancelClose);
-        }
         if self.follow_close_approval(ui.ctx()) {
             return;
         }
@@ -1251,6 +1251,7 @@ impl EditorApp {
         self.show_export_dialog(ui);
         // Вопрос о закрытии стоит выше окна экспорта, из которого его могли вызвать.
         self.show_export_close_question(ui);
+        self.show_works_close_question(ui);
         // Справка shortcuts тоже является modal и потому рисуется выше обычных панелей.
         self.show_shortcuts_dialog(ui);
         self.show_settings(ui);
@@ -2412,6 +2413,8 @@ mod media_identity_tests;
 #[cfg(test)]
 mod track_drag_tests;
 // Нагрузочные сценарии шага 20: работа кадра следует за видимой частью, а не за размером проекта.
+#[cfg(test)]
+mod chain_tests;
 #[cfg(test)]
 mod load_tests;
 #[cfg(test)]

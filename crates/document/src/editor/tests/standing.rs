@@ -191,6 +191,23 @@ fn look_around(document: &Project, told: &str) {
     watch::taken();
     let knowledge = Knowledge::default();
     for clip in document.tracks().iter().flat_map(|track| track.clips()) {
+        // В меню стоят ровно те, кому клип и правда можно отдать: считают их разом, а правка проверяет одного.
+        let offered = document.parents_for(clip.id());
+        let clips = document.tracks().iter().flat_map(|track| track.clips());
+        for other in
+            clips.filter(|other| other.media_source().is_none() && clip.media_source().is_none())
+        {
+            let is_together = other.start() < clip.end() && clip.start() < other.end();
+            let is_offered = offered.iter().any(|offered| offered.id() == other.id());
+            let can = is_together && document.can_belong(clip.id(), other.id());
+            assert_eq!(
+                is_offered,
+                can,
+                "{told}: {} и {}",
+                clip.name(),
+                other.name()
+            );
+        }
         let sights = document.sights_of(clip.id(), &knowledge);
         for at in LOOKS.map(seconds) {
             let shown = clip.shown_style_at(at, &sights);
@@ -254,8 +271,7 @@ fn every_two_ties_leave_every_clip_a_place() {
                     look_around(tied.editor.document(), &told);
                     let document = tied.editor.document();
                     let circled = document.tracks().iter().flat_map(|track| track.clips());
-                    let circled =
-                        circled.filter_map(|clip| document.circle_around(document.tracks(), clip));
+                    let circled = circled.filter_map(|clip| document.circle_around(clip));
                     if circled.count() > 0 {
                         circles.insert((name, back));
                     }

@@ -85,8 +85,8 @@ fn cancel_close_and_cancel_save_picker_keep_document_and_playback_alive() {
         start_playing(&context, &mut app);
         edit_document(&mut app, 1.0);
         let document = app.document().clone();
-        let output = run_frame_output(&context, &mut app, close_request_input(0.2));
-        assert!(viewport_commands(&output).contains(&ViewportCommand::CancelClose));
+        let output = close_from_system(&context, &mut app, 0.2);
+        assert!(!viewport_commands(&output).contains(&ViewportCommand::Close));
         let output = answer_button(&context, &mut app, choice, 0.3);
         assert!(!viewport_commands(&output).contains(&ViewportCommand::Close));
         assert_eq!(app.close, CloseState::Open);
@@ -121,7 +121,7 @@ fn failed_close_save_returns_the_question_and_retry_writes_before_shutdown() {
     let context = Context::default();
     start_playing(&context, &mut app);
     edit_document(&mut app, 1.0);
-    run_frame_output(&context, &mut app, close_request_input(0.2));
+    close_from_system(&context, &mut app, 0.2);
     let mut output = answer_button(&context, &mut app, "Save", 0.3);
     for step in 0..SAVE_WAIT_STEPS {
         assert!(!viewport_commands(&output).contains(&ViewportCommand::Close));
@@ -199,11 +199,11 @@ fn close_save_waits_for_the_latest_document_not_the_first_written_snapshot() {
     let context = Context::default();
     start_playing(&context, &mut app);
     edit_document(&mut app, 1.0);
-    run_frame_output(&context, &mut app, close_request_input(0.2));
+    close_from_system(&context, &mut app, 0.2);
     answer_button(&context, &mut app, "Save", 0.3);
     writes.recv_timeout(Duration::from_secs(2)).unwrap();
-    let repeated = run_frame_output(&context, &mut app, close_request_input(0.35));
-    assert!(viewport_commands(&repeated).contains(&ViewportCommand::CancelClose));
+    let repeated = close_from_system(&context, &mut app, 0.35);
+    assert!(!viewport_commands(&repeated).contains(&ViewportCommand::Close));
     assert_eq!(
         app.save.question(),
         None,
@@ -267,7 +267,7 @@ fn close_with_autosave_writes_the_work_and_does_not_ask() {
     app.apply_file_choice(FileMenuChoice::ToggleAutosave);
     assert_eq!(app.controller.save_state(), SaveState::Dirty);
     let context = Context::default();
-    run_frame_output(&context, &mut app, close_request_input(0.1));
+    close_from_system(&context, &mut app, 0.1);
     assert_eq!(app.save.question(), None);
     wait_for_close(&context, &mut app, 0.2);
     let written = load_document(&path).unwrap().document;
@@ -284,7 +284,7 @@ fn close_with_autosave_asks_when_the_write_fails() {
     let mut app = saved_and_edited(&path, Box::new(writer));
     app.apply_file_choice(FileMenuChoice::ToggleAutosave);
     let context = Context::default();
-    run_frame_output(&context, &mut app, close_request_input(0.1));
+    close_from_system(&context, &mut app, 0.1);
     wait_for_save(&mut app);
     assert_eq!(app.save.question(), Some(PendingIntent::CloseWindow));
     assert_eq!(app.close, CloseState::Open);
@@ -344,7 +344,7 @@ fn discard_stops_playback_and_close_is_not_reissued() {
     start_playing(&context, &mut app);
     edit_document(&mut app, 1.0);
     let playback = app.fake_playback().clone();
-    run_frame_output(&context, &mut app, close_request_input(0.2));
+    close_from_system(&context, &mut app, 0.2);
     app.apply_unsaved_answer(UnsavedAnswer::Discard);
     wait_for_close(&context, &mut app, 0.3);
     // Проигрыватель уничтожен вместе с потоками: вторая ссылка только у этой проверки и приложения.
@@ -364,7 +364,7 @@ fn empty_project_close_has_no_playback_resource_to_wait_for() {
         crate::model::project::Project::new(Default::default()),
     );
     let context = Context::default();
-    let output = run_frame_output(&context, &mut app, close_request_input(0.0));
+    let output = close_from_system(&context, &mut app, 0.0);
     assert!(viewport_commands(&output).contains(&ViewportCommand::Close));
     assert_eq!(app.close, CloseState::Complete);
 }

@@ -732,7 +732,7 @@ impl Craft for Beats {
 | `change_shelves` | личные полки | `shelf.put`, `shelf.rename`, `shelf.remove`, `shelf.import`, `shelf.export` |
 | `microphone`, `edit_directly` | записать голос: дубль встаёт на монтаж | `voice.record` |
 | `microphone`, `read_files` | найти недописанные записи голоса | `voice.find_unfinished` |
-| `microphone`, `write_files` | дописать недописанную или убрать в корзину | `voice.restore`, `voice.discard` |
+| `microphone`, `write_files` | дописать недописанную, отложить её снова или убрать в корзину | `voice.restore`, `voice.set_aside`, `voice.discard` |
 | `control_playback` | плеер и указка | `window.point_at`, `player.play`, `player.pause`, `player.seek` |
 
 **Роль, подключение, сессия.** Откуда берутся слова, которые складывает таблица.

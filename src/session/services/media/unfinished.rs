@@ -1,4 +1,5 @@
-//! Незаконченные записи голоса: `voice.find_unfinished` находит их, `voice.restore` делает обычными, `voice.discard` убирает в корзину.
+//! Незаконченные записи голоса: `voice.find_unfinished` находит их, `voice.restore` делает обычными, `voice.discard` убирает в корзину, а `voice.set_aside`
+//! снова считает незаконченной ту, которую вернули, а в проект не взяли.
 //!
 //! Такой файл остаётся, когда программа упала, систему выключили или диск не дал дописать. Сказанное в нём цело. В проект он сам не ложится: вернуть его или нет, решает человек, а
 //! возвращённый ввозят, как любой файл.
@@ -16,7 +17,7 @@ use media_engine::{
     error::EngineError,
     recording::{
         Discarded, RecordingSign, Unfinished, discard, is_same_file, is_unfinished_name,
-        look_for_unfinished, restore, restore_in_place,
+        look_for_unfinished, restore, restore_in_place, set_aside,
     },
 };
 use operations::reasons::MEDIA_IN_USE;
@@ -33,6 +34,7 @@ use std::{
 pub const FIND: &str = "voice.find_unfinished";
 pub const RESTORE: &str = "voice.restore";
 pub const DISCARD: &str = "voice.discard";
+pub const SET_ASIDE: &str = "voice.set_aside";
 
 const FOLDERS: &str = "folders";
 const FILE: &str = "file";
@@ -77,20 +79,32 @@ pub fn look_again_in(told: Option<&Value>) -> Option<Duration> {
     Duration::try_from_secs_f64(wait).ok()
 }
 
-/// Куда лёг возвращённый файл.
+/// Под каким именем он теперь лежит: после возвращения или отложенный снова.
 pub fn restored_in(told: Option<&Value>) -> Option<String> {
     Some(told?.get(FILE)?.as_str()?.to_owned())
 }
 
-/// Незаконченные записи, которые держит открытый проект, во всех его ветках.
+/// Записи, которые держит открытый проект, во всех его ветках.
 struct InUse(BTreeSet<PathBuf>);
 
 impl InUse {
+    /// Незаконченные: с обычными файлами сличать их незачем.
     fn by(asking: &Asking<'_>) -> Self {
+        let Self(files) = Self::any(asking);
+        Self(
+            files
+                .into_iter()
+                .filter(|file| is_unfinished_name(file))
+                .collect(),
+        )
+    }
+
+    /// Любые.
+    fn any(asking: &Asking<'_>) -> Self {
         let documents = asking.everywhere().iter().map(|own| &own.document);
         let sources = documents.flat_map(|document| document.media_sources());
         let files = sources.filter_map(|source| source.asset_path().map(PathBuf::from));
-        Self(files.filter(|file| is_unfinished_name(file)).collect())
+        Self(files.collect())
     }
 
     /// Проект мог записать тот же файл и через ссылку, поэтому сравнивают не имена, а сами файлы.
@@ -353,6 +367,79 @@ impl Craft for Discard {
     #[cfg(test)]
     fn trial(&self) -> crate::session::works::proof::Trial {
         super::fake::trial_of_discard()
+    }
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RestoredFile {
+    /// Полный путь, который назвал `voice.restore`.
+    file: String,
+}
+
+impl RestoredFile {
+    pub const fn of(file: String) -> Self {
+        Self { file }
+    }
+}
+
+pub(super) struct SetAside;
+
+impl Craft for SetAside {
+    type Input = RestoredFile;
+    type Errand = FileErrand;
+
+    fn described(&self) -> Described {
+        Described {
+            id: SET_ASIDE,
+            summary: "Снова считает запись голоса незаконченной: `voice.restore` её вернул, а в проект её так и не взяли, например, потому что открыли другой. Меняется одно имя, и `voice.find_unfinished` \
+                      назовёт её опять. Итог — `file`, путь, по которому она теперь лежит. Чужого файла и записи, которая стоит в открытом проекте, не трогает.",
+            doing: "Setting a recording aside",
+            occupation: Occupation::Files,
+            signs: SignsOfLife::Given,
+            about: About::BesideOpen,
+            rights: &[Right::Microphone, Right::WriteFiles],
+            acts_on: ActsOn::Whole,
+            history: HistoryEffect::None,
+            answer: Map::new(),
+            refusals: &[
+                reasons::ENGINE_FAILED,
+                reasons::MEDIA_FILE_MISSING,
+                MEDIA_IN_USE,
+            ],
+        }
+    }
+
+    fn order(
+        &self,
+        input: RestoredFile,
+        asking: &Asking<'_>,
+    ) -> Result<Ordered<FileErrand>, Refusal> {
+        Ok(beside(FileErrand {
+            file: input.file,
+            in_use: InUse::any(asking),
+        }))
+    }
+
+    fn inputs(&self, _: &FileErrand, _: &Project, _: &Knowledge) -> Inputs {
+        Inputs::none("запись лежит на диске, и до проекта ей дела нет")
+    }
+
+    fn make(&self, errand: &FileErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
+        underway.step();
+        let real = underway.enter(Right::WriteFiles, &errand.file)?;
+        if errand.in_use.holds(real.as_path()) {
+            let refusal = Refusal::new(RefusalCode::NotAllowedHere);
+            return Err(refusal.because(MEDIA_IN_USE).in_field(FILE));
+        }
+        let aside = set_aside(real.as_path()).map_err(|error| refused(&error))?;
+        let told = json!(aside.to_string_lossy());
+        Ok(Made::told(Map::from_iter([(FILE.to_owned(), told)])))
+    }
+
+    #[cfg(test)]
+    fn trial(&self) -> crate::session::works::proof::Trial {
+        crate::session::works::proof::Trial::Beside
     }
 }
 

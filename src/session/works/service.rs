@@ -22,7 +22,7 @@ use kernel::{
 };
 use protocol::{
     Capability, CapabilityKind, HistoryEffect, InputVersions, JobInput, Refusal, RefusalCode,
-    Value, VariantId,
+    Right, Value, VariantId,
 };
 use serde_json::json;
 use std::{
@@ -40,6 +40,8 @@ pub(super) trait Service: Send + Sync {
     fn about(&self) -> About;
     /// Чем она занята, словами для человека.
     fn doing(&self) -> &'static str;
+    /// Пропадёт ли сделанное, если её оборвать: итог у неё один, правка проекта или файл.
+    fn is_all_or_nothing(&self) -> bool;
     fn variant_of(&self, input: &Value) -> Option<VariantId>;
     fn order(&self, input: &Value, asking: &Asking<'_>) -> Result<Acted, Refusal>;
     /// О чём её спрашивают.
@@ -344,6 +346,11 @@ impl<Own: Craft> Service for Of<Own> {
 
     fn doing(&self) -> &'static str {
         self.0.described().doing
+    }
+
+    fn is_all_or_nothing(&self) -> bool {
+        let own = self.0.described();
+        own.history == HistoryEffect::OneStep || own.rights.contains(&Right::WriteFiles)
     }
 
     #[cfg(test)]

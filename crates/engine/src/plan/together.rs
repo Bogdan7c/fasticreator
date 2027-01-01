@@ -28,10 +28,10 @@ impl Inside {
         around: &Surroundings,
     ) -> Self {
         let inside = around.of_company();
-        let tracks = joined.tracks.iter().enumerate().map(|(height, track)| {
-            let (project, neighbours) = (whole.project(), whole.tracks());
-            PlaybackTrack::snapshot(project, track, height, neighbours, &inside, &[])
-        });
+        let views = whole.project().lookout(whole.tracks(), &inside.knowledge);
+        let tracks = joined.tracks.iter().enumerate();
+        let tracks = tracks
+            .map(|(height, track)| PlaybackTrack::snapshot(&views, track, height, &inside, &[]));
         let view = whole.project().frame_of(whole.tracks());
         let ends = joined.tracks.iter().flat_map(|track| track.clips());
         let montage = MontagePlan {
