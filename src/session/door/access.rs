@@ -231,8 +231,8 @@ impl Access {
                 .any(|grant| grant.right == Right::Export && grant.decision == Decision::Deny)
         };
         let mut grants = self.grants();
-        // Без доступа выдач нет вовсе, и прежние «нет» хранитель коннекторов бережёт сам.
-        if is_denied && self.level > Level::NoAccess {
+        // Держится и при «No access»: выбор ступени заменяет прежние строки, а это «нет» снимает только сам вывод.
+        if is_denied {
             grants.retain(|grant| grant.right != Right::Export);
             // Срок коннектора на запрет не распространяется: истёкшее «нет» перестало бы быть запретом.
             grants.push(Grant {
