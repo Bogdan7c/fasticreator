@@ -26,6 +26,7 @@ use crate::model::physics::Bodies;
 use crate::model::project::{ClipContent, MontageView, Project, SequenceId, Surrounded, TrackKind};
 use crate::model::settings::{AudioSettings, FrameSize, ProjectSettings};
 use crate::model::time::Time;
+use document::file_stamp::ContentMark;
 use media_engine::timeline::AfterEnd;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt::Write as _;
@@ -79,6 +80,22 @@ pub struct MontagePlan {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PlaybackBranch {
     tracks: Vec<PlaybackTrack>,
+}
+
+/// Файл в отпечатке снимка. Пока в нём то же, что увидели в первый раз, пишется одно имя: так оно и записано у физики, которую закрепили до того, как содержимое стали запоминать, и
+/// она остаётся годной.
+struct NamedFile<Name> {
+    name: Name,
+    replaced_by: Option<ContentMark>,
+}
+
+impl<Name: std::fmt::Debug> std::fmt::Debug for NamedFile<Name> {
+    fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.replaced_by {
+            None => self.name.fmt(to),
+            Some(content) => (&self.name, content).fmt(to),
+        }
+    }
 }
 
 impl PlaybackPlan {
@@ -156,12 +173,15 @@ impl PlaybackPlan {
     pub fn bodies(&self) -> Option<Arc<dyn Bodies>> {
         self.bodies.clone()
     }
-    /// Всё, что видно в снимке, без путей к файлам: на другом компьютере они другие. Файлы остаются по именам.
+    /// Всё, что видно в снимке, без путей к файлам: на другом компьютере они другие. Файлы остаются по именам, а подменённые под тем же именем — ещё и по содержимому.
     pub(crate) fn essence(&self) -> impl std::fmt::Debug + '_ {
         let names = self.sources.iter().map(|source| {
             let path = source.resolved().asset_path();
             let path = path.map(|path| std::path::Path::new(path.as_str()).file_name());
-            (source.resolved().media(), path)
+            NamedFile {
+                name: (source.resolved().media(), path),
+                replaced_by: source.replaced_by(),
+            }
         });
         (
             &self.settings,

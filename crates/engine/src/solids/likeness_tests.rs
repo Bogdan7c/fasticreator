@@ -3,6 +3,7 @@
 use super::{
     super::{
         picture_tests::rope,
+        shelf::key_of,
         stage::stage_of,
         tests::{Stage, choice, range, seconds},
     },
@@ -11,11 +12,13 @@ use super::{
 use crate::{
     model::{
         ids::ClipId,
+        knowledge::Knowledge,
         media::{MediaKind, MediaSourceSpec, MediaStreams},
         physics::{Physics, PhysicsKnob as Knob, PhysicsRole},
         project::{ClipSpec, MediaPlace, NewTrackPlace, Speed},
         time::Time,
     },
+    plan::PlaybackPlan,
     test_support::DirectEdits as _,
 };
 use media_engine::test_support::media;
@@ -166,4 +169,26 @@ fn the_same_picture_on_two_cards() {
     }
     println!("дальше всего разошлось {farthest:.6}, допуск {BETWEEN_CARDS}");
     assert!(farthest < BETWEEN_CARDS);
+}
+
+/// Картинку подменили похожей, и силуэты сошлись бы, а расчёт всё равно назван иначе. Вернули прежнюю — подходит прежний. Пока файл тот, каким его увидели впервые, имя расчёта не меняется:
+/// закреплённое до того, как содержимое стали запоминать, остаётся годным.
+#[test]
+fn a_replaced_picture_gives_the_physics_another_name() {
+    let mut stage = Stage::new();
+    let (name, alpha) = PICTURES[0];
+    let clip = picture(&mut stage, name, alpha);
+    let source = stage.project.clip(clip).unwrap().media_source().unwrap();
+    let film = |number: u64| format!("{number}-{number:032x}").parse().unwrap();
+    let key = |stage: &Stage| {
+        let world = PlaybackPlan::world_of(&stage.project, &Knowledge::default());
+        key_of(&world.unwrap())
+    };
+    let unknown = key(&stage);
+    stage.project.sees_content(source, film(1));
+    assert_eq!(key(&stage), unknown);
+    stage.project.sees_content(source, film(2));
+    assert_ne!(key(&stage), unknown);
+    stage.project.sees_content(source, film(1));
+    assert_eq!(key(&stage), unknown);
 }
