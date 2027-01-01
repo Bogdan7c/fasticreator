@@ -76,7 +76,18 @@ impl Bench {
         own.window.app().state.select_clip(letter);
         own.window.settle();
         own.presses("Calculation");
+        own.looks_beside();
         own
+    }
+
+    /// Ждёт взгляда на файлы рядом с проектом. Он делается в своём потоке, а пока его не было, инспектор пишет «Checking» и не предлагает ни одной кнопки о
+    /// файле — человек их тоже ждёт.
+    fn looks_beside(&mut self) {
+        // Кадр, который заметил перемену, мог ещё не переспросить о ней.
+        self.window.settle();
+        self.window.wait_until("взгляда на файлы рядом с проектом", |window| {
+            window.app().state.kept_physics.files != KeptPhysicsFiles::Checking
+        });
     }
 
     fn letter(&self) -> ClipId {
@@ -101,6 +112,8 @@ impl Bench {
         self.window.wait_until("записи проекта", |window| {
             window.app().controller.home().path() != before
         });
+        // Папка рядом с проектом теперь другая: на неё смотрят заново.
+        self.looks_beside();
     }
 
     /// Инспектор длинный, и кнопка бывает за краем: к ней сперва прокручивают.
