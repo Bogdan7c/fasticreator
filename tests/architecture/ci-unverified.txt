@@ -40,6 +40,7 @@ media-engine::export::muxer::tests::extra_edge_of_the_encoded_frame_is_never_sho
 media-engine::playback::tests::a_light_frame_at_the_end_of_the_montage_is_sharpened_too | видеоблок | кадры из файла декодируются только через VAAPI
 media-engine::playback::tests::a_light_frame_on_pause_gives_way_to_the_exact_one | видеоблок | кадры из файла декодируются только через VAAPI
 media-engine::playback::tests::opening_another_project_never_shows_the_previous_one | видеоблок | кадры из файла декодируются только через VAAPI
+media-engine::playback::tests::playback_shows_frames_in_order_on_time_and_stops_at_the_end | видеоблок | кадры из файла декодируются только через VAAPI
 media-engine::playback::tests::seek_on_pause_shows_the_exact_frame | видеоблок | кадры из файла декодируются только через VAAPI
 media-engine::proxies::tests::a_file_is_weighed_against_its_own_frame_rate | видеоблок | кадры из файла декодируются только через VAAPI
 media-engine::proxies::tests::a_file_that_changed_gets_no_old_copy | видеоблок | кадры из файла декодируются только через VAAPI
@@ -86,7 +87,6 @@ fasticreator::app::visual_tests::light_theme_raster_regressions | случайн
 
 fasticreator::app::playback_bridge::tests::audio_file_plays_without_a_picture_and_without_errors | звук | ждёт, что звук пойдёт, а звуковой карты нет
 
-media-engine::playback::tests::playback_shows_frames_in_order_on_time_and_stops_at_the_end | случайность | проверяет кадр из файла, только если тот успел показаться
 
 engine::solids::kept_tests::* | нагрузка | запись падения в файл не укладывается в минуту
 engine::speech::tests::a_real_file_becomes_lines_on_the_timeline | нагрузка | распознавание на программной карте не укладывается в минуту
