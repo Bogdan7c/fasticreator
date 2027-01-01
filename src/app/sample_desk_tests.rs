@@ -21,7 +21,6 @@ use egui::{Key, Modifiers, vec2};
 use egui_kittest::kittest::Queryable as _;
 use media_engine::test_support::gpu;
 use property::KnobValue;
-use std::time::{Duration, Instant};
 
 const WARM: [[u8; 3]; 2] = [[70, 40, 25], [230, 190, 150]];
 const COLD: [[u8; 3]; 2] = [[30, 40, 60], [150, 170, 200]];
@@ -49,12 +48,9 @@ fn measures(window: &mut Window, painted: [[u8; 3]; 2]) {
 }
 
 fn finish_work(window: &mut Window) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while window.app().state.compare.shown.work != CompareWork::Idle {
-        assert!(Instant::now() < deadline, "видеокарта не ответила");
-        window.harness.step();
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    window.wait_until("ответа видеокарты", |window| {
+        window.app().state.compare.shown.work == CompareWork::Idle
+    });
     window.settle();
 }
 

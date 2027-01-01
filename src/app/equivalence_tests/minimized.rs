@@ -18,9 +18,11 @@ fn every_work_comes_to_its_end_in_a_minimized_window() {
         stage.window_of_hand().minimizes_to_wait();
         // Дождаться своего намерение обязано само, иначе падает здесь же. Отказ — тоже конец: его сверяет сравнение дорог.
         let _ = stage.perform(intent, &start);
-        if stage.window_of_hand().times_minimized() > 0 {
+        let window = stage.window_of_hand();
+        if window.times_minimized() > 0 {
             waiting.push(intent.name);
         }
+        window.stays_open();
     }
     println!("{waiting:#?}");
     assert!(waiting.len() >= WAITING_AT_LEAST, "{waiting:?}");

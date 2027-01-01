@@ -10,6 +10,8 @@
 //! Бывает, что вход просьбы известен только по итогу другой: [`Clerk::ask_with_result_of`]. А бывает, что он меняется, пока работа идёт, и просьбу повторяют:
 //! [`Clerk::pursue`]. Ждут за окно и здесь: [`early`].
 mod early;
+#[cfg(test)]
+mod held;
 mod lasting;
 
 use super::service::crashed;
@@ -288,6 +290,8 @@ struct Scribe {
     /// Окну пора взглянуть: просьба решилась. О самой работе расскажет ядро, а об отказе — только так.
     told: Waker,
     busy: Arc<AtomicUsize>,
+    #[cfg(test)]
+    held: held::Held,
 }
 
 /// Освобождает место, чем бы просьба ни кончилась.
@@ -369,8 +373,12 @@ impl Scribe {
             Err(refusal) => return in_hands.end(Err(refusal)),
         };
         let (session, link) = (self.session.clone(), self.link);
+        #[cfg(test)]
+        let held = self.held.clone();
         let thread = std::thread::Builder::new().name("works-order".to_owned());
         let thread = thread.spawn(move || {
+            #[cfg(test)]
+            held.pass();
             let first = first.map(|first| first.placed()).transpose();
             let placed = first.and_then(|first| {
                 let jobs = first.into_iter().flat_map(PlacedOrder::jobs);
@@ -395,6 +403,8 @@ impl Clerk {
             link,
             told,
             busy: Arc::default(),
+            #[cfg(test)]
+            held: Default::default(),
         };
         Self {
             early: Arc::new(WaitingRoom::new(scribe.clone())),
@@ -513,6 +523,12 @@ impl Clerk {
         let ticket = in_hands.ticket.clone();
         self.scribe.compose(in_hands, action, first);
         ticket
+    }
+
+    /// Просьбы составлять не начинают, пока их не отпустят.
+    #[cfg(test)]
+    pub fn holds(&self, is_held: bool) {
+        self.scribe.held.holds(is_held);
     }
 
     /// Сколько раз заводили поток, который ждёт за ранние просьбы, и есть ли он сейчас.

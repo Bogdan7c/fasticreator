@@ -55,9 +55,16 @@ impl Window {
         Self { harness, waits }
     }
 
-    /// С этих пор окно, пока чего-нибудь ждут, стоит свёрнутым.
+    /// С этих пор окно, пока чего-нибудь ждут, стоит свёрнутым. Заказанное начинают только тогда: быстрая работа успела бы кончиться и при окне.
     pub(super) fn minimizes_to_wait(&mut self) {
         self.waits = Waits::Minimized(0);
+        self.app().controller.holds_works(true);
+    }
+
+    /// Больше его не сворачивают.
+    pub(super) fn stays_open(&mut self) {
+        self.waits = Waits::Drawing;
+        self.app().controller.holds_works(false);
     }
 
     /// Сколько раз его за это время сворачивали.
@@ -74,6 +81,7 @@ impl Window {
             return None;
         };
         *times += 1;
+        self.app().controller.holds_works(false);
         let deadline = Instant::now() + PATIENCE;
         let mut moved_at = Instant::now();
         while moved_at.elapsed() < CALM {
@@ -87,6 +95,7 @@ impl Window {
             );
             std::thread::sleep(Duration::from_millis(2));
         }
+        self.app().controller.holds_works(true);
         Some(self.app().controller.asked_times())
     }
 

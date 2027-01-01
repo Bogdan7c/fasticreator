@@ -276,6 +276,12 @@ impl WindowController {
         asked.chain(jobs).collect()
     }
 
+    /// Просьбы окна стоят, пока их не отпустят.
+    #[cfg(test)]
+    pub fn holds_works(&self, is_held: bool) {
+        self.clerk.holds(is_held);
+    }
+
     /// Сколько раз окно о чём-нибудь просило.
     #[cfg(test)]
     pub fn asked_times(&self) -> u64 {
