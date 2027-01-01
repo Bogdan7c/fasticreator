@@ -408,6 +408,69 @@ fn closing_the_program_cancels_what_was_begun() {
     assert!(Actions::ready(&*bench.exports, "export.video").is_ok());
 }
 
+/// Где уронить того, кто ведёт экспорт.
+enum Falls {
+    /// Заводя помощника.
+    Starting,
+    /// Спрашивая о новостях уже идущего.
+    Listening,
+    /// И ещё раз, пока первое падение разбирают.
+    ListeningTwice,
+}
+
+/// Упавший посреди экспорта не останавливает очередь: видео кончается названной причиной, помощника останавливают, а следующее
+/// доходит до конца.
+#[test]
+fn a_crash_while_carrying_one_export_spares_the_next() {
+    for falls in [Falls::Starting, Falls::Listening, Falls::ListeningTwice] {
+        let bench = Bench::new(counting_film());
+        let program = bench.program("maker", &TO_EXPORT);
+        {
+            let mut script = bench.runner.script();
+            match falls {
+                Falls::Starting => script.start_panics = 1,
+                Falls::Listening => script.poll_panics = 1,
+                Falls::ListeningTwice => script.poll_panics = 2,
+            }
+        }
+        let order = |key: &str, name: &str| {
+            let input = json!({ "path": target(&bench, name) });
+            job_of(&program.act(key, "export.video", input).unwrap())
+        };
+        let first = order("one", "first.mp4");
+        let second = order("two", "second.mp4");
+        // Помощника первого видео, если его успели завести, просят остановиться, и он слушается.
+        if matches!(falls, Falls::Listening) {
+            let deadline = Instant::now() + PATIENCE;
+            while bench.runner.script().cancelled == 0 {
+                assert!(Instant::now() < deadline, "помощника не остановили");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            bench.runner.send(RunEvent::Cancelled);
+        }
+        let failed = program.wait_for_job(first, JobState::is_over);
+        let JobState::Failed { refusal } = failed.state else {
+            panic!("первое видео кончилось иначе: {:?}", failed.state);
+        };
+        assert_eq!(refusal.details["why"], "export_crashed");
+        // У упавшего при заводе помощника не было: первый заведённый — уже второго видео.
+        let helpers = if matches!(falls, Falls::Starting) {
+            1
+        } else {
+            2
+        };
+        wait_for_start(&bench, helpers);
+        bench.runner.send(RunEvent::Finished);
+        let done = program.wait_for_job(second, JobState::is_over);
+        assert!(
+            matches!(done.state, JobState::Done { .. }),
+            "{:?}",
+            done.state
+        );
+        assert!(!bench.exports.has_orders());
+    }
+}
+
 /// Карта не открылась, и видео здесь не выйдет никак. Но сперва говорят о том, что в просьбе можно исправить: иначе, поставив драйвер, человек узнал бы об этом только теперь.
 #[test]
 fn what_can_be_put_right_is_said_before_the_card() {

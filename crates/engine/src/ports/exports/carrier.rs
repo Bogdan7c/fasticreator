@@ -3,7 +3,7 @@
 //! Двигает экспорт только он: окну и службе без окна остаётся смотреть. Поэтому свёрнутое окно, которому кадров никто не заказывает, видео не
 //! останавливает.
 use super::{
-    EXPORT, Underway, VideoErrand, is_in_use,
+    EXPORT, VideoErrand, is_in_use,
     listed::Origins,
     refusals::{as_failure, failed, not_startable, not_written},
 };
@@ -11,6 +11,7 @@ use crate::{
     export::{Attempt, ExportDesk, ExportPhase, ExportValidationError, Unimproved},
     helper_channel::HelperFailure,
     model::ids::ClipId,
+    refusal::EngineRefusal,
 };
 use kernel::{Errand, Host, JobRun, Outcome, ProjectTurn, Report, Waker, WeakHost};
 use media_engine::journal::{EXPORT_FAILED, EXPORT_FINISHED, EXPORT_STARTED};
@@ -18,6 +19,7 @@ use operations::wire::ids::Numbered as _;
 use protocol::Revision;
 use serde_json::{Value, json};
 use std::{
+    panic::{AssertUnwindSafe, catch_unwind},
     path::PathBuf,
     sync::{
         Arc,
@@ -91,8 +93,14 @@ impl ExportWorker {
             .name("exports".into())
             .spawn(move || {
                 while !should_leave.load(Ordering::Acquire) {
-                    let Some(until_next) = carrier.step() else {
-                        return;
+                    // Упавший шаг не уносит с собой поток: иначе видео навсегда остались бы «пишутся», а следующие — ждали бы.
+                    // Слова паники уже в потоке ошибок.
+                    let until_next = match catch_unwind(AssertUnwindSafe(|| carrier.step())) {
+                        Ok(Some(until_next)) => until_next,
+                        Ok(None) => return,
+                        // Разбор упавшего тоже может упасть: тогда следующий заход заканчивает то, что осталось.
+                        Err(_) => catch_unwind(AssertUnwindSafe(|| carrier.recover()))
+                            .unwrap_or(LOOKS_EVERY),
                     };
                     ear.wait_for_news(until_next);
                 }
@@ -119,12 +127,14 @@ impl Drop for ExportWorker {
     }
 }
 
-/// Экспорт, который сейчас и в ядре, и в общей очереди.
+/// Экспорт, который сейчас и в ядре, и в общей очереди. Лежит в [`Carrier`] всё время, пока им заняты, а не на стеке шага:
+/// упадёт шаг — будет что закончить.
 struct Carried {
     run: JobRun,
+    /// Поручение ядра. Держат до конца: отпущенное раньше, оно само сочло бы заказ отменённым.
+    errand: Arc<VideoErrand>,
     /// Именно та попытка, которую заказали: строку могут повторить снова.
     attempt: Attempt,
-    revision: Revision,
     /// Сколько кадров будет в файле: для записей в общий журнал.
     frames: u64,
     /// Файл, который видео займёт.
@@ -132,7 +142,8 @@ struct Carried {
     heard: Heard,
     /// Для какой версии открытого проекта сверено, что он не стоит на файле, который заменят.
     guarded: Option<(ProjectTurn, Revision)>,
-    _underway: Underway,
+    /// Шаг на этом видео уже падал.
+    has_crashed: bool,
 }
 
 /// Когда помощник в последний раз подал голос.
@@ -154,14 +165,14 @@ impl Carrier {
     /// Один шаг. Отвечает, сколько можно спать; `None` — сессии больше нет.
     fn step(&mut self) -> Option<Duration> {
         let host = self.host.upgrade()?;
-        let Some(mut carried) = self.carried.take() else {
+        let Some(carried) = &mut self.carried else {
             let Some(run) = host.start_next_job(&[EXPORT]) else {
                 return Some(ASLEEP);
             };
             self.begin(&host, run);
             return Some(Duration::ZERO);
         };
-        self.guard_sources(&host, &mut carried);
+        Self::guard_sources(&self.desk, &host, carried);
         let awaits_word = {
             let mut queue = self.desk.queue();
             if carried.run.should_stop() {
@@ -182,7 +193,7 @@ impl Carrier {
             queue.awaits_word(&carried.attempt)
         };
         if awaits_word {
-            self.answer_the_helper(&host, &carried);
+            Self::answer_the_helper(&self.desk, &host, carried);
         }
         let outcome = match carried.attempt.phase() {
             ExportPhase::Queued | ExportPhase::Cancelling => None,
@@ -195,7 +206,7 @@ impl Carrier {
                 None
             }
             ExportPhase::Succeeded => {
-                let mut output = json!({ "revision": carried.revision });
+                let mut output = json!({ "revision": carried.errand.revision });
                 let left = carried.attempt.unimproved();
                 if !left.is_empty() {
                     output[UNIMPROVED] = told_of(&left);
@@ -207,25 +218,58 @@ impl Carrier {
                 Some(Outcome::Done(Some(output)))
             }
             ExportPhase::Failed(reason) => {
-                self.tell_the_owner(&reason, journal_job(&carried.run));
+                let job = journal_job(&carried.run);
+                self.tell_the_owner(&reason, job);
                 Some(Outcome::Failed(not_written(&reason)))
             }
             ExportPhase::Cancelled => Some(Outcome::Stopped),
         };
         let Some(outcome) = outcome else {
-            self.carried = Some(carried);
             return Some(LOOKS_EVERY);
         };
-        end(&host, carried.run, outcome);
+        self.finish(&host, outcome);
         self.desk.tell_if_empty();
         Some(Duration::ZERO)
     }
 
+    /// Кончает работу того, что вели.
+    fn finish(&mut self, host: &Host, outcome: Outcome) {
+        if let Some(carried) = self.carried.take() {
+            end(host, carried.run, outcome);
+        }
+    }
+
+    /// Шаг упал. Видео, на котором это случилось, кончается названной причиной: помощника останавливают обычной дорогой, а
+    /// следующие шаги доводят работу до конца и берутся за следующее видео. Упало на нём же снова — его бросают, не дожидаясь
+    /// помощника. Отвечает, сколько можно спать.
+    fn recover(&mut self) -> Duration {
+        // Вести было нечего, а ждущие в ядре видео могут быть: на них посмотрят немного погодя, а не сразу по кругу.
+        let Some(carried) = &mut self.carried else {
+            return LOOKS_EVERY;
+        };
+        let why = HelperFailure::Engine(EngineRefusal::ExportCrashed);
+        if !std::mem::replace(&mut carried.has_crashed, true) {
+            self.desk
+                .queue()
+                .abandon_after_a_crash(&carried.attempt, why);
+            return LOOKS_EVERY;
+        }
+        self.desk.queue().forsake(&carried.attempt, why.clone());
+        let job = journal_job(&carried.run);
+        self.tell_the_owner(&why, job);
+        let refusal = not_written(&why);
+        if let Some(host) = self.host.upgrade() {
+            self.finish(&host, Outcome::Failed(refusal));
+        }
+        self.desk.tell_if_empty();
+        Duration::ZERO
+    }
+
     /// Помощник дописал и ждёт слова. Право сверяют в этот самый миг: отозванное раньше в файл не ляжет.
-    fn answer_the_helper(&self, host: &Host, carried: &Carried) {
+    fn answer_the_helper(desk: &ExportDesk, host: &Host, carried: &Carried) {
         // Ядро спрашивают без замка очереди.
         let is_wanted = host.is_still_wanted(&carried.run);
-        let mut queue = self.desk.queue();
+        let mut queue = desk.queue();
         if is_wanted {
             queue.give_word(&carried.attempt);
         } else {
@@ -234,7 +278,7 @@ impl Carrier {
     }
 
     /// Пока видео пишется, могли открыть проект, который стоит на заменяемом файле, или добавить этот файл в монтаж. Тогда видео останавливают: своё место оно займёт в самом конце.
-    fn guard_sources(&self, host: &Host, carried: &mut Carried) {
+    fn guard_sources(desk: &ExportDesk, host: &Host, carried: &mut Carried) {
         let now = (host.project_turn(), host.revision());
         if carried.guarded.replace(now) == Some(now) {
             return;
@@ -242,7 +286,7 @@ impl Carrier {
         if is_in_use(host, &carried.output) {
             let error = ExportValidationError::WouldReplaceSource;
             let why = as_failure(error, &carried.output);
-            self.desk.queue().abandon(&carried.attempt, why);
+            desk.queue().abandon(&carried.attempt, why);
         }
     }
 
@@ -261,22 +305,38 @@ impl Carrier {
             // Такую работу завёл не [`super::ExportActions`]: писать нечего.
             return end(host, run, Outcome::Failed(failed()));
         };
-        let VideoErrand {
-            enlisted,
-            revision,
-            underway,
-            ..
-        } = &*errand;
-        self.origins.is_begun(enlisted.id(), run.id());
-        if run.should_stop() {
-            // Право отозвали или работу отменили, пока её доставали из очереди.
-            return end(host, run, Outcome::Stopped);
+        let request = errand.enlisted.snapshot().request();
+        // Записывают раньше всего остального: упадёт что-то дальше — будет кому закончить и строку, и работу.
+        self.carried = Some(Carried {
+            attempt: errand.enlisted.attempt().clone(),
+            frames: request.frames_in_file(),
+            output: request.output.clone(),
+            heard: Heard {
+                words: self.desk.queue().heard(),
+                at: Instant::now(),
+            },
+            guarded: None,
+            has_crashed: false,
+            run,
+            errand,
+        });
+        if let Some(outcome) = self.take_up(host) {
+            self.finish(host, outcome);
         }
-        if !enlisted.attempt().settle(&|| run.should_stop()) {
-            return end(host, run, Outcome::Stopped);
+    }
+
+    /// Всё, что проверяют перед тем, как звать помощника. `Some` — писать не будут, и это итог работы.
+    fn take_up(&mut self, host: &Host) -> Option<Outcome> {
+        let carried = self.carried.as_ref()?;
+        let enlisted = &carried.errand.enlisted;
+        self.origins.is_begun(enlisted.id(), carried.run.id());
+        let should_stop = || carried.run.should_stop();
+        // Право отозвали или работу отменили, пока её доставали из очереди.
+        if should_stop() || !carried.attempt.settle(&should_stop) {
+            return Some(Outcome::Stopped);
         }
         // Пока работа ждала, папка могла исчезнуть. На диск ходят без замка очереди.
-        let output = &enlisted.snapshot().request().output;
+        let output = &carried.output;
         let checked = enlisted.snapshot().check_destination();
         let checked = checked.and_then(|()| {
             // За это время могли открыть и другой проект.
@@ -287,38 +347,23 @@ impl Carrier {
         });
         if let Err(error) = checked {
             let mut queue = self.desk.queue();
-            queue.fail(enlisted.attempt(), as_failure(error, output));
-            drop(queue);
-            return end(host, run, Outcome::Failed(not_startable(error)));
+            queue.fail(&carried.attempt, as_failure(error, output));
+            return Some(Outcome::Failed(not_startable(error)));
         }
         let mut queue = self.desk.queue();
-        if !queue.call(enlisted.attempt()) {
+        if !queue.call(&carried.attempt) {
             // Строку отменил человек, а до работы это ещё не дошло.
-            drop(queue);
-            return end(host, run, Outcome::Stopped);
+            return Some(Outcome::Stopped);
         }
         // Помощник пишет свой журнал, и в общий он не попадает. Без этой записи и записи о готовом файле путь от правки до файла
         // обрывался бы: работа в ядре связана с просьбой, а не с версией монтажа, которую она выводит.
-        let frames = enlisted.snapshot().request().frames_in_file();
         trace::event(&EXPORT_STARTED)
-            .about(journal_job(&run))
-            .caused_by(trace::RevisionId::new(revision.0))
-            .value(trace::Value::count(frames))
+            .about(journal_job(&carried.run))
+            .caused_by(trace::RevisionId::new(carried.errand.revision.0))
+            .value(trace::Value::count(carried.frames))
             .send();
-        queue.guard(enlisted.attempt(), self.patience);
-        self.carried = Some(Carried {
-            frames,
-            run,
-            attempt: enlisted.attempt().clone(),
-            revision: *revision,
-            output: enlisted.snapshot().request().output.clone(),
-            guarded: None,
-            heard: Heard {
-                words: queue.heard(),
-                at: Instant::now(),
-            },
-            _underway: underway.clone(),
-        });
+        queue.guard(&carried.attempt, self.patience);
+        None
     }
 
     fn drop_everything(&mut self) {
