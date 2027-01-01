@@ -23,7 +23,9 @@ use crate::model::creative::Transition;
 use crate::model::ids::{CompoundId, MediaId};
 use crate::model::knowledge::Knowledge;
 use crate::model::physics::Bodies;
-use crate::model::project::{ClipContent, MontageView, Project, SequenceId, Surrounded, TrackKind};
+use crate::model::project::{
+    ClipContent, MontageView, Project, SequenceId, Surrounded, TrackKind, describe_together,
+};
 use crate::model::settings::{AudioSettings, FrameSize, ProjectSettings};
 use crate::model::time::Time;
 use essence::{Essence, Words};
@@ -327,7 +329,7 @@ fn digest_of(described: &impl std::fmt::Debug) -> u64 {
     }
     let mut digest = Digest(DefaultHasher::new());
     // Запись в счётчик отказать не может.
-    let _ = write!(digest, "{described:?}");
+    let _ = describe_together(|| write!(digest, "{described:?}"));
     digest.0.finish()
 }
 
@@ -365,16 +367,16 @@ impl MontagePlan {
             .collect();
         let mut visual = PlaybackBranch::default();
         let mut audio = PlaybackBranch::default();
+        let views = project.lookout(montage.tracks(), &around.knowledge);
         for (layer_order, track) in montage.tracks().iter().enumerate() {
             let branch = match track.kind() {
                 TrackKind::Video | TrackKind::Text => &mut visual,
                 TrackKind::Audio => &mut audio,
             };
             branch.tracks.push(PlaybackTrack::snapshot(
-                project,
+                &views,
                 track,
                 layer_order,
-                montage.tracks(),
                 around,
                 &insides,
             ));
@@ -472,5 +474,7 @@ impl PlaybackBranch {
     }
 }
 
+#[cfg(test)]
+mod chain_tests;
 #[cfg(test)]
 mod tests;

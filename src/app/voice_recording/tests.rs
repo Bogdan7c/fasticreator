@@ -1,4 +1,5 @@
 //! Запись голоса глазами человека: клавиша, отсчёт, дубль на монтаже и в проигрывателе.
+mod former;
 mod troubles;
 
 use super::super::editing_tests::{Window, seconds};

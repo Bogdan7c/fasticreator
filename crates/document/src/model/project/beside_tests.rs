@@ -398,6 +398,32 @@ fn nobody_leans_on_themselves_through_a_plate() {
     assert!(card.project.can_adopt(&card.lines, plate));
 }
 
+/// Плашка обнимает город и сама стоит за именем, а город стоит за должностью: круг. Отдали плашке и должность — город едет вместе с ней, и круга больше нет.
+/// Руками к такому не прийти, но такого родителя предлагают и тогда.
+#[test]
+fn a_parent_that_undoes_the_circle_is_offered() {
+    let mut card = Card::new();
+    let plate = card.plate(&[2]);
+    let [name, role, city] = card.lines;
+    let below = |clip| Beside {
+        pieces: vec![clip],
+        side: Side::Below,
+        gap: 10.0,
+    };
+    card.project
+        .set_clip_beside(city, Some(below(role)), Time::ZERO, &Knowledge::default())
+        .unwrap();
+    card.project.clip_mut(plate).unwrap().beside = Some(below(name));
+    assert!(
+        card.project
+            .circle_around(card.project.clip(city).unwrap())
+            .is_some()
+    );
+    assert!(card.project.can_belong(role, plate));
+    let offered = card.project.parents_for(role);
+    assert!(offered.iter().any(|clip| clip.id() == plate));
+}
+
 /// Плашка обнимает титр, который едет за другим, и сама стоит в ряду. Место ей даёт титр, а не ряд.
 #[test]
 fn a_plate_that_catches_a_stranger_is_not_lined_up() {

@@ -17,12 +17,12 @@ use crate::model::{
     knowledge::Knowledge,
     mask::MaskVector,
     motion::MotionPlace,
-    project::{Clip, ClipContent, ClipSights, LaidArea, Project, SequenceId, Track},
+    project::{Clip, ClipContent, ClipSights, LaidArea, Project, SequenceId, Track, members_among},
     shape::Shape,
     time::Time,
 };
 use measure::copies::{Arrangement, CopiesLook};
-use std::borrow::Cow;
+use std::{borrow::Cow, collections::HashSet};
 
 /// `None` — у клипа нет картинки: это звук или пустой титр.
 pub fn untouched_area(
@@ -274,18 +274,8 @@ impl<'a> Scene<'a> {
     fn group_points(self, group: &Clip, at: Time, measure: Measure) -> Vec<MaskVector> {
         let shown = group.shown_style_at(at, &self.sights_of(group));
         let clips = self.tracks.iter().flat_map(|track| track.clips());
-        let clips: Vec<&Clip> = clips.collect();
-        let members = clips.iter().copied().filter(|clip| {
-            let mut above = Some(*clip);
-            // Кругов среди родителей не бывает, но счёт всё равно ограничен числом клипов.
-            clips.iter().any(|_| {
-                let own = above.and_then(Clip::belonging);
-                let is_inside = own.is_some_and(|own| own.pieces.contains(&group.id()));
-                let parent = own.and_then(|own| own.pieces.first());
-                above = parent.and_then(|id| clips.iter().copied().find(|it| it.id() == *id));
-                is_inside
-            })
-        });
+        let inside: HashSet<ClipId> = members_among(self.tracks, group.id()).into_iter().collect();
+        let members = clips.filter(|clip| inside.contains(&clip.id()));
         let points = self.seen_points(members, at, measure).into_iter();
         points.map(|point| shown.untouched(point)).collect()
     }

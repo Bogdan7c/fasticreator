@@ -22,7 +22,7 @@ use crate::model::physics::{
 };
 use crate::model::pins::Pins;
 use crate::model::project::{
-    Clip, ClipContent, ClipFades, ClipMotion, ClipSights, HeldEnds, LaidArea, Project,
+    Clip, ClipContent, ClipFades, ClipMotion, ClipSights, HeldEnds, LaidArea, Lookout, Project,
     SpeedStretch, Track, TrackKind,
 };
 use crate::model::ruler::{self, SeenShape};
@@ -173,15 +173,15 @@ essence::essence! {
 }
 
 impl PlaybackTrack {
-    /// `neighbours` — все дорожки того же монтажа.
+    /// `views` — взгляды клипов того же монтажа.
     pub(super) fn snapshot(
-        project: &Project,
+        views: &Lookout<'_>,
         track: &Track,
         layer_order: usize,
-        neighbours: &[Track],
         around: &Surroundings,
         joined: &[Inside],
     ) -> Self {
+        let project = views.document();
         Self {
             id: track.id(),
             kind: track.kind(),
@@ -190,7 +190,7 @@ impl PlaybackTrack {
             muted: track.muted(),
             mix: track.mix(),
             effects: track.effects().clone(),
-            silenced: project.is_silenced(track, neighbours),
+            silenced: project.is_silenced(track, views.tracks()),
             clips: track
                 .clips()
                 .iter()
@@ -199,19 +199,11 @@ impl PlaybackTrack {
                 .map(|clip| {
                     // Содержимое графики, вошедшей в общий мир, уже стоит на местах монтажа.
                     if let Some(inside) = joined.iter().find(|own| own.holder.id() == clip.id()) {
-                        let holder = &inside.holder;
-                        let mut own = PlaybackClip::alone(
-                            project,
-                            track,
-                            neighbours,
-                            holder,
-                            &around.knowledge,
-                        );
+                        let mut own = PlaybackClip::alone(views, track, &inside.holder);
                         own.inside = Some(inside.content.clone());
                         return own;
                     }
-                    let mut own =
-                        PlaybackClip::alone(project, track, neighbours, clip, &around.knowledge);
+                    let mut own = PlaybackClip::alone(views, track, clip);
                     own.wardrobe.clone_from(&around.wardrobe);
                     if around.drives(clip.id()) {
                         own.shutter = own.shutter.or_else(|| shutter_of(clip, project));
@@ -274,32 +266,27 @@ fn shutter_of(clip: &Clip, project: &Project) -> Option<Shutter> {
 
 impl PlaybackClip {
     /// Клип сам по себе: без того, что он или его монтаж берут снаружи.
-    pub(super) fn alone(
-        project: &Project,
-        track: &Track,
-        neighbours: &[Track],
-        clip: &Clip,
-        knowledge: &Knowledge,
-    ) -> Self {
+    pub(super) fn alone(views: &Lookout<'_>, track: &Track, clip: &Clip) -> Self {
+        let project = views.document();
         let shutter = shutter_of(clip, project).filter(|_| clip.moves_on_screen());
         Self {
             clip: clip.clone(),
-            sights: project.sights_among(neighbours, clip, knowledge),
+            sights: views.sights_of(clip),
             steady: track.steady_order_of(clip),
             shutter,
             inside: None,
             wardrobe: None,
-            card: ParticleCard::of(project, track, neighbours, clip, knowledge).map(Arc::new),
+            card: ParticleCard::of(views, track, clip).map(Arc::new),
             tune: Tune::of(project, clip),
         }
     }
 
     /// Все клипы открытого монтажа по отдельности.
     pub(super) fn alone_in(project: &Project, knowledge: &Knowledge) -> Vec<Self> {
-        let tracks = project.tracks();
-        let clips = tracks.iter().flat_map(|track| {
+        let views = &project.lookout(project.tracks(), knowledge);
+        let clips = project.tracks().iter().flat_map(|track| {
             let clips = track.clips().iter();
-            clips.map(move |clip| Self::alone(project, track, tracks, clip, knowledge))
+            clips.map(move |clip| Self::alone(views, track, clip))
         });
         clips.collect()
     }

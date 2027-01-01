@@ -8118,6 +8118,32 @@
       ],
       "rights": ["microphone","write_files"],
       "summary": "Делает незаконченную запись голоса обычным файлом: чинит заголовок по тому звуку, который в ней есть, и даёт постоянное имя. Чужого файла не заменяет, а записи, которая уже стоит в открытом проекте, имени не меняет. Итог — `file`, путь, по которому она теперь лежит; в проект его кладёт `media.import`."
+    },
+    {
+      "acts_on": "whole",
+      "can_cancel": true,
+      "history": "none",
+      "id": "voice.set_aside",
+      "input": {
+        "additionalProperties": false,
+        "properties": {"file":{"description":"Полный путь, который назвал `voice.restore`.","type":"string"}},
+        "required": ["file"],
+        "type": "object"
+      },
+      "kind": "job",
+      "output": {"properties":{"job":{"type":"integer"}},"required":["job"],"type":"object"},
+      "refusals": [
+        "engine.failed",
+        "media.file_missing",
+        "media.in_use",
+        "kernel.crashed",
+        "project.replaced",
+        "works.stuck",
+        "session.closing",
+        "job.silent"
+      ],
+      "rights": ["microphone","write_files"],
+      "summary": "Снова считает запись голоса незаконченной: `voice.restore` её вернул, а в проект её так и не взяли, например, потому что открыли другой. Меняется одно имя, и `voice.find_unfinished` назовёт её опять. Итог — `file`, путь, по которому она теперь лежит. Чужого файла и записи, которая стоит в открытом проекте, не трогает."
     }
   ],
   "readings": [

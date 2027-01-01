@@ -42,7 +42,7 @@ pub(super) fn show(
     let has_parent = clip.belonging().is_some();
     let neighbours = document.neighbours_for(clip.id());
     let has_company = !parents.is_empty() || !neighbours.is_empty() || clip.beside().is_some();
-    let circle = document.circle_around(document.tracks(), clip);
+    let circle = document.circle_around(clip);
     if !clip.is_group() && !has_parent && !has_company && circle.is_none() {
         return;
     }
