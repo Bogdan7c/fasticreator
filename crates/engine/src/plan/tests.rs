@@ -569,9 +569,8 @@ fn transitions_reach_consumer_in_insertion_order_including_audio_boundaries() {
     );
 }
 
-/// Число звука меняет то, что слышно, и не меняет того, чего не слышно: по нему решают, годится ли посчитанная громкость.
-#[test]
-fn the_sound_print_follows_only_what_is_heard() {
+/// Песня на первой дорожке, немой ролик на второй. Рядом — их файлы.
+fn song_and_film() -> (Project, [MediaId; 2]) {
     let mut project = Project::new(ProjectSettings::default());
     let source = |project: &mut Project, name: &str, kind| {
         let spec = MediaSourceSpec::new(name, MediaStreams::only(kind), secs(5.0));
@@ -591,42 +590,60 @@ fn the_sound_print_follows_only_what_is_heard() {
         let clip = ClipSpec::media_stream(name, media, kind, range, Time::ZERO, Speed::NORMAL);
         project.add_clip(track, clip).unwrap();
     }
-    let print = |project: &Project| PlaybackPlan::snapshot(project).unwrap().sound_print();
-    let before = print(&project);
-    let after = |command: EditorCommand| {
-        let mut controller = EditorController::new(project.clone());
-        controller.apply(Place::MAIN, command).unwrap();
-        print(controller.document())
-    };
-    let relink = |media| EditorCommand::RelinkMediaSource {
-        media,
-        path: "/other.mp4".into(),
-    };
-    let volume = |track| EditorCommand::SetTrackState {
-        track,
+    (project, [song, film])
+}
+
+fn after(project: &Project, command: &EditorCommand) -> PlaybackPlan {
+    let mut controller = EditorController::new(project.clone());
+    controller.apply(Place::MAIN, command.clone()).unwrap();
+    PlaybackPlan::snapshot(controller.document()).unwrap()
+}
+
+fn relink(media: MediaId) -> EditorCommand {
+    let path = "/other.mp4".into();
+    EditorCommand::RelinkMediaSource { media, path }
+}
+
+/// Выключает клип на дорожке с этим номером.
+fn switch_off(project: &Project, track: usize) -> EditorCommand {
+    EditorCommand::SetClipsEnabled {
+        clips: vec![project.tracks()[track].clips()[0].id()],
+        enabled: false,
+        links: crate::model::project::LinkPolicy::PreserveLinks,
+    }
+}
+
+/// Число звука меняет то, что слышно, а число картинки — то, что видно, и друг другу они не мешают: по ним решают, годится ли посчитанная громкость и подогнанный цвет.
+#[test]
+fn every_side_has_its_own_print() {
+    let (project, [song, film]) = song_and_film();
+    let before = PlaybackPlan::snapshot(&project).unwrap();
+    let prints = |plan: &PlaybackPlan| (plan.sound_print(), plan.picture_print());
+    let (sound, picture) = prints(&before);
+    let again = PlaybackPlan::snapshot(&project.clone()).unwrap();
+    assert_eq!(
+        prints(&again),
+        (sound, picture),
+        "то же самое и звучит так же"
+    );
+    let marker = EditorCommand::AddMarker { at: secs(1.0) };
+    assert_eq!(prints(&after(&project, &marker)), (sound, picture));
+    let quieter = EditorCommand::SetTrackState {
+        track: project.tracks()[0].id(),
         state: TrackState::Volume(crate::model::sound_mix::Volume::from_db(-3.0)),
     };
-    assert_eq!(print(&project.clone()), before, "то же самое звучит так же");
-    for unheard in [
-        EditorCommand::AddMarker { at: secs(1.0) },
-        relink(film),
-        EditorCommand::SetClipsEnabled {
-            clips: vec![project.tracks()[1].clips()[0].id()],
-            enabled: false,
-            links: crate::model::project::LinkPolicy::PreserveLinks,
-        },
-    ] {
-        assert_eq!(after(unheard.clone()), before, "{unheard:?}");
+    for heard in [quieter, relink(song), switch_off(&project, 0)] {
+        let plan = after(&project, &heard);
+        assert_ne!(plan.sound_print(), sound, "{heard:?}");
+        assert_eq!(plan.picture_print(), picture, "{heard:?}");
     }
-    for heard in [
-        volume(sound),
-        relink(song),
-        EditorCommand::SetClipsEnabled {
-            clips: vec![project.tracks()[0].clips()[0].id()],
-            enabled: false,
-            links: crate::model::project::LinkPolicy::PreserveLinks,
-        },
-    ] {
-        assert_ne!(after(heard.clone()), before, "{heard:?}");
+    for seen in [relink(film), switch_off(&project, 1)] {
+        let plan = after(&project, &seen);
+        assert_eq!(plan.sound_print(), sound, "{seen:?}");
+        assert_ne!(plan.picture_print(), picture, "{seen:?}");
     }
+    assert_eq!(
+        before.picture_files().into_iter().collect::<Vec<_>>(),
+        [film]
+    );
 }

@@ -10,6 +10,7 @@
 //! | [`masks`] | `masks.cut_out` и `tracking.surface.cover`: вырезанные предметы и то, что проходит перед поверхностью |
 //! | [`steady`] | `stabilize.study`: как шла камера и куда из-за этого сдвинуть каждый кадр |
 //! | [`replaced`] | Ролики, которые заменили посреди работы: когда за них браться снова |
+//! | [`matching`] | `color.match`: подгоняет цвет клипа под образец |
 //! | [`footage`] | Файл, в котором ищут, и какую его часть смотреть |
 //! | [`known_paths`] | Память о том, что нашли идущие поиски |
 //! | [`seeking`] | Кто ищет и чем он связан с работой |
@@ -21,6 +22,7 @@ mod claims;
 mod footage;
 mod known_paths;
 pub mod masks;
+pub mod matching;
 pub mod networks;
 mod path;
 pub mod repair;
@@ -39,6 +41,7 @@ use super::Served;
 use crate::engine::cache_gate::CacheGates;
 use kernel::Waker;
 use masks::{MaskMemory, MaskTools, cutting::Cutting};
+use matching::ShotMeans;
 use networks::Searching;
 use std::time::Duration;
 use steady::{KnownSteady, SteadyMeans};
@@ -48,13 +51,14 @@ pub(super) fn all() -> Vec<Served> {
     let mut all = vec![
         Served::by(search::Search),
         Served::by(repair::Repair::default()),
+        Served::by(matching::Match),
     ];
     all.extend(masks::all());
     all.extend(steady::all());
     all
 }
 
-/// Кто ищет, вырезает и накрывает.
+/// Кто ищет, вырезает, накрывает, изучает камеру и меряет цвет.
 ///
 /// Обычные делают это по-настоящему. Подставных ставит `works::fake`, и собирается он лишь с проверками.
 #[derive(Clone)]
@@ -62,6 +66,7 @@ pub struct ObjectMeans {
     seek: seeking::Seek,
     masks: MaskTools,
     steady: SteadyMeans,
+    shots: ShotMeans,
 }
 
 /// Всё, что этим службам нужно сверх общего: исполнители и что об их работе помнят. Копия — о том же самом.
@@ -97,6 +102,7 @@ impl Default for ObjectMeans {
             seek: seeking::on_card(),
             masks: MaskTools::default(),
             steady: steady::on_card(),
+            shots: matching::on_card(),
         }
     }
 }
@@ -116,6 +122,11 @@ impl ObjectMeans {
     /// То же, но камеру изучает вот этот.
     pub(crate) fn steadied_by(self, steady: SteadyMeans) -> Self {
         Self { steady, ..self }
+    }
+
+    /// То же, но цвет планов меряет вот этот.
+    pub(crate) fn measured_by(self, shots: ShotMeans) -> Self {
+        Self { shots, ..self }
     }
 }
 
