@@ -423,7 +423,7 @@ fn work_without_a_file_is_offered_at_the_next_start() {
     assert_eq!(next.save.location(), None, "копия проекту не дом");
     assert_eq!(next.controller.save_state(), SaveState::Dirty);
     assert!(
-        copies_in(&folder).is_empty(),
+        SafePlaces::within(folder.path()).untold_now(&[]).is_empty(),
         "пока она открыта, другим окнам её не предлагают"
     );
 }

@@ -11,7 +11,13 @@ use super::{
     state::{Inside, Site, told},
     waiting::{Awaited, Wanted},
 };
-use crate::{detail::ToldRefusal, operations::Kept, reasons, record, rights::Permit, time::Now};
+use crate::{
+    detail::ToldRefusal,
+    operations::Kept,
+    reasons, record,
+    rights::{Permit, Warrant},
+    time::Now,
+};
 use document::editor::{
     Author, CommandError, CommandOutcome, FinishedGesture, GestureDraft, GestureOutcome, Records,
 };
@@ -50,6 +56,8 @@ struct Begun {
     site: Site,
     /// Разрешение, по которому жест начали.
     held: Permit,
+    /// Права, на которые опирается подтверждаемая проба.
+    used: Vec<Warrant>,
     /// У владельца есть все права, и файл он вправе назвать через ссылку.
     is_owner: bool,
     world: u64,
@@ -92,6 +100,8 @@ impl Inside {
                 .into());
         }
         let (told, names) = (hand.told.clone(), Arc::clone(&hand.names));
+        let used = hand.used.clone();
+        self.check_still_used(&used, now)?;
         let site = self.site(link, variant, now)?;
         let held = self.hub.permit_of_gesture(link, commit.gesture).cloned();
         let gone = || Refusal::new(RefusalCode::NotFound).because(reasons::GESTURE_OVER);
@@ -103,10 +113,19 @@ impl Inside {
             records: self.branch(variant)?.editor.records(),
             site,
             held: held.ok_or_else(gone)?,
+            used,
             is_owner: self.is_owner(link),
             world: self.world.number,
             attempts: self.limits.attempts.get(),
         })
+    }
+
+    /// Не отбирали ли с пробы права, на которые она опирается.
+    fn check_still_used(&mut self, used: &[Warrant], now: Now) -> Result<(), Refusal> {
+        let mut lapsed = used
+            .iter()
+            .filter_map(|warrant| self.hub.lapse_of(warrant, now));
+        lapsed.next().map_or(Ok(()), Err)
     }
 
     /// Держит ли клиент всё тот же кадр. Другим путём он мог показать новый или уже начать другой жест, и закрывать его чужим
@@ -127,6 +146,7 @@ impl Inside {
         self.check_taken(commit.case.link)?;
         self.check_world(begun.world)?;
         self.hub.confirm_all(permits, now)?;
+        self.check_still_used(&begun.used, now)?;
         self.holds_same(commit, begun)
     }
 

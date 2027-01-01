@@ -1,5 +1,5 @@
 //! Процесс-помощник: читает задание, собирает тот же монтаж, что показывает превью, и пишет файл.
-use super::protocol::ExportTask;
+use super::protocol::{ExportTask, PLACE_WORD};
 use super::request::{ExportCodec, ExportContainer};
 use super::shortfall::unimproved;
 use crate::black_box::{Errand, Settings};
@@ -42,12 +42,13 @@ use media_engine::{
 };
 use std::{
     collections::HashSet,
-    io::{BufRead, BufReader, Read, Write},
+    io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
     process::ExitCode,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
+        mpsc::{Receiver, channel},
     },
     time::Instant,
 };
@@ -56,7 +57,8 @@ use std::{
 /// при провале это уходит в вывод ошибок.
 pub fn run(black_box: &Settings) -> ExitCode {
     let errand = Errand::start(black_box);
-    let message = match read_task().and_then(|(task, control)| perform(&task, &control)) {
+    let done = read_task().and_then(|(task, control, word)| perform(&task, &control, &word));
+    let message = match done {
         Ok(()) => HelperMessage::Finished,
         Err(Stop::Cancelled) => HelperMessage::Cancelled,
         Err(Stop::Failed(reason)) => HelperMessage::Failed(reason),
@@ -120,8 +122,8 @@ impl From<EngineError> for Stop {
     }
 }
 
-/// Читает задание и начинает следить за каналом: его конец значит отмену.
-fn read_task() -> Result<(ExportTask, Arc<Control>), Stop> {
+/// Читает задание и начинает следить за каналом: его конец значит отмену, а [`PLACE_WORD`] — разрешение поставить файл на место.
+fn read_task() -> Result<(ExportTask, Arc<Control>, Receiver<()>), Stop> {
     let mut input = BufReader::new(std::io::stdin());
     let mut line = String::new();
     let read = input
@@ -134,19 +136,26 @@ fn read_task() -> Result<(ExportTask, Arc<Control>), Stop> {
         .map_err(|error| format!("The export task cannot be read: {error}"))?;
     let control = Arc::new(Control::default());
     let heard = control.clone();
+    let (say, word) = channel();
     std::thread::Builder::new()
         .name("export-cancel".into())
         .spawn(move || {
             // Сбой чтения — тоже потерянный редактор.
-            let _ = input.read_to_end(&mut Vec::new());
+            for line in input.lines().map_while(Result::ok) {
+                if line == PLACE_WORD && say.send(()).is_err() {
+                    break;
+                }
+            }
             heard.cancel.store(true, Ordering::Relaxed);
+            // Ждущий слова должен узнать, что его не будет, раньше, чем процесс уйдёт сам.
+            drop(say);
             leave_anyway()
         })
         .map_err(|error| format!("The exporter cannot start: {error}"))?;
-    Ok((task, control))
+    Ok((task, control, word))
 }
 
-fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
+fn perform(task: &ExportTask, control: &Control, word: &Receiver<()>) -> Result<(), Stop> {
     let cancel = &control.cancel;
     let project = task.montage()?;
     // Движения под звук нужны уже первому снимку монтажа: по нему видно, что показать.
@@ -246,7 +255,7 @@ fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
     };
     let timeline = timeline.in_shape_of(settings.size, spare);
     let mut report = |done| report(cleaned + (1.0 - cleaned) * done);
-    write_down(&project, &physics, cancel, &mut report, |watch| {
+    write_down(&project, &physics, (cancel, word), &mut report, |watch| {
         let errand = ExportErrand::default();
         export_for(errand, &gpu, &timeline, &settings, cancel, watch)
     })
@@ -257,7 +266,7 @@ fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
 fn write_down(
     project: &Project,
     physics: &PhysicsWatch,
-    cancel: &AtomicBool,
+    (cancel, word): (&AtomicBool, &Receiver<()>),
     report: &mut dyn FnMut(f64),
     export: impl FnOnce(&mut dyn ExportWatch) -> Result<(), EngineError>,
 ) -> Result<(), Stop> {
@@ -265,6 +274,7 @@ fn write_down(
         progress: report,
         cancel,
         physics: PhysicsGuard::new(physics, cancel),
+        word,
     };
     // Инструменты, которые отвечают на удары, дождались расчёта, ещё когда собирали монтаж: бывает, что рисовать уже и незачем.
     let written = if telling.physics.may_go_on() {
@@ -293,6 +303,8 @@ struct Telling<'a> {
     progress: &'a mut dyn FnMut(f64),
     cancel: &'a AtomicBool,
     physics: PhysicsGuard<'a>,
+    /// Сюда приходит слово редактора о переезде.
+    word: &'a Receiver<()>,
 }
 
 impl ExportWatch for Telling<'_> {
@@ -308,6 +320,11 @@ impl ExportWatch for Telling<'_> {
         if self.physics.may_go_on() {
             (self.progress)(done);
         }
+    }
+
+    /// Право на файл сверяет редактор: помощник о правах не знает. Закрытый канал — слова не будет.
+    fn may_place(&mut self) -> bool {
+        send(&HelperMessage::ReadyToPlace).is_ok() && self.word.recv().is_ok()
     }
 }
 

@@ -91,7 +91,7 @@ fn a_new_copy_that_grew_old_while_it_was_written_is_withdrawn() {
     let kept = std::thread::scope(|scope| {
         let keeping = scope.spawn(|| {
             let places = desk.home.safe_places();
-            places.keep(&Arc::new(late), Lifetime::Lasting, &|| Duration::MAX)
+            places.keep_alone(&Arc::new(late), Lifetime::Lasting, &|| Duration::MAX)
         });
         written.recv().expect("копию не записали");
         assert!(folder.join("Untitled.fcreator").exists());

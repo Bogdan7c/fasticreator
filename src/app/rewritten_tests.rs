@@ -5,9 +5,8 @@ use super::{
 };
 use crate::{
     editor::DocumentOrigin,
-    model::{ids::MediaId, media::MediaSource, project::Project},
+    model::{ids::MediaId, media::MediaSource, per_row::Whereabouts, project::Project},
     project_file::{LostFile, encode, load_document},
-    session::services::media::pages::followed::Whereabouts,
     test_support::{TempDir, tone},
 };
 use media_engine::timeline::SeenContents;

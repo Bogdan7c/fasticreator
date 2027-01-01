@@ -39,6 +39,7 @@ use std::{
 mod copies;
 mod late;
 mod meanwhile;
+mod offered;
 mod opening;
 mod parting;
 
@@ -541,12 +542,9 @@ fn a_copy_that_becomes_the_file_of_the_project_is_not_cleaned_away() {
     desk.clean_up();
     assert_eq!(markers_in(&path), marks);
     assert!(desk.home.is_at(&path) && desk.home.rescued_from().is_none());
-    let beside = std::fs::read_dir(path.parent().unwrap()).unwrap();
-    let notes = beside.filter(|entry| {
-        let name = entry.as_ref().unwrap().file_name();
-        name.to_string_lossy().ends_with(".note")
-    });
-    assert_eq!(notes.count(), 0, "записка была о копии, а её больше нет");
+    desk.home.let_go();
+    let untold = desk.home.safe_places().untold(&[]);
+    assert!(untold.is_empty(), "это уже не копия: {untold:?}");
 }
 
 /// Копию положили, а рассказать о ней проекту не успели: поверх неё его уже записали. Копией она не считается и тогда.
@@ -584,9 +582,10 @@ fn a_copy_that_was_not_written_leaves_no_blank() {
     let name = "work.fcreator";
     for (inside, is_left) in [("", false), ("their work", true)] {
         let path = desk.file(name);
+        let work = Work::of(&desk.host, &desk.home);
+        let copy = KeptCopy::in_a_blank(path.clone(), &work).unwrap();
         std::fs::write(&path, inside).unwrap();
-        let work = Work::of(&desk.host, &desk.home).that_cannot_be_written();
-        KeptCopy::put(path.clone(), &work).unwrap_err();
+        copy.has_not_landed();
         assert_eq!(path.exists(), is_left, "{inside:?}");
     }
 }

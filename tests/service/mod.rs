@@ -203,7 +203,9 @@ impl Machine {
 }
 
 pub fn command_at(home: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_fasticreator"));
+    let program = env!("CARGO_BIN_EXE_fasticreator").into();
+    let tree = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut command = Command::new(engine::test_program::editor(program, tree));
     command.env("HOME", home).env_remove("TMPDIR");
     for (variable, folder) in [
         ("XDG_CONFIG_HOME", "config"),

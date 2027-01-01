@@ -2,11 +2,12 @@
 //! же, что сохранила рука в окне. Заявленное различие одно: ветка, заведённая программой, помнит, кто её завёл (`made_by`), а
 //! заведённая хозяином в окне — нет.
 //!
-//! Программу берут рядом с проверкой — ту, что собрана вместе со всем пакетом; под `--bin` это собранное раньше.
+//! Программу берут рядом с проверкой; старую или собранную не для проверок стенд не берёт ([`engine::test_program`]).
 use super::{
     intents::{self, Intent},
     stand,
     start::Start,
+    without_marks,
 };
 use client::{Client, Entrance, Local, Settings};
 use document::{
@@ -26,12 +27,8 @@ pub(super) const PATIENCE: Duration = Duration::from_secs(60);
 fn program() -> PathBuf {
     let own = std::env::current_exe().unwrap();
     let built = own.parent().and_then(Path::parent).unwrap();
-    let path = built.join("fasticreator");
-    assert!(
-        path.exists(),
-        "программа не собрана: cargo build -p fasticreator"
-    );
-    path
+    let tree = Path::new(env!("CARGO_MANIFEST_DIR"));
+    engine::test_program::editor(built.join("fasticreator"), tree)
 }
 
 /// Команда программы с личными папками внутри `home`: настроек и подключений человека она не видит.
@@ -152,21 +149,19 @@ fn one_file_by_hand_and_by_the_service(intent: &Intent) {
     let by_hand = stand::saved_by_hand(intent, &start, &from);
     let by_service = left_by_the_service(intent, &start, &from);
     // Сообщение короткое: разницу смотрят по словам, а не по тысяче байт.
-    let (hand, service) = (
-        String::from_utf8_lossy(&by_hand),
-        String::from_utf8_lossy(&by_service),
-    );
+    let words_of = |file: Vec<u8>| without_marks(&String::from_utf8(file).unwrap());
+    let (hand, service) = (words_of(by_hand), words_of(by_service));
     let differing = hand
         .lines()
         .zip(service.lines())
         .enumerate()
         .find(|(_, (one, other))| one != other);
     assert!(
-        by_hand == by_service,
+        hand == service,
         "{}: файлы разошлись ({} и {} байт), первая разная строка: {differing:?}",
         intent.name,
-        by_hand.len(),
-        by_service.len()
+        hand.len(),
+        service.len()
     );
 }
 

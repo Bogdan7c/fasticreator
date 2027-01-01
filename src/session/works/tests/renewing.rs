@@ -4,13 +4,13 @@ use crate::test_support::tone;
 use crate::{
     model::{
         media::{MediaContentKey, MediaSource},
+        per_row::Whereabouts,
         time::TICKS_PER_SECOND,
     },
     session::{
         services::media::{
             check::CHECK,
             fake::FakeVoices,
-            pages::followed::Whereabouts,
             renew::{LengthIs, RENEW, Renewal},
         },
         works::{

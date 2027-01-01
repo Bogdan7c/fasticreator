@@ -2,16 +2,37 @@
 //!
 //! Папка рядом с проектом принадлежит человеку, и в ней бывает что угодно. Поэтому убирают только то, в чём уверены: имя, какое давала прежняя версия, начало нашего файла, давно не
 //! тронуто, и того, кто писал, уже нет. Не сошлось хоть одно — файл остаётся.
-use super::{head::Edition, shelf::is_first_name};
+use super::{
+    head::Edition,
+    shelf::{EXTENSION, is_first_name, is_name},
+};
 use std::{
     fs::{self, DirEntry, File},
     io::{self, Read as _},
-    path::Path,
+    path::{Path, PathBuf},
     time::Duration,
 };
 
 /// Конец имени, под которым прежняя версия писала файл. Полностью оно было «отпечаток.номер процесса-part».
 const UNFINISHED: &str = "-part";
+
+/// Конец имени испорченного файла, который отставили, чтобы на его место встал новый. Полностью оно «имя файла.номер процесса-aside».
+const ASIDE: &str = "-aside";
+
+/// Куда отставляют испорченный файл: в той же папке, под именем, которого показ не прочтёт.
+pub(super) fn aside_of(place: &Path) -> PathBuf {
+    let name = place.file_stem().unwrap_or_default().to_string_lossy();
+    place.with_file_name(format!("{name}.{}{ASIDE}", std::process::id()))
+}
+
+/// Решает судьбу отставленного файла: место занял новый — прежний больше ни к чему, не занял — прежний возвращается.
+pub(super) fn settle_aside(former: &Path, place: &Path) -> io::Result<()> {
+    if place.try_exists()? {
+        fs::remove_file(former)
+    } else {
+        fs::rename(former, place)
+    }
+}
 
 /// Живой писатель дополнял свой файл каждые несколько секунд. Не настройка: видно это только по месту на диске.
 const ABANDONED: Duration = Duration::from_secs(600);
@@ -29,6 +50,7 @@ pub(super) fn sweep(folder: &Path) -> usize {
     };
     let mut removed = 0;
     for file in files.flatten() {
+        give_back(&file);
         // Не разобрались, чьё это, — значит, чужое.
         if !is_abandoned(&file).unwrap_or(false) {
             continue;
@@ -39,6 +61,24 @@ pub(super) fn sweep(folder: &Path) -> usize {
         }
     }
     removed
+}
+
+/// Программу закрыли, пока новый файл вставал на место испорченного. Не встал — прежний возвращается, встал — прежний больше ни к чему.
+fn give_back(file: &DirEntry) {
+    let name = file.file_name();
+    let former = name.to_str().and_then(|name| {
+        let (name, writer) = name.strip_suffix(ASIDE)?.split_once('.')?;
+        let writer: u32 = writer.parse().ok()?;
+        (is_name(name) && !is_alive(writer)).then_some(name)
+    });
+    let Some(former) = former else {
+        return;
+    };
+    let path = file.path();
+    let place = path.with_file_name(former).with_extension(EXTENSION);
+    if let Err(error) = settle_aside(&path, &place) {
+        eprintln!("{} так и лежит в стороне: {error}", path.display());
+    }
 }
 
 fn is_abandoned(file: &DirEntry) -> io::Result<bool> {
@@ -131,5 +171,25 @@ mod tests {
             assert!(path.exists(), "{}", path.display());
         }
         assert_eq!(sweep(&folder.path().join("no such folder")), 0);
+    }
+    /// Программа упала, пока меняла испорченный файл на новый. Не успел новый встать — прежний возвращается, успел — уходит. Пока она жива, его не трогают.
+    #[test]
+    fn a_file_set_aside_is_not_lost() {
+        let folder = TempDir::new("abandoned-aside");
+        let aside = |key: &str, writer: u32| {
+            let name = format!("{key}.{writer}{ASIDE}");
+            aged(&folder, &name, key.as_bytes())
+        };
+        let [alone, replaced, alive] = ["00000000000000aa", "00000000000000ab", "00000000000000ac"];
+        aside(alone, NOBODY);
+        aside(replaced, NOBODY);
+        let kept = aside(alive, std::process::id());
+        let place = |key: &str| folder.path().join(key).with_extension(EXTENSION);
+        fs::write(place(replaced), "новый").unwrap();
+        sweep(folder.path());
+        assert_eq!(fs::read_to_string(place(alone)).unwrap(), alone);
+        assert_eq!(fs::read_to_string(place(replaced)).unwrap(), "новый");
+        assert!(kept.exists() && !place(alive).exists());
+        assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 3);
     }
 }

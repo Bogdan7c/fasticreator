@@ -11,12 +11,13 @@ use crate::{
     model::window_view::WindowView,
     project_file::{
         Consent, CounterError, FileTrouble, NotStored, OwnFile, PreparedFile, ProjectRecord,
-        ProjectWriter, WriteError,
+        ProjectWriter, WorkMarks, WriteError,
     },
 };
 use kernel::{Cause, Host, ProjectSave, ProjectTurn};
 use std::{
-    path::PathBuf,
+    io,
+    path::{Path, PathBuf},
     sync::{Arc, OnceLock},
     time::SystemTime,
 };
@@ -47,6 +48,8 @@ pub(super) struct WholeSave {
     /// Все ветки, снятые разом.
     pub(super) begin: ProjectSave,
     pub(super) view: WindowView,
+    /// Какая работа в снимок вошла.
+    marks: WorkMarks,
     physics: PhysicsLeft,
     /// Собирают его один раз.
     ready: OnceLock<Ready>,
@@ -136,10 +139,15 @@ impl Saving {
 }
 
 impl WholeSave {
-    pub(super) const fn new(begin: ProjectSave, view: WindowView, physics: PhysicsLeft) -> Self {
+    pub(super) fn new(
+        begin: ProjectSave,
+        (view, marks): (WindowView, WorkMarks),
+        physics: PhysicsLeft,
+    ) -> Self {
         Self {
             begin,
             view,
+            marks,
             physics,
             ready: OnceLock::new(),
         }
@@ -158,7 +166,7 @@ impl WholeSave {
         self.ready.get_or_init(|| {
             let physics_left_at = self.physics.ask_the_disk();
             let record = ProjectRecord::of_project(&self.begin.snapshot, self.begin.identity);
-            let record = record.seen_as(self.view);
+            let record = record.seen_as(self.view).marked(&self.marks);
             let record = record.with_variants(&self.begin.variants);
             Ready {
                 text: PreparedFile::of(record.with_physics_left_at(&physics_left_at)),
@@ -180,8 +188,20 @@ impl PhysicsLeft {
 
     fn ask_the_disk(&self) -> Vec<PathBuf> {
         let left = self.leaves.iter();
-        let left = left.filter(|file| folder_beside(file).is_dir());
+        let left = left.filter(|file| may_have_physics(file));
         self.at.iter().chain(left).cloned().collect()
+    }
+}
+
+/// Могла ли рядом с этим файлом проекта остаться физика. Папки нет, а сам проект на месте — её там и не было. Нет и проекта, или диск не отвечает — он, скорее всего, отключён: о таком месте
+/// помнят, иначе после перезапуска спросить о нём будет не у кого.
+fn may_have_physics(project: &Path) -> bool {
+    match std::fs::metadata(folder_beside(project)) {
+        Ok(folder) => folder.is_dir(),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            !project.try_exists().unwrap_or(false)
+        }
+        Err(_) => true,
     }
 }
 

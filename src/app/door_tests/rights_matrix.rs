@@ -92,6 +92,7 @@ const DECLARED: &[(&str, &[Right])] = &[
     ("sound.route", &[Right::ReadSound]),
     ("project.problems", &[Right::ReadProject]),
     ("motion.heard", &[Right::ReadProject]),
+    ("graphic.rows", &[Right::ReadContent]),
     ("models.list", &[Right::ReadTelemetry]),
     ("settings.list", &[Right::ReadSettings]),
     ("settings.get", &[Right::ReadSettings]),

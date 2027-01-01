@@ -21,10 +21,10 @@ fn tour() -> Command {
     let own = std::env::current_exe().unwrap();
     let built = own.parent().and_then(|deps| deps.parent()).unwrap();
     let path: PathBuf = built.join("examples").join("tour");
-    assert!(
-        path.exists(),
-        "пример не собран: cargo build -p client --examples"
-    );
+    let own = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/client/examples/tour.rs");
+    if let Err(why) = engine::test_program::is_fresh(&path, &own) {
+        panic!("пересоберите пример: cargo build -p client --examples ({why})");
+    }
     Command::new(path)
 }
 

@@ -48,8 +48,10 @@ impl EditorApp {
         }
         // Запись идёт минутами после ответа. Права сверяют здесь, пока просьба ждала окна, и дальше — каждый кадр и перед дублем.
         let unasked = || Refusal::new(RefusalCode::Forbidden).because(reasons::NOT_GRANTED);
-        let permit = by.permit.as_deref().ok_or_else(unasked)?;
-        let allowed = self.controller.host().warrant_on(permit)?;
+        let allowed = by.allowed.clone().ok_or_else(unasked)?;
+        if let Some(refusal) = self.controller.host().lapse_of(&allowed) {
+            return Err(refusal);
+        }
         self.start_voice_recording(StartedBy::Program {
             connector: connector.id,
             allowed,

@@ -51,6 +51,19 @@ fn wait_for_balance(client: &Client) {
     }
 }
 
+/// Ждёт, пока работа этого рода кончится в ядре. Кадров окна не даёт.
+fn wait_for_end(client: &Client, kind: &str) {
+    let deadline = Instant::now() + PATIENCE;
+    let is_over = |job: &Job| job.kind == kind && job.state.is_over();
+    while !client.situation().unwrap().jobs.iter().any(is_over) {
+        assert!(
+            Instant::now() < deadline,
+            "работа {kind} так и не кончилась"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 fn turn(client: &Client, track: u64, volume: f64) {
     let revision = client.situation().unwrap().revision;
     let edit = client.edit(Place::root(VariantId(1)), revision);
@@ -241,6 +254,26 @@ fn a_file_found_by_a_program_is_not_lost_for_the_window() {
     bench.window.wait_until("файл на месте", |window| {
         window.app().save.unresolved_sources().is_empty()
     });
+    let shown = bench.window.app().document().media_source(media).unwrap();
+    assert_eq!(
+        shown.asset_path(),
+        std::fs::canonicalize(&found).unwrap().to_str()
+    );
+}
+
+/// Замена кончилась посреди кадра, когда новости окно уже прочитало. Пока документ окна показывает прежний файл, о готовом не говорят.
+#[test]
+fn a_relink_is_not_told_before_the_window_shows_it() {
+    let (mut bench, helper, media, found) = with_a_lost_file();
+    bench.window.app().request_relink(media, &found);
+    // Кадров нет: окно о конце работы не читает, а служба его доводит.
+    wait_for_end(&helper, "media.source.relink");
+    bench.window.app().follow_relinks();
+    assert_ne!(notice(&mut bench), "Media relinked.");
+    bench.window.wait_until("файл проверен", |window| {
+        window.app().relinks.is_empty()
+    });
+    assert_eq!(notice(&mut bench), "Media relinked.");
     let shown = bench.window.app().document().media_source(media).unwrap();
     assert_eq!(
         shown.asset_path(),

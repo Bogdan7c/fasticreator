@@ -211,7 +211,7 @@ pub mod fake {
             time::{TICKS_PER_SECOND, Time, TimeRange},
         },
         session::{
-            services::ahead::physics::place::{Documents, Hold, Homestead},
+            services::ahead::physics::place::{Documents, Evidence, Hold, Homestead, NoDocuments},
             works::{DraftBook, proof, proof_kinds as kinds},
         },
         test_support::{DirectEdits as _, TempDir},
@@ -379,13 +379,17 @@ pub mod fake {
             Ok(Hold::new(folder, ProjectTurn::FIRST, true, ()))
         }
 
-        fn documents(&self) -> Option<Documents> {
-            Some(Documents {
-                project: ProjectTurn::FIRST,
+        fn documents(&self, _: &Hold) -> Result<Documents, NoDocuments> {
+            Ok(Documents {
                 variants: vec![(VariantId::MAIN, self.film.clone())],
                 past: Vec::new(),
                 neighbours: Vec::new(),
+                evidence: Evidence::of(&()),
             })
+        }
+
+        fn is_as_seen(&self, _: &Hold, _: Evidence) -> bool {
+            true
         }
 
         fn has_arrived(&self, _: &Path) {}

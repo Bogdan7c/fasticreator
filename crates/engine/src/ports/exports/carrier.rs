@@ -162,7 +162,7 @@ impl Carrier {
             return Some(Duration::ZERO);
         };
         self.guard_sources(&host, &mut carried);
-        {
+        let awaits_word = {
             let mut queue = self.desk.queue();
             if carried.run.should_stop() {
                 queue.cancel_attempt(&carried.attempt);
@@ -179,6 +179,10 @@ impl Carrier {
             } else if carried.heard.at.elapsed() >= self.patience {
                 queue.give_up(&carried.attempt);
             }
+            queue.awaits_word(&carried.attempt)
+        };
+        if awaits_word {
+            self.answer_the_helper(&host, &carried);
         }
         let outcome = match carried.attempt.phase() {
             ExportPhase::Queued | ExportPhase::Cancelling => None,
@@ -215,6 +219,18 @@ impl Carrier {
         end(&host, carried.run, outcome);
         self.desk.tell_if_empty();
         Some(Duration::ZERO)
+    }
+
+    /// Помощник дописал и ждёт слова. Право сверяют в этот самый миг: отозванное раньше в файл не ляжет.
+    fn answer_the_helper(&self, host: &Host, carried: &Carried) {
+        // Ядро спрашивают без замка очереди.
+        let is_wanted = host.is_still_wanted(&carried.run);
+        let mut queue = self.desk.queue();
+        if is_wanted {
+            queue.give_word(&carried.attempt);
+        } else {
+            queue.cancel_attempt(&carried.attempt);
+        }
     }
 
     /// Пока видео пишется, могли открыть проект, который стоит на заменяемом файле, или добавить этот файл в монтаж. Тогда видео останавливают: своё место оно займёт в самом конце.
@@ -289,6 +305,7 @@ impl Carrier {
             .caused_by(trace::RevisionId::new(revision.0))
             .value(trace::Value::count(frames))
             .send();
+        queue.guard(enlisted.attempt());
         self.carried = Some(Carried {
             frames,
             run,

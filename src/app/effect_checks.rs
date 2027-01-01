@@ -50,7 +50,8 @@ impl EffectChecks {
         known.standing(effect)
     }
 
-    fn is_asked(&self, effect: &Effect) -> bool {
+    /// Ждут ли ещё ответа на просьбу проверить его снова.
+    pub(super) fn is_asked(&self, effect: &Effect) -> bool {
         let mut asked = self.asked.iter();
         asked.any(|own| own.effect.fingerprint() == effect.fingerprint())
     }
@@ -195,6 +196,8 @@ impl EditorApp {
         {
             assert!(std::time::Instant::now() < deadline, "проба не кончается");
             std::thread::sleep(Duration::from_millis(1));
+            // Кадр сначала читает новости: без этого готовую работу окно так и не назовёт готовой.
+            self.follow_others();
             self.follow_effect_trials();
         }
     }

@@ -5,11 +5,14 @@
 //!
 //! | Модуль | За что отвечает |
 //! | --- | --- |
+//! | `checking` | Строка целиком: её картинка и слова, которые не помещаются |
 //! | `matching` | Какую колонку взять ручке, если человек не выбрал сам |
 //! | `names` | Имя файла каждой строки по образцу |
+mod checking;
 mod matching;
 mod names;
 
+pub use checking::{RowCheck, Whereabouts, media_at};
 pub use matching::matched_columns;
 pub use names::{NameTemplate, usual_template};
 
@@ -47,6 +50,8 @@ pub enum FoundPicture {
     /// Файл есть на диске, но в библиотеку его ещё не ввезли.
     OnDisk(PathBuf),
     Missing,
+    /// Лежит ли она на диске, неизвестно: на него ещё не смотрели или смотреть не дали.
+    Unseen,
 }
 
 /// Что не так со строкой.
@@ -65,6 +70,10 @@ pub enum Trouble {
         knob: String,
     },
     PictureMissing {
+        file: String,
+    },
+    /// Есть ли такая картинка, неизвестно.
+    PictureUnseen {
         file: String,
     },
     /// Картинку надо сначала ввезти.
@@ -94,6 +103,7 @@ impl Trouble {
         match self {
             Self::Shrinks { .. } | Self::BeyondFrame { .. } | Self::Empty { .. } => false,
             Self::PictureMissing { .. }
+            | Self::PictureUnseen { .. }
             | Self::PictureOutside { .. }
             | Self::TwoWays { .. }
             | Self::SpreadsheetError { .. }
@@ -174,6 +184,9 @@ pub fn fill_row(
                 FoundPicture::InLibrary(media) => Ok(OutsideValue::Picture(media)),
                 FoundPicture::OnDisk(file) => Err(Trouble::PictureOutside { file }),
                 FoundPicture::Missing => Err(Trouble::PictureMissing {
+                    file: cell.to_owned(),
+                }),
+                FoundPicture::Unseen => Err(Trouble::PictureUnseen {
                     file: cell.to_owned(),
                 }),
             },

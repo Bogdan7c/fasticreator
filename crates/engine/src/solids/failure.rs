@@ -44,6 +44,8 @@ impl WorkError {
 /// Велела ли проверка сорвать этот расчёт прямо сейчас.
 #[cfg(any(test, feature = "test-support"))]
 pub(super) fn staged(course: &Course) -> Result<(), WorkError> {
+    // Метка обязана лечь в программу: по ней проверки узнают, что сбои в ней есть.
+    std::hint::black_box(on_purpose::MARK);
     let done = course.progress().steps().len();
     assert!(
         !course
@@ -76,6 +78,8 @@ pub mod on_purpose {
         sync::{Mutex, PoisonError},
     };
 
+    /// По этим байтам проверки отличают программу с подставными сбоями ([`test_program`](crate::test_program)).
+    pub const MARK: &str = "~fasticreator: подставные сбои физики";
     const ALWAYS: &str = "Физика сорвётся на шаге ";
     const ONCE: &str = "Физика один раз сорвётся на шаге ";
     const CRASH: &str = "Поток физики упадёт на шаге ";

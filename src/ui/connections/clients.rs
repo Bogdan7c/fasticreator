@@ -7,6 +7,7 @@ use crate::{
     ui::settings::rows::hint,
 };
 use egui::Ui;
+use kernel::Ruling;
 use protocol::{ClientRule, Decision, Right};
 
 /// Имя программа сказала сама, поэтому оно второстепенно.
@@ -107,8 +108,8 @@ fn narrowing(
         if own == Decision::Allow || program.can_be_lifted {
             choices.push((RightChoice::Allow, "Yes"));
         }
-        let chosen = rights::choice_of(his.decision);
-        if let Some(choice) = rights::switch_row(ui, config, right, &choices, Some(chosen)) {
+        let chosen = shown_choice(his);
+        if let Some(choice) = rights::switch_row(ui, config, right, &choices, chosen) {
             asked.push(ConnectionsAction::Ask(DoorAction::SetClientRule {
                 client: client.id,
                 right,
@@ -130,10 +131,22 @@ fn narrowing(
             }
             _ => None,
         };
+        if chosen.is_none() {
+            hint(ui, config, words::MIXED_ANSWERS);
+        }
         if let Some(why) = why {
             hint(ui, config, why);
         }
     });
+}
+
+/// Что отмечено на переключателе подключения. `None` — строки говорят разное, и одним ответом за все не скажешь.
+fn shown_choice(his: &Ruling) -> Option<RightChoice> {
+    let rows = his.grants.iter();
+    match rights::across(rows.map(|own| rights::choice_of(own.decision))) {
+        rights::Across::Mixed => None,
+        _ => Some(rights::choice_of(his.decision)),
+    }
 }
 
 /// Выбор того же, что у программы, снимает отдельное решение. «Yes» сверх неё — разрешение до отключения.
@@ -174,5 +187,29 @@ mod tests {
         );
         assert_eq!(rule(Choice::Ask, Decision::Allow), ClientRule::Ask);
         assert_eq!(rule(Choice::Deny, Decision::Allow), ClientRule::Deny);
+    }
+
+    /// Разные ответы в разных ветках одним отмеченным сегментом не показывают.
+    #[test]
+    fn a_mixed_answer_marks_no_segment() {
+        let row = |decision| protocol::Grant {
+            right: Right::ReadSound,
+            decision,
+            scope: protocol::Scope::default(),
+        };
+        let mut his = Ruling {
+            right: Right::ReadSound,
+            decision: Decision::Allow,
+            because: kernel::Because::Granted,
+            origin: None,
+            grants: vec![row(Decision::Allow), row(Decision::Deny)],
+            bytes_left: None,
+            can_be_lifted: false,
+        };
+        assert_eq!(shown_choice(&his), None);
+        his.grants.truncate(1);
+        assert_eq!(shown_choice(&his), Some(RightChoice::Allow));
+        his.grants.clear();
+        assert_eq!(shown_choice(&his), Some(RightChoice::Allow));
     }
 }

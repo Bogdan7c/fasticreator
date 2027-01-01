@@ -6,10 +6,11 @@ use kernel::{ProjectTurn, reasons};
 use protocol::{Refusal, RefusalCode, VariantId};
 use std::{
     any::Any,
+    hash::{DefaultHasher, Hash, Hasher as _},
     path::{Path, PathBuf},
 };
 
-/// Право на это место. Пока ответ жив, файл проекта за нами, и другое окно туда не пишет.
+/// Право на это место. Пока ответ жив, файл проекта и папка рядом с ним за нами: другое окно, хотя бы и с соседним проектом, ничего туда не кладёт и ничего оттуда не убирает.
 pub struct Hold {
     pub folder: PathBuf,
     /// Который это проект по счёту.
@@ -38,13 +39,35 @@ impl Hold {
 
 /// Документы, которым файлы рядом могут быть нужны.
 pub struct Documents {
-    pub project: ProjectTurn,
     /// Ветки, какими они лежат в файле и какие они сейчас.
     pub variants: Vec<(VariantId, Project)>,
     /// Всё, к чему ещё можно вернуться отменой или повтором.
     pub past: Vec<PastWork>,
     /// Чужая работа, у которой эта папка общая с нашей.
     pub neighbours: Vec<Neighbour>,
+    /// Каким всё это было, когда начали смотреть.
+    pub evidence: Evidence,
+}
+
+/// Приметы всего, по чему решают, чьи это файлы: работы проекта, его файла и соседей. Стали другими — решают заново.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Evidence(u64);
+
+impl Evidence {
+    pub fn of(seen: &impl Hash) -> Self {
+        let mut print = DefaultHasher::new();
+        seen.hash(&mut print);
+        Self(print.finish())
+    }
+}
+
+/// Почему не узнать, кому нужны файлы.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoDocuments {
+    /// Сессии уже нет.
+    Gone,
+    /// Проект тем временем сохранили в другом месте. По новому о прежней папке не судят: соседи у неё свои.
+    Moved,
 }
 
 /// Чужая работа, физика которой лежит в той же папке: проект, который назван так же, как наш, и отличается одним расширением («Trip.fcut» рядом с «Trip.fcreator», а папка у обоих — «Trip Physics»),
@@ -72,8 +95,11 @@ pub trait Homestead: Send + Sync {
     /// Берут право ненадолго, на само дело: пока пишут минутами, проект вправе переехать. Отказ — проект ещё не записан или писать его сейчас не нам.
     fn hold(&self) -> Result<Hold, Refusal>;
 
-    /// `None` — сессии уже нет.
-    fn documents(&self) -> Option<Documents>;
+    /// Кому могут быть нужны файлы этой папки.
+    fn documents(&self, held: &Hold) -> Result<Documents, NoDocuments>;
+
+    /// Всё ли осталось, каким было, когда решали. Спрашивают перед каждым удалением: между решением и делом соседа могли открыть, а монтаж — поправить.
+    fn is_as_seen(&self, held: &Hold, evidence: Evidence) -> bool;
 
     /// Всё, что лежало в этой папке, теперь рядом с проектом. В файле её больше не помнят.
     fn has_arrived(&self, from: &Path);
@@ -120,8 +146,12 @@ impl Homestead for NoHome {
         Err(Refusal::new(RefusalCode::Unavailable).because(reasons::PROJECT_NOT_NAMED))
     }
 
-    fn documents(&self) -> Option<Documents> {
-        None
+    fn documents(&self, _: &Hold) -> Result<Documents, NoDocuments> {
+        Err(NoDocuments::Gone)
+    }
+
+    fn is_as_seen(&self, _: &Hold, _: Evidence) -> bool {
+        false
     }
 
     fn has_arrived(&self, _: &Path) {}

@@ -10,6 +10,7 @@ use crate::{
     cache_making::{CacheEvent, CacheTask, FramesTask, Stop, WeighTask, fake::FakeState},
     engine::{
         ahead::frames::{FrameShelves, Readiness},
+        cache_care::CacheUsage,
         frame_costs::{FrameCosts, SeenAs},
     },
     model::time::{Time, TimeRange},
@@ -139,6 +140,16 @@ impl Bench {
         );
     }
 
+    /// Кеш заполнен до предела, и убрать из него нечего. Или место появилось.
+    fn fills_cache(&mut self, is_full: bool) {
+        let app = self.window.app();
+        let mut usage = CacheUsage::default();
+        if is_full {
+            usage.0[0] = app.workspace().settings().storage.limit();
+        }
+        app.engine_ports.cache().fill().knows(usage);
+    }
+
     /// Чего быть не должно, тому дают время случиться.
     fn stays_with(&mut self, started: usize) {
         self.wait();
@@ -262,6 +273,34 @@ fn by_hand_renders_the_range_that_was_asked_for() {
     assert_eq!(ready, ReadyFrames::Ignored);
 }
 
+/// Отрезку не хватило места, и просьба ждёт его без работы. Снимают её той же кнопкой, что и любую работу, и появившееся место её уже не будит.
+#[test]
+fn a_range_that_waits_for_room_is_stopped_by_its_button() {
+    let mut bench = Bench::new("frames-no-room");
+    bench.set(|settings| settings.frames = FrameChoice::ByHand);
+    bench.stays_with(0);
+    bench.fills_cache(true);
+    bench.window.seek(6.5);
+    bench.window.press(Modifiers::NONE, Key::I);
+    bench.window.press(Modifiers::CTRL, Key::Slash);
+    until(
+        &mut bench.window,
+        "просьбы без места",
+        |window| {
+            let told = window
+                .harness
+                .query_by_label_contains("waiting for space in the cache");
+            told.is_some()
+        },
+    );
+    bench.window.click("Stop: Preparing the montage");
+    until(&mut bench.window, "снятой просьбы", |window| {
+        window.app().state.works.is_empty()
+    });
+    bench.fills_cache(false);
+    bench.stays_with(0);
+}
+
 fn playback(bench: &mut Bench) -> ReadyFrames {
     let app = bench.window.app();
     app.fake_playback().state().sources.frames.clone()
@@ -314,10 +353,7 @@ fn a_hand_on_a_slider_makes_the_work_wait_and_a_full_cache_stops_it() {
     bench.wait();
     until(&mut bench.window, "помощник продолжил", is_held(false));
 
-    let limit = bench.window.app().workspace().settings().storage.limit();
-    let mut usage = crate::engine::cache_care::CacheUsage::default();
-    usage.0[0] = limit;
-    bench.window.app().engine_ports.cache().fill().knows(usage);
+    bench.fills_cache(true);
     let started = bench.maker().started.len();
     bench.window.harness.step();
     bench.maker().events = vec![CacheEvent::Ended(Err(Stop::from("No space".to_owned())))];

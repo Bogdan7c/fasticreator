@@ -6,7 +6,6 @@
 //! У старых проектов примет нет. Тогда файл читают целиком: длина и потоки те же — примету дописывают молча, другие — значит, и файл другой.
 use super::{
     known_files::{Checked, KnownFiles},
-    pages::followed::Whereabouts,
     renew::{Read, sources_of},
 };
 use crate::{
@@ -15,6 +14,7 @@ use crate::{
         ids::MediaId,
         knowledge::Knowledge,
         media::MediaSource,
+        per_row::Whereabouts,
         project::{Place, Project},
     },
     session::{

@@ -80,6 +80,7 @@ use stands::{
     Stumbling, Surveying, Teaching,
 };
 use std::{
+    path::Path,
     sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     time::{Duration, Instant},
 };
@@ -344,8 +345,28 @@ impl Bench {
     }
 
     fn guest(&self, name: &str, rights: &[Right]) -> Link {
+        self.guest_with(name, allowing(rights))
+    }
+
+    /// То же, но файлы ему открыты только в этой папке.
+    fn guest_in(&self, name: &str, rights: &[Right], folder: &Path) -> Link {
+        let grants = rights.iter().map(|right| {
+            let mut scope = anywhere(*right);
+            if !scope.folders.is_empty() {
+                scope.folders = vec![folder.display().to_string()];
+            }
+            Grant {
+                right: *right,
+                decision: Decision::Allow,
+                scope,
+            }
+        });
+        self.guest_with(name, Rights::read(&DiskFiles, grants.collect()))
+    }
+
+    fn guest_with(&self, name: &str, rights: Rights) -> Link {
         let connector = ConnectorId::new(name).unwrap();
-        self.host.load_rights(&connector, allowing(rights)).unwrap();
+        self.host.load_rights(&connector, rights).unwrap();
         let joined = self.host.session().connect(Arrival {
             greeting: Greeting {
                 version: protocol::VERSION,

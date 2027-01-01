@@ -1,10 +1,13 @@
 //! Слова о работе, которой не место в своём файле.
 use crate::{
-    ending::NotSafe,
     refusal_words::not_kept_text,
-    session::{project::Lost, services::media::unfinished::FoundVoice},
+    session::{
+        project::{Lost, NotSafe, Offered},
+        services::media::unfinished::FoundVoice,
+    },
+    ui::when::when,
 };
-use std::path::{Path, PathBuf};
+use std::{path::Path, time::SystemTime};
 
 pub const CHANGED_OUTSIDE_TITLE: &str = "This file was changed by another program.";
 /// Чего стоит каждый ответ: два из трёх оставляют чью-то работу.
@@ -29,6 +32,15 @@ pub const LOCK_UNREADABLE_STATE: &str = "Locked by another user";
 
 /// Открыли копию спасённой работы.
 pub const RESCUED_HINT: &str = "It has no file of its own until you save it.";
+
+/// То же, а файл, где она жила, записали уже после неё.
+pub const RESCUED_IS_OLDER_HINT: &str = "The file it came from is newer than this copy, so it gets a name of its own until you \
+     save it.";
+
+/// Имя спасённой работы, под прежним именем которой лежит работа поновее.
+pub fn rescued_name(name: &str) -> String {
+    format!("{name} (recovered)")
+}
 
 pub const HOMELESS_TITLE: &str = "Your work could not be saved anywhere.";
 pub const ONLY_FOR_NOW_TITLE: &str = "Your work is kept only until the computer restarts.";
@@ -128,6 +140,15 @@ pub fn homeless_words(why: &NotSafe) -> HomelessWords {
     }
 }
 
+/// Страховочной копии нет места. Работа пока только в памяти, и человек должен об этом знать.
+pub fn no_safety_copy_text(why: &NotSafe) -> String {
+    let (NotSafe::Nowhere(why) | NotSafe::UntilRestart { why, .. }) = why;
+    format!(
+        "No safety copy of your work: {}. Save the project to keep it.",
+        not_kept_text(why)
+    )
+}
+
 pub fn lost_work_text(lost: &[&Lost]) -> String {
     let lines = lost
         .iter()
@@ -141,22 +162,23 @@ pub const SHOW_IN_FOLDER: &str = "Show in folder";
 /// Копия остаётся, и о ней спросят в следующий раз.
 pub const COPY_LATER: &str = "Later";
 
-/// Какие это копии. Открывают первую, самую свежую.
-pub fn kept_copy_text(copies: &[PathBuf]) -> String {
-    let name = |copy: &PathBuf| {
-        let stem = copy.file_stem().unwrap_or_default();
-        format!("\u{201c}{}\u{201d}", stem.display())
+/// Какие это копии и когда их оставили. Открывают первую, самую свежую.
+pub fn kept_copy_text(copies: &[Offered], now: SystemTime) -> String {
+    let name = |offered: &Offered| {
+        let stem = offered.copy.path.file_stem().unwrap_or_default();
+        let when = when(offered.kept_at, now);
+        format!("\u{201c}{}\u{201d}, {when}", stem.display())
     };
     match copies {
         [] => String::new(),
-        [only] => name(only),
+        [only] => format!("{}.", name(only)),
         [newest, older @ ..] => {
             let (count, noun) = match older.len() {
-                1 => ("one".to_owned(), "copy"),
-                count => (count.to_string(), "copies"),
+                1 => ("One".to_owned(), "copy is"),
+                count => (count.to_string(), "copies are"),
             };
             format!(
-                "{} is the latest, and {count} older {noun} in the folder.",
+                "{}, is the latest. {count} older {noun} in the folder.",
                 name(newest)
             )
         }
@@ -168,21 +190,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn copies_are_named_by_their_projects() {
+    fn copies_are_named_by_their_projects_and_their_time() {
+        let now = SystemTime::now();
+        let print = crate::project_file::FilePrint::of(&[]);
         let copies = [
             "/x/Trip 2.fcreator",
             "/x/Trip.fcreator",
             "/x/Untitled.fcreator",
         ];
-        let copies = copies.map(PathBuf::from);
-        assert_eq!(kept_copy_text(&copies[..1]), "\u{201c}Trip 2\u{201d}");
+        let copies = copies.map(|path| Offered {
+            copy: crate::session::project::LeftCopy {
+                path: path.into(),
+                print,
+            },
+            kept_at: now,
+        });
+        let moment = when(now, now);
+        assert!(moment.starts_with("today at "), "{moment}");
+        let newest = format!("\u{201c}Trip 2\u{201d}, {moment}");
+        assert_eq!(kept_copy_text(&copies[..1], now), format!("{newest}."));
         assert_eq!(
-            kept_copy_text(&copies[..2]),
-            "\u{201c}Trip 2\u{201d} is the latest, and one older copy in the folder."
+            kept_copy_text(&copies[..2], now),
+            format!("{newest}, is the latest. One older copy is in the folder.")
         );
         assert_eq!(
-            kept_copy_text(&copies),
-            "\u{201c}Trip 2\u{201d} is the latest, and 2 older copies in the folder."
+            kept_copy_text(&copies, now),
+            format!("{newest}, is the latest. 2 older copies are in the folder.")
         );
     }
 }

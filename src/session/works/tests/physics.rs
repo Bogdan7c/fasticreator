@@ -21,7 +21,7 @@ use crate::{
             physics::{
                 forget::FORGET,
                 keep::KEEP,
-                place::{Documents, Hold, Homestead},
+                place::{Documents, Evidence, Hold, Homestead, NoDocuments},
                 recorder::{
                     Recorder, by_the_works,
                     fake::{Folders, Paper, falling_film},
@@ -54,6 +54,8 @@ struct Lab {
 struct Turnstile {
     beside: Arc<Beside>,
     at_documents: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// То же, когда документы уже прочли, а файлов ещё не тронули.
+    with_documents: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Сколько раз просили право на папку: при этом читают проект.
     holds: AtomicUsize,
 }
@@ -68,11 +70,21 @@ impl Homestead for Turnstile {
         self.beside.hold()
     }
 
-    fn documents(&self) -> Option<Documents> {
-        if let Some(act) = self.at_documents.lock().unwrap().take() {
+    fn documents(&self, held: &Hold) -> Result<Documents, NoDocuments> {
+        let act = self.at_documents.lock().unwrap().take();
+        if let Some(act) = act {
             act();
         }
-        self.beside.documents()
+        let documents = self.beside.documents(held);
+        let act = self.with_documents.lock().unwrap().take();
+        if let Some(act) = act {
+            act();
+        }
+        documents
+    }
+
+    fn is_as_seen(&self, held: &Hold, evidence: Evidence) -> bool {
+        self.beside.is_as_seen(held, evidence)
     }
 
     fn has_arrived(&self, from: &Path) {
@@ -109,6 +121,7 @@ impl Lab {
         let turnstile = Arc::new(Turnstile {
             beside: Beside::of(home.clone()),
             at_documents: Mutex::default(),
+            with_documents: Mutex::default(),
             holds: AtomicUsize::default(),
         });
         let bench = Bench::with(|tools| {
@@ -865,4 +878,260 @@ fn the_real_physics_gives_way_to_the_show_and_reaches_the_file() {
     // Второй раз файл читают до конца и сверяют суммы.
     let again = bench.orders(bench.owner, KEEP, json!({}));
     assert_eq!(done(bench.ended(again))["was_ready"], true);
+}
+
+impl Lab {
+    /// Один раз, как только служба спросит, кому нужны файлы, а право на папку уже у неё.
+    fn when_asked_who_needs_them(&self, act: impl FnOnce() + Send + 'static) {
+        *self.turnstile.at_documents.lock().unwrap() = Some(Box::new(act));
+    }
+
+    /// Один раз, когда служба документы уже прочла, а файлов ещё не тронула.
+    fn once_documents_are_read(&self, act: impl FnOnce() + Send + 'static) {
+        *self.turnstile.with_documents.lock().unwrap() = Some(Box::new(act));
+    }
+
+    /// Записывает проект в другое место, пока служба в деле, и ничего не ждёт.
+    fn moves_to(&self, to: PathBuf) -> impl FnOnce() + Send + 'static {
+        let (host, home) = (self.bench.host.clone(), self.home.clone());
+        move || {
+            let to = Destination::free(&to);
+            write(&host, &home, to, host.project_turn(), Cause::kernel()).unwrap();
+        }
+    }
+}
+
+/// Рядом с проектом жил сосед с тем же именем. Пока прибирались, проект сохранили в другом месте: чьи файлы на прежнем, по новому не судят.
+#[test]
+fn tidying_never_judges_one_folder_by_another() {
+    let lab = Lab::new();
+    lab.bounces(0.3);
+    lab.keeps();
+    lab.saves();
+    fs::copy(lab.file("film"), lab.file("film").with_extension("fcut")).unwrap();
+    lab.bounces(0.9);
+    lab.keeps();
+    lab.saves();
+    lab.reopens("film");
+    let both = lab.beside_of("film");
+    assert_eq!(both.len(), 2);
+    lab.when_asked_who_needs_them(lab.moves_to(lab.file("second")));
+    lab.removes(json!({ "what": "unneeded" }));
+    lab.settles();
+    assert_eq!(
+        lab.beside_of("film"),
+        both,
+        "сосед остался без своей физики"
+    );
+}
+
+/// Пока решают, что лишнее, в другом окне открыли соседа и закрепляют новое. Папка в этот миг занята: новое ложится, только когда приберутся, и остаётся.
+#[test]
+fn nothing_is_put_into_a_folder_that_is_being_tidied() {
+    let lab = Lab::new();
+    lab.keeps();
+    lab.bounces(0.9);
+    lab.keeps();
+    lab.saves();
+    lab.reopens("film");
+    let neighbour = lab.file("film").with_extension("fcut");
+    fs::copy(lab.file("film"), &neighbour).unwrap();
+    let other = Lab::beside(lab.folders.clone());
+    let (begins, begun) = std::sync::mpsc::channel();
+    lab.once_documents_are_read(move || {
+        // Сосед уже прочтён закрытым, и только теперь его открывают.
+        let file = other.home.read(neighbour).unwrap();
+        other.replaces(Next::File(Box::new(file)));
+        other.bounces(0.5);
+        let job = other.asks(KEEP, json!({}));
+        // Ляжет файл прямо сейчас или будет ждать своей очереди, решает папка. Ждать его здесь дольше незачем.
+        let started = Instant::now();
+        while other.beside_of("film").len() == 2 && started.elapsed() < Duration::from_secs(1) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        begins.send((other, job)).unwrap();
+    });
+    lab.removes(json!({ "what": "unneeded" }));
+    let (other, job) = begun.recv().unwrap();
+    let kept = done(other.bench.ended(job));
+    let name = format!("{}.physics", kept["physics"].as_str().unwrap());
+    let beside = lab.folders.beside("film.fcreator").join(name);
+    assert!(beside.exists(), "закреплённое в другом окне пропало");
+}
+
+/// Решили, что лишнее, и в тот же миг рядом появился проект, которому оно нужно. Решают по прежнему и удаляют по нынешнему — так теряют чужое: не тронуто ничего.
+#[test]
+fn what_became_needed_meanwhile_is_not_removed() {
+    let lab = Lab::new();
+    lab.keeps();
+    lab.saves();
+    let former = lab.file("film").with_extension("former");
+    fs::copy(lab.file("film"), &former).unwrap();
+    lab.bounces(0.9);
+    lab.keeps();
+    lab.saves();
+    lab.reopens("film");
+    let both = lab.beside_of("film");
+    let neighbour = lab.file("film").with_extension("fcut");
+    lab.once_documents_are_read(move || {
+        fs::rename(former, neighbour).unwrap();
+    });
+    assert_eq!(lab.removes(json!({ "what": "unneeded" })), 0);
+    assert_eq!(lab.beside_of("film"), both);
+}
+
+/// Согласились на одно, а монтаж тем временем стал другим. Прежнее «да» к новому не относится, даже когда новое больше никому не нужно.
+#[test]
+fn a_consent_answers_only_its_own_question() {
+    let lab = Lab::new();
+    lab.keeps();
+    lab.branches("Вторая");
+    let question = lab.is_asked(json!({})).details["question"].clone();
+    lab.bounces(0.9);
+    lab.keeps();
+    let both = lab.beside_of("film");
+    let why = lab.why(lab.asks(FORGET, json!({ "agreed": question })));
+    assert_eq!(*why, *kernel::reasons::PHYSICS_CHANGED);
+    assert_eq!(lab.beside_of("film"), both);
+    assert_eq!(lab.removes(json!({})), 1);
+}
+
+/// Портит один байт тела, сразу за меткой: длина и описание, которое лежит в конце, прежние, а сумма куска уже не та.
+fn spoils(file: &Path) {
+    let mut bytes = fs::read(file).unwrap();
+    bytes[16] ^= 0x40;
+    fs::write(file, bytes).unwrap();
+}
+
+/// На новом месте под тем же именем уже лежит файл, и с виду он такой же. Целым его называют, только прочитав до конца: испорченный заменяют привезённым.
+#[test]
+fn a_spoiled_twin_is_not_taken_for_the_arrived_one() {
+    let lab = Lab::new();
+    lab.keeps();
+    let own = lab.beside_of("film").remove(0);
+    let there = lab.folders.beside("second.fcreator");
+    fs::create_dir(&there).unwrap();
+    let twin = there.join(own.file_name().unwrap());
+    fs::copy(&own, &twin).unwrap();
+    spoils(&twin);
+    lab.saves_as("second");
+    assert_eq!(fs::read(&twin).unwrap(), fs::read(&own).unwrap());
+    assert_eq!(
+        fs::read_dir(&there).unwrap().count(),
+        1,
+        "лишнего не осталось"
+    );
+    let known = &lab.bench.engine.ahead().physics;
+    assert!(known.trips().is_empty() && known.problem().is_none());
+}
+
+/// Файл на новом месте прямо сейчас не читается. Это не порча: его не трогают, а переезд не кончен.
+#[cfg(unix)]
+#[test]
+fn a_file_that_cannot_be_read_now_is_not_replaced() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let lab = Lab::new();
+    lab.keeps();
+    let own = lab.beside_of("film").remove(0);
+    let there = lab.folders.beside("second.fcreator");
+    fs::create_dir(&there).unwrap();
+    let twin = there.join(own.file_name().unwrap());
+    fs::write(&twin, "короче, чем надо").unwrap();
+    fs::set_permissions(&twin, fs::Permissions::from_mode(0o000)).unwrap();
+    lab.writes(Destination::free(&lab.file("second")));
+    let known = lab.bench.engine.ahead().physics.clone();
+    until("беды", &|| known.problem().is_some());
+    lab.bench.quiet(KEEP);
+    fs::set_permissions(&twin, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(fs::read_to_string(&twin).unwrap(), "короче, чем надо");
+    assert_eq!(known.trips().len(), 1);
+}
+
+/// Диск с прежним проектом отключили раньше, чем проект сохранили в другом месте. О прежнем месте помнит сам файл: после перезапуска спросить больше не у кого. А где физики точно не было,
+/// помнить нечего.
+#[test]
+fn a_disk_that_is_away_is_remembered_in_the_project() {
+    let lab = Lab::unsaved();
+    let disk = lab.folders.folder.path().join("disk");
+    fs::create_dir(&disk).unwrap();
+    lab.writes(Destination::free(&disk.join("film.fcreator")));
+    lab.settles();
+    lab.keeps();
+    fs::rename(&disk, disk.with_extension("away")).unwrap();
+    lab.writes(Destination::free(&lab.file("second")));
+    let text = fs::read_to_string(lab.file("second")).unwrap();
+    assert!(text.contains("physics_left_at"), "{text}");
+
+    let bare = Lab::new();
+    bare.saves_as("second");
+    let text = fs::read_to_string(bare.file("second")).unwrap();
+    assert!(!text.contains("physics_left_at"));
+}
+
+/// Сохранять проект программе можно, а писать — только в свою папку. Физика рядом с проектом лежит не в ней, и ни завести, ни убрать, ни привезти её там такой программе не дают.
+#[test]
+fn a_program_touches_physics_only_where_it_may_write() {
+    let lab = Lab::new();
+    lab.keeps();
+    let before = lab.beside_of("film");
+    let allowed = lab.folders.folder.path().join("allowed");
+    fs::create_dir(&allowed).unwrap();
+    let guest = lab
+        .bench
+        .guest_in("saver", &[Right::SaveProject, Right::WriteFiles], &allowed);
+    let refused = |action: &str| {
+        let job = lab.bench.orders(guest, action, json!({}));
+        let refusal = lab.refusal(job);
+        assert_eq!(refusal.missing_right, Some(Right::WriteFiles), "{action}");
+    };
+    refused(FORGET);
+    assert_eq!(lab.beside_of("film"), before);
+    lab.bounces(0.9);
+    refused(KEEP);
+    assert_eq!(lab.beside_of("film"), before);
+    let gone = lab.file("former");
+    fs::create_dir(lab.folders.beside("former.fcreator")).unwrap();
+    let name = before[0].file_name().unwrap();
+    fs::copy(&before[0], lab.folders.beside("former.fcreator").join(name)).unwrap();
+    fs::remove_file(&before[0]).unwrap();
+    let known = lab.bench.engine.ahead().physics.clone();
+    known.opens(Some(&lab.file("film")), &[gone]);
+    refused(MOVE);
+    assert!(lab.beside_of("film").is_empty());
+}
+
+/// Право писать в эту папку отняли, пока служба решала, что убрать. Слышно это раньше первого удаления.
+#[test]
+fn a_right_taken_back_is_heard_before_anything_goes() {
+    let lab = Lab::new();
+    lab.keeps();
+    let before = lab.beside_of("film");
+    let guest = lab.bench.guest_in(
+        "saver",
+        &[Right::SaveProject, Right::WriteFiles],
+        lab.folders.folder.path(),
+    );
+    let host = lab.bench.host.clone();
+    lab.when_asked_who_needs_them(move || {
+        let connector = ConnectorId::new("saver").unwrap();
+        let left = allowing(&[Right::SaveProject]);
+        host.load_rights(&connector, left).unwrap();
+    });
+    let ended = lab.bench.ended(lab.bench.orders(guest, FORGET, json!({})));
+    assert!(!matches!(ended, JobState::Done { .. }), "{ended:?}");
+    assert_eq!(lab.beside_of("film"), before);
+}
+
+/// Под именем нашего файла лежит ссылка на чужой. Убирают её саму, а то, на что она указывает, остаётся.
+#[cfg(unix)]
+#[test]
+fn a_link_goes_without_its_target() {
+    let lab = Lab::new();
+    lab.keeps();
+    let own = lab.beside_of("film").remove(0);
+    let elsewhere = lab.folders.folder.path().join("elsewhere.physics");
+    fs::rename(&own, &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &own).unwrap();
+    assert_eq!(lab.removes(json!({})), 1);
+    assert!(elsewhere.is_file() && !own.exists());
 }
