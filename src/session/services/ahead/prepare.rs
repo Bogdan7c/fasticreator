@@ -14,6 +14,7 @@ use super::{
     range::{AskedRange, FramesInput, do_range},
     told::{self, CLIPS, FRAMES, clips_of, frames_of, frames_total, totals_of},
     turns::{Drops, Obstacles, Urgent, Waits},
+    unseen::{Look, Unseen},
 };
 use crate::{
     engine::to_media_time,
@@ -53,6 +54,8 @@ pub struct PrepareInput {
 }
 
 pub enum PrepareErrand {
+    /// Монтаж поправили, а окно свёрнуто: планам его показывает сама служба.
+    Look(Box<Look>),
     /// Одно дело, за которое взялись сами.
     Own {
         piece: Arc<Piece>,
@@ -88,13 +91,16 @@ pub(super) struct Prepare {
     urgent: Urgent,
     /// Сколько масок и накидок было готово, когда спрашивали в прошлый раз.
     grown: Mutex<[u64; 2]>,
+    /// Монтаж, которого окно ещё не показало.
+    unseen: Unseen,
 }
 
 impl Prepare {
-    pub const fn beside(urgent: Urgent) -> Self {
+    pub fn beside(urgent: Urgent) -> Self {
         Self {
             urgent,
-            grown: Mutex::new([0; 2]),
+            grown: Mutex::default(),
+            unseen: Unseen::default(),
         }
     }
 
@@ -256,6 +262,8 @@ impl Craft for Prepare {
         let Some(shown) = documents.find(|own| own.variant == now.open.shown) else {
             return Vec::new();
         };
+        let look = self.unseen.look(now, shown).filter(|_| style.is_some());
+        // Вместо замолчавшего окна их только что назвали заново.
         let obstacles = known.preparing.obstacles();
         if obstacles
             .shows
@@ -281,9 +289,15 @@ impl Craft for Prepare {
         let begun = begun.map(|running| Piece::clone(&running.piece));
         let begun = begun.filter(|piece| choice.keeps(piece));
         let has_begun = begun.is_some();
-        // Начатое называют первым: пока за него держатся, остальное лишь ждёт своей очереди.
-        let rest = choice.pieces().into_iter();
+        // Планы говорят ещё о прежнем монтаже: нового по ним не начинают.
+        let rest = if look.is_none() {
+            choice.pieces()
+        } else {
+            Vec::new()
+        };
+        let rest = rest.into_iter();
         let rest = rest.filter(|piece| Some(piece) != begun.as_ref());
+        // Начатое называют первым: пока за него держатся, остальное лишь ждёт своей очереди.
         let pieces: Vec<_> = begun.iter().cloned().chain(rest).collect();
         let wanted = pieces.into_iter().enumerate().map(|(place, piece)| {
             let key = known.key_of(&piece);
@@ -307,7 +321,13 @@ impl Craft for Prepare {
                 wanted
             }
         });
-        again.into_iter().chain(wanted).collect()
+        // Ради просьбы уступает и сборка: рука у них одна, а ждать покоя может только она.
+        let look = look.filter(|_| self.urgent.drops().is_none());
+        let look = look.map(|(key, look)| {
+            let order = move || Ordered::ahead(shown.clone(), PrepareErrand::Look(Box::new(look)));
+            Wanted::new(key, order)
+        });
+        again.into_iter().chain(wanted).chain(look).collect()
     }
 
     fn inputs(&self, _: &PrepareErrand, _: &Project, _: &Knowledge) -> Inputs {
@@ -318,6 +338,7 @@ impl Craft for Prepare {
 
     fn make(&self, errand: &PrepareErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
         match errand {
+            PrepareErrand::Look(look) => look.shows(&underway.tools().ahead.assembling, underway),
             PrepareErrand::Own {
                 piece,
                 document,
