@@ -125,7 +125,8 @@ type Asked = (Arc<Project>, Released);
 impl Inside {
     fn take(&mut self, link: Link, read: &Read, now: Now) -> Result<Taken, Refusal> {
         let variant = read.place.variant;
-        let deed = Deed::of("read", &(&read.place, read.state));
+        // Согласие «один раз» — на это самое чтение: имя и вход входят в дело, как у действий.
+        let deed = Deed::of(&read.query, &(&read.place, read.state, &read.input));
         let need = Need::new(Right::ReadProject)
             .in_variant(variant)
             .for_deed(&deed);

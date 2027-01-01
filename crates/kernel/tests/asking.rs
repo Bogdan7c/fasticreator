@@ -178,3 +178,23 @@ fn questions_are_numbered_from_the_given_one() {
     let questions = desk.session.questions(desk.window).unwrap();
     assert_eq!(questions[0].id, QuestionId(501));
 }
+
+/// Согласие «один раз» на чтение — на это самое чтение: другому запросу той же ветки и тому же с другим входом оно не
+/// достаётся.
+#[test]
+fn one_consent_to_a_reading_serves_that_reading_only() {
+    let desk = Desk::new();
+    let ann = desk.join("ann", vec![grant(Right::ReadProject, Decision::Ask)]);
+    let asked = ann.read("project.get", json!(null)).unwrap_err();
+    assert_eq!(asked.code, RefusalCode::NeedsConfirmation);
+    let questions = desk.session.questions(desk.window).unwrap();
+    desk.session
+        .answer(desk.window, questions[0].id, Answer::Once)
+        .unwrap();
+
+    let other = ann.read("clip.list", json!(null)).unwrap_err();
+    assert_eq!(other.code, RefusalCode::NeedsConfirmation);
+    ann.read("project.get", json!(null)).unwrap();
+    let again = ann.read("project.get", json!(null)).unwrap_err();
+    assert_eq!(again.code, RefusalCode::NeedsConfirmation);
+}
