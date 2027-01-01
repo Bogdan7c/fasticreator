@@ -532,6 +532,32 @@ fn a_part_spoiled_by_clearing_is_not_a_failure() {
     assert!(!lab.known().films.is_in_doubt());
 }
 
+/// Отрезок, отложенный в прежнем проекте, не заказывают в новом, когда для него появилось место: просили о том монтаже. Чтениями службы здесь не спрашивают —
+/// иначе о новом проекте они узнали бы от чтения, а не от своего потока.
+#[test]
+fn a_range_put_off_in_the_former_project_is_not_ordered_in_the_new_one() {
+    let lab = Lab::with_three_clips();
+    lab.wants(WhichFrames::OnlyAsked);
+    lab.shows();
+    lab.gets_clean(1);
+    lab.shows();
+    lab.fills_cache(true);
+    let order = lab
+        .bench
+        .orders(lab.bench.owner, PREPARE, range("1s", "5s"));
+    lab.bench.ended(order);
+    let film = Project::new(Default::default());
+    lab.bench.host.open(Opened::new(film)).unwrap();
+    // Два полных круга потока служб: в первом он услышал о новом проекте, во втором видит свободное место.
+    let passes_a_round = || lab.bench.holds_next_settings_read().open();
+    passes_a_round();
+    let asked = lab.bench.jobs_of(PREPARE);
+    lab.fills_cache(false);
+    passes_a_round();
+    passes_a_round();
+    assert_eq!(lab.bench.jobs_of(PREPARE), asked);
+}
+
 /// Просьба об отрезке ждёт места, а план на экране посчитан.
 pub(super) fn forgets_the_former_project(switching: &mut switching::Switching) {
     let lab = Lab::with_three_clips();
