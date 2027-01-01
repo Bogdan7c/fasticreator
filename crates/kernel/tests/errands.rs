@@ -214,3 +214,54 @@ fn a_branch_one_may_not_read_is_not_described() {
         (Revision(0), false, false)
     );
 }
+
+/// Владелец отключил программу, пока её работа шла. Заказчика ядро забыло, но работа владельца от этого не стала: службе называют прежнего, а продолжать за него не на чем.
+#[test]
+fn a_job_of_a_forgotten_client_does_not_become_the_owners() {
+    let desk = Desk::acting(Arc::new(Readers));
+    let rights = vec![allow(Right::ReadProject), allow(Right::ReadContent)];
+    let ann = desk.join("ann", rights);
+    ann.act("collect", "words.collect", json!({})).unwrap();
+    let run = desk.host.start_next_job(&["words.collect"]).unwrap();
+
+    desk.session.expel(desk.window, ann.id()).unwrap();
+    assert_eq!(
+        desk.host.customer_of(&run),
+        Some((ann.id(), Requester::Program))
+    );
+    assert!(desk.host.warrant_of(&run).is_none(), "права больше нет");
+}
+
+/// Работа, которую служба заказала по прежней просьбе программы, тоже не хозяйская, хоть заказчика у неё и нет.
+#[test]
+fn a_continuation_of_a_programs_request_is_not_the_owners() {
+    let desk = Desk::acting(Arc::new(Readers));
+    let rights = vec![allow(Right::ReadProject), allow(Right::ReadContent)];
+    let ann = desk.join("ann", rights);
+    ann.act("collect", "words.collect", json!({})).unwrap();
+    let run = desk.host.start_next_job(&["words.collect"]).unwrap();
+    let warrant = desk.host.warrant_of(&run).unwrap();
+
+    let order = JobOrder::new("words.collect", Priority::Background);
+    let project = desk.host.project_turn();
+    let next = desk
+        .host
+        .order_job_about(project, order, Some(&warrant))
+        .unwrap();
+    let next = desk.host.start_job(next.id()).unwrap();
+    assert_eq!(
+        desk.host.customer_of(&next),
+        Some((ann.id(), Requester::Program))
+    );
+    // Работа самого редактора ни на чьём праве не держится и ничьей не зовётся.
+    let own = desk
+        .host
+        .order_job_about(
+            project,
+            JobOrder::new("words.collect", Priority::Background),
+            None,
+        )
+        .unwrap();
+    let own = desk.host.start_job(own.id()).unwrap();
+    assert_eq!(desk.host.customer_of(&own), None);
+}

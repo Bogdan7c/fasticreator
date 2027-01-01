@@ -53,6 +53,7 @@ impl EditorApp {
         self.voice_end = None;
         let settings = self.workspace.settings().voice;
         let rate = self.controller.document().settings().frame_rate();
+        let cutoff = by.cutoff(self.controller.host());
         let begun = VoiceStart {
             project: self.controller.project_turn(),
             seat: self.controller.seat(),
@@ -61,10 +62,11 @@ impl EditorApp {
             asked: self.turn_of_request(),
             countdown: settings.countdown(),
         };
-        let run = self.microphone.start(VoiceOrder {
+        let order = VoiceOrder {
             folders,
             rules: settings.rules(),
-        });
+        };
+        let run = self.microphone.start(order, cutoff);
         let voice = VoiceRecording::new(run, begun);
         self.state.voice = Some(voice.view());
         self.voice = Some(voice);

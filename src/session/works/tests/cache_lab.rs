@@ -16,11 +16,13 @@ use crate::{
         frame_costs::FrameCosts,
         ports::{ForFile, Kit, Workshop},
         shelves::Shelves,
+        steady_making::fake::FakeSteadyMaking,
     },
     export::ExportJobId,
     session::services::{
         ahead::{Ahead, KnownAhead, Makers, Making, physics::place::NoHome, turns::Obstacles},
         media::cache::CacheShelf,
+        objects::{ObjectMeans, Objects},
     },
     workspace::ProxySettings,
 };
@@ -64,6 +66,10 @@ pub(super) struct Lab {
     pub shelves: Shelves,
     /// Чистить кеш проверка может и сама.
     pub gates: CacheGates,
+    /// Кто убирает тряску: он и говорит, каких краёв не хватает.
+    pub steady: FakeSteadyMaking,
+    /// Таблица форматов: у окна и у служб она одна.
+    trials: FormatTrials,
 }
 
 impl Lab {
@@ -112,12 +118,15 @@ impl Lab {
                 Arc::new(move || Some(FrameCosts::within(costs.clone(), CARD))),
             )
         };
+        let steady = FakeSteadyMaking::default();
         let bench = Bench::with(|tools| {
+            let means = ObjectMeans::default().steadied_by(fake::steady(&steady));
+            tools.objects = Objects::new(means, &gates);
             tools.media.memory.cache = CacheShelf::new(&care, tools.afresh.clone());
             tools.media.cache = care;
             tools.attention = attention.clone();
             tools.workshop = Arc::new(Notes {
-                trials,
+                trials: trials.clone(),
                 shelves: shelves.clone(),
             });
             let makers = Makers {
@@ -138,6 +147,8 @@ impl Lab {
             folder,
             shelves,
             gates,
+            steady,
+            trials,
         }
     }
 
@@ -147,6 +158,7 @@ impl Lab {
         let montage = timeline_of(&self.bench.document(), &self.shelves);
         let montage = Arc::new(montage.unwrap());
         let known = self.known();
+        known.films.learn(&self.trials);
         // Как и окно: сперва говорят, какой проект открыт, потом показывают монтаж.
         known.opens(self.bench.host.everywhere().project);
         let rules = self.bench.chosen.lock().unwrap().proxies.clone();

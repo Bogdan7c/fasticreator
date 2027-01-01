@@ -1,6 +1,7 @@
 //! Слова о чужих программах: что им можно, чего они просят и что сделали.
 use crate::{
     session::door::{Deed, GateView, What},
+    session::services::media::speech,
     state::connections::StandingEdit,
 };
 use channel::Why;
@@ -327,8 +328,9 @@ pub fn worn_by(names: &[String]) -> String {
     }
 }
 
-/// Чего просят у владельца, после имени программы.
-pub fn wish(question: &Question) -> String {
+/// Чего просят у владельца, после имени программы. `branch` — ветка, о которой спрашивают, как её зовёт человек.
+pub fn wish(question: &Question, branch: Option<&str>) -> String {
+    let branch = branch.map_or_else(String::new, |name| format!(" “{name}”"));
     let what = match question.right {
         Right::ReadProject => "wants to see the project",
         Right::ReadContent => "wants to read your texts and file names",
@@ -337,7 +339,9 @@ pub fn wish(question: &Question) -> String {
         Right::ReadSources => "wants to copy your original files",
         Right::ReadSettings => "wants to see the editor settings",
         Right::ReadTelemetry | Right::ReadDeep => "wants to see how the editor works inside",
-        Right::EditOwnVariant | Right::EditDirectly | Right::Merge => "wants to change the project",
+        Right::EditOwnVariant => "wants to change its own variant",
+        Right::EditDirectly => "wants to change your variant",
+        Right::Merge => "wants to merge work into your variant",
         Right::SaveProject => "wants to save the project",
         Right::Export => "wants to export a video",
         Right::ControlPlayback => "wants to control the window and playback",
@@ -352,10 +356,32 @@ pub fn wish(question: &Question) -> String {
         Right::RunPrograms => "wants to run another program",
         _ => "asks for permission",
     };
+    // Ветку называют только у правок: остальное от неё не зависит в глазах человека.
+    let branch = match question.right {
+        Right::EditOwnVariant | Right::EditDirectly | Right::Merge => branch,
+        _ => String::new(),
+    };
     match &question.path {
-        Some(path) => format!("{what}: {path}"),
-        None => what.to_owned(),
+        Some(path) => format!("{what}{branch}: {path}"),
+        None => format!("{what}{branch}"),
     }
+}
+
+/// Что сверх названного дела открывает ответ: у правок — что срок открывает всю ветку, у расшифровки — что разовое согласие
+/// слушает и добавленное позже.
+pub fn consent(question: &Question, minutes: u64) -> Option<String> {
+    if question.action.as_deref() == Some(speech::TRANSCRIBE) {
+        let listens = "Once: it also listens to what you add until it has finished.";
+        return Some(listens.to_owned());
+    }
+    let covers = match question.right {
+        Right::EditOwnVariant | Right::EditDirectly => "any change to this variant",
+        Right::Merge => "every merge into this variant",
+        _ => return None,
+    };
+    Some(format!(
+        "“Allow for {minutes} min” covers {covers}, not only this one."
+    ))
 }
 
 /// Как зовут правку. Программа могла назвать её сама, а не назвала — вместо имени стоят команды: «marker.add, clip.move».
@@ -627,11 +653,39 @@ mod tests {
                 "id": 1, "client": 1, "right": right, "expires_in_ms": 1000,
             }))
             .unwrap();
-            wish(&question)
+            wish(&question, None)
         };
         for right in Right::ALL {
             assert_ne!(told(right), "asks for permission", "{right:?}");
         }
+    }
+
+    #[test]
+    fn the_three_rights_to_edit_are_told_apart_and_name_the_variant() {
+        let asked = |right: Right, action: &str| -> Question {
+            serde_json::from_value(serde_json::json!({
+                "id": 1, "client": 1, "right": right, "action": action, "expires_in_ms": 1000,
+            }))
+            .unwrap()
+        };
+        let told = |right| wish(&asked(right, "edit.apply"), Some("Main"));
+        assert_eq!(
+            [Right::EditOwnVariant, Right::EditDirectly, Right::Merge].map(told),
+            [
+                "wants to change its own variant “Main”",
+                "wants to change your variant “Main”",
+                "wants to merge work into your variant “Main”",
+            ],
+        );
+        assert_eq!(told(Right::Export), "wants to export a video");
+        let covers = consent(&asked(Right::EditDirectly, "edit.apply"), 5).unwrap();
+        assert!(
+            covers.contains("5 min") && covers.contains("any change"),
+            "{covers}"
+        );
+        assert!(consent(&asked(Right::Export, "export.video"), 5).is_none());
+        let listens = consent(&asked(Right::ReadSound, "speech.transcribe"), 5).unwrap();
+        assert!(listens.contains("also listens"), "{listens}");
     }
 
     #[test]

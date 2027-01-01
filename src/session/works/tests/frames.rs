@@ -18,6 +18,7 @@ use crate::{
         clip_style::ClipStyle,
         media::{MediaKind, MediaSourceSpec, MediaStreams},
         project::{ClipSpec, GapPolicy, LinkPolicy, Speed, TrackKind},
+        settings::FrameSize,
         time::TimeRange,
     },
     session::services::{
@@ -40,7 +41,7 @@ use media_engine::{
 
 impl Lab {
     /// Три клипа по четыре секунды: четыре куска по три. Последний просит убрать шум. Копий файлам не нужно.
-    fn with_three_clips() -> Self {
+    pub(super) fn with_three_clips() -> Self {
         let lab = Self::new();
         lab.holds_three_clips();
         lab
@@ -57,6 +58,7 @@ impl Lab {
             let streams = MediaStreams::only(MediaKind::Video);
             let source = MediaSourceSpec::new(name, streams, seconds(20.0));
             let source = source.with_path(file.to_str().unwrap());
+            let source = source.with_video_frame_size(FrameSize::new(1920, 1080).unwrap());
             let media = film.add_source(source).unwrap();
             let start = place as f64 * 4.0;
             let range = TimeRange::new(seconds(start), seconds(start + 4.0)).unwrap();

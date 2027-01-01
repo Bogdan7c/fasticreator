@@ -37,8 +37,6 @@ impl EditorApp {
         if self.measuring().is_some() {
             return;
         }
-        // Помощник у всех один, и человек ждёт его сейчас.
-        self.cache_desk.stop();
         let ticket = self.controller.order(MEASURE, &MeasureInput::default());
         self.formats.measure = Some(ticket);
     }
@@ -105,7 +103,8 @@ impl EditorApp {
         }
     }
 
-    /// Ждёт ли человек пробу прямо сейчас: работа впрок ей уступает.
+    /// Ждёт ли человек пробу прямо сейчас.
+    #[cfg(test)]
     pub(super) fn awaits_trials(&self) -> bool {
         let trying = self.formats.trying.as_ref().map(|asked| &asked.ticket);
         let mut asked = self.formats.measure.iter().chain(trying);

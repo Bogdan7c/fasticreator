@@ -170,7 +170,7 @@ impl Bench {
             confirm_every: Duration::from_millis(15),
         };
         let place = (folders(&home), Arc::new(disk.clone()) as Arc<dyn Disk>);
-        let recorder = Recorder::start_with(place, rules, silent_wake(), open);
+        let recorder = Recorder::start_with(place, rules, (Cutoff::never(), silent_wake()), open);
         let gauge = told.recv().unwrap();
         wait_for(&recorder, |phase| *phase != RecordingPhase::Opening);
         Self {

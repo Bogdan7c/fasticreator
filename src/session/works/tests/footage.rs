@@ -162,8 +162,8 @@ fn every_step_is_made_from_the_one_before() {
     assert!(matches!(lab.bench.ended(job), JobState::Done { .. }));
     assert_eq!(states(&lab), ["ready", "ready", "ready"]);
     let told = lab.reads(PROGRESS);
-    let ready: Vec<_> = told[..4].iter().map(|own| &own["ready"]).collect();
-    assert_eq!(ready, [1, 2, 60, 0]);
+    let ready: Vec<_> = told[..5].iter().map(|own| &own["ready"]).collect();
+    assert_eq!(ready, [0, 1, 2, 60, 0]);
     assert!(told.iter().all(|own| own["missing"] == 0));
 }
 
@@ -214,7 +214,8 @@ fn a_file_that_cannot_be_cleaned_does_not_stop_the_rest() {
         panic!("неудача одного шага не должна срывать просьбу");
     };
     let told = result.unwrap()["prepared"].clone();
-    for step in &told.as_array().unwrap()[..3] {
+    // Первая строка — о краях.
+    for step in &told.as_array().unwrap()[1..4] {
         assert_eq!(
             (&step["missing"], &step["failed_clips"]),
             (&json!(0), &json!(1))
@@ -349,7 +350,7 @@ fn a_failed_piece_does_not_give_up_the_rest_of_the_file() {
     let JobState::Done { result } = lab.bench.ended(job) else {
         panic!("неудача одного куска не должна срывать просьбу");
     };
-    let clean = &result.unwrap()["prepared"][0];
+    let clean = &result.unwrap()["prepared"][1];
     let numbers = ["ready", "missing", "failed_clips"].map(|name| clean[name].as_u64().unwrap());
     assert_eq!(numbers, [1, 0, 1]);
 }

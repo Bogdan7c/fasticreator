@@ -14,7 +14,6 @@ use crate::engine::file_paces::FilePaces;
 use crate::engine::format_trials::FormatTrials;
 use crate::workspace::ProxySettings;
 use crate::{
-    cache_making::{CacheMaker, ProcessMaker},
     config::AppConfig,
     engine::{
         cache_care::CacheCare,
@@ -121,8 +120,6 @@ pub(super) struct EngineServices {
     pub(super) fake_speech: crate::engine::speech::fake::FakeSpeech,
     #[cfg(test)]
     pub(super) fake_models: crate::engine::models::fake::FakeModels,
-    /// Кто считает впрок в отдельном процессе.
-    pub(super) cache_maker: Box<dyn CacheMaker>,
     #[cfg(test)]
     pub(super) fake_cache_maker: crate::cache_making::fake::FakeMaker,
 }
@@ -174,7 +171,6 @@ impl EngineServices {
         let trials = format_trials.clone();
         let notes: NotesOfCard = Arc::new(move || Some(CardNotes::beside(trials.clone())));
         let proxies = KnownProxies::of_system(ProxySettings::default().scale(), notes);
-        let cache_maker = Box::new(ProcessMaker::new(gpu.wake.clone()));
         let scopes = ScopeDesk::on_gpu(&gpu);
         let samples = SampleDesk::on_gpu(&gpu);
         let solids = SolidsWorks::new(gpu.gpu.clone(), gpu.wake.clone())
@@ -197,7 +193,6 @@ impl EngineServices {
                 ..Shelves::of_system(looks)
             },
             solids: Some(solids),
-            cache_maker,
             cache_care,
             format_trials,
             detail_pace,
@@ -306,7 +301,6 @@ impl EngineServices {
             objects: Box::new(objects.clone()),
             shelves: Shelves::within("/nonexistent"),
             solids: None,
-            cache_maker: Box::new(cache_maker.clone()),
             fake_cache_maker: cache_maker,
             format_trials,
             detail_pace: DetailPace::within("/nonexistent".into(), "test card"),

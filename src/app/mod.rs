@@ -199,7 +199,7 @@ mod voice_cleaning;
 mod voice_recording;
 mod voice_takes;
 // Общий маршрут кнопок, shortcut-ов и context menu к существующим владельцам состояния.
-pub(crate) mod cache_desk;
+mod cache_desk;
 mod edit_operations;
 mod editor_actions;
 mod families;
@@ -383,8 +383,6 @@ pub struct EditorApp {
     /// Прочитанная история ветки, пока раскрыт список чужих правок.
     known_past: Option<door_desk::KnownPast>,
     card: Option<(media_engine::Gpu, media_engine::Neural)>,
-    /// Края кадров, которые достраивает отдельный процесс.
-    cache_desk: cache_desk::CacheDesk,
     /// С какими форматами видеокарта справилась. Таблица та же, что у служб.
     format_trials: crate::engine::format_trials::FormatTrials,
     formats: format_desk::FormatDesk,
@@ -705,7 +703,7 @@ impl EditorApp {
             .effects
             .tells(Arc::new(move || window.wake()));
         let window = controller.waker();
-        let films = engine_ports.ahead().films.clone();
+        let films = &engine_ports.ahead().films;
         films.learn(&services.format_trials);
         films.calls(Arc::new(move || window.wake()));
         let known_proxies = engine_ports.ahead().proxies.clone();
@@ -835,7 +833,6 @@ impl EditorApp {
             last_refusal: None,
             known_past: None,
             card: services.card,
-            cache_desk: cache_desk::CacheDesk::new(services.cache_maker, films),
             format_trials: services.format_trials,
             formats: format_desk::FormatDesk::default(),
             frames_desk: Default::default(),
@@ -930,7 +927,6 @@ impl EditorApp {
         self.preview = None;
         self.hand = Default::default();
         self.playback.replace_document();
-        self.cache_desk.forget();
         self.engine_ports
             .ahead()
             .opens(self.controller.project_turn());
@@ -1160,7 +1156,7 @@ impl EditorApp {
         self.follow_voice_cleaning();
         self.follow_steadiness();
         self.tell_attention(frame_time);
-        self.follow_cache_making(ui.ctx());
+        self.follow_cache_making();
         self.follow_tracking_network();
         self.follow_aim();
         self.follow_surfaces(ui.ctx());

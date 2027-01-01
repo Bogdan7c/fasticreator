@@ -42,6 +42,11 @@ pub(super) fn listen<Source>(
     open: impl FnOnce(FeedMaker) -> Result<(Source, u32)>,
     ready: &mpsc::Sender<Result<Opened>>,
 ) {
+    // Слушать запретили раньше, чем дошли до устройства: его не открывают вовсе.
+    if shared.cutoff.is_due() {
+        let _ = ready.send(Err(super::cancelled()));
+        return;
+    }
     let (sender, receiver) = mpsc::channel();
     let maker = FeedMaker {
         gauge: gauge.clone(),
@@ -76,7 +81,7 @@ pub(super) fn listen<Source>(
         bars: Bars::new(sample_rate),
     };
     // Поток записи не дождался и ушёл: слушать не для кого.
-    while told.is_ok() && gauge.failure().is_none() && !shared.stop.load(Ordering::Acquire) {
+    while told.is_ok() && gauge.failure().is_none() && !shared.must_close() {
         std::thread::sleep(DRAIN_INTERVAL);
         intake.take(&stock, shared);
     }

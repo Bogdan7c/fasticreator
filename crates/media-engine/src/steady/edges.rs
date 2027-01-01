@@ -83,6 +83,12 @@ impl EdgePart {
             .collect()
     }
 
+    /// Лежит ли этот кусок на полке целым, посчитанный по тому файлу, что на месте сейчас. Ходит на диск.
+    pub fn is_on(&self, shelf: &Path) -> bool {
+        let folder = self.folder(shelf);
+        folder.is_ok_and(|folder| Edges::read_in(&folder, self).is_some())
+    }
+
     fn span(&self) -> MediaRange {
         let edge = |number: u32| MediaTime::from_ticks(i64::from(number) * PART.ticks());
         MediaRange::new(edge(self.number), edge(self.number + 1))

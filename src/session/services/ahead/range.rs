@@ -3,11 +3,13 @@
 //! Рисуют кусками по нескольку секунд. Какими они выйдут, знает разбор монтажа, а он есть только у того, что на экране. Поэтому, если просят о другом, помощнику называют номер куска, и
 //! отпечаток узнаёт он сам.
 use super::{
+    edges::EdgesTally,
     helper::{Helper, Pace},
     making::{Ended, LOOKS_EVERY, Work, do_one, is_cache_full, prepared},
     pieces::{Piece, UnseenPart},
     postponed::{Lack, Request, Waiting},
     seen_from,
+    told::{edges_total, totals_of_footage},
 };
 use crate::{
     engine::{
@@ -257,7 +259,14 @@ pub(super) fn do_range(
     Ok(Made::told(answer))
 }
 
-/// Рисует кадры отрезка. Сперва готовит файлы, по которым их рисуют, — тоже только этого отрезка.
+/// По строке на всё, из чего рисуют кадры.
+fn rows_of_files(edges: &EdgesTally, footage: &FootagePlan) -> Vec<Value> {
+    let mut rows = vec![edges_total(edges)];
+    rows.extend(totals_of_footage(footage));
+    rows
+}
+
+/// Рисует кадры отрезка. Сперва готовит края и файлы, по которым их рисуют, — тоже только этого отрезка.
 fn one_course(
     (document, asked): (&Project, &AskedRange),
     begun: Option<Begun>,
@@ -265,7 +274,7 @@ fn one_course(
     say: &dyn Fn(f32),
 ) -> Result<Course, Refusal> {
     let Some(work) = Work::of(document, Some(asked.range), underway)? else {
-        let mut rows = super::told::totals_of_footage(&FootagePlan::default());
+        let mut rows = rows_of_files(&EdgesTally::default(), &FootagePlan::default());
         rows.push(row_of(asked.shelf, &[], 0));
         return Ok(Course {
             rows,
@@ -282,12 +291,14 @@ fn one_course(
         known.frames.asks(asked.version, numbers)
     });
     // Сколько труда в файлах, до плана неизвестно: отдаём им первую половину, а кадрам — вторую. Файлов не нужно — вся полоса достаётся кадрам.
-    let (pieces, _) = work.footage()?;
-    let share_of_files = if pieces.is_empty() { 0.0 } else { 0.5 };
     let lacking = || {
-        let (pieces, plan) = work.footage()?;
-        Ok((pieces, super::told::totals_of_footage(&plan)))
+        let (mut pieces, edges) = work.edges()?;
+        let (improved, footage) = work.footage()?;
+        pieces.extend(improved);
+        Ok((pieces, rows_of_files(&edges, &footage)))
     };
+    let (pieces, _) = lacking()?;
+    let share_of_files = if pieces.is_empty() { 0.0 } else { 0.5 };
     let mut rows = work.one_by_one(&lacking, &mut |share| say(share * share_of_files))?;
     let begun = begun.filter(|begun| begun.version == asked.version);
     let begun = begun.unwrap_or_else(|| Begun {
@@ -295,7 +306,7 @@ fn one_course(
         left: parts.numbers.clone(),
         settled: Vec::new(),
     });
-    let (left, _) = work.footage()?;
+    let (left, _) = lacking()?;
     let Drawn { begun, lack } = if !left.is_empty() && is_cache_full(underway) {
         // Файлам не хватило места, а рисовать по неулучшенным незачем: такие кадры никому не нужны.
         Drawn {

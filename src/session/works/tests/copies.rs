@@ -10,6 +10,7 @@ use crate::{
     model::{
         media::{MediaKind, MediaSourceSpec, MediaStreams},
         project::{ClipSpec, Speed, TrackKind},
+        settings::FrameSize,
         time::TimeRange,
     },
     session::services::ahead::{prepare::PREPARE, told::PROGRESS, tries::TRY, turns::Obstacles},
@@ -23,7 +24,7 @@ use media_engine::{
 
 impl Lab {
     /// Монтаж из одного файла длиной в три куска копии.
-    fn with_a_heavy_film() -> Self {
+    pub(super) fn with_a_heavy_film() -> Self {
         Self::with_films(&[("clip.mov", 25.0)])
     }
 
@@ -41,6 +42,7 @@ impl Lab {
             let streams = MediaStreams::only(MediaKind::Video);
             let source = MediaSourceSpec::new(name, streams, seconds(*length));
             let source = source.with_path(file.to_str().unwrap());
+            let source = source.with_video_frame_size(FrameSize::new(1920, 1080).unwrap());
             let media = film.add_source(source).unwrap();
             let clip = ClipSpec::media(name, media, range, Time::ZERO, Speed::NORMAL);
             film.add_clip(track, clip).unwrap();
@@ -135,7 +137,7 @@ fn without_a_window_copies_are_made_only_when_asked() {
     assert_eq!(refused.missing_right, Some(Right::Engineering));
     let told = lab.reads(PROGRESS);
     assert_eq!(
-        (&told[3]["what"], &told[3]["missing"]),
+        (&told[4]["what"], &told[4]["missing"]),
         (&json!("proxies"), &json!(0))
     );
 }
@@ -234,7 +236,7 @@ fn a_hand_on_a_slider_makes_a_copy_stand_still() {
     assert_eq!((lab.started(), lab.maker.state().dropped), (2, 0));
 }
 
-/// Начатое доделывают, а нового не начинают: кеш полон, открыты настройки, помощник нужен окну для более важного.
+/// Начатое доделывают, а нового не начинают: кеш полон или открыты настройки.
 #[test]
 fn obstacles_hold_the_next_copy() {
     let lab = Lab::with_a_heavy_film();
@@ -247,11 +249,12 @@ fn obstacles_hold_the_next_copy() {
     lab.writes(&first);
     lab.stays_with(2);
     lab.fills_cache(false);
-    lab.copies(3);
+    let second = lab.copies(3);
     lab.meets(Obstacles {
-        window_needs_helper: true,
+        is_being_set_up: true,
         ..Default::default()
     });
+    lab.writes(&second);
     lab.stays_with(3);
     assert_eq!(lab.maker.state().dropped, 0);
 }
