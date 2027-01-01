@@ -502,10 +502,6 @@ impl Session {
             _ => None,
         };
         let is_job = capability.is_some_and(|own| own.kind == CapabilityKind::Job);
-        let remembered = match capability {
-            Some(_) => shielded(|| self.0.ports.actions.remembered(id))?,
-            None => None,
-        };
         let (ground, project, frozen) = self.within(|inside, now| {
             let rights = rights.unwrap_or_default().iter().copied();
             let ground = match acts_on {
@@ -529,6 +525,11 @@ impl Session {
             let project = ProjectTurn(inside.world.number);
             Ok::<_, Halted>((ground, project, frozen))
         })?;
+        // После снимка, а не до него: более свежие настройки к чуть более старому монтажу безвредны, наоборот нет.
+        let remembered = match capability {
+            Some(_) => shielded(|| self.0.ports.actions.remembered(id))?,
+            None => None,
+        };
         let Some(capability) = capability.cloned() else {
             if let Some(refusal) = shielded(|| self.0.ports.actions.why_absent(id))? {
                 return Err(refusal.with("action", id).into());

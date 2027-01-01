@@ -4,7 +4,7 @@ mod common;
 
 use common::{
     allow, code,
-    desk::{Client, Desk, MAIN, capability, film, moment, opened, settings},
+    desk::{Client, Desk, MAIN, capability, film, mark, moment, opened, settings},
     grant,
     program::{Frames, Held, ORDER, Orders, PROBE, frame, order},
 };
@@ -22,6 +22,10 @@ use std::{
 struct Studio {
     host: OnceLock<Host>,
     done: Mutex<Vec<String>>,
+    /// Что случится, пока программа запоминает настройки просьбы.
+    while_remembering: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Версии документа, по которым заказаны работы.
+    ordered_at: Mutex<Vec<Revision>>,
 }
 
 impl Actions for Studio {
@@ -51,11 +55,19 @@ impl Actions for Studio {
         }])
     }
 
+    fn remembered(&self, _: &str) -> Option<Remembered> {
+        let meanwhile = self.while_remembering.lock().unwrap().take();
+        meanwhile.into_iter().for_each(|happens| happens());
+        None
+    }
+
     fn perform(&self, asked: &Asked, action: &str, _: &Value) -> Result<Acted, Refusal> {
         let done = format!("{action} for {}", asked.operation);
         self.done.lock().unwrap().push(done);
         match action {
             "export.start" => {
+                let frozen = asked.frozen.iter().map(|own| own.revision);
+                self.ordered_at.lock().unwrap().extend(frozen);
                 let order = JobOrder::new("export.video", Priority::Background);
                 Ok(Acted::Ordered(Box::new(order)))
             }
@@ -382,4 +394,25 @@ fn the_keeper_is_woken_for_a_nearer_deadline() {
     ann.ask(frame(16, moment(5)));
     assert!(ear.has_news(), "у аренды срок пять секунд");
     assert!(desk.host.tick().unwrap() <= moment(5));
+}
+
+/// Настройки запоминают не раньше снимка документа: иначе монтаж, сменённый вслед за настройкой, посчитали бы по прежней.
+#[test]
+fn what_is_remembered_is_not_older_than_the_document() {
+    let (desk, studio) = studio();
+    let folder = folder("remembered");
+    let mut files = grant(Right::WriteFiles, Decision::Allow);
+    files.scope.folders = vec![folder.display().to_string()];
+    let rights = vec![allow(Right::ReadProject), allow(Right::Export), files];
+    let ann = desk.join("ann", rights);
+    let bob = desk.editor("bob");
+    let before = desk.revision();
+    *studio.while_remembering.lock().unwrap() = Some(Box::new(move || {
+        bob.send("meanwhile", vec![mark(1.0)]).unwrap();
+    }));
+    let path = folder.join("a.mp4").display().to_string();
+    ann.act("export", "export.start", json!({ "path": path }))
+        .unwrap();
+    assert_ne!(desk.revision(), before, "правка по ходу не прошла");
+    assert_eq!(*studio.ordered_at.lock().unwrap(), [before]);
 }
