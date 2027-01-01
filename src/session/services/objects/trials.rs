@@ -45,7 +45,7 @@ use crate::{
     },
 };
 use color::Profile;
-use document::editor::Rehearsal;
+use document::{editor::Rehearsal, file_stamp::ContentMark};
 use operations::wire::ids::Numbered as _;
 use property::{Id, KnobValue};
 use protocol::{Value, VariantId};
@@ -61,6 +61,10 @@ fn film() -> (Scene, Project) {
         speed: Speed::from_multiplier(0.5).unwrap().into(),
     };
     let commands = [
+        EditorCommand::RecognizeMediaSource {
+            media: scene.media,
+            mark: ContentMark::at(&fake::voice()).unwrap(),
+        },
         EditorCommand::EditTracking(TrackingEdit::Mend {
             object: scene.object,
             path: path(),
@@ -152,6 +156,7 @@ fn stage(film: Project, input: Value) -> Trial {
         kinds::NOTES,
         kinds::SPEECH,
         kinds::BESIDE_THE_FILM,
+        kinds::SWAPPED_FILE,
         kinds::DRESSED_CLIPS,
         LOOKS,
         &[kinds::ANSWERS],
@@ -307,6 +312,7 @@ fn masked_stage(film: Project, input: Value) -> Trial {
         kinds::NOTES,
         kinds::SPEECH,
         kinds::BESIDE_THE_FILM,
+        kinds::SWAPPED_FILE,
         kinds::DRESSED_CLIPS,
         DRESS,
         &[kinds::ANSWERS],
@@ -353,6 +359,7 @@ pub(super) fn study() -> Trial {
         kinds::NOTES,
         kinds::SPEECH,
         kinds::BESIDE_THE_FILM,
+        kinds::SWAPPED_FILE,
         kinds::DRESSED_CLIPS,
         &looks,
         &[kinds::ANSWERS],
@@ -373,6 +380,7 @@ pub(super) fn attach() -> Trial {
         kinds::NOTES,
         kinds::SPEECH,
         kinds::BESIDE_THE_FILM,
+        kinds::SWAPPED_FILE,
         kinds::DRESSED_CLIPS,
         LOOKS,
         &[kinds::ANSWERS],
@@ -399,6 +407,7 @@ pub(super) fn pick() -> Trial {
         kinds::NOTES,
         kinds::SPEECH,
         kinds::BESIDE_THE_FILM,
+        kinds::SWAPPED_FILE,
         kinds::DRESSED_CLIPS,
         LOOKS,
         &[kinds::ANSWERS],
@@ -468,6 +477,7 @@ pub(super) fn matching() -> Trial {
         kinds::NOTES,
         kinds::SPEECH,
         kinds::BESIDE_THE_FILM,
+        kinds::SWAPPED_FILE,
         &worn,
         LOOKS,
         // Коррекция одна: в папке и общих с другими клипами ручек у неё нет. А маска у неё самая простая, как и у самого клипа.

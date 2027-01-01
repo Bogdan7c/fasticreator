@@ -8,6 +8,8 @@ use clerk::{Clerk, Counted, Look};
 struct Spelling {
     gate: Gate,
     composed: Arc<AtomicUsize>,
+    /// Здесь просьбу держат, пока её составляют.
+    composing: Option<Gate>,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -35,6 +37,9 @@ impl craft::Craft for Spelling {
 
     fn order(&self, input: Words, asking: &Asking<'_>) -> Result<craft::Ordered<String>, Refusal> {
         self.composed.fetch_add(1, Ordering::SeqCst);
+        if let Some(gate) = &self.composing {
+            gate.pass();
+        }
         let word = input.words.into_iter().next().unwrap_or_default();
         if word.is_empty() {
             return Err(Refusal::new(RefusalCode::Malformed).because("word.empty"));
@@ -209,6 +214,47 @@ fn the_window_sees_one_order() {
         std::thread::sleep(Duration::from_millis(1));
     }
     assert_eq!(look().counted, counted(3));
+}
+
+/// От одного слова отказались, пока просьбу ещё составляли, и больше о ней не вспоминали. Его работу останавливают, как только она появилась, остальные идут дальше.
+#[test]
+fn one_of_the_list_is_given_up_before_it_exists() {
+    let (gate, composing) = (Gate::default(), Gate::default());
+    let service = Spelling {
+        gate: gate.clone(),
+        composing: Some(composing.clone()),
+        ..Default::default()
+    };
+    let bench = Bench::serving(Arc::new(Of(service)), |_| ());
+    let session = bench.host.session();
+    let ear = bench.host.ear_for_tick();
+    let clerk = Clerk::new(session.clone(), bench.owner, ear.waker());
+    let ticket = clerk.ask(Action {
+        operation: OperationId::new("window").unwrap(),
+        seen: Some(session.view(bench.owner).unwrap().event),
+        action: "words.spell".to_owned(),
+        input: json!({ "words": ["one", "two", "three"] }),
+    });
+    composing.wait_for_work();
+    ticket.give_up_nth(&session, bench.owner, 1);
+    composing.open();
+    let state = |at| ticket.look_at_nth(&session, bench.owner, at);
+    let until = |what: &str, is_so: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + PATIENCE;
+        while !is_so() {
+            assert!(Instant::now() < deadline, "не дождались: {what}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    until("остановки второй", &|| {
+        matches!(state(1), JobState::Cancelled | JobState::Stopping)
+    });
+    gate.open();
+    until("конца", &|| (0..3).all(|at| state(at).is_over()));
+    assert_eq!(state(1), JobState::Cancelled);
+    for at in [0, 2] {
+        assert!(matches!(state(at), JobState::Done { .. }), "{at}");
+    }
 }
 
 /// Пишет каждое слово в свой файл, под именем по содержимому, и запоминает, по чему его узнают после падения.

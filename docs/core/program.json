@@ -6335,6 +6335,29 @@
     {
       "acts_on": "one_variant",
       "can_cancel": true,
+      "history": "none",
+      "id": "media.source.check",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "variant": {
+            "description": "Ветка. Не названа — та, которую вы показываете.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": ["integer","null"]
+          }
+        },
+        "type": "object"
+      },
+      "kind": "job",
+      "output": {"properties":{"job":{"type":"integer"}},"required":["job"],"type":"object"},
+      "refusals": ["kernel.crashed","project.replaced","works.stuck","session.closing","job.silent"],
+      "rights": ["edit_directly","read_files"],
+      "summary": "Сверяет файлы источников с тем, что о них помнит проект: размер и отпечаток содержимого. Служба делает это сама, когда проект открыли. Итог: `same` — сколько файлов на месте и те же, `changed` — источники, у которых под прежним именем лежит другой файл (его тут же перечитает `media.source.renew`), `unread` — источники, чей файл не прочесть. Старому проекту, который отпечатков ещё не знает, их дописывают; шага отмены у этого нет."
+    },
+    {
+      "acts_on": "one_variant",
+      "can_cancel": true,
       "history": "one_step",
       "id": "media.source.relink",
       "input": {
@@ -7103,6 +7126,12 @@
             "required": ["x","y"],
             "type": "object"
           },
+          "repeats": {
+            "description": "Ключ прежней просьбы, operation, которую эта повторяет: пока смотрели на кадр, картинку под точкой подвинули. Ставят по нынешнему монтажу, но клип целиком: разрезали\nего — ответ `tracking.clip_cut`.",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": ["string","null"]
+          },
           "seen": {
             "additionalProperties": false,
             "description": "Что под точкой, если это уже известно. Тогда на кадр не смотрят.",
@@ -7201,6 +7230,7 @@
         "effect.not_found",
         "value.out_of_range",
         "track.locked",
+        "tracking.clip_cut",
         "media.has_no_picture",
         "tracking.nothing_here",
         "tracking.surfaces_absent",
@@ -7671,10 +7701,10 @@
             "type": ["object","null"]
           },
           "repeats": {
-            "description": "Повтор этой работы: пока она искала, видео поставили из другого файла. Искать станут, только если ролик в нём тот же, иначе ответ — `media.file_changed`: рамку обводили не\nна нём.",
-            "format": "uint64",
-            "minimum": 0,
-            "type": ["integer","null"]
+            "description": "Ключ прежней просьбы, operation, которую эта повторяет или продолжает: пока ту исполняли, монтаж поменялся. Ищут уже по нынешнему, но в том же ролике и ради целого клипа:\nпереехал ролик — ищут, стал другим — ответ `media.file_changed`, разрезали клип из `attach` — `tracking.clip_cut`.",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": ["string","null"]
           },
           "source": {
             "description": "Видео из библиотеки, в котором ищут.",
@@ -7755,6 +7785,7 @@
         "media.has_no_picture",
         "value.out_of_range",
         "follow.rejected",
+        "tracking.clip_cut",
         "media.file_missing",
         "media.file_changed",
         "model.unknown",

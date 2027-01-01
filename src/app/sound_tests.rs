@@ -1,5 +1,6 @@
 //! Сведение звука в настоящем окне: ползунок дорожки, соло, микшер и линия громкости на клипе.
 
+use super::EditorApp;
 use super::compound_tests::double_click;
 use super::editing_tests::{PRIMARY, Window, seconds};
 use super::random_edits_tests::drag;
@@ -10,7 +11,7 @@ use crate::model::project::{
     Clip, ClipContent, ClipSpec, LinkPolicy, MediaPlace, NewTrackPlace, Speed, Track, TrackKind,
     TrackState, VolumeLine,
 };
-use crate::model::sound_care::{Ducking, SoundRole};
+use crate::model::sound_care::{Ducking, LoudnessTarget, SoundRole};
 use crate::model::sound_mix::{Balance, Volume};
 use crate::model::time::{Time, TimeRange};
 use egui::{Key, Modifiers, PointerButton, Pos2, Rect, Vec2, accesskit::Role};
@@ -657,6 +658,43 @@ fn undo_during_the_balance_keeps_redo() {
     window.settle();
     assert_eq!(window.app().state.balance_progress, None);
     assert!(window.app().controller.can_redo());
+}
+
+/// Окно свернули сразу после заказа, и кадров у него нет. Голос тем временем сделали тише, и посчитанное устарело. Баланс всё равно ложится, и он — о нынешнем звуке.
+#[test]
+fn a_minimized_window_still_gets_its_balance() {
+    let mut window = window();
+    let voice = add_real_voice(&mut window);
+    let quieter = |window: &mut Window| {
+        let state = TrackState::Volume(Volume::from_db(-9.0));
+        let command = EditorCommand::SetTrackState {
+            track: voice,
+            state,
+        };
+        window.app().controller.apply(command).unwrap();
+    };
+    let master = |app: &mut EditorApp| app.controller.stored_document().settings().audio().master();
+    let before = master(window.app());
+    let host = window.app().controller.host().clone();
+    // Посчитанное ждёт, пока разрешат править: голос станет тише раньше, чем оно ляжет.
+    host.refuse_edits(kernel::NoEdits::Ending);
+    window.app().balance_sound(LoudnessTarget::Podcast);
+    quieter(&mut window);
+    host.accept_edits(kernel::NoEdits::Ending);
+    window.wait_while_minimized("баланса", |app| master(app) != before);
+    let balanced = master(window.app());
+
+    let mut afresh = self::window();
+    let other = add_real_voice(&mut afresh);
+    assert_eq!(other, voice);
+    quieter(&mut afresh);
+    afresh.app().balance_sound(LoudnessTarget::Podcast);
+    wait_for_balance(&mut afresh);
+    assert_eq!(balanced, master(afresh.app()), "выровняли прежний звук");
+    // Окно развернули: человеку сказано, что вышло, и ждать больше нечего.
+    wait_for_balance(&mut window);
+    let said = window.app().state.last_notice.clone().unwrap();
+    assert!(said.starts_with("Sound balanced at -1"), "{said}");
 }
 
 /// Во время расчёта заглянули в составной клип: баланс ложится на весь монтаж, а человек остаётся там, где был.

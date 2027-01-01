@@ -19,7 +19,13 @@ use crate::{
 use kernel::ProjectTurn;
 use media_engine::stacks::Lack;
 use protocol::JobState;
-use std::collections::BTreeSet;
+use std::{
+    collections::BTreeSet,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 /// Готовое, из которого собирают картинку.
 pub(super) struct ReadyMasks {
@@ -50,6 +56,8 @@ struct Awaited {
     project: ProjectTurn,
     /// Чем её режут.
     recipe: CutoutRecipe,
+    /// Просьба остаётся, хотя эту работу остановили: вырезать будут по-новому.
+    goes_on: Arc<AtomicBool>,
 }
 
 #[derive(Default)]
@@ -84,15 +92,18 @@ impl EditorApp {
             let state = self.controller.work_state(&own.work);
             matches!(state, JobState::Stopping | JobState::Cancelled)
         });
-        let stopped: Vec<FilmOf> = stopped.map(|own| own.of).collect();
-        stopped.into_iter().for_each(|of| self.take_back_cutout(of));
+        let take_back = self.taking_back();
+        stopped.for_each(|own| take_back(own.of));
     }
 
-    /// Дальше за неё сами не берутся, пока не попросят снова.
-    fn take_back_cutout(&self, of: FilmOf) {
-        let engine = &self.engine_ports;
-        engine.objects().masks().cutouts.take_back(of);
-        engine.afresh().ask_again();
+    /// Дальше за такую сами не берутся, пока не попросят снова.
+    fn taking_back(&self) -> impl Fn(FilmOf) + Send + 'static {
+        let films = self.engine_ports.objects().masks().cutouts.clone();
+        let followers = self.engine_ports.afresh().clone();
+        move |of| {
+            films.take_back(of);
+            followers.ask_again();
+        }
     }
 
     fn follow_awaited_cutouts(&mut self, recipe: &CutoutRecipe) {
@@ -102,12 +113,12 @@ impl EditorApp {
             }
             // Выбрали другую сеть или подробность: прежняя маска уже не нужна, а просьба остаётся, и по-новому её вырежет сама служба.
             if own.recipe != *recipe {
+                own.goes_on.store(true, Ordering::Release);
                 self.controller.stop_work(&own.work);
                 continue;
             }
             let films = &self.engine_ports.objects().masks().cutouts;
             match self.controller.work_state(&own.work) {
-                JobState::Cancelled => self.take_back_cutout(own.of),
                 JobState::Failed { refusal } => {
                     let state = films.state_of(own.project, own.of);
                     // О том, что не вышло посчитать, сказано прямо у маски.
@@ -115,8 +126,8 @@ impl EditorApp {
                         self.state.notify(self.controller.refusal_text(&refusal));
                     }
                 }
-                // Маску поправили, пока её считали: просьба остаётся в силе, и служба возьмётся за новую сама.
-                JobState::Done { .. } | JobState::Outdated => {}
+                // Маску поправили, пока её считали: просьба остаётся в силе, и служба возьмётся за новую сама. А остановленную отпускают и без кадра: [`Self::cut_out`].
+                JobState::Done { .. } | JobState::Outdated | JobState::Cancelled => {}
                 _ => self.cutouts.awaited.push(own),
             }
         }
@@ -247,11 +258,20 @@ impl EditorApp {
         let work = self.controller.order(CUT_OUT, &input);
         self.engine_ports.objects().masks().cutouts.ask_for(of);
         self.engine_ports.afresh().ask_again();
+        // Остановить работу могут и не отсюда, и когда окно свёрнуто. Отпустили её — служба тут же взялась бы за ту же плёнку сама.
+        let goes_on = Arc::<AtomicBool>::default();
+        let (take_back, is_asked_anew) = (self.taking_back(), Arc::clone(&goes_on));
+        self.controller.when_over(&work, move |state| {
+            if *state == JobState::Cancelled && !is_asked_anew.load(Ordering::Acquire) {
+                take_back(of);
+            }
+        });
         self.cutouts.awaited.push(Awaited {
             of,
             work,
             project: self.controller.project_turn(),
             recipe: self.playback.cutout_recipe().clone(),
+            goes_on,
         });
     }
 }

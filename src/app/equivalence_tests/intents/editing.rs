@@ -1,10 +1,14 @@
 //! Монтаж, клип и отказы.
 use super::*;
-use crate::app::equivalence_tests::start::{TONE, id};
+use crate::app::{
+    equivalence_tests::start::{LENGTH, TONE, id},
+    tests::ruler_band,
+};
 use serde_json::json;
 
 checked! {
     a_marker_is_put_by_every_way: MARKER,
+    a_marker_is_removed_by_every_way: NO_MARKER,
     a_split_is_the_same_by_every_way: SPLIT,
     a_removal_is_the_same_by_every_way: DELETE,
     a_reversed_clip_is_the_same_by_every_way: REVERSE,
@@ -181,6 +185,32 @@ const MARKER: Intent = Intent {
         window.press(Modifiers::NONE, Key::M);
     },
     program: |speaker, _| ask(speaker, "marker.add", json!({ "at": "1s" })),
+    ends: DONE,
+};
+
+/// Метку выбирают щелчком на линейке и убирают той же клавишей, что и клип. Стоит она не на первой секунде: туда стенд пробует поставить свою.
+const NO_MARKER: Intent = Intent {
+    name: "убрать метку",
+    covers: &["marker.delete"],
+    start: || Start::plain().prepared(&[("marker.add", json!({ "at": "2s" }))]),
+    hand: |window, _| {
+        let config = window.app().config.clone();
+        let (.., height) = ruler_band(&window.harness.output().shapes, &config).unwrap();
+        // Клип начинается вместе с монтажом и длится столько же: по нему видно, где на линейке вторая секунда.
+        let chip = {
+            let chips = window.harness.get_all_by_label_contains(TONE);
+            let mut chips = chips.map(|node| node.rect());
+            chips.find(|rect| rect.top() > height).unwrap()
+        };
+        let second = chip.left() + chip.width() * 2.0 / LENGTH as f32;
+        window.click_at(Pos2::new(second, height), PRIMARY, Modifiers::NONE);
+        window.press(Modifiers::NONE, Key::Delete);
+    },
+    program: |speaker, start| {
+        let marker = start.project.markers()[0].id().value();
+        let input = json!({ "marker": format!("marker:{marker}") });
+        ask(speaker, "marker.delete", input)
+    },
     ends: DONE,
 };
 

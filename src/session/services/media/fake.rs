@@ -121,9 +121,10 @@ pub fn film_that_listens() -> Project {
 }
 
 /// Чего нет ни в одном из этих монтажей.
-const USUAL_LACKS: [&[&str]; 5] = [
+const USUAL_LACKS: [&[&str]; 6] = [
     kinds::PICTURE,
     kinds::BESIDE_THE_FILM,
+    kinds::SWAPPED_FILE,
     kinds::DRESSED_CLIPS,
     kinds::SPEECH,
     &[kinds::ANSWERS],

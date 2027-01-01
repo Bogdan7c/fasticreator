@@ -2,6 +2,7 @@
 use super::*;
 use crate::app::picker::FilePicker;
 use crate::engine::shelves::Shelves;
+use crate::session::works::{FileSeen, fake::FileAnswer};
 use crate::test_support::TempDir;
 use crate::{
     app::{
@@ -235,6 +236,41 @@ fn subtitles_are_saved_as_the_viewer_sees_them() {
     save_as(&mut window, vec![missing]);
     let message = window.app().state.last_notice.clone().unwrap_or_default();
     assert!(message.contains("not saved"), "{message}");
+}
+
+/// Окно свернули сразу после того, как назвали файл, и кадров у него нет. Субтитр поправили раньше, чем до записи дошла очередь. В файле всё равно лежат нынешние слова, и
+/// согласие заменить прежний файл пережило повтор.
+#[test]
+fn a_minimized_window_still_saves_the_subtitles_of_now() {
+    for is_replacing in [false, true] {
+        let mut window = heard();
+        create(&mut window, "Full phrases");
+        let folder = TempDir::new("captions-minimized");
+        let file = folder.path().join("фильм.srt");
+        let agreed = is_replacing.then(|| {
+            std::fs::write(&file, "прежние").unwrap();
+            FileSeen::agreed_by_person(&file).unwrap()
+        });
+        // Все руки заняты файлами, которых не дочитать, пока не разрешат.
+        window.app().fake_files.answer(FileAnswer::Silent);
+        let silent = (0..32).map(|number| PathBuf::from(format!("/files/{number}.mp4")));
+        window.app().import_files(&silent.collect::<Vec<_>>());
+        window.settle();
+        window.app().save_subtitles(&file, agreed);
+        let clip = window.clips(TrackKind::Text)[1].id();
+        let (range, with) = (0.."пять".len(), "Семь".to_owned());
+        let edit = TextEdit::Replace { range, with };
+        let command = EditorCommand::EditClipText { clip, edit };
+        window.app().controller.apply(command).unwrap();
+        window.app().fake_files.answer(FileAnswer::Read);
+        let saved = || std::fs::read_to_string(&file).unwrap_or_default();
+        window.wait_while_minimized("субтитров", |_| saved().contains("раз два"));
+        assert!(saved().contains("Семь шесть"), "{}", saved());
+        window.wait_until("окно об этом сказало", |window| {
+            let notice = window.app().state.last_notice.clone();
+            notice.is_some_and(|notice| notice.contains("Subtitles saved"))
+        });
+    }
 }
 
 /// Файл заменён, а диск не подтвердил, что новый переживёт обрыв питания. Человек узнаёт и то, что файл на месте, и это.

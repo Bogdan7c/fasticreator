@@ -27,5 +27,6 @@ A program never changes the selection, the range, an open tool or the place (var
 - `UiState::forget_project` destructures every field: a new field does not compile until someone decides whether it survives a change of project. Drafts in egui memory: `EditorApp::forget_drafts`; late files: `file_watch::ProjectTurn`, and for another variant `file_requests::AskedIn`; rate and stop of playback: `PlaybackBridge::replace_document`.
 - A program never starts listening to speech.
 - Every `session` row of the inventory has `wishes` or a reason in `notes`; guarded by `tests/architecture/window.rs`.
+- Every step of the window frame (`compose_content` in `src/app/mod.rs`) has a row with a reason in `docs/core/pump.md`; guarded by `tests/architecture/frame.rs` (rule `frame`). Work ordered by a person must end without frames: `Clerk::pursue`.
 
 Tests: `src/app/window_tests/` (live window + real client; the guide's conversation included), `src/session/window/tests.rs`, `crates/kernel/tests/window.rs`, `src/app/new_project_tests.rs`, `tests/serve.rs` (no window). Conversations of the guide are repeated by `tests/service/dialogs.rs` for both.

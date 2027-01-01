@@ -3,17 +3,17 @@ use super::*;
 use kernel::Session;
 
 /// Клиент, который просит и больше не смотрит: кадров у него нет.
-struct Customer<'a> {
+pub(super) struct Customer<'a> {
     bench: &'a Bench,
-    session: Session,
-    clerk: Clerk,
+    pub(super) session: Session,
+    pub(super) clerk: Clerk,
 }
 
-const DRAW: &str = "frame.prepare";
+pub(super) const DRAW: &str = "frame.prepare";
 const PONDER: &str = "sound.ponder";
 
 impl<'a> Customer<'a> {
-    fn of(bench: &'a Bench) -> Self {
+    pub(super) fn of(bench: &'a Bench) -> Self {
         let session = bench.host.session();
         let waker = session.ear(bench.owner).unwrap().waker();
         Self {
@@ -23,7 +23,7 @@ impl<'a> Customer<'a> {
         }
     }
 
-    fn action(&self, action: &str, key: impl std::fmt::Display, input: Value) -> Action {
+    pub(super) fn action(&self, action: &str, key: impl std::fmt::Display, input: Value) -> Action {
         Action {
             operation: OperationId::new(format!("window-{key}")).unwrap(),
             seen: Some(self.session.view(self.bench.owner).unwrap().event),
@@ -42,16 +42,16 @@ impl<'a> Customer<'a> {
         self.clerk.ask_with_result_of(first, move |_| Some(second))
     }
 
-    fn state(&self, ticket: &Ticket) -> JobState {
+    pub(super) fn state(&self, ticket: &Ticket) -> JobState {
         ticket.state(&self.session, self.bench.owner)
     }
 
-    fn recalls(&self, ticket: &Ticket) {
+    pub(super) fn recalls(&self, ticket: &Ticket) {
         ticket.give_up(&self.session, self.bench.owner);
     }
 
     /// Чем кончилась. Ждут только здесь: сам заказчик мог давно уйти.
-    fn end(&self, ticket: &Ticket) -> JobState {
+    pub(super) fn end(&self, ticket: &Ticket) -> JobState {
         until("конца", || self.state(ticket).is_over());
         self.state(ticket)
     }
@@ -70,7 +70,7 @@ impl<'a> Customer<'a> {
     }
 }
 
-fn until(what: &str, is_so: impl Fn() -> bool) {
+pub(super) fn until(what: &str, is_so: impl Fn() -> bool) {
     let deadline = Instant::now() + PATIENCE;
     while !is_so() {
         assert!(Instant::now() < deadline, "не дождались: {what}");

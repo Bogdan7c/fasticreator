@@ -29,8 +29,8 @@ pub(super) enum AskedFor {
     OtherFile(OtherFile),
     /// Незаконченных записей голоса.
     UnfinishedVoices,
-    /// Вернуть одну из них.
-    RestoredVoice,
+    /// Вернуть одну из них. Здесь — просьба ввезти её следом.
+    RestoredVoice(Ticket),
     /// Убрать её в корзину.
     DiscardedVoice,
 }
@@ -45,8 +45,14 @@ pub(super) struct Ending {
 
 impl EditorApp {
     pub(super) fn ask_work(&mut self, action: &str, input: &impl Serialize, what: AskedFor) {
+        let work = self.controller.order(action, input);
+        self.await_work(work, what);
+    }
+
+    /// Дальше за этой просьбой смотрят здесь.
+    pub(super) fn await_work(&mut self, work: Ticket, what: AskedFor) {
         self.asked_works.push(AskedWork {
-            work: self.controller.order(action, input),
+            work,
             project: self.controller.project_turn(),
             what,
         });
@@ -54,7 +60,6 @@ impl EditorApp {
 
     /// Раз в кадр: что кончилось с прошлого раза.
     pub(super) fn follow_asked_works(&mut self) {
-        self.stop_unwanted_files();
         for mut asked in std::mem::take(&mut self.asked_works) {
             let state = self.controller.work_state(&asked.work);
             let is_over = state.is_over();
@@ -90,7 +95,7 @@ impl EditorApp {
                 AskedFor::Files(_) => {}
                 AskedFor::Room => self.end_clearing(ending.state),
                 AskedFor::UnfinishedVoices => self.end_voice_search(ending),
-                AskedFor::RestoredVoice => self.end_voice_restoring(ending),
+                AskedFor::RestoredVoice(import) => self.end_voice_restoring(import, ending),
                 AskedFor::DiscardedVoice => self.end_voice_discarding(&ending),
             }
         }

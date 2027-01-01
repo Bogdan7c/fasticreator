@@ -50,6 +50,7 @@ use crate::{
     workspace::{ProxySettings, RenderCacheSettings, TrackingSettings},
 };
 use color::signal::{ToneStep, Tones, chroma, luma};
+use document::file_stamp::ContentMark;
 use kernel::reasons;
 use media_engine::{
     Gpu, Neural,
@@ -219,11 +220,20 @@ pub fn spoken_film() -> (Project, MediaId, TrackId) {
 
 /// То же, а файл голоса ищут здесь.
 pub fn spoken_film_from(voice: &Path) -> (Project, MediaId, TrackId) {
+    film_of_voice(voice, ContentMark::at(voice))
+}
+
+/// То же в проекте, записанном до того, как файлы стали узнавать по примете.
+pub fn older_spoken_film_from(voice: &Path) -> (Project, MediaId, TrackId) {
+    film_of_voice(voice, None)
+}
+
+fn film_of_voice(voice: &Path, mark: Option<ContentMark>) -> (Project, MediaId, TrackId) {
     let mut project = Project::new(Default::default());
     let range = TimeRange::new(Time::ZERO, Time::from_ticks(TICKS_PER_SECOND * 12)).unwrap();
     let streams = MediaStreams::only(MediaKind::Audio);
     let spec = MediaSourceSpec::new("voice.wav", streams, range.end());
-    let spec = spec.with_path(voice.to_str().unwrap());
+    let spec = spec.with_path(voice.to_str().unwrap()).with_mark(mark);
     let media = project.add_source(spec).unwrap();
     let track = project.add_track(TrackKind::Audio, "A1");
     let clip = ClipSpec::media_stream(
@@ -248,7 +258,9 @@ pub fn spoken_film_with_music() -> Project {
     let range = TimeRange::new(Time::ZERO, Time::from_ticks(TICKS_PER_SECOND * 12)).unwrap();
     let streams = MediaStreams::only(MediaKind::Audio);
     let spec = MediaSourceSpec::new("music.wav", streams, range.end());
-    let spec = spec.with_path(song.to_str().unwrap());
+    let spec = spec
+        .with_path(song.to_str().unwrap())
+        .with_mark(ContentMark::at(&song));
     let media = project.add_source(spec).unwrap();
     let track = project.add_track(TrackKind::Audio, "A2");
     let clip = ClipSpec::media_stream(

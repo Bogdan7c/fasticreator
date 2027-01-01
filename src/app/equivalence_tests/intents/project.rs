@@ -27,8 +27,9 @@ const EXPORT_NOWHERE: Intent = Intent {
         window.app().export_ui.set_output(output);
         window.settle();
         window.click("Export video");
-        window.app().waits_for_exports();
-        window.settle();
+        wait_until(window, "ответа на заказ", |window| {
+            window.app().exports_are_quiet()
+        });
     },
     program: |speaker, _| {
         let asked = speaker.act("export.video", json!({ "path": NOWHERE }));

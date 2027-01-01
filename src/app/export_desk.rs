@@ -363,7 +363,7 @@ impl EditorApp {
         }
     }
 
-    fn exports_are_quiet(&self) -> bool {
+    pub(super) fn exports_are_quiet(&self) -> bool {
         use crate::export::ExportPhase;
         let is_answered = self.asked_export.as_ref().is_none_or(|own| {
             own.ticket.is_placed() || self.controller.work_state(&own.ticket).is_over()

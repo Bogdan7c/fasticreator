@@ -7,21 +7,19 @@ use crate::{
         time::{Time, TimeSpan},
     },
 };
-use document::file_stamp::{ContentMark, FileStamp};
+use document::file_stamp::FileStamp;
 use kernel::reasons;
 use operations::{
     Fault,
     reasons::{MEDIA_HAS_NO_PICTURE, VALUE_OUT_OF_RANGE},
     wire::{Around, Wire as _, ids::Numbered as _, time::SourceMoment},
 };
-use protocol::{JobId, Refusal, RefusalCode};
+use protocol::{Refusal, RefusalCode};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::VecDeque,
     hash::{DefaultHasher, Hash, Hasher},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
 /// Часть файла: начало входит, конец — нет.
@@ -103,50 +101,6 @@ impl Footage {
     }
 }
 
-/// Какое видео смотрели последние поиски: повторяют их, только если оно прежнее. Копия — та же память.
-#[derive(Clone, Default)]
-pub(super) struct SeenFootage(Arc<Mutex<VecDeque<(JobId, ContentMark)>>>);
-
-impl SeenFootage {
-    /// Не настройка: повторяют поиск сразу после него, а строка здесь стоит два числа.
-    const REMEMBERED: usize = 64;
-
-    fn list(&self) -> MutexGuard<'_, VecDeque<(JobId, ContentMark)>> {
-        // Под замком только список: паника соседа его не портит.
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn seen_by(&self, job: JobId) -> Option<ContentMark> {
-        let list = self.list();
-        list.iter().find(|own| own.0 == job).map(|own| own.1)
-    }
-
-    /// Работа `job` берётся за этот файл. Она повторяет `repeats` — тогда видео в нём обязано быть тем же, что смотрела та. Ходит на диск.
-    pub fn look_at(
-        &self,
-        file: &Path,
-        media: MediaId,
-        (job, repeats): (JobId, Option<JobId>),
-    ) -> Result<(), Refusal> {
-        let mark = ContentMark::at(file);
-        if let Some(before) = repeats {
-            let before = self.seen_by(before);
-            // Та не успела посмотреть — сказать, прежнее ли оно, некому.
-            if before.is_none() || before != mark {
-                return Err(file_changed(media));
-            }
-        }
-        if let Some(mark) = mark {
-            let mut list = self.list();
-            if list.len() == Self::REMEMBERED {
-                list.pop_front();
-            }
-            list.push_back((job, mark));
-        }
-        Ok(())
-    }
-}
-
 /// Файл, каким он был перед счётом. Проект подмены на диске не замечает: путь тот же, а видео уже другое, и половина найденного была бы не о нём.
 #[derive(Clone)]
 pub(super) struct Witnessed {
@@ -175,7 +129,7 @@ impl Witnessed {
 }
 
 /// В файле уже не то видео, в котором обводили.
-fn file_changed(media: MediaId) -> Refusal {
+pub(super) fn file_changed(media: MediaId) -> Refusal {
     let refusal = Refusal::new(RefusalCode::NotAllowedHere);
     let refusal = refusal.because(reasons::MEDIA_FILE_CHANGED);
     refusal.with("media", media.name())

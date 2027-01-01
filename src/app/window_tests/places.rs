@@ -202,7 +202,7 @@ fn show_waits_for_what_the_person_began() {
 #[test]
 fn show_waits_for_a_title() {
     let (harness, title) = typing_tests::typing_in("Title");
-    let mut desk = Desk::around(Window { harness });
+    let mut desk = Desk::around(Window::around(harness));
     desk.point(json!({ "object": clip(title) }), "too long");
     show_is_off(&mut desk, "Finish typing first");
     assert!(desk.app().state.title_tool.writing().is_some());

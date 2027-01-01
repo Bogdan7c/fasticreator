@@ -301,6 +301,7 @@ macOS отвечает «connection refused» и живому редактору
 | `sound.balance` | `loudness`, `variant` | `edit_directly` |
 | `media.source.relink` | `media`, `path`, `variant` | `edit_directly`, `read_files` |
 | `media.source.renew` | `media`, `variant` | `edit_directly`, `read_files` |
+| `media.source.check` | `variant` | `edit_directly`, `read_files` |
 | `models.fetch` | `models` | `network` |
 | `effect.check` | `effect`, `print` | `compile_shaders` |
 | `cache.measure` | `formats` | `engineering` |
@@ -336,7 +337,7 @@ macOS отвечает «connection refused» и живому редактору
 | `masks.pick` | `clip`, `at`, `points`, `around`, `owner`, `mask`, `step`, `edge`, `place` | `edit_directly` |
 | `stabilize.study` | `clip`, `variant` | `edit_directly` |
 | `color.match` | `clip`, `at`, `sample`, `place` | `edit_directly`, `read_frames` |
-| `tracking.attach` | `clip`, `effect`, `at`, `point`, `to`, `seen`, `stance`, `completes`, `place` | `edit_directly` |
+| `tracking.attach` | `clip`, `effect`, `at`, `point`, `to`, `seen`, `stance`, `completes`, `place`, `repeats` | `edit_directly` |
 | `tracking.object.repair` | `object`, `at`, `pose`, `within`, `network`, `variant` | `edit_directly` |
 | `tracking.surface.cover` | `clip`, `variant` | `edit_directly` |
 | `tracking.object.search` | `source`, `drawn_at`, `outline`, `surface`, `span`, `subject`, `name`, `network`, `attach`, `place`, `repeats` | `edit_directly` |
@@ -402,6 +403,9 @@ macOS отвечает «connection refused» и живому редактору
   `longer` (меньше кадра не в счёт), `clips_past_end` — сколько клипов берут больше, чем в файле есть, `lost` — каких потоков больше нет. Файл не прочитался — работа всё равно удалась: прежнего
   под этим именем нет, а причина лежит в `problem`. Файла нет вовсе — `media.file_missing`, и проект не меняется: вернётся — его прочтут сами. Команда языка `media.renew` говорит о новом файле,
   не открывая его.
+- **`media.source.check`** сверяет файлы источников с тем, что помнит о них проект: размер и отпечаток содержимого. Служба делает это сама, когда проект открыли: файл могли подменить, пока он был
+  закрыт. Итог: `same` — сколько файлов на месте и те же, `changed` — у каких источников под прежним именем другой файл (его тут же перечитает `media.source.renew`), `unread` — чьи файлы не
+  прочлись. Старому проекту, который отпечатков ещё не знает, их дописывают, шага отмены нет. Команда языка `media.recognize` записывает такой отпечаток, не открывая файла.
 - **`models.fetch`** скачивает модели нейросетей. Ответ сразу называет лицензию и размер каждой: `terms: non_commercial` значит, что на сделанном с ней
   зарабатывать нельзя. Скачанное не пропадает ни при отмене, ни при обрыве, а двое за одной моделью вдвоём не ходят. Какие модели есть и что из них
   здесь, говорит чтение `models.list`, право `read_telemetry`.
@@ -481,8 +485,9 @@ macOS отвечает «connection refused» и живому редактору
 
 - **`tracking.object.search`** находит обведённый предмет на всех кадрах файла и заводит его в проекте одной правкой. Обводят в файле, а не в монтаже: `source` —
   видео из библиотеки, `drawn_at` — момент файла, `outline` — рамка на его картинке: `center`, `size` и `rotation`, в долях ширины, от середины. Поэтому клип с
-  предметом можно резать и двигать, пока ищут. Нашли источнику другой файл — `outdated`. Повторить такой поиск можно с `repeats` — номером прежней работы: искать станут, только если
-  ролик тот же и просто переехал. Он другой или прежняя работа его так и не открыла — `media.file_changed`: рамку обводили не на нём. Без `repeats` ищут в том, что есть.
+  предметом можно резать и двигать, пока ищут. Нашли источнику другой файл — `outdated`. Повторить такой поиск можно с `repeats` — ключом прежней просьбы, её `operation`: искать станут,
+  только если ролик тот же и просто переехал. Он другой, или его так и не успели открыть, — `media.file_changed`: рамку обводили не на нём. Повторяют и повтор, сверяют всегда с самой первой
+  просьбой. Клип из `attach`, ради которого искали (`completes`), тем временем разрезали — `tracking.clip_cut`, убрали — `follow.rejected`. Без `repeats` ищут в том, что есть.
 - `subject` — `object`, `face` или `surface` — решает, как предмет назовут, если `name` не дали: «Face 1». `surface` — четыре угла плоской поверхности на том же
   кадре: то, что поведут, ляжет на неё. `span` — часть файла, `{"start": …, "end": …}`; кадр с рамкой должен быть внутри.
 - **`attach`** заодно ведёт за предметом титр, маску или конец линии: `{"who": {"clip": "clip:4"}, "at": "2s"}`, где `at` — момент монтажа, в который оно не
@@ -533,7 +538,8 @@ macOS отвечает «connection refused» и живому редактору
   (`beside`), поверх (`over`) или не сдвигаться (`stays`); не назван — решает содержимое клипа. Знаете, что под точкой, — пришлите в `seen`, и на кадр смотреть не станут. В итоге `found` и `search` — готовый
   вход для `tracking.object.search`: закажите его, дописав в `attach.completes` версию `revision` из этого же итога, и привязанное поедет за целью. Сама собой вторая работа не начинается. Предмету под
   эффектом она не нужна: его очертания вырезает `masks.cut_out`. Ничего под точкой — `tracking.nothing_here`, и клип остаётся, где стоял. Сетей нет на диске — `masks.model_absent` или
-  `tracking.surfaces_absent`, скачивают их по `fetch` из отказа. Клип тем временем убрали, разрезали или подвинули картинку под точкой — `outdated`.
+  `tracking.surfaces_absent`, скачивают их по `fetch` из отказа. Клип тем временем убрали, разрезали или подвинули картинку под точкой — `outdated`;
+  повторить можно с `repeats`, ключом прежней просьбы: разрезанный клип ответит `tracking.clip_cut`. В `search` этот ключ уже вписан: поиск продолжает привязку.
 - Не путайте с командой `tracking.follow`: она привязывает клип к предмету, который уже есть.
 
 #### Работа впрок и видео
