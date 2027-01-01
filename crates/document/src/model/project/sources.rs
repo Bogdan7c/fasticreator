@@ -136,18 +136,36 @@ impl Project {
 
     /// Источники, файл которых с тех пор стал другим, хотя путь мог остаться прежним. В отличия документа ревизия файла не входит: проект от этого не меняется.
     pub fn files_rewritten_since(&self, before: &Self) -> Vec<MediaId> {
+        self.sources_unlike(before, |known, now| {
+            known.content_key() != now.content_key()
+        })
+    }
+
+    /// Источники, о содержимом которых с тех пор узнали новое: сняли первую примету или застали другую. В отличиях документа этого тоже нет: сам проект прежний.
+    pub fn contents_seen_since(&self, before: &Self) -> Vec<MediaId> {
+        self.sources_unlike(before, |known, now| {
+            known.content_mark() != now.content_mark()
+        })
+    }
+
+    /// Источники, которые были и прежде, но с тех пор `differ`: первым ей дают прежний.
+    fn sources_unlike(
+        &self,
+        before: &Self,
+        differ: impl Fn(&MediaSource, &MediaSource) -> bool,
+    ) -> Vec<MediaId> {
         if self.media.is_same(&before.media) {
             return Vec::new();
         }
         let sources = self.media_sources().iter().enumerate();
-        let rewritten = sources.filter(|(place, source)| {
+        let unlike = sources.filter(|(place, source)| {
             // Чаще всего он на том же месте, и искать его по всей библиотеке незачем.
             let same = before.media_sources().get(*place);
             let same = same.filter(|known| known.id() == source.id());
             let known = same.or_else(|| before.media_source(source.id()));
-            known.is_some_and(|known| known.content_key() != source.content_key())
+            known.is_some_and(|known| differ(known, source))
         });
-        rewritten.map(|(_, source)| source.id()).collect()
+        unlike.map(|(_, source)| source.id()).collect()
     }
 
     /// Материал источника достаёт до конца каждого клипа, который его берёт.
