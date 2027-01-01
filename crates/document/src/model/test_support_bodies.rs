@@ -6,7 +6,10 @@ use super::{
     physics::{Bodies, Readiness, Ride, Rings, Strike},
     time::{Time, TimeRange},
 };
-use std::{any::Any, sync::Arc};
+use std::{
+    any::Any,
+    sync::{Arc, Mutex, PoisonError},
+};
 
 /// Куда уехало любое тело в любой момент.
 pub struct TellsRide(pub Told<Ride>);
@@ -92,6 +95,67 @@ impl Bodies for TellsRide {
     /// Кто о месте тел не знает, тот и не досчитал.
     fn is_ready_until(&self, _: Time) -> bool {
         !matches!(self.0, Told::NotReady)
+    }
+
+    fn strikes_of(&self, _: ClipId, _: TimeRange) -> Vec<Strike> {
+        Vec::new()
+    }
+}
+
+/// Расчёт, который ещё идёт: сегодня тело в одном месте, а досчитают — окажется в другом.
+pub struct StillCounted(Mutex<Told<Ride>>);
+
+impl StillCounted {
+    pub const fn new(ride: Told<Ride>) -> Self {
+        Self(Mutex::new(ride))
+    }
+
+    /// Дошёл новый ответ.
+    pub fn tell(&self, ride: Told<Ride>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = ride;
+    }
+
+    fn now(&self) -> TellsRide {
+        let told = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        TellsRide(told.clone())
+    }
+}
+
+impl Bodies for StillCounted {
+    fn ride_at(&self, clip: ClipId, at: Time) -> Told<Ride> {
+        self.now().ride_at(clip, at)
+    }
+
+    fn rings_at(&self, clip: ClipId, at: Time) -> Told<Rings> {
+        self.now().rings_at(clip, at)
+    }
+
+    fn ends_at(&self, link: ClipId, at: Time) -> Told<[Option<MaskVector>; 2]> {
+        self.now().ends_at(link, at)
+    }
+
+    fn way_of(&self, clip: ClipId, moments: &[Time]) -> Told<Vec<Vec<MaskVector>>> {
+        self.now().way_of(clip, moments)
+    }
+
+    fn rides_of(&self, clip: ClipId, moments: &[Time]) -> Told<Vec<Ride>> {
+        self.now().rides_of(clip, moments)
+    }
+
+    fn unhurried(&self) -> Arc<dyn Bodies> {
+        self.now().unhurried()
+    }
+
+    fn stage(&self) -> Option<Arc<dyn Any + Send + Sync>> {
+        None
+    }
+
+    fn readiness(&self) -> Option<Readiness> {
+        None
+    }
+
+    fn is_ready_until(&self, at: Time) -> bool {
+        self.now().is_ready_until(at)
     }
 
     fn strikes_of(&self, _: ClipId, _: TimeRange) -> Vec<Strike> {

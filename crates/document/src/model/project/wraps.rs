@@ -80,7 +80,7 @@ impl Clip {
                     clip: &title.clip,
                     moment,
                     // Плашка сама ждёт этого ответа, поэтому её движения здесь нет.
-                    style: title.clip.shown_style_at(moment, &title.sights),
+                    style: title.style_at(moment),
                     frame: home.map_or_else(
                         || Counted::Frame(Box::new(self.shown_style_at(at, sights))),
                         Counted::Home,
@@ -136,6 +136,8 @@ impl Project {
         let Some(plate) = self.clip(plate) else {
             return Vec::new();
         };
+        // Титр, который сам ждёт размера этой плашки, вышел бы с ней кругом.
+        let waiting = self.waiting_for((Aspect::Size, plate.id()), None);
         let clips = self.tracks().iter().flat_map(|track| track.clips());
         clips
             .filter(|clip| matches!(clip.content(), ClipContent::Text { .. }))
@@ -144,7 +146,7 @@ impl Project {
             .filter(|clip| !self.members_of(clip.id()).contains(&plate.id()))
             .filter(|clip| {
                 let asked = [(Aspect::Place, clip.id()), (Aspect::Size, clip.id())];
-                !self.leans_on(&asked, (Aspect::Size, plate.id()), None)
+                asked.iter().all(|node| !waiting.contains(node))
             })
             .collect()
     }
