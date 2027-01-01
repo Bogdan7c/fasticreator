@@ -62,8 +62,22 @@ impl SaveEvent {
 }
 
 impl ProjectDesk {
+    /// Писаря не стало. Такого не бывает, пока программа цела, но ждать его ответа вечно нельзя: всем, кто ждал, говорят «не вышло», и больше ничего не обещают.
+    pub(super) fn lose_the_scribe(&mut self, events: &mut Vec<SaveEvent>) {
+        if std::mem::replace(&mut self.has_no_scribe, true) {
+            return;
+        }
+        self.to_take = None;
+        events.push(SaveEvent::SavingStopped);
+        self.return_to_question();
+    }
+
     /// Сохраняет проект туда, где он живёт. Негде — спрашивает место.
     pub fn save(&mut self, person: &mut dyn Person, events: &mut Vec<SaveEvent>) {
+        if self.has_no_scribe {
+            events.push(SaveEvent::SavingStopped);
+            return;
+        }
         if person.view().is_writing {
             self.save_next(Where::Home, person);
             return;
@@ -85,6 +99,10 @@ impl ProjectDesk {
 
     /// Сохраняет проект туда, куда укажет человек. Идёт другая запись — эта начнётся следом.
     pub fn save_as(&mut self, person: &mut dyn Person, events: &mut Vec<SaveEvent>) {
+        if self.has_no_scribe {
+            events.push(SaveEvent::SavingStopped);
+            return;
+        }
         self.ask_where_to_save(person, events);
     }
 
@@ -122,6 +140,10 @@ impl ProjectDesk {
         purpose: Purpose,
     ) -> bool {
         self.follow_home(events);
+        if self.has_no_scribe {
+            events.push(SaveEvent::SavingStopped);
+            return false;
+        }
         if self.location.is_some() {
             return self.start_or_wait(Destination::OwnFile, person, purpose);
         }
@@ -150,7 +172,7 @@ impl ProjectDesk {
     ) {
         match why {
             NotNext::NeedsPlace => self.save_as(person, events),
-            NotNext::Busy => {
+            NotNext::Busy | NotNext::Crashed => {
                 events.push(SaveEvent::SaveUnavailable);
                 self.return_to_question();
             }

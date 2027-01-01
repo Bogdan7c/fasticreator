@@ -76,7 +76,7 @@ impl SafePlaces {
         // Билет — право говорить. Отвечать им нечего: кончились места — кончились и билеты.
         self.tour(
             beside,
-            move || busy.clone(),
+            move |_| busy.clone(),
             move |place, _ticket| place.clears(|known| is_spare(&known.work)),
         );
         let until = Instant::now() + patience;

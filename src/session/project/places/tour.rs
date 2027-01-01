@@ -26,7 +26,7 @@ impl SafePlaces {
     pub(super) fn tour<Ticket: Send + 'static>(
         &self,
         beside: &[PathBuf],
-        arrives: impl Fn() -> Ticket + Send + Sync + 'static,
+        arrives: impl Fn(&Place) -> Ticket + Send + Sync + 'static,
         looks: impl Fn(&Place, Ticket) + Send + Sync + 'static,
     ) {
         let first = self.to_search(beside);
@@ -47,10 +47,10 @@ impl<Arrives, Looks> Tour<Arrives, Looks> {
     fn send<Ticket>(self: &Arc<Self>, place: Place)
     where
         Ticket: Send + 'static,
-        Arrives: Fn() -> Ticket + Send + Sync + 'static,
+        Arrives: Fn(&Place) -> Ticket + Send + Sync + 'static,
         Looks: Fn(&Place, Ticket) + Send + Sync + 'static,
     {
-        let (ticket, tour) = ((self.arrives)(), self.clone());
+        let (ticket, tour) = ((self.arrives)(&place), self.clone());
         #[cfg(test)]
         let busy = self.places.tidying.begin();
         let looking = std::thread::Builder::new()

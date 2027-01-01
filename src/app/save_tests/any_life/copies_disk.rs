@@ -2,6 +2,7 @@
 use super::*;
 use crate::session::project::{Lifetime, Step};
 use std::io;
+use std::sync::Condvar;
 
 /// Дольше этого зависшую папку не ждут. Столько же дают и соседней, исправной, поэтому запас нужен и на занятую машину.
 const GIVES_UP_IN: Duration = Duration::from_millis(40);
@@ -79,6 +80,11 @@ impl CopiesDisk {
 
     pub fn is_held(&self) -> bool {
         self.0.0.lock().unwrap().is_held
+    }
+
+    /// Кончилась ли программа, у которой этот диск под копиями.
+    pub fn is_dead(&self) -> bool {
+        self.0.0.lock().unwrap().is_dead
     }
 
     pub fn hangs(&self, is_held: bool) {

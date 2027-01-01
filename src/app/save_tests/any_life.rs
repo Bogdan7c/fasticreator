@@ -15,6 +15,7 @@
 mod acts;
 mod copies_disk;
 mod days;
+mod film_disk;
 mod ledger;
 mod seats;
 mod slow;
@@ -25,13 +26,14 @@ use crate::{
         Farewell, UnsavedAnswer, random_edits_tests::Dice, variant_panel_tests::neighbour_within,
     },
     model::project::Project,
-    project_file::{FilePrint, FileTrouble, OwnFile, WriteError},
+    project_file::{FilePrint, FileTrouble, OwnFile},
     session::project::SafePlaces,
     ui::confirm::CopyAnswer,
 };
 use acts::{ACTS, WHILE_ASKED, person_edits, system_ends};
 use copies_disk::CopiesDisk;
 use days::Clock;
+use film_disk::{Disk, DiskOfProgram, State};
 use kernel::{Link, ProjectTurn, Session};
 use ledger::{Found, Late, Ledger, Line, Work};
 use protocol::{Action, OperationId, Refusal, Request, RequestId, ServerMessage, Value};
@@ -40,7 +42,7 @@ use std::{
     collections::BTreeSet,
     os::unix::fs::PermissionsExt as _,
     path::Path,
-    sync::{Arc, Condvar, Mutex},
+    sync::{Arc, Mutex},
     time::Instant,
 };
 
@@ -53,43 +55,6 @@ const SETTLES_IN: usize = 20;
 const HELD_AT_MOST: Duration = Duration::from_secs(60);
 /// Столько просьба программы ждёт зависшего диска: за это время в окне проходят десятки кадров.
 const PROGRAM_IS_HELD_FOR: Duration = Duration::from_millis(30);
-
-/// Диск под файлом проекта: его ломают и заставляют ждать.
-#[derive(Clone, Default)]
-struct Disk(Arc<(Mutex<State>, Condvar)>);
-
-#[derive(Clone, Copy, Default)]
-struct State {
-    is_broken: bool,
-    is_held: bool,
-}
-
-impl Disk {
-    fn now(&self) -> State {
-        *self.0.0.lock().unwrap()
-    }
-
-    fn becomes(&self, change: impl FnOnce(&mut State)) {
-        change(&mut self.0.0.lock().unwrap());
-        self.0.1.notify_all();
-    }
-}
-
-impl ProjectWriter for Disk {
-    fn write(&self, path: &Path, bytes: &[u8], over: Over) -> Result<SystemTime, WriteError> {
-        let (state, changed) = &*self.0;
-        let waited =
-            changed.wait_timeout_while(state.lock().unwrap(), HELD_AT_MOST, |now| now.is_held);
-        let is_broken = waited.unwrap().0.is_broken;
-        if is_broken {
-            return Err(WriteError::Write {
-                path: path.to_owned(),
-                kind: std::io::ErrorKind::StorageFull,
-            });
-        }
-        AtomicProjectWriter::new().write(path, bytes, over)
-    }
-}
 
 /// Что человек выберет в следующем диалоге.
 #[derive(Clone, Default)]
@@ -193,8 +158,17 @@ fn open_in(app: &EditorApp) -> Work {
     work_of(app.controller.stored_document())
 }
 
-fn window(folder: &TempDir, places: &SafePlaces, disk: &Disk, hand: &Hand) -> EditorApp {
-    let mut app = app_with_files(None, None, Box::new(disk.clone()));
+fn window(
+    folder: &TempDir,
+    (copies, places): (&CopiesDisk, &SafePlaces),
+    disk: &Disk,
+    hand: &Hand,
+) -> EditorApp {
+    let writer = DiskOfProgram {
+        disk: disk.clone(),
+        program: copies.clone(),
+    };
+    let mut app = app_with_files(None, None, Box::new(writer));
     app.save.use_picker(Box::new(hand.clone()));
     // Все эти проекты среди недавних: рядом с ними и ищут.
     for name in FILES {
@@ -215,7 +189,7 @@ impl Life {
         let (disk, hand) = (Disk::default(), Hand::default());
         let clock = Clock::default();
         let (copies, places) = CopiesDisk::under(&folder, has_more_places, &clock);
-        let mut app = window(&folder, &places, &disk, &hand);
+        let mut app = window(&folder, (&copies, &places), &disk, &hand);
         let neighbour = neighbour_within(&mut app, &[folder.path()]);
         let open = open_in(&app);
         let mut ledger = Ledger::default();
@@ -523,7 +497,14 @@ impl Life {
             CopiesDisk::under(&self.folder, self.has_more_places, &self.clock);
         match self.dice.roll(4) {
             0 => self.launches_beside_a_sleeping_folder(),
-            _ => self.app = window(&self.folder, &self.places, &self.disk, &self.hand),
+            _ => {
+                self.app = window(
+                    &self.folder,
+                    (&self.copies, &self.places),
+                    &self.disk,
+                    &self.hand,
+                )
+            }
         }
         self.launches_since_the_change += 1;
         self.neighbour = neighbour_within(&mut self.app, &[self.folder.path()]);

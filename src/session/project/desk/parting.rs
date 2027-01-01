@@ -191,6 +191,11 @@ impl ProjectDesk {
             return;
         };
         let is_writing = person.view().is_writing || person.view().is_counting;
+        if is_writing && self.has_no_scribe {
+            // Конца этой записи не дождётся уже никто.
+            self.return_to_question();
+            return;
+        }
         if is_writing || person.is_choosing() {
             return;
         }

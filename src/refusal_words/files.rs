@@ -137,6 +137,8 @@ fn disk_error_text(kind: ErrorKind) -> &'static str {
     match kind {
         ErrorKind::StorageFull | ErrorKind::QuotaExceeded => "the disk is full",
         ErrorKind::ReadOnlyFilesystem => "the disk is read-only",
+        // Так говорим мы сами, когда споткнулись посреди дела: у диска для его бед есть свои имена.
+        ErrorKind::Other => "the editor itself failed on it",
         ErrorKind::ResourceBusy => "another program is changing the file",
         ErrorKind::NotFound => "the folder does not exist",
         ErrorKind::PermissionDenied => "access is denied",

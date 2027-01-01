@@ -71,7 +71,12 @@ impl Life {
             .places
             .clone()
             .waits_for_places(Duration::from_millis(5));
-        self.app = window(&self.folder, &hurried, &self.disk, &self.hand);
+        self.app = window(
+            &self.folder,
+            (&self.copies, &hurried),
+            &self.disk,
+            &self.hand,
+        );
         self.copies.sleeps(false);
         let until = Instant::now() + HELD_AT_MOST;
         while self.app.left_over.is_searching() {

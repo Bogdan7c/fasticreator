@@ -26,7 +26,7 @@ use std::{
     fs,
     io::ErrorKind,
     path::{Path, PathBuf},
-    sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel},
+    sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel},
     time::{Duration, Instant, SystemTime},
 };
 
@@ -89,8 +89,8 @@ impl LeftOver {
 #[derive(Debug)]
 pub struct Search {
     news: Receiver<News>,
-    /// Сколько мест ещё не ответило.
-    silent: usize,
+    /// Места, которые ещё не ответили.
+    silent: Vec<PathBuf>,
     found: Vec<Found>,
     answers: Vec<Answer>,
     lost: Vec<(PathBuf, Lost)>,
@@ -102,13 +102,21 @@ pub struct Search {
 #[derive(Debug)]
 enum News {
     /// Осматривают ещё одно место: о папке, где оставили копию, узнают только из личной.
-    Begins,
+    Begins(PathBuf),
     Copy(Found),
     Lost(PathBuf, Lost),
     Answer(Answer),
     Unread(PathBuf),
-    /// Место осмотрели целиком.
-    Over,
+    /// Место осмотрено.
+    Over(PathBuf, Looked),
+}
+
+/// Чем кончился осмотр места.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Looked {
+    Whole,
+    /// Тот, кто смотрел, упал или вовсе не начал: чего в этом месте не увидели, неизвестно.
+    CutShort,
 }
 
 /// Копия, которую нашли.
@@ -145,12 +153,15 @@ impl Found {
 struct TellsTheEnd<Wake: Fn()> {
     tell: Sender<News>,
     wake: Wake,
+    folder: PathBuf,
+    looked: Looked,
 }
 
 impl<Wake: Fn()> Drop for TellsTheEnd<Wake> {
     fn drop(&mut self) {
         // Слушать перестали — рассказывать некому.
-        let _ = self.tell.send(News::Over);
+        let folder = std::mem::take(&mut self.folder);
+        let _ = self.tell.send(News::Over(folder, self.looked));
         (self.wake)();
     }
 }
@@ -169,24 +180,28 @@ impl Search {
         let rest = Rest::default();
         let arrives = {
             let rest = rest.clone();
-            move || {
-                let _ = tell.send(News::Begins);
+            move |place: &Place| {
+                let folder = place.folder.clone();
+                let _ = tell.send(News::Begins(folder.clone()));
                 rest.begins();
                 TellsTheEnd {
                     tell: tell.clone(),
                     wake: wake.clone(),
+                    folder,
+                    looked: Looked::CutShort,
                 }
             }
         };
         let tidied = places.clone();
-        places.tour(beside, arrives, move |place, end| {
+        places.tour(beside, arrives, move |place, mut end| {
             place.search(&files, &end.tell);
+            end.looked = Looked::Whole;
             drop(end);
             place.tidies_up(&tidied, &files, &rest);
         });
         let mut search = Self {
             news,
-            silent: 0,
+            silent: Vec::new(),
             found: Vec::new(),
             answers: Vec::new(),
             lost: Vec::new(),
@@ -206,11 +221,12 @@ impl Search {
     /// То же, а срок свой.
     pub fn waits(&mut self, patience: Duration) -> LeftOver {
         let until = Instant::now() + patience;
-        while self.silent > 0 {
+        while !self.silent.is_empty() {
             let left = until.saturating_duration_since(Instant::now());
             match self.news.recv_timeout(left) {
                 Ok(news) => self.hear(news),
-                Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => break,
+                Err(RecvTimeoutError::Timeout) => break,
+                Err(RecvTimeoutError::Disconnected) => self.nobody_will_tell(),
             }
         }
         self.offers()
@@ -223,12 +239,12 @@ impl Search {
 
     /// Ответили ли все места.
     pub const fn is_over(&self) -> bool {
-        self.silent == 0
+        self.silent.is_empty()
     }
 
     /// Сколько мест молчит до сих пор.
     pub const fn silent(&self) -> usize {
-        self.silent
+        self.silent.len()
     }
 
     /// Что ответило, но не прочлось.
@@ -239,21 +255,41 @@ impl Search {
     /// Сказали ли что-нибудь.
     fn hear_all(&mut self) -> bool {
         let mut has_heard = false;
-        while let Ok(news) = self.news.try_recv() {
-            self.hear(news);
+        loop {
+            match self.news.try_recv() {
+                Ok(news) => self.hear(news),
+                Err(TryRecvError::Empty) => return has_heard,
+                // Так кончается и удачный поиск: тогда молчать уже некому.
+                Err(TryRecvError::Disconnected) => {
+                    has_heard |= !self.silent.is_empty();
+                    self.nobody_will_tell();
+                    return has_heard;
+                }
+            }
             has_heard = true;
         }
-        has_heard
+    }
+
+    /// Говорить больше некому, а эти места так и не ответили. Ждать их нечего, и «копий там нет» из этого не следует.
+    fn nobody_will_tell(&mut self) {
+        self.unread.append(&mut self.silent);
     }
 
     fn hear(&mut self, news: News) {
         match news {
-            News::Begins => self.silent += 1,
+            News::Begins(folder) => self.silent.push(folder),
             News::Copy(found) => self.found.push(found),
             News::Lost(note, lost) => self.lost.push((note, lost)),
             News::Answer(answer) => self.answers.push(answer),
             News::Unread(path) => self.unread.push(path),
-            News::Over => self.silent -= 1,
+            News::Over(folder, looked) => {
+                if let Some(at) = self.silent.iter().position(|silent| *silent == folder) {
+                    self.silent.swap_remove(at);
+                }
+                if looked == Looked::CutShort {
+                    self.unread.push(folder);
+                }
+            }
         }
     }
 

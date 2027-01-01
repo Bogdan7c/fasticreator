@@ -222,6 +222,12 @@ impl SaveFlow {
         self.desk.stop_saving_itself();
     }
 
+    /// Поток, который пишет файл, пропал, ничего не сказав.
+    #[cfg(test)]
+    pub fn scribe_vanishes(&self) {
+        self.desk.scribe_vanishes();
+    }
+
     #[cfg(test)]
     pub fn time_is_up(&self) {
         self.desk.time_is_up();

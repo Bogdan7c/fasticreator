@@ -36,7 +36,7 @@ use parting::{Question, Waiting};
 use protocol::Refusal;
 use std::{
     path::{Path, PathBuf},
-    sync::mpsc::{Receiver, channel},
+    sync::mpsc::{Receiver, TryRecvError, channel},
 };
 use trouble::Stuck;
 
@@ -51,6 +51,8 @@ pub struct ProjectDesk {
     scribe: Scribe,
     /// Что писарь рассказал с прошлого кадра.
     told: Receiver<Told>,
+    /// Писаря больше нет: рассказывать о записи некому, и начинать новую нельзя.
+    has_no_scribe: bool,
     /// Вопрос о несохранённых правках.
     question: Option<Question>,
     /// Вопрос о файле, в который не записать.
@@ -93,6 +95,7 @@ impl ProjectDesk {
             location: None,
             chosen: None,
             told,
+            has_no_scribe: false,
             question: None,
             stuck: None,
             to_take: None,
@@ -146,6 +149,12 @@ impl ProjectDesk {
         self.scribe.copy_is_due();
     }
 
+    /// Писаря не стало, хотя его об этом не просили.
+    #[cfg(test)]
+    pub fn scribe_vanishes(&self) {
+        self.scribe.vanishes();
+    }
+
     /// Срок автосохранения вышел: ждать настоящего проверкам некогда.
     #[cfg(test)]
     pub fn time_is_up(&self) {
@@ -154,7 +163,7 @@ impl ProjectDesk {
 
     /// Пишут ли сейчас что-нибудь и рассказано ли, чем это кончилось.
     pub fn is_writing(&self) -> bool {
-        self.scribe.is_busy()
+        !self.has_no_scribe && self.scribe.is_busy()
     }
 
     /// Нужен ли окну следующий кадр: дело ещё не кончено, а ждёт оно не человека.
@@ -209,7 +218,15 @@ impl ProjectDesk {
     pub fn pump(&mut self, person: &mut dyn Person, events: &mut Vec<SaveEvent>) {
         // Спрашивают раньше, чем читают: у свободного писаря рассказано уже всё.
         let is_writing = self.is_writing();
-        while let Ok(told) = self.told.try_recv() {
+        loop {
+            let told = match self.told.try_recv() {
+                Ok(told) => told,
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    self.lose_the_scribe(events);
+                    break;
+                }
+            };
             person.look();
             self.chosen = self.home.chosen();
             match told {

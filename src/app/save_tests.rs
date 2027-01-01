@@ -46,6 +46,7 @@ mod asked;
 mod branding;
 mod close;
 mod consent;
+mod fallen;
 mod foreign;
 mod identity;
 mod in_turn;

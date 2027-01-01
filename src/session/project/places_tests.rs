@@ -420,6 +420,21 @@ fn a_place_taken_for_a_copy_is_not_an_unread_one() {
     assert_eq!(apart.remembered(), 0);
 }
 
+/// Тот, кто смотрел место, упал посреди него. Поиск кончается, но «копий здесь нет» из этого не следует: место называют среди непрочитанных.
+#[test]
+fn a_place_whose_look_fell_is_not_an_empty_one() {
+    let own = TempDir::new("copies-fallen");
+    let falls = |step: Step, _: &Path| match step {
+        Step::Search => std::panic::resume_unwind(Box::new("осмотр упал")),
+        _ => Ok(()),
+    };
+    let places = SafePlaces::within(own.path()).on_disk(|| Duration::MAX, falls);
+    let mut search = Search::begin(&places, &[], || ());
+    assert!(search.waits(Duration::from_secs(60)).is_empty());
+    assert!(search.is_over());
+    assert_eq!(search.unread(), [own.file(FOLDER)]);
+}
+
 /// Запись о папке испорчена: какая это была папка и что в ней лежит, неизвестно. Об этом говорят, и запись не трогают.
 #[cfg(unix)]
 #[test]

@@ -135,6 +135,22 @@ fn a_save_that_waits_too_long_is_told_about_and_still_done() {
     assert_eq!(app.state.last_notice.as_deref(), Some("Project saved."));
 }
 
+/// Проект сохраняют на диск, который завис, и начинают новый: прежний отложен, терять больше нечего. Окно закрывают — и программа кончается, а не ждёт этого диска вечно.
+#[test]
+fn a_closed_window_does_not_wait_for_a_hung_file_forever() {
+    let folder = TempDir::new("in-turn-closed");
+    let (app, _writes, _proceed) = held_by_the_autosave(&folder.file("film.fcreator"));
+    let (host, home) = (app.controller.host(), app.controller.home());
+    let another = Next::New(Box::new(Project::new(Default::default())));
+    home.replace(host, another, host.parting_with_all())
+        .unwrap();
+    // Диск проверки отпускает запись сам, но куда позже.
+    let closed = Instant::now();
+    drop(app);
+    let waited = closed.elapsed();
+    assert!(waited < Duration::from_secs(25), "{waited:?}");
+}
+
 /// Запись, которую начала программа и ещё не кончила.
 fn begun_by_a_program(app: &EditorApp, to: Destination) -> (Host, Saving) {
     let (host, home) = (app.controller.host(), app.controller.home());

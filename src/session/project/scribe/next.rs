@@ -24,6 +24,8 @@ pub enum NotNext {
     Replaced,
     /// Файл всё это время пишет другая программа.
     Busy,
+    /// Писарь споткнулся раньше, чем начал.
+    Crashed,
 }
 
 /// С каких пор просьба сохранить ждёт очереди.
@@ -96,7 +98,7 @@ impl Desk {
         });
         let why = match begun {
             Ok(saving) => {
-                self.write(Box::new(saving), SaveReason::User);
+                self.write(saving, SaveReason::User);
                 return;
             }
             Err(NotBegun::Busy) => NotNext::Busy,
