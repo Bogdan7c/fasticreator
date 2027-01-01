@@ -37,7 +37,7 @@ pub use event::{CancelReason, MediaEvent, MediaFailure};
 pub use frame::FrameImage;
 pub use frame::FramePicture;
 // Отдаём наружу часы: по ним служба планирует сроки ответов.
-pub use provider::MediaClock;
+pub use provider::{MediaClock, Reading};
 // Отдаём наружу запрос и его полноценный snapshot preview: приложение строит его из документа.
 pub use request::{MediaIntent, MediaPath, RequestId, ResolvedMediaSource};
 // Управляемый исполнитель нужен только проверкам: приложение работает с настоящим движком.

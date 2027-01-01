@@ -18,8 +18,11 @@ use crate::{
     },
     project_file::AtomicProjectWriter,
     session::services::{
-        ahead::physics::recorder::fake::{
-            FLOOR_SECONDS, cuts_floor, falling_film, falling_on_a_cut_out,
+        ahead::{
+            physics::recorder::fake::{
+                FLOOR_SECONDS, cuts_floor, falling_film, falling_on_a_cut_out,
+            },
+            prepare::PREPARE,
         },
         objects::masks::{FilmOf, FilmState},
     },
@@ -36,6 +39,7 @@ use protocol::VariantId;
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 /// Человек называет эти файлы по очереди.
@@ -64,6 +68,9 @@ impl FilePicker for Names {
         None
     }
 }
+
+/// Столько пола уже вырезано.
+const CUTS: MakingProgress = MakingProgress::Working(0.846);
 
 /// Окно с настоящей видеокартой, где буква падает на пол. Проекта на диске ещё нет.
 struct Bench {
@@ -97,6 +104,36 @@ impl Bench {
         own.presses("Calculation");
         own.looks_beside();
         own
+    }
+
+    /// Буква падает на пол, который ещё вырезают. Сетей для этого на компьютере пока нет.
+    fn over_a_floor_being_cut(folder: TempDir) -> (Self, Project) {
+        let (film, _) = falling_on_a_cut_out(&folder);
+        let outlines = folder.file("cutouts");
+        let bench = Self::with(folder, film.clone(), |app| {
+            app.fake_masks.state().progress = Some(CUTS);
+            app.playback.keep_cutouts_in(outlines);
+        });
+        (bench, film)
+    }
+
+    /// Сети скачали, и пол начали вырезать.
+    fn gets_models(&mut self) {
+        for model in MODELS {
+            self.window.app().puts_model(model, Presence::Ready);
+        }
+        // Скачанная сеть кончает работу, и службы спрашивают заново. Здесь её просто положили.
+        self.window.app().engine_ports.afresh().ask_again();
+        self.window.wait_until("начатого вырезания", |window| {
+            !window.app().fake_masks.state().cutting.is_empty()
+        });
+    }
+
+    fn cuts_to_the_end(&mut self, film: &Project) {
+        let app = self.window.app();
+        let shelves = app.playback.shelves().clone();
+        cuts_floor(film, &shelves, 0.0, FLOOR_SECONDS);
+        app.fake_masks.state().progress = Some(MakingProgress::Ready);
     }
 
     /// Ждёт взгляда на файлы рядом с проектом. Он делается в своём потоке, а пока его не было, инспектор пишет «Checking» и не предлагает ни одной кнопки о
@@ -224,25 +261,12 @@ fn keep_with_project_reaches_the_file_and_the_show_takes_it_ready() {
 #[test]
 fn keep_with_project_waits_for_the_object_being_cut_out() {
     let folder = TempDir::new("physics-desk-floor");
-    let (film, _) = falling_on_a_cut_out(&folder);
-    let cuts = MakingProgress::Working(0.846);
-    let outlines = folder.file("cutouts");
-    let mut bench = Bench::with(folder, film.clone(), |app| {
-        app.fake_masks.state().progress = Some(cuts.clone());
-        app.playback.keep_cutouts_in(outlines);
-    });
+    let (mut bench, film) = Bench::over_a_floor_being_cut(folder);
     bench.saves_as();
     // Сетей на компьютере ещё нет: названо то, что человек может скачать.
     bench.presses("Keep with project");
     bench.waits_for("The network that cuts out objects is gone from this computer");
-    for model in MODELS {
-        bench.window.app().puts_model(model, Presence::Ready);
-    }
-    // Скачанная сеть кончает работу, и службы спрашивают заново. Здесь её просто положили.
-    bench.window.app().engine_ports.afresh().ask_again();
-    bench.window.wait_until("начатого вырезания", |window| {
-        !window.app().fake_masks.state().cutting.is_empty()
-    });
+    bench.gets_models();
     bench.presses("Keep with project");
     bench.waits_for("Cutting out “Пол”… 84%");
     assert!(bench.files_beside("film").is_empty());
@@ -252,7 +276,7 @@ fn keep_with_project_waits_for_the_object_being_cut_out() {
     bench.waits_for("The physics depends on the outline of “Пол”, and that did not work out");
     assert!(bench.files_beside("film").is_empty());
 
-    bench.window.app().fake_masks.state().progress = Some(cuts);
+    bench.window.app().fake_masks.state().progress = Some(CUTS);
     // Человек просит вырезать ещё раз и, не дожидаясь, снова сохраняет.
     let (letter, clip) = (bench.letter(), bench.floor());
     let mask = film.clip(clip).unwrap().masks().masks()[0].id();
@@ -273,9 +297,7 @@ fn keep_with_project_waits_for_the_object_being_cut_out() {
     });
     bench.presses("Keep with project");
     bench.waits_for("Cutting out “Пол”… 84%");
-    let shelves = bench.window.app().playback.shelves().clone();
-    cuts_floor(&film, &shelves, 0.0, FLOOR_SECONDS);
-    bench.window.app().fake_masks.state().progress = Some(MakingProgress::Ready);
+    bench.cuts_to_the_end(&film);
     bench.waits_for("Kept with the project");
     assert_eq!(bench.files_beside("film").len(), 1);
 }
@@ -379,6 +401,30 @@ fn a_repeated_request_is_about_the_same_branch() {
     assert_eq!(bench.files_beside("film").len(), 1);
     bench.waits_for("out of date");
     assert!(bench.window.app().show_variant(VariantId::MAIN));
+    bench.waits_for("Kept with the project");
+}
+
+/// Кнопку нажали, и запись ждёт силуэта. Окно свернули, а букву поправила программа: та запись уже не о том. Кадров у окна нет, но файл всё равно ложится, и падение в нём — нынешнее.
+#[test]
+fn a_scene_changed_behind_a_minimized_window_is_kept_as_it_is_now() {
+    let folder = TempDir::new("physics-desk-behind");
+    let (mut bench, film) = Bench::over_a_floor_being_cut(folder);
+    bench.saves_as();
+    bench.gets_models();
+    bench.presses("Keep with project");
+    bench.waits_for("Cutting out “Пол”… 84%");
+    bench.bounces(0.9);
+    // Прежняя запись успевает узнать, что она не о том.
+    std::thread::sleep(Duration::from_millis(300));
+    bench.cuts_to_the_end(&film);
+    let beside = bench.folder.path().join("film Physics");
+    bench.window.wait_while_minimized("файла", |app| {
+        // Подставной помощник кеша держит своё дело: к записи физики оно не относится.
+        let works = app.controller.unfinished_works();
+        let is_over = works.iter().all(|own| own.starts_with(PREPARE));
+        is_over && !KeptShelf::files_in(&beside).unwrap().is_empty()
+    });
+    assert_eq!(bench.files_beside("film").len(), 1);
     bench.waits_for("Kept with the project");
 }
 

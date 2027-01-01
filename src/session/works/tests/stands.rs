@@ -693,6 +693,8 @@ pub struct Stock {
     /// Берётся за дело для самой новой ветки, а не для главной.
     pub is_for_newest: AtomicBool,
     pub asked: AtomicUsize,
+    /// Через сколько просит спросить её снова, ничего не дожидаясь. Просит один раз.
+    pub looks_again_in: Mutex<Option<Duration>>,
     /// Пока ворота закрыты, поток служб стоит у неё и до следующего круга не доходит.
     pub stalls: Mutex<Option<Gate>>,
     /// Сколько кругов дошло до неё. Готовые кадры впрок (`cache.prepare`) спрашивают в круге раньше.
@@ -765,6 +767,9 @@ impl craft::Craft for Stocking {
         } else {
             &films[0]
         };
+        if let Some(pause) = stock.looks_again_in.lock().unwrap().take() {
+            now.memory.attention.looks_again_in(pause);
+        }
         stock.asked.fetch_add(1, Ordering::SeqCst);
         stock.seen.store(film.revision.0, Ordering::SeqCst);
         assert!(!stock.is_cursed.load(Ordering::SeqCst), "так падает служба");

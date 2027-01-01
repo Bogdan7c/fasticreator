@@ -660,6 +660,7 @@ impl EditorApp {
         let beside = Beside::of(home.clone());
         let attention = Attention::new(exports.clone());
         attention.listens_to(services.playback.sounding());
+        attention.knows_reading(services.media.reading());
         let afresh = Afresh::default();
         let fonts = shelves_home.fonts_folder().map(std::path::Path::to_owned);
         let tools = Tools {
