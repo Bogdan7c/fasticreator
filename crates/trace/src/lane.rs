@@ -5,6 +5,7 @@
 //! вытеснения, которое считается. Поэтому тысячи коротких потоков не теряют записей друг друга и не
 //! занимают новой памяти.
 use crate::{
+    bell::Bell,
     boundary::Boundary,
     clock::Moment,
     ids::{EventId, ThreadNumber},
@@ -165,6 +166,7 @@ pub(crate) struct Lanes {
     threads: AtomicU32,
     boundary: Boundary,
     refusals: Refusals,
+    bell: Bell,
 }
 
 /// Номер дорожки занимает в номере записи 16 бит.
@@ -193,6 +195,7 @@ impl Lanes {
             threads: AtomicU32::new(0),
             boundary: Boundary::new(),
             refusals: Refusals::new(),
+            bell: Bell::default(),
         }
     }
 
@@ -237,6 +240,12 @@ impl Lanes {
     /// Счёт потерь тех, кому дорожки не досталось.
     pub fn refusals(&self) -> &Refusals {
         &self.refusals
+    }
+
+    /// Звонок тем, кто спит до первой новой записи.
+    #[inline]
+    pub fn bell(&self) -> &Bell {
+        &self.bell
     }
 
     /// Время записи или потери. Зовут только после отметки о ней: см. [`Boundary`].
@@ -321,6 +330,7 @@ impl Tenure {
             .rings
             .records
             .push_with(|| record.seal(self.thread, role, self.lanes.moment(now)));
+        self.lanes.bell.ring();
         EventId::at(self.number, position)
     }
 

@@ -2328,6 +2328,8 @@ mod track_drag_tests;
 #[cfg(test)]
 mod load_tests;
 #[cfg(test)]
+mod still_frame_tests;
+#[cfg(test)]
 mod window_cost_tests;
 // Сквозная provider boundary проверка: UI sync передаёт source metadata сервису без Project.
 #[cfg(test)]
@@ -2410,6 +2412,8 @@ mod icon_sheet_tests;
 // Окно, которое закрывает система: настоящий соседний процесс и настоящий сигнал.
 #[cfg(test)]
 mod ending_tests;
+#[cfg(test)]
+mod rest_tests;
 // Тесты работы с файлом проекта: запись, чтение, предупреждение и autosave.
 #[cfg(test)]
 mod save_tests;

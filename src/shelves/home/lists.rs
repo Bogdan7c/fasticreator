@@ -1,6 +1,7 @@
 //! Полки-списки у хозяина: чтение файла, правка одной записи и взгляд на то, что в него записали другие.
 use super::{Credit, ShelvesHome, clean, lock, not_written, print_of};
 use crate::{
+    disk_news::Places,
     personal_file::{self, IfTaken, Next, NoPlace, Rewritten, Unwritten},
     shelves::{
         from_document::Content,
@@ -183,6 +184,19 @@ impl ShelvesHome {
     }
 
     /// Смотрит, не записал ли файл полки кто-то другой.
+    /// Файлы списков и папка шрифтов: за ними смотрит один поток.
+    pub(super) fn places_of_lists(&self) -> Places {
+        let mut places = Places::default();
+        for layout in Layout::ALL {
+            if let Kept::File(path) = &lock(self.drawer(layout)).kept {
+                places.add_file(path);
+            }
+        }
+        let fonts = self.fonts_folder().into_iter();
+        fonts.for_each(|folder| places.add_folder(folder));
+        places
+    }
+
     pub(super) fn look_at_list(&self, layout: Layout, glance: Glance) {
         let mut drawer = lock(self.drawer(layout));
         let path = match &drawer.kept {

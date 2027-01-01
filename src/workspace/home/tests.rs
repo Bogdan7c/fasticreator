@@ -19,7 +19,11 @@ const PATIENCE: Duration = Duration::from_secs(20);
 const QUICK: Pace = Pace {
     written_after: Duration::from_millis(60),
     written_within: Duration::from_secs(3600),
-    looks_every: Duration::from_millis(10),
+    // Редкий взгляд проверки не дождётся: чужое здесь замечают по новостям диска.
+    looks: LookPace {
+        settling: Duration::from_millis(10),
+        quiet: Duration::from_secs(3600),
+    },
     news_every: Duration::from_millis(40),
 };
 

@@ -32,3 +32,6 @@ Presets, curves, title styles, own effects, LUTs, templates, fonts. Binding cont
 
 ## Tests
 `src/shelves/home/tests.rs` + `tests/{damaged,foreign_hands,nobody_waits}.rs`, `src/app/door_tests/shelves.rs` (socket + live window), `tests/serve_shelves.rs` (real processes, a preset reaches the picture), `tests/guide.rs` (dialog `with the shelves`). A window under test has no hands: its own frame carries orders out and looks at the disk; `Window::with_shelves(ShelvesHome::in_folder(..))`, `app.keep_shelves()` for the threads.
+
+## Rest
+`hands.rs::keep_looking(pace, Watch { errand, places, look })`: every shelf thread sleeps until news of its own places (`places_of_lists`, `places_of_effects`, `places_of_templates`) or `Pace.quiet`. `effect-folder` walks for LUTs only while a walk is due (`next_walk_for_luts`). Tests give `quiet: 3600 s`, so a missed news is a failed test, not a slow one.

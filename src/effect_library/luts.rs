@@ -100,8 +100,17 @@ impl OwnLuts {
     }
 }
 
+/// Один обход.
+#[derive(Default)]
+struct Walk {
+    luts: OwnLuts,
+    /// Папки, в которые заглянули: перемены надо ждать в каждой.
+    folders: Vec<PathBuf>,
+}
+
 /// Обходит папку `root`. Недоступная вложенная папка пропускается: остальные от неё не зависят.
-fn find(root: &Path) -> OwnLuts {
+fn walk(root: &Path) -> Walk {
+    let mut folders = Vec::new();
     let mut luts = OwnLuts::default();
     let mut waiting = vec![(root.to_owned(), None)];
     // Ссылка может вести обратно, поэтому папки различаются не по пути, а по месту на диске.
@@ -119,6 +128,7 @@ fn find(root: &Path) -> OwnLuts {
         let Ok(entries) = std::fs::read_dir(&folder) else {
             continue;
         };
+        folders.push(folder);
         for path in entries.filter_map(|entry| Some(entry.ok()?.path())) {
             let Some(name) = path.file_name().map(|name| name.to_string_lossy()) else {
                 continue;
@@ -163,7 +173,7 @@ fn find(root: &Path) -> OwnLuts {
             lut.shared = shared;
         }
     }
-    luts
+    Walk { luts, folders }
 }
 
 /// Имена не длиннее помещаются на плитку целиком.
@@ -194,8 +204,10 @@ fn shared_beginning(pack: &[OwnLut]) -> usize {
 ///
 /// Набор бывает большим, а папка — ссылкой на сетевой диск, поэтому обход тем реже, чем он дольше.
 pub(super) struct LutWatch {
-    known: OwnLuts,
+    known: Walk,
     next: Instant,
+    /// Прошлый взгляд пришёлся на отдых, и новых таблиц он не увидел бы.
+    was_resting: bool,
 }
 
 /// Во сколько раз отдых длиннее обхода: слежение занимает не больше сотой доли времени.
@@ -204,8 +216,9 @@ const REST: u32 = 100;
 impl LutWatch {
     pub(super) fn new() -> Self {
         Self {
-            known: OwnLuts::default(),
+            known: Walk::default(),
             next: Instant::now(),
+            was_resting: false,
         }
     }
 
@@ -214,14 +227,24 @@ impl LutWatch {
         self.next = Instant::now();
     }
 
+    pub(super) fn folders(&self) -> impl Iterator<Item = &Path> {
+        self.known.folders.iter().map(PathBuf::as_path)
+    }
+
+    /// Когда обойдут снова, если прошлый взгляд пришёлся на отдых.
+    pub(super) fn next_walk(&self) -> Option<Instant> {
+        self.was_resting.then_some(self.next)
+    }
+
     pub(super) fn look(&mut self, root: &Path) -> OwnLuts {
         let start = Instant::now();
-        if start >= self.next {
-            self.known = find(root);
+        self.was_resting = start < self.next;
+        if !self.was_resting {
+            self.known = walk(root);
             let end = Instant::now();
             self.next = end + (end - start).saturating_mul(REST);
         }
-        self.known.clone()
+        self.known.luts.clone()
     }
 }
 
@@ -234,6 +257,10 @@ pub(crate) fn is_table(path: &Path) -> bool {
 mod tests {
     use super::*;
     use crate::test_support::TempDir;
+
+    fn find(root: &Path) -> OwnLuts {
+        walk(root).luts
+    }
 
     fn put(folder: &TempDir, file: &str, text: &str) {
         let path = folder.path().join(file);
