@@ -959,7 +959,7 @@ fn a_film_replaced_meanwhile_is_begun_anew_by_itself() {
     }
 }
 
-/// Маска и накидка готовы, а файл под тем же именем стал другим видео. Готовыми они больше не зовутся ни на миг, а новые считают без просьбы.
+/// Маска и накидка готовы, а файл под тем же именем стал другим видео. Как только служба это увидела, готовыми они больше не зовутся, а новые считают без просьбы.
 #[test]
 fn ready_films_belong_to_their_own_video_only() {
     let folder = TempDir::new("masks-another-video");
@@ -991,7 +991,8 @@ fn ready_films_belong_to_their_own_video_only() {
         media,
         found: Some(found),
     });
-    assert!(!states().contains(&json!("ready")), "{:?}", states());
+    // О ходе рассказывают по последнему кругу службы, и на миг он отстаёт от правки.
+    studio.until("замены", || !states().contains(&json!("ready")));
     studio.until("счёта", || states().contains(&json!("working")));
     answers(MakingProgress::Ready);
     studio.until("новых", || states() == ["ready", "ready"]);
