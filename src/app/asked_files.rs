@@ -60,6 +60,11 @@ impl AskedFiles {
         left.take(most).collect()
     }
 
+    /// О конце каждого файла уже сказано.
+    pub(super) fn is_all_told(&self) -> bool {
+        self.files.iter().all(Option::is_none)
+    }
+
     fn place_of(&self, card: ImportId) -> Option<usize> {
         let mut files = self.files.iter();
         files.position(|own| own.as_ref().is_some_and(|own| own.card == Some(card)))
