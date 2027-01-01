@@ -2,6 +2,7 @@
 //! Домен и контроллер отдают типизированные причины, а видимые надписи живут здесь:
 //! так модель не знает про надписи, а интерфейс не разбирает строки причин.
 
+mod circles;
 mod drawings;
 mod effects;
 mod kept_work;
@@ -12,6 +13,7 @@ mod templates;
 mod variants;
 
 pub(crate) use crate::shelves::words::lut_error as lut_error_text;
+pub(crate) use circles::*;
 pub(crate) use drawings::*;
 pub(crate) use effects::*;
 pub(crate) use kept_work::*;

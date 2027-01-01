@@ -1,7 +1,7 @@
 //! Кто за кем стоит: связь «рядом» и правки, которые собирают клипы в ряд или столбик.
 use super::{
     Clip, ClipContent, ClipOpError, ClipSights, EditOutcome, LaidArea, Project,
-    belongs::has_lost_pieces, leaning::Aspect,
+    belongs::has_lost_pieces, leaning::Aspect, standing,
 };
 use crate::model::{
     beside::{Beside, GAP_LIMIT, Side},
@@ -80,20 +80,18 @@ impl Clip {
             };
             Some(beside.shift(&their, &self.area_to_line_up(own, at, sights)?))
         };
-        // Соседа не видно или мерить нечего: клип стоит там, где его поставили.
-        shift().unwrap_or(MaskVector::ZERO)
+        if self.beside.is_none() {
+            return MaskVector::ZERO;
+        }
+        // Соседа не видно, мерить нечего или ответа ждёт сам клип: он стоит там, где его поставили.
+        let shift = standing::ask_once(self.id(), shift).flatten();
+        shift.unwrap_or(MaskVector::ZERO)
     }
 
-    /// Облегает ли клип титры, которые с ним не едут.
+    /// Облегает ли клип титры, которые на нём не стоят: едут сами или равняются на чужой ряд.
     fn hugs_strangers(&self, at: Time, sights: &ClipSights) -> bool {
-        let titles = sights.wrapped.iter().filter_map(|title| title.piece_at(at));
-        titles.into_iter().any(|title| {
-            let moment = title.clip.nearest_moment(at);
-            title
-                .clip
-                .home_on(self.id(), moment, &title.sights)
-                .is_none()
-        })
+        let mut titles = sights.wrapped.iter().filter_map(|title| title.piece_at(at));
+        titles.any(|title| title.sights.carried_up_to != Some(self.id()))
     }
 
     /// Где сосед, который едет не так, как этот клип, стоял бы у этого клипа под ним: его видимое место без
@@ -121,14 +119,14 @@ impl Clip {
 
     /// Ближайший к `at` момент, когда клип на экране. Клип, которого сейчас нет, меряют в нём: ряд не прыгает
     /// от того, что одна строка появляется позже другой.
-    fn nearest_moment(&self, at: Time) -> Time {
+    pub(super) fn nearest_moment(&self, at: Time) -> Time {
         let last = Time::from_ticks(self.end().ticks() - 1);
         at.clamp(self.start(), last.max(self.start()))
     }
 
     /// Место клипа в кадре вместе с его местом в ряду, но без родителя и предмета: сосед и клип едут за
     /// ними одинаково.
-    fn area_in_line(&self, at: Time, sights: &ClipSights) -> Option<LaidArea> {
+    pub(super) fn area_in_line(&self, at: Time, sights: &ClipSights) -> Option<LaidArea> {
         let at = self.nearest_moment(at);
         let style = self.lined_up(self.evaluated_style_at(at), at, sights);
         self.area_with(&style, at, sights)

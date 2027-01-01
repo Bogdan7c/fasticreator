@@ -14,7 +14,7 @@ use crate::{
         project::{Clip, Project},
         shape::Shape,
     },
-    ui::editor_request::EditorActionRequest,
+    ui::{editor_request::EditorActionRequest, notices::waits_in_circle_text},
     widgets::{
         control::Availability,
         menu::{menu_marked_row, menu_separator},
@@ -42,7 +42,8 @@ pub(super) fn show(
     let has_parent = clip.belonging().is_some();
     let neighbours = document.neighbours_for(clip.id());
     let has_company = !parents.is_empty() || !neighbours.is_empty() || clip.beside().is_some();
-    if !clip.is_group() && !has_parent && !has_company {
+    let circle = document.circle_around(document.tracks(), clip);
+    if !clip.is_group() && !has_parent && !has_company && circle.is_none() {
         return;
     }
     if clip.is_group() {
@@ -82,6 +83,11 @@ pub(super) fn show(
             availability,
             edits,
         );
+    }
+    if let Some(circle) = circle {
+        let names = circle.iter().filter_map(|id| document.clip(*id));
+        let names: Vec<&str> = names.map(Clip::title).collect();
+        ui.colored_label(config.theme.accent, waits_in_circle_text(&names));
     }
 }
 

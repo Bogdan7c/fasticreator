@@ -149,6 +149,7 @@ fn an_opened_project_names_its_missing_effects_once() {
             view: Default::default(),
             written_at: None,
             lost: Vec::new(),
+            untied: Vec::new(),
             physics_left_at: Vec::new(),
         }),
         leaving: parting.into(),

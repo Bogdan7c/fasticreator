@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     editor::DocumentOrigin,
-    model::{identity::ProjectIdentity, window_view::WindowView},
+    model::{identity::ProjectIdentity, ids::ClipId, window_view::WindowView},
     project_file::{LoadError, Locks, LostFile, OwnFile},
 };
 use kernel::{Opened, Whole};
@@ -30,6 +30,8 @@ pub struct ProjectFile {
     pub written_at: Option<SystemTime>,
     /// Источники, файлы которых недоступны.
     pub lost: Vec<LostFile>,
+    /// Клипы, которые в файле держались друг за друга по кругу: их пришлось отпустить.
+    pub untied: Vec<ClipId>,
     /// Прежние файлы проекта, рядом с которыми осталась его посчитанная физика.
     pub physics_left_at: Vec<PathBuf>,
 }
@@ -57,6 +59,7 @@ impl ProjectFile {
             view: loaded.view,
             written_at: loaded.written_at,
             lost: loaded.lost_files,
+            untied: loaded.untied,
             physics_left_at: loaded.physics_left_at,
         })
     }

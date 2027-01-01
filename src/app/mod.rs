@@ -915,6 +915,7 @@ impl EditorApp {
                 view: WindowView::USUAL,
                 written_at,
                 lost: Vec::new(),
+                untied: Vec::new(),
                 physics_left_at: Vec::new(),
             })),
         };
@@ -1526,6 +1527,7 @@ impl EditorApp {
             // Прочитанный файл заменяет документ: он уже проверен целиком.
             SaveEvent::ProjectOpened { file, leaving } => {
                 let opened_from = file.path.clone();
+                let untied = file.untied.clone();
                 self.replace_project(Next::File(file), leaving)?;
                 let rescued = self.controller.home().rescued_from();
                 let former = rescued.as_ref().and_then(KeptCopy::former);
@@ -1540,6 +1542,10 @@ impl EditorApp {
                 let fonts = notices::missing_fonts_text(&missing);
                 let unreadable = effect_checks::missing_effects(self.controller.document());
                 let effects = notices::missing_effects_text(&unreadable);
+                let clips = self.controller.document().clips_everywhere();
+                let untied = clips.filter(|clip| untied.contains(&clip.id()));
+                let untied: Vec<&str> = untied.map(crate::model::project::Clip::title).collect();
+                let untied = notices::untied_text(&untied);
                 let elsewhere = match self.controller.home().trouble() {
                     Some(FileTrouble::OpenElsewhere) => Some(notices::OPEN_ELSEWHERE_TITLE),
                     Some(FileTrouble::LockUnreadable) => Some(notices::LOCK_UNREADABLE_TITLE),
@@ -1547,7 +1553,8 @@ impl EditorApp {
                 };
                 let rescued = rescued.map(|_| notices::RESCUED_HINT);
                 let news = elsewhere.into_iter().chain(rescued).map(str::to_owned);
-                let losses: Vec<_> = news.chain(fonts).chain(effects).collect();
+                let losses = news.chain(fonts).chain(effects).chain(untied);
+                let losses: Vec<_> = losses.collect();
                 if !losses.is_empty() {
                     // Строка сообщений одна: о чужом окне, спасённой работе, потерянных файлах, шрифтах и эффектах она
                     // говорит сразу.

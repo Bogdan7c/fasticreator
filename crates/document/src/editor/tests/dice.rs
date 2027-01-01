@@ -43,7 +43,7 @@ pub(crate) fn runs() -> impl Iterator<Item = u64> {
     asked_runs().into_iter().flatten().chain(usual)
 }
 
-fn asked_runs() -> Option<std::ops::Range<u64>> {
+pub(super) fn asked_runs() -> Option<std::ops::Range<u64>> {
     let asked = std::env::var("FASTICREATOR_RANDOM_EDITS").ok()?;
     let number = |text: &str| -> u64 {
         let known = text.trim().parse();

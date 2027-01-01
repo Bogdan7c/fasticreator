@@ -362,6 +362,28 @@ fn plates_stand_in_a_line_with_what_they_carry() {
     assert!(card.area(2).center.y > name.center.y + 10.0);
 }
 
+/// Вторая плашка ряда растёт вместе со своим именем, и имя остаётся посреди неё: место титра считают с той же плашкой, которую видно.
+#[test]
+fn a_title_stays_in_the_middle_of_its_plate_in_a_line() {
+    let mut card = Card::new();
+    let (first, second) = (card.plate(&[0]), card.plate(&[2]));
+    let lined = card.project.line_up(
+        &[first, second],
+        LineUp::Column,
+        Time::ZERO,
+        &Knowledge::default(),
+    );
+    assert_eq!(lined, Ok(EditOutcome::Changed));
+    let away = |card: &Card| {
+        let plate = area_on_frame(&card.project, &[second], Time::ZERO, &Knowledge::default());
+        card.area(2).center.minus(plate.unwrap().center)
+    };
+    let before = away(&card);
+    card.write(2, "Lviv\nand everything around it");
+    let drift = away(&card).minus(before).length();
+    assert!(drift < 0.5, "имя ушло с плашки на {drift}");
+}
+
 /// Кругов не предлагают: плашка не встаёт за своим титром, а титр не едет на том, кто стоит за ним.
 #[test]
 fn nobody_leans_on_themselves_through_a_plate() {

@@ -203,6 +203,14 @@ pub struct ProjectRestore {
     pub next_number: Option<u64>,
 }
 
+/// Документ, собранный из описания.
+#[derive(Debug)]
+pub struct Restored {
+    pub document: Project,
+    /// Клипы, которые в файле держались друг за друга по кругу: такую связь не удержать, и её сняли.
+    pub untied: Vec<ClipId>,
+}
+
 /// Один монтаж из файла: главный или содержимое составного клипа.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MontageRestore {
@@ -292,6 +300,11 @@ impl Project {
     // Проверки идут в том же порядке, что и монтаж: сначала источники, потом дорожки с клипами,
     // потом маркеры. Любая ошибка отменяет сборку: недособранный документ наружу не выходит.
     pub fn restore(parts: ProjectRestore) -> Result<Self, RestoreError> {
+        Self::restore_telling(parts).map(|restored| restored.document)
+    }
+
+    /// То же вместе с тем, чем пришлось поступиться.
+    pub fn restore_telling(parts: ProjectRestore) -> Result<Restored, RestoreError> {
         let mut claims = Claims::default();
         // Собираем реестр источников: клипы будут ссылаться на него.
         let mut media = MediaLibrary::default();
@@ -416,8 +429,7 @@ impl Project {
         // По найденному инструменту клип отвечает о своих ручках: без этого открытый проект молчал бы до первой правки.
         project.tie_instruments();
         // Привязка к предмету, которого в файле нет, не повод отнимать у человека проект.
-        project.drop_lost_follows();
-        project.drop_lost_parents_everywhere();
+        let untied = project.untie_what_cannot_hold();
         project.break_sound_circles();
         // Продолжаем нумерацию после самого большого номера документа и после всего, что в нём выдавали раньше:
         // иначе новые объекты получили бы уже занятые номера.
@@ -430,7 +442,10 @@ impl Project {
         project.follow_compounds();
         project.adopt_numbers();
         // Отдаём собранный документ.
-        Ok(project)
+        Ok(Restored {
+            document: project,
+            untied,
+        })
     }
 
     /// Собирает клип из описания. `link` — связь, которую ему оставили.
