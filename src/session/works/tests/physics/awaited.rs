@@ -1,11 +1,16 @@
 //! Файл с физикой ждёт всего, от чего зависит падение: пока пол вырезают, писать нечего, а не вырежут — это отказ, а не файл с падением сквозь пол.
 use super::*;
+use crate::test_support::DirectEdits as _;
 use crate::{
     engine::{
         mask_making::fake::{FakeMaskMaking, MakingProgress},
         steady_making::fake::{FakeSteadyMaking, SteadyProgress},
     },
-    model::steadiness::Steadiness,
+    model::{
+        media::{MediaKind, MediaSourceSpec, MediaStreams},
+        steadiness::Steadiness,
+        time::TICKS_PER_SECOND,
+    },
     session::services::{
         ahead::physics::{
             keep::KEPT,
@@ -218,6 +223,27 @@ fn an_outline_that_will_not_come_is_a_refusal() {
     });
     let (reason, _) = why(&bare);
     assert_eq!(&*reason, kernel::reasons::MASKS_MODEL_ABSENT);
+}
+
+/// Файла с полом на диске нет: без его картинки падение вышло бы другим, и отказ называет именно его. А пропавшая музыка, которой на падающих предметах нет, записи не мешает.
+#[test]
+fn only_a_lost_file_of_the_fall_stops_the_recording() {
+    let without_floor = Floor::new(Counts::OnPaper);
+    std::fs::remove_file(without_floor.folders.folder.file("floor.mp4")).unwrap();
+    without_floor.opens();
+    let refusal = without_floor.refused(without_floor.keeps());
+    assert_eq!(refusal.details["why"], "file_missing");
+    assert_eq!(refusal.details["media_name"], "floor.mp4");
+    assert!(without_floor.has_nothing_beside());
+
+    let mut without_music = Floor::new(Counts::OnPaper);
+    let length = Time::from_ticks(TICKS_PER_SECOND);
+    let music = MediaSourceSpec::new("song.wav", MediaStreams::only(MediaKind::Audio), length);
+    let music = music.with_path("/nonexistent/song.wav");
+    without_music.film.add_source(music).unwrap();
+    without_music.opens();
+    done(without_music.bench.ended(without_music.keeps()));
+    assert_eq!(without_music.files().len(), 1);
 }
 
 /// Пока ждут, «Стоп» слышат как обычно, и после него рядом с проектом пусто.

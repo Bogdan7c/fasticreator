@@ -259,6 +259,10 @@ impl PlaybackTrack {
     pub fn clips(&self) -> &[PlaybackClip] {
         &self.clips
     }
+
+    pub(super) fn clips_mut(&mut self) -> &mut [PlaybackClip] {
+        &mut self.clips
+    }
 }
 
 fn shutter_of(clip: &Clip, project: &Project) -> Option<Shutter> {

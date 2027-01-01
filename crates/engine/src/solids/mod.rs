@@ -150,6 +150,8 @@ mod needs_tests;
 #[cfg(test)]
 mod picture_tests;
 #[cfg(test)]
+mod replaced_tests;
+#[cfg(test)]
 mod shard_tests;
 #[cfg(test)]
 mod tape_tests;

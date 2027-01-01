@@ -164,6 +164,26 @@ impl PlaybackPlan {
         })
     }
 
+    /// Тот же план, но из файлов в нём только те, из которых складывают картинку: остальная библиотека к ней не относится.
+    #[must_use]
+    pub(crate) fn with_drawn_files(mut self) -> Self {
+        let drawn = self.picture_files();
+        self.sources
+            .retain(|source| drawn.contains(&source.resolved().media()));
+        self
+    }
+
+    /// Тот же план, но клипы открытого монтажа в нём ещё никуда не поставлены: [`Clip::unplaced`].
+    #[must_use]
+    pub(crate) fn unplaced(&self) -> Self {
+        let mut own = self.clone();
+        let tracks = own.montage.visual.tracks.iter_mut();
+        for clip in tracks.flat_map(PlaybackTrack::clips_mut) {
+            clip.clip = clip.clip.unplaced();
+        }
+        own
+    }
+
     /// Мир открытого монтажа без самого плана: по нему узнают, та же ли это физика. `None` — в монтаже никто не падает.
     pub(crate) fn world_of(project: &Project, knowledge: &Knowledge) -> Option<World> {
         let around = Surroundings::of(knowledge, None);
@@ -226,7 +246,16 @@ impl PlaybackPlan {
         let clips = tracks.flat_map(PlaybackTrack::clips);
         let files = clips.filter_map(|clip| match clip.content() {
             ClipContent::Media(media) => Some(*media),
-            _ => None,
+            // Своя картинка каждой частицы.
+            ClipContent::Simulation(simulation) => simulation.media(),
+            ClipContent::Text { .. }
+            | ClipContent::Shape(_)
+            | ClipContent::Adjustment
+            | ClipContent::Compound(_)
+            | ClipContent::Group { .. }
+            | ClipContent::Matter
+            | ClipContent::Instrument(_)
+            | ClipContent::Force => None,
         });
         files.collect()
     }
