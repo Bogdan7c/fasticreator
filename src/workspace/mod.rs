@@ -57,7 +57,7 @@ mod tests;
 
 pub use crate::preferences::{
     DetailSettings, FrameFormatSettings, FrameSnapSettings, KeepCare, ProxyWish, RecordingSettings,
-    scopes,
+    VoiceSettings, scopes,
 };
 pub use asked::{as_asked, chosen_in};
 pub use black_box::{BlackBoxSettings, Detail, usual_folder as usual_diagnostics_folder};
@@ -72,6 +72,8 @@ pub use occupied::{OccupiedChoice, OccupiedSettings};
 pub use originals::OriginalsSettings;
 pub use port::SettingsPort;
 pub use proxies::{ProxyChoice, ProxyMeasure, ProxySettings, ProxySize};
+#[cfg(test)]
+pub(crate) use registry::changed as changed_settings;
 pub use render_cache::{FrameChoice, FrameScale, RenderCacheSettings};
 #[cfg(test)]
 pub(crate) use settings::PitchSettings;

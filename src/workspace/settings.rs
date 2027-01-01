@@ -22,6 +22,7 @@ use crate::{
     },
     preferences::{
         DetailSettings, DrawingSettings, FrameFormatSettings, FrameSnapSettings, RecordingSettings,
+        VoiceSettings,
         described::{Limits, described},
     },
     saving::Autosaving,
@@ -288,6 +289,9 @@ described! {
         /// Запись движения рукой.
         #[setting(section::<RecordingSettings>())]
         pub recording: RecordingSettings,
+        /// Запись голоса.
+        #[setting(section::<VoiceSettings>())]
+        pub voice: VoiceSettings,
         /// Какие паузы предлагать укоротить.
         #[setting(section::<GapSettings>())]
         pub gaps: GapSettings,
@@ -322,13 +326,13 @@ described! {
         #[setting(owner_only(Why::KeepsWatch).on(SettingsPage::Diagnostics))]
         pub black_box: BlackBoxSettings,
         /// Как считать кадры впрок.
-        #[setting(section::<RenderCacheSettings>())]
+        #[setting(section::<RenderCacheSettings>().engineering())]
         pub render_cache: RenderCacheSettings,
         /// Как проверять отрезок по исходникам.
         #[setting(section::<OriginalsSettings>())]
         pub originals: OriginalsSettings,
         /// Сколько отмен помнить.
-        #[setting(section::<HistorySettings>())]
+        #[setting(section::<HistorySettings>().engineering())]
         pub history: HistorySettings,
         /// Сколько ядро держит для окна и других программ, которые правят проект.
         #[setting(owner_only(Why::OpensAccess))]
@@ -343,7 +347,7 @@ described! {
         #[setting(section::<RecentSettings>())]
         pub recent: RecentSettings,
         /// Лёгкие копии тяжёлых файлов.
-        #[setting(section::<ProxySettings>())]
+        #[setting(section::<ProxySettings>().engineering())]
         pub proxies: ProxySettings,
     }
 }
@@ -379,6 +383,7 @@ impl Default for WorkspaceSettings {
             templates: TemplateSettings::default(),
             pitch: PitchSettings::default(),
             recording: RecordingSettings::default(),
+            voice: VoiceSettings::default(),
             gaps: GapSettings::default(),
             tracking: TrackingSettings::default(),
             noise: NoiseSettings::default(),
@@ -446,6 +451,7 @@ impl WorkspaceSettings {
                 searching: self.tracking.searching(),
                 cutting: self.object_masks.cutting(self.tracking.model.as_deref()),
                 shelf_limit: self.storage.limit(),
+                files_checked_every: self.files_checked_every(),
             },
         }
     }

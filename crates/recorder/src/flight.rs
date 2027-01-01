@@ -2,7 +2,7 @@
 use crate::{
     captures::{CaptureRefused, CaptureStore, Captured},
     chapter::Opening,
-    collector::{Collector, Left, Rest},
+    collector::{Collector, Left},
     coverage::FileNumber,
     disk::{DiskSink, Run, Watching, run_name},
     fragments::{FragmentId, FragmentNotReady, Holds, PinRefused},
@@ -232,12 +232,17 @@ impl FlightRecorder {
     /// Оставляет фрагмент до освобождения, даже если его завёл сам рекордер: место другому он больше не
     /// уступит. `false` — такого уже нет.
     pub fn keep(&self, id: FragmentId) -> bool {
-        self.shared.act(|collector| collector.keep(id))
+        let is_kept = self.shared.act(|collector| collector.keep(id));
+        // Отметка на диске могла не встать, и срок следующей попытки спящий рекордер ещё не знает.
+        self.collector.unpark();
+        is_kept
     }
 
     /// Освобождает фрагмент. `false` — такого уже нет.
     pub fn release(&self, id: FragmentId) -> bool {
-        self.shared.act(|collector| collector.release(id))
+        let is_released = self.shared.act(|collector| collector.release(id));
+        self.collector.unpark();
+        is_released
     }
 
     /// Отдаёт захваченный кусок на хранение в памяти. Он живёт, пока жив хоть один из `fragments`.
@@ -399,11 +404,11 @@ fn settled(writing: &[Watching], patience: Duration) -> Settled {
 fn collect(shared: &Shared) {
     trace::name_thread(&COLLECTOR);
     while !shared.is_stopping.load(Ordering::Acquire) {
-        let rest = shared.act(|collector| collector.turn(&shared.requests));
-        match rest {
-            Rest::For(length) => thread::park_timeout(length),
-            Rest::UntilWoken => thread::park(),
-        }
+        let sleep = shared.act(|collector| {
+            let rest = collector.turn(&shared.requests);
+            collector.sleep_after(rest)
+        });
+        sleep.sleep();
     }
 }
 

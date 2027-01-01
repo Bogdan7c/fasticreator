@@ -169,7 +169,7 @@ impl EditorApp {
             return;
         }
         // Дубль принадлежит монтажу, под который говорили.
-        self.keep_voice_take_now();
+        self.keep_voice_take_soon();
         self.finish_open_crop();
         let left = self.controller.view().trail().current();
         // Формат внутри составного клипа ничего не меняет и ждёт возвращения.

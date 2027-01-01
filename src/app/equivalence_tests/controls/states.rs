@@ -3,7 +3,6 @@ use super::{
     around,
     screen::{Control, controls},
 };
-use crate::ui::{editor_request::EditorActionRequest, variants::VariantWish};
 use crate::{
     app::{
         editing_tests::Window,
@@ -21,8 +20,17 @@ use crate::{
     },
     test_support::TempDir,
 };
+use crate::{
+    model::{ids::EffectId, keyframe::EasingPreset},
+    shelves::Content,
+    ui::{
+        editor_request::{EditorActionRequest, TemplateSave},
+        variants::VariantWish,
+    },
+};
 use egui::{Key, Modifiers, PointerButton, Vec2, accesskit::Role};
 use operations::demo::{self, Demo};
+use protocol::{ObjectId, ShelfItem, ShelfName};
 use serde_json::json;
 use std::sync::Arc;
 
@@ -38,6 +46,8 @@ enum Base {
     Demo,
     /// Он же, но поправленный: какой-то вещи в нём недостаёт.
     Changed(Box<Project>),
+    /// Образцовый проект, и на полках у человека что-то уже лежит.
+    Stocked,
     /// Окно, которое уже собрали для других проверок: со своим проектом и своими подставными исполнителями.
     Window(fn() -> Window),
 }
@@ -65,12 +75,18 @@ impl State {
     pub(super) fn open(&self, demo: &Project, files: &Arc<TempDir>) -> Window {
         let mut window = match &self.base {
             Base::Window(opened) => opened(),
+            Base::Stocked => Window::with_shelves(around::empty_shelves(files)),
             Base::Demo | Base::Changed(_) => Window::new(),
         };
         around::stand_in(&mut window, files);
         window.harness.set_size(TALL);
         match &self.base {
             Base::Demo => replace(&mut window, demo),
+            Base::Stocked => {
+                replace(&mut window, demo);
+                window.settle();
+                stock(&mut window);
+            }
             Base::Changed(project) => replace(&mut window, project),
             Base::Window(_) => {}
         }
@@ -78,9 +94,10 @@ impl State {
         window
     }
 
-    /// Хватит ли заново открыть проект, чтобы войти в состояние ещё раз. Окно, собранное другими проверками, помнит больше: чужая речь вместе с проектом не вернётся.
+    /// Хватит ли заново открыть проект, чтобы войти в состояние ещё раз. Окно, собранное другими проверками, помнит больше: чужая речь вместе с проектом не
+    /// вернётся, и снятое с полки — тоже.
     pub(super) const fn returns(&self) -> bool {
-        !matches!(self.base, Base::Window(_))
+        !matches!(self.base, Base::Window(_) | Base::Stocked)
     }
 
     /// Приводит в это состояние уже открытое окно.
@@ -103,6 +120,85 @@ pub(super) fn replace(window: &mut Window, project: &Project) {
     window.app().replace_document(document, DocumentOrigin::New);
 }
 
+/// Кладёт на полки по вещи каждого вида: оформление титра, кривую, набор эффекта и шаблон графики.
+fn stock(window: &mut Window) {
+    let project = window.app().document().clone();
+    let title = title_of(&project);
+    let (dressed, effect) = dressed_of(&project);
+    let taken = [
+        (ShelfName::TitleStyles, ObjectId::Clip(title.value())),
+        (ShelfName::EffectPresets, ObjectId::Effect(effect.value())),
+    ];
+    let app = window.app();
+    for (shelf, from) in taken {
+        app.state.select_clip(if shelf == ShelfName::TitleStyles {
+            title
+        } else {
+            dressed
+        });
+        let taken = app
+            .take_for_shelf(shelf, &from, None)
+            .expect("есть что класть на полку");
+        let effect = taken.effect.map(|id| id.as_str().to_owned());
+        let item = ShelfItem {
+            effect,
+            name: "Своё".to_owned(),
+        };
+        app.put_in_list(item, taken.content, "");
+    }
+    let curve = ShelfItem {
+        effect: None,
+        name: "Своя".to_owned(),
+    };
+    app.put_in_list(curve, Content::Curve(EasingPreset::SmoothBoth.easing()), "");
+    app.state.select_clip(graphic_of(&project));
+    app.save_template(TemplateSave::New);
+    window.settle();
+}
+
+fn title_of(project: &Project) -> ClipId {
+    let mut clips = project.tracks().iter().flat_map(|track| track.clips());
+    clips
+        .find(|clip| clip.text_presentation().is_some())
+        .unwrap()
+        .id()
+}
+
+fn graphic_of(project: &Project) -> ClipId {
+    let mut clips = project.tracks().iter().flat_map(|track| track.clips());
+    clips.find(|clip| clip.compound().is_some()).unwrap().id()
+}
+
+/// Клип с эффектом и сам эффект.
+fn dressed_of(project: &Project) -> (ClipId, EffectId) {
+    let clips = project.tracks().iter().flat_map(|track| track.clips());
+    let mut dressed = clips.filter_map(|clip| {
+        let effect = clip.effects().instances().first()?;
+        Some((clip.id(), effect.id()))
+    });
+    dressed.next().unwrap()
+}
+
+/// Своё на полках человека: у каждой вещи есть чем её переименовать, снять и надеть.
+fn shelves(project: &Project) -> Vec<State> {
+    let states = [
+        ("титр", title_of(project)),
+        ("эффект", dressed_of(project).0),
+        ("графика", graphic_of(project)),
+    ];
+    let states = states.map(|(name, clip)| {
+        let state = State::new(
+            format!("своё на полках, {name}"),
+            move |window| {
+                window.app().state.library.select_tab(LibraryTab::Graphics);
+                choose(window, &[clip]);
+            },
+        );
+        state.of(Base::Stocked)
+    });
+    states.into_iter().collect()
+}
+
 /// Состояния в порядке обхода.
 pub(super) fn all(demo: &Demo, files: &TempDir) -> Vec<State> {
     let project = &demo.project;
@@ -114,6 +210,7 @@ pub(super) fn all(demo: &Demo, files: &TempDir) -> Vec<State> {
     states.extend(several(project));
     states.extend(speech());
     states.extend(variants(project));
+    states.extend(shelves(project));
     states.push(saved());
     states.push(exporting());
     states.extend(tables(demo, files));

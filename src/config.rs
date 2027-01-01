@@ -21,6 +21,7 @@ pub struct LayoutConfig {
     pub status_bar_height: f32,
     // Внешние отступы, зазоры и скругление поверхностей панелей.
     pub panel_chrome: PanelChrome,
+    pub connections: ConnectionsLayout,
     // Авто-режим размеров: пока пользователь не двигал кромку, панели считаются по долям окна.
     pub auto_layout: AutoLayoutShares,
     // Высота строки тулбара над дорожками таймлайна.
@@ -179,6 +180,38 @@ pub struct WidgetLayout {
     pub content_gap: f32,
 }
 
+/// Списки прав и ролей на странице подключений.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ConnectionsLayout {
+    /// Ширина списка пределов отданного и поля своего предела.
+    pub limit_width: f32,
+    pub own_limit_width: f32,
+    /// Ширина списка ролей в карточке программы.
+    pub role_width: f32,
+    /// Просветы перед группой прав, перед списком ролей и между карточками ролей.
+    pub group_gap: f32,
+    pub list_gap: f32,
+    pub card_gap: f32,
+    /// Кегли заголовка списка и названий внутри него.
+    pub heading_size: f32,
+    pub name_size: f32,
+}
+
+impl Default for ConnectionsLayout {
+    fn default() -> Self {
+        Self {
+            limit_width: 150.0,
+            own_limit_width: 90.0,
+            role_width: 250.0,
+            group_gap: 8.0,
+            list_gap: 12.0,
+            card_gap: 6.0,
+            heading_size: 14.0,
+            name_size: 13.0,
+        }
+    }
+}
+
 /// Внешняя «оправа» панелей: отступ от края окна, зазоры между панелями и скругление.
 ///
 /// Значения — в egui points и целые: `egui::Margin` хранит целые числа, а граница по целому
@@ -271,6 +304,7 @@ impl Default for LayoutConfig {
             // Служебная полоса статуса тонкая.
             status_bar_height: 24.0,
             panel_chrome: PanelChrome::default(),
+            connections: ConnectionsLayout::default(),
             auto_layout: AutoLayoutShares::default(),
             timeline_toolbar_height: 40.0,
             // Полоса прокрутки тонкая: она не должна отнимать место у дорожек.
@@ -406,9 +440,12 @@ pub struct BackgroundProgressConfig {
     pub diagnostics_interval: std::time::Duration,
     /// Сколько плеер должен простоять на кадре, прежде чем на нём ищут поверхности.
     pub surface_settle: std::time::Duration,
-    /// Как часто заглядывать в папку эффектов. Правка файла видна через два обхода.
+    /// Как часто смотреть на личные файлы и папки человека, пока система молчит. О переменах она рассказывает сама, и тогда смотрят в темпе, который назван
+    /// ниже; этот срок — на случай потерянной новости. Сетевой папки он не касается: о чужой правке там не расскажут, и смотрят на неё всё время в темпе ниже.
+    pub quiet_check_interval: std::time::Duration,
+    /// Как часто заглядывать в папку эффектов, пока в ней что-то меняется. Правка файла видна через два обхода.
     pub effect_folder_interval: std::time::Duration,
-    /// Как часто заглядывать в папку шаблонов. Новый файл виден через два обхода.
+    /// Как часто заглядывать в папку шаблонов, пока в ней что-то меняется. Новый файл виден через два обхода.
     pub template_check_interval: std::time::Duration,
     /// Сколько мышь стоит на плитке эффекта, прежде чем он появится в просмотре.
     pub hover_preview_delay: std::time::Duration,
@@ -416,7 +453,7 @@ pub struct BackgroundProgressConfig {
     pub settings_write_delay: std::time::Duration,
     /// Дольше этого перемена настроек файла не ждёт, хоть бы за ней всё время шли новые.
     pub settings_write_deadline: std::time::Duration,
-    /// Как часто смотреть, не записал ли файл настроек кто-то другой. Чужая правка видна через два взгляда.
+    /// Как часто смотреть на файл настроек, пока его пишет кто-то другой. Чужая правка видна через два взгляда.
     pub settings_check_interval: std::time::Duration,
     /// Не чаще этого рассказывать другим программам, что настройки сменились.
     pub settings_news_interval: std::time::Duration,
@@ -428,6 +465,7 @@ impl Default for BackgroundProgressConfig {
             poll_interval: std::time::Duration::from_millis(16),
             diagnostics_interval: std::time::Duration::from_millis(500),
             surface_settle: std::time::Duration::from_millis(250),
+            quiet_check_interval: std::time::Duration::from_secs(10),
             effect_folder_interval: std::time::Duration::from_millis(300),
             template_check_interval: std::time::Duration::from_millis(500),
             hover_preview_delay: std::time::Duration::from_millis(250),

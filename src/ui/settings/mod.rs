@@ -36,7 +36,7 @@ use crate::{
     workspace::{
         DetailSettings, NoiseSettings, ObjectMaskSettings, OccupiedSettings, OriginalsSettings,
         ProxySettings, RenderCacheSettings, SmoothSettings, StorageSettings, TrackingSettings,
-        WorkspaceAction, WorkspaceSettings,
+        VoiceSettings, WorkspaceAction, WorkspaceSettings,
     },
 };
 use egui::{
@@ -51,6 +51,12 @@ const PAGES_WIDTH: f32 = 150.0;
 const PAGE_ROW: f32 = 32.0;
 const GAP: f32 = 22.0;
 
+/// Ширина окна настроек: правее неё не должно выходить ничего.
+#[cfg(test)]
+pub const fn width() -> f32 {
+    SIZE.x
+}
+
 /// Просьбы окна настроек.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SettingsAction {
@@ -64,6 +70,7 @@ pub enum SettingsAction {
     ToggleFrameSnap,
     /// Длина новых появлений и уходов; `None` — у каждого движения своя.
     SetMotionSeconds(Option<f32>),
+    SetVoice(Touched<VoiceSettings>),
     SetTracking(Touched<TrackingSettings>),
     SetObjectMasks(Touched<ObjectMaskSettings>),
     SetDetail(Touched<DetailSettings>),
@@ -195,12 +202,16 @@ fn show_current_page(
         SettingsPage::SmoothMotion => {
             smooth_motion::show(list, config, view, actions);
         }
-        SettingsPage::Diagnostics => diagnostics::show(list, config, view, actions),
+        SettingsPage::Diagnostics => deed::leading(list, deed::OWNER_ONLY, |list| {
+            diagnostics::show(list, config, view, actions);
+        }),
         SettingsPage::Connections => {
             if let Some(connections) = view.connections {
                 let settings = &view.settings.door;
                 let page = &mut window.connections;
-                let asked = connections::show(list, config, settings, connections, page);
+                let asked = deed::leading(list, deed::OWNER_ONLY, |list| {
+                    connections::show(list, config, settings, connections, page)
+                });
                 actions.extend(asked);
             }
         }

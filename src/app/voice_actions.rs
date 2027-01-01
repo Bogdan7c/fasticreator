@@ -1,24 +1,25 @@
-//! Запись голоса глазами окна: начать, вести вместе с проигрыванием и поставить дубль на монтаж.
+//! Запись голоса глазами окна: начать, вести вместе с проигрыванием и закончить. Готовый дубль ставит на монтаж [`super::voice_takes`].
 use super::EditorApp;
 use super::playback_bridge::changes_view_only;
 use super::voice_recording::{
-    Accompaniment, LastWord, StartedBy, VoiceRecording, VoiceStep, is_take,
+    Accompaniment, LastWord, StartedBy, VoiceRecording, VoiceStart, VoiceStep, is_take,
 };
-use crate::editor::{EditorAction, EditorCommand};
-use crate::engine::{ports::input::engine_failed, recorder::folder_for, to_project_time};
-use crate::model::difference::DocumentObject;
+use crate::editor::EditorAction;
+use crate::engine::recorder::{VoiceOrder, folders_for};
 use crate::model::ids::TrackId;
-use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
 use crate::model::project::{MediaPlace, Project};
 use crate::model::time::TimeRange;
 use crate::state::player::{PlayOrder, TransportAction};
 use crate::state::voice::VoiceView;
+use crate::terminal::say;
 use crate::ui::notices;
 use egui::{Context, Key, Modifiers};
-use kernel::reasons;
-use media_engine::{error::EngineError, recording::Take};
-use protocol::{ObjectId, Refusal, RefusalCode, window::VoiceRecordingEnd};
-use std::path::{Path, PathBuf};
+use media_engine::recording::TakeFolders;
+use protocol::{Refusal, window::VoiceRecordingEnd};
+use std::time::{Duration, Instant};
+
+/// Столько окно вправе простоять, чтобы дубль встал сразу: обычному диску хватает с избытком, а человек задержки не видит. Не настройка: дубль не пропадёт при любом ответе.
+const UNNOTICED: Duration = Duration::from_millis(200);
 
 impl EditorApp {
     /// Кнопка записи: начинает, а повторное нажатие заканчивает. Во время отсчёта — отменяет.
@@ -29,23 +30,42 @@ impl EditorApp {
         }
     }
 
-    /// Папка записей этого проекта. `None` — хранить их негде.
-    pub(super) fn voice_folder(&self) -> Option<PathBuf> {
-        folder_for(self.save.location(), self.data_folder.as_deref())
+    /// Папки записей этого проекта. `None` — хранить их негде.
+    pub(super) fn voice_folders(&self) -> Option<TakeFolders> {
+        folders_for(self.save.location(), self.data_folder.as_deref())
     }
 
     pub(super) fn start_voice_recording(&mut self, by: StartedBy) {
+        // Прошлая запись закончена, но устройство ещё не отпустило: вторую рядом с ней оно не откроет, а человек не понял бы, какая из них слушает.
+        if self
+            .leaving_voices
+            .iter()
+            .any(VoiceRecording::is_microphone_open)
+        {
+            return self.state.notify(notices::MICROPHONE_STILL_CLOSES);
+        }
         self.finish_open_crop();
         self.pause_playback();
-        let Some(folder) = self.voice_folder() else {
+        let Some(folders) = self.voice_folders() else {
             let why = "no folder for recordings";
             return self.state.notify(notices::no_place_for_voice(why));
         };
         self.voice_end = None;
+        let settings = self.workspace.settings().voice;
         let rate = self.controller.document().settings().frame_rate();
-        let start = rate.frame_start_at(self.state.player.playhead());
-        let run = self.microphone.start(folder);
-        let voice = VoiceRecording::new(run, start, by, self.turn_of_request());
+        let begun = VoiceStart {
+            project: self.controller.project_turn(),
+            seat: self.controller.seat(),
+            at: rate.frame_start_at(self.state.player.playhead()),
+            started_by: by,
+            asked: self.turn_of_request(),
+            countdown: settings.countdown(),
+        };
+        let run = self.microphone.start(VoiceOrder {
+            folders,
+            rules: settings.rules(),
+        });
+        let voice = VoiceRecording::new(run, begun);
         self.state.voice = Some(voice.view());
         self.voice = Some(voice);
     }
@@ -83,51 +103,75 @@ impl EditorApp {
         self.state.notify(notices::RECORDING_CANCELLED);
     }
 
-    /// Дальше будет другой монтаж или закрытие окна: сказанное встаёт на место прямо сейчас.
+    /// Дальше будет другой проект, экспорт или закрытие окна: сказанное встаёт на место прямо сейчас.
     pub(super) fn keep_voice_take_now(&mut self) {
+        self.keep_voice_take(self.last_work.voice_is_kept_until());
+    }
+
+    /// Дальше будет другой монтаж или ветка того же проекта. Ждать файл незачем: адрес дубля записан, и туда он встанет, когда допишется.
+    pub(super) fn keep_voice_take_soon(&mut self) {
+        self.keep_voice_take(Instant::now() + UNNOTICED);
+    }
+
+    fn keep_voice_take(&mut self, until: Instant) {
+        match &self.voice {
+            None => {}
+            Some(voice) if voice.is_rolling() || voice.is_finishing() => {
+                self.place_voice_now(until);
+            }
+            Some(_) => self.cancel_voice_recording(),
+        }
+    }
+
+    /// То же, когда окно закрывает система. Отсчёт человек не отменял, и на нём могли уже говорить: файл остаётся на диске.
+    pub(super) fn keep_voice_at_the_end(&mut self) {
+        let is_counting = |voice: &mut VoiceRecording| !voice.is_rolling() && !voice.is_finishing();
+        let asked = self.turn_of_request();
+        let Some(mut voice) = self.voice.take_if(is_counting) else {
+            return self.place_voice_now(self.last_work.voice_is_kept_until());
+        };
+        self.state.voice = None;
+        if let LastWord::Take(take) = voice.finish_now(asked, self.last_work.voice_is_kept_until())
+        {
+            let kept = take
+                .parts
+                .iter()
+                .map(|part| part.path.display().to_string());
+            say(format_args!(
+                "The voice recording is kept in {}",
+                kept.collect::<Vec<_>>().join(", ")
+            ));
+        }
+    }
+
+    fn place_voice_now(&mut self, until: Instant) {
         let asked = self.turn_of_request();
         let Some(voice) = &mut self.voice else {
             return;
         };
-        if !voice.is_rolling() && !voice.is_finishing() {
-            return self.cancel_voice_recording();
-        }
-        let last_word = voice.finish_now(asked);
+        let last_word = voice.finish_now(asked, until);
         self.pause_playback();
         if self.controller.gesture_active() {
             self.apply_actions(vec![EditorAction::CommitGesture]);
         }
+        let Some(voice) = self.end_voice_recording() else {
+            return;
+        };
         match last_word {
-            LastWord::Take(take) => self.place_voice_take(&take),
-            LastWord::Failed(error) => self.report_voice_failure(&error),
+            LastWord::Take(take) => self.place_voice_take(&take, voice),
+            LastWord::Failed(error) => self.report_voice_failure(&error, &voice),
             LastWord::StillSaving => {
-                // Отпускают, а не ждут: зависший диск держал бы и закрытие окна.
-                if let Some(voice) = self.voice.take() {
-                    voice.leave();
-                }
-                self.end_voice_recording();
+                // Отпускают, а не ждут: зависший диск держал бы и окно. Микрофон уже закрывают, а дубль встанет на место, когда допишется.
+                self.leaving_voices.push(voice);
                 self.voice_end = Some(VoiceRecordingEnd::StillSaving);
                 self.state.notify(notices::RECORDING_STILL_SAVED);
             }
         }
     }
 
-    fn report_voice_failure(&mut self, error: &EngineError) {
-        self.end_voice_recording();
-        eprintln!("Запись голоса: {error}");
-        self.voice_end = Some(VoiceRecordingEnd::Failed {
-            refusal: engine_failed(error),
-        });
-        self.state.notify(match error {
-            // Не записано ничего: диск не дал завести файл.
-            EngineError::Output { reason, .. } => notices::no_place_for_voice(reason),
-            error => notices::engine_error_text(error),
-        });
-    }
-
-    fn end_voice_recording(&mut self) {
-        self.voice = None;
+    pub(super) fn end_voice_recording(&mut self) -> Option<VoiceRecording> {
         self.state.voice = None;
+        self.voice.take()
     }
 
     /// Команда проигрывания во время записи её заканчивает. Отвечает, выполнена ли уже команда.
@@ -153,7 +197,41 @@ impl EditorApp {
         is_asked
     }
 
+    /// Что отняло у программы право на эту запись. `None` — запись в силе или она человека.
+    pub(super) fn lapse_of(&self, voice: &VoiceRecording) -> Option<Refusal> {
+        let allowed = voice.started_by().warrant()?;
+        self.controller.host().lapse_of(allowed)
+    }
+
+    /// Программа лишилась права: микрофон выключают сразу. Отсчёт отменяют, а сказанное дописывают в файл, но на монтаж от её
+    /// имени оно не встанет.
+    fn halt_voice_without_right(&mut self) {
+        match &self.voice {
+            Some(voice) if voice.is_rolling() => self.finish_voice_recording(),
+            Some(voice) if !voice.is_finishing() => {
+                self.cancel_voice_recording();
+                self.state.notify(notices::RECORDING_RIGHT_TAKEN);
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn follow_voice_recording(&mut self, context: &Context) {
+        if self
+            .voice
+            .as_ref()
+            .is_some_and(|voice| self.lapse_of(voice).is_some())
+        {
+            self.halt_voice_without_right();
+        }
+        self.follow_leaving_voices(context);
+        self.advance_voice(context);
+        // Один признак на всё окно, и берут его у самого устройства.
+        let mut runs = self.voice.iter().chain(&self.leaving_voices);
+        self.state.microphone_is_open = runs.any(VoiceRecording::is_microphone_open);
+    }
+
+    fn advance_voice(&mut self, context: &Context) {
         // Окно с вопросом забирает клавиши и закрывает кнопку: запись под ним было бы не остановить.
         if self.voice.is_some() && self.modal_blocks_editor_input() {
             self.wind_up_voice_recording();
@@ -164,7 +242,12 @@ impl EditorApp {
         };
         // Отсчёт, волна и ожидание файла меняются сами, без ввода.
         context.request_repaint();
-        if voice.needs_playback() {
+        let mut is_over = false;
+        if voice.is_rolling() && !voice.is_microphone_open() {
+            // Микрофон отключился сам. Говорить больше некому, даже если файл ещё дописывается.
+            voice.finish(asked);
+            is_over = true;
+        } else if voice.needs_playback() {
             match self.playback.heard() {
                 Some(heard) => voice.hear(heard),
                 None if self.playback.has_ended() => voice.outlive_montage(),
@@ -175,8 +258,10 @@ impl EditorApp {
         }
         let now = context.input(|input| input.time);
         let step = voice.advance(now, view);
-        let interrupted = voice.needs_playback();
         view.track = shown_track(self.controller.document(), view);
+        if is_over {
+            self.pause_playback();
+        }
         match step {
             None => {}
             Some(VoiceStep::Go) => {
@@ -188,18 +273,14 @@ impl EditorApp {
             // Посреди жеста документ не меняется: дубль подождёт, рука ещё тянет ползунок.
             Some(VoiceStep::Done(_)) if self.controller.gesture_active() => {}
             Some(VoiceStep::Done(take)) => {
-                // Микрофон отключился сам: монтаж ещё играет. Иначе он уже остановлен, а если
-                // снова идёт, его пустил человек.
-                if interrupted {
-                    self.pause_playback();
+                if let Some(voice) = self.end_voice_recording() {
+                    self.place_voice_take(&take, voice);
                 }
-                self.place_voice_take(&take);
             }
             Some(VoiceStep::Failed(error)) => {
-                if interrupted {
-                    self.pause_playback();
+                if let Some(voice) = self.end_voice_recording() {
+                    self.report_voice_failure(&error, &voice);
                 }
-                self.report_voice_failure(&error);
             }
         }
     }
@@ -213,82 +294,6 @@ impl EditorApp {
         self.route_playback_transport(TransportAction::Play(PlayOrder::FROM_HERE));
         Accompaniment::Montage
     }
-
-    fn place_voice_take(&mut self, take: &Take) {
-        let document = self.controller.document();
-        let rate = document.settings().frame_rate();
-        let place = self
-            .voice
-            .as_ref()
-            .and_then(|voice| voice.place(take, rate));
-        let older = document.voice_takes(is_take);
-        // Пока файл дописывался, могли выбрать другое: тогда дубль встаёт молча.
-        let asked = self.voice.as_ref().map(VoiceRecording::asked);
-        let asked = asked.unwrap_or_else(|| self.turn_of_request());
-        let has_stuttered = self
-            .voice
-            .as_ref()
-            .is_some_and(VoiceRecording::has_stuttered);
-        let recording = self.voice.take();
-        self.end_voice_recording();
-        let name = take_name(&take.path);
-        let Some(place) = place else {
-            return self.keep_or_forget(take, &name, recording);
-        };
-        let still_sounds = {
-            let document = self.controller.document();
-            document.keeps_voice_takes_sounding(place.timeline, is_take)
-        };
-        let streams = MediaStreams::only(MediaKind::Audio);
-        let source = MediaSourceSpec::new(&name, streams, to_project_time(take.length))
-            .with_path(&take.path.to_string_lossy());
-        let command = EditorCommand::AddVoiceTake {
-            source,
-            place,
-            older,
-        };
-        let Some(done) = self.answering(asked, |app| app.carry_out(command)) else {
-            // Файл остаётся на диске, и человек должен это знать: его можно добавить обычным импортом.
-            let refusal = Refusal::new(RefusalCode::NotAllowedHere);
-            let refusal = refusal.because(reasons::VOICE_NOT_PLACED);
-            self.voice_end = Some(VoiceRecordingEnd::Failed { refusal });
-            let why = self.state.last_notice.clone().unwrap_or_default();
-            return self.state.notify(notices::voice_kept_aside(&name, &why));
-        };
-        let clip = done.created().find_map(|object| match object {
-            DocumentObject::Clip(clip) => Some(clip),
-            _ => None,
-        });
-        self.voice_end = clip.map(|clip| VoiceRecordingEnd::Placed {
-            clip: ObjectId::Clip(clip.value()),
-            interrupted: take.interrupted.as_ref().map(engine_failed),
-        });
-        let mut said = notices::voice_recorded(&name, take.interrupted.as_ref());
-        if has_stuttered {
-            said.push_str(notices::RECORDING_STUTTERED);
-        }
-        if still_sounds {
-            said.push_str(notices::OLDER_TAKE_SOUNDS);
-        }
-        self.state.notify(said);
-    }
-
-    /// После отсчёта ничего не записано. Остановил сам человек — файл не нужен. Оборвала беда — его не трогают: на отсчёте могли успеть сказать и важное.
-    fn keep_or_forget(&mut self, take: &Take, name: &str, recording: Option<VoiceRecording>) {
-        if let Some(trouble) = &take.interrupted {
-            self.voice_end = Some(VoiceRecordingEnd::Failed {
-                refusal: engine_failed(trouble),
-            });
-            let why = notices::engine_error_text(trouble);
-            return self.state.notify(notices::voice_kept_aside(name, &why));
-        }
-        // Файл уберут в стороне: диск бывает медленным.
-        if let Some(recording) = recording {
-            recording.abandon();
-        }
-        self.voice_end = Some(VoiceRecordingEnd::NothingSaid);
-        self.state.notify(notices::NOTHING_RECORDED);
-    }
 }
 
 /// Дорожка, на которую дубль встал бы сейчас. `None` — для него появится новая.
@@ -299,9 +304,4 @@ fn shown_track(document: &Project, view: &VoiceView) -> Option<TrackId> {
         MediaPlace::Track(track) => Some(track),
         MediaPlace::NewTrack(_) => None,
     }
-}
-
-fn take_name(path: &Path) -> String {
-    let stem = path.file_stem().unwrap_or(path.as_os_str());
-    stem.to_string_lossy().into_owned()
 }

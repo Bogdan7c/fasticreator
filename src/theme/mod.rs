@@ -336,7 +336,8 @@ mod tests {
                 .strip_prefix('(')
                 .is_some_and(|inside| inside.trim_start().starts_with(|c: char| c.is_numeric()));
             let constant = name.chars().all(|c| c.is_uppercase() || c == '_');
-            let named = constant && name != "TRANSPARENT";
+            // `PLACEHOLDER` — не цвет, а пометка «назовут при рисовании»: надпись только меряют.
+            let named = constant && !["TRANSPARENT", "PLACEHOLDER"].contains(&name);
             ((name.starts_with("from_") && literal) || named).then_some(name)
         })
     }

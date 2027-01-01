@@ -118,7 +118,7 @@ pub enum Finished {
     /// Рука заказчика занята, или человек как раз расстаётся с проектом. Приносят ещё раз, когда прозвенит
     /// [`Host::ear_for_overseers`](super::Host::ear_for_overseers), и говорят об этом: [`Host::bring_job_again`](super::Host::bring_job_again).
     /// До тех пор молчание работы ни о чём не говорит.
-    NotNow(JobRun),
+    NotNow(Box<JobRun>),
 }
 
 /// Почему правки не будет.
@@ -335,7 +335,7 @@ impl Session {
         let (outcome, current) = match done {
             Err(Halt::NotNow) => {
                 self.within(|inside, _| inside.hub.await_customer(&run));
-                return Finished::NotNow(run);
+                return Finished::NotNow(Box::new(run));
             }
             Err(Halt::Stopped) => (Outcome::Stopped, None),
             Err(Halt::Outdated) => (Outcome::Done(None), None),

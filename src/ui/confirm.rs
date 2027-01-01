@@ -309,6 +309,40 @@ pub fn show_kept_copy(
     )
 }
 
+/// Что делать с недописанными записями голоса.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnfinishedAnswer {
+    Restore,
+    /// Спросить в следующий раз.
+    Later,
+}
+
+pub fn show_unfinished_voices(
+    ui: &mut Ui,
+    config: &AppConfig,
+    text: &str,
+) -> Option<UnfinishedAnswer> {
+    ask(
+        ui,
+        config,
+        Id::new("unfinished_voices"),
+        (notices::UNFINISHED_VOICES_TITLE, text, AskedAbout::FIXED),
+        &[
+            (
+                notices::RESTORE_VOICES,
+                ButtonRole::Main,
+                UnfinishedAnswer::Restore,
+            ),
+            (
+                notices::COPY_LATER,
+                ButtonRole::Secondary,
+                UnfinishedAnswer::Later,
+            ),
+        ],
+        UnfinishedAnswer::Later,
+    )
+}
+
 /// Ждём системный диалог выбора файла. `true` — человек перестал ждать.
 pub fn show_file_dialog_wait(ui: &mut Ui, config: &AppConfig) -> bool {
     ask(
@@ -404,6 +438,18 @@ impl Answers for ExportCloseAnswer {}
 impl Answers for FileChoice {}
 impl Answers for HomelessAnswer {}
 impl Answers for CopyAnswer {}
+
+impl Answers for UnfinishedAnswer {
+    fn leads_to(self) -> &'static [&'static str] {
+        match self {
+            Self::Restore => &["voice.restore"],
+            Self::Later => &[],
+        }
+    }
+}
+
+/// Такой вопрос закрывают, и больше в нём выбирать нечего.
+impl Answers for () {}
 impl Answers for RemovalAnswer {}
 impl Answers for bool {}
 

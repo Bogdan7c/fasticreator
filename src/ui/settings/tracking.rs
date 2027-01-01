@@ -5,7 +5,7 @@ use super::{
     rows::{hint, number, row, switch, wide},
 };
 use crate::preferences::touched::Touched;
-use crate::widgets::deed::LeadsTo as _;
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::{
     config::AppConfig,
     state::track_tool::NetworkView,
@@ -67,7 +67,9 @@ pub(super) fn show(
         ("Surface model", &view.models.surfaces, &mut wanted.surfaces),
     ];
     for (label, known, chosen) in models {
-        model_choice(ui, config, label, known, chosen);
+        deed::leading(ui, deed::OWNER_ONLY, |ui| {
+            model_choice(ui, config, label, known, chosen)
+        });
     }
     network(ui, config, view.network, actions);
     dropping(ui, config, &mut wanted);

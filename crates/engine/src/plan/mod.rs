@@ -24,7 +24,7 @@ use crate::model::ids::{CompoundId, MediaId};
 use crate::model::knowledge::Knowledge;
 use crate::model::physics::Bodies;
 use crate::model::project::{ClipContent, MontageView, Project, SequenceId, Surrounded, TrackKind};
-use crate::model::settings::{FrameSize, ProjectSettings};
+use crate::model::settings::{AudioSettings, FrameSize, ProjectSettings};
 use crate::model::time::Time;
 use media_engine::timeline::AfterEnd;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -167,31 +167,46 @@ impl PlaybackPlan {
     /// Сюда входит всё, из чего складывают звук: настройки, дорожки, клипы, стыки и файлы, в том числе внутри составных. Чего на
     /// звуковых дорожках нет, то числа не меняет. Клип переименовали — меняет: лучше посчитать лишний раз, чем поверить старому.
     pub fn sound_print(&self) -> u64 {
-        struct Digest(DefaultHasher);
-        impl std::fmt::Write for Digest {
-            fn write_str(&mut self, text: &str) -> std::fmt::Result {
-                self.0.write(text.as_bytes());
-                Ok(())
-            }
-        }
-        let montages: Vec<_> = self.every_montage().collect();
-        let clips = montages.iter().flat_map(|own| own.audio.tracks());
-        let clips = clips.flat_map(PlaybackTrack::clips);
-        let files: BTreeSet<MediaId> = clips
-            .filter_map(|clip| match clip.content() {
-                ClipContent::Media(media) => Some(*media),
-                _ => None,
+        let files = self.files_of(|own| &own.audio);
+        let heard = self.every_montage();
+        let heard = heard.map(|own| (own.duration, &own.audio, &own.transitions));
+        let heard: Vec<_> = heard.collect();
+        digest_of(&(self.settings.audio(), self.sources_among(&files), heard))
+    }
+
+    /// То же о картинке: кадр, дорожки, стыки и файлы, в том числе внутри составных. Громкость его не меняет.
+    pub fn picture_print(&self) -> u64 {
+        let files = self.picture_files();
+        let seen = self.every_montage();
+        let seen: Vec<_> = seen
+            .map(|own| {
+                let frame = (own.duration, own.frame, own.after_end, own.view);
+                (frame, &own.visual, &own.transitions, &own.forces)
             })
             .collect();
+        let settings = self.settings.with_audio(AudioSettings::default());
+        digest_of(&(settings, self.sources_among(&files), seen))
+    }
+
+    /// Файлы, из которых складывают картинку.
+    pub fn picture_files(&self) -> BTreeSet<MediaId> {
+        self.files_of(|own| &own.visual)
+    }
+
+    fn files_of(&self, side: impl Fn(&MontagePlan) -> &PlaybackBranch) -> BTreeSet<MediaId> {
+        let tracks = self.every_montage().flat_map(|own| side(own).tracks());
+        let clips = tracks.flat_map(PlaybackTrack::clips);
+        let files = clips.filter_map(|clip| match clip.content() {
+            ClipContent::Media(media) => Some(*media),
+            _ => None,
+        });
+        files.collect()
+    }
+
+    fn sources_among(&self, files: &BTreeSet<MediaId>) -> Vec<&PlaybackSource> {
         let sources = self.sources.iter();
         let sources = sources.filter(|source| files.contains(&source.resolved().media()));
-        let heard = montages.iter();
-        let heard = heard.map(|own| (own.duration, &own.audio, &own.transitions));
-        let (sources, heard): (Vec<_>, Vec<_>) = (sources.collect(), heard.collect());
-        let mut digest = Digest(DefaultHasher::new());
-        // Запись в счётчик отказать не может.
-        let _ = write!(digest, "{:?}", (self.settings.audio(), sources, heard));
-        digest.0.finish()
+        sources.collect()
     }
 
     pub fn montage(&self) -> &MontagePlan {
@@ -242,6 +257,21 @@ impl PlaybackPlan {
                 | ClipContent::Force => false,
             })
     }
+}
+
+/// Число вместо длинного описания. Годится, только пока программа работает: на диск его не кладут.
+fn digest_of(described: &impl std::fmt::Debug) -> u64 {
+    struct Digest(DefaultHasher);
+    impl std::fmt::Write for Digest {
+        fn write_str(&mut self, text: &str) -> std::fmt::Result {
+            self.0.write(text.as_bytes());
+            Ok(())
+        }
+    }
+    let mut digest = Digest(DefaultHasher::new());
+    // Запись в счётчик отказать не может.
+    let _ = write!(digest, "{described:?}");
+    digest.0.finish()
 }
 
 impl MontagePlan {

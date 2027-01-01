@@ -16,6 +16,7 @@ use crate::{
         ids::{ClipId, MediaId},
         knowledge::Knowledge,
         project::{Place, Project, SequenceId},
+        simulation::ParticlePicture,
     },
     session::{
         services::relink::examined,
@@ -29,7 +30,7 @@ use crate::{
         },
     },
 };
-use kernel::{Reading, ReadingAsked, RealPath, WhileInHand, reasons};
+use kernel::{Over, Reading, ReadingAsked, RealPath, WhileInHand, reasons};
 use operations::{
     reasons::{CLIP_NOT_FOUND, MEDIA_PATH_EMPTY},
     wire::{
@@ -216,6 +217,10 @@ impl Craft for Import {
         Ok(Ordered::about(frozen, errand))
     }
 
+    fn marked_when_over(&self, errand: &ImportErrand) -> Option<Over> {
+        Some(errand.track.over())
+    }
+
     /// Сам файл ни до чего в документе не касается: есть ли он уже в проекте, смотрят, когда он ложится. А частицы, которым нужна картинка, обязаны дожить.
     fn inputs(&self, errand: &ImportErrand, document: &Project, _: &Knowledge) -> Inputs {
         let Some(Wish { clip, sequence, .. }) = errand.particles else {
@@ -382,6 +387,7 @@ fn source_from(
             {
                 let (clip, edit) = (wish.clip, ParticlesEdit::Media(media));
                 batch.take(EditorCommand::EditParticles { clip, edit })?;
+                wish.gives(ParticlePicture::Media(media));
                 shown_by = Some(clip);
             }
             *last.lock().unwrap_or_else(PoisonError::into_inner) = Laid {

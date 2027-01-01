@@ -50,7 +50,9 @@ fn two_services_and_a_person_share_one_file() {
     machine.write_settings(
         "# Моя машина\nscale = \"125\" # для монитора\n\n[noise]\n# зал с кондиционером\nstrength = 40\n\n[friend]\nkey = 1\n",
     );
-    let helper = machine.connector(CHANGES);
+    // Среди меняемого есть настройка хода вычислений: на неё нужно ещё инженерное право.
+    let tunes = [CHANGES, &["--engineering"]].concat();
+    let helper = machine.connector(&tunes);
     let films = [machine.film(), machine.film_with_a_tone()];
     let services = films.map(|film| machine.serve(Some(&film)));
     let [ann, bob] = services

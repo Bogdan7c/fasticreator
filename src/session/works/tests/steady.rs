@@ -204,7 +204,9 @@ fn a_hopeless_clip_is_left_alone_until_asked() {
     assert_eq!(studio.asked(), asked);
 
     studio.answers(path_of(1.2));
-    let guest = studio.bench.guest("helper", &[Right::ReadProject]);
+    let guest = studio
+        .bench
+        .guest("helper", &[Right::ReadProject, Right::EditDirectly]);
     let ended = studio.bench.ended(studio.orders(guest));
     let JobState::Done { result } = ended else {
         panic!("просьба не исполнена: {ended:?}");
@@ -279,6 +281,26 @@ fn edges_that_arrive_make_a_better_path() {
     studio.until("нового пути", || studio.progress()["zoom"] == 1.1);
     assert!(steady.lacking_edges().is_empty());
     assert_eq!((studio.measured(), studio.asked()), (1, 2));
+}
+
+/// Кусок лёг на диск, как раз пока придумывали путь без него. Второй раз о нём не скажут, а путь всё равно считают заново.
+#[test]
+fn an_edge_that_arrives_in_the_middle_of_an_answer_counts() {
+    let studio = Studio::new();
+    let part = EdgePart {
+        source: "street.mp4".into(),
+        profile: None,
+        number: 0,
+    };
+    studio.making.state().lacking = vec![part.clone()];
+    studio.answers(SteadyProgress::Working(0.5));
+    studio.smooths(50.0);
+    studio.until("счёта", || studio.asked() == 1);
+    let steady = studio.bench.engine.objects().steady();
+    assert!(!steady.edges_arrived(&part), "ждать его ещё некому");
+    studio.answers(path_of(1.3));
+    studio.until("второго счёта", || studio.asked() == 2);
+    studio.is("ready");
 }
 
 /// Кеш очистили. Прежний путь остаётся на экране, пока его не посчитают заново: краёв, на которые он надеется, на диске уже нет.
@@ -496,16 +518,7 @@ fn a_cleared_shelf_leaves_nothing_in_the_hand() {
         tools.workshop = Arc::new(LiveShop(kit));
         tools.objects = Objects::new(ObjectMeans::default(), &gates);
     });
-    let length = Time::try_from_secs_f64(3.0).unwrap();
-    let spec = MediaSourceSpec::new("cleared", MediaStreams::only(MediaKind::Video), length)
-        .with_video_frame_size(FrameSize::new(320, 180).unwrap())
-        .with_path(film.to_str().unwrap());
-    let mut project = Project::new(Default::default());
-    let source = project.add_source(spec).unwrap();
-    let track = project.add_track(TrackKind::Video, "V1");
-    let range = TimeRange::new(Time::ZERO, length).unwrap();
-    let clip = ClipSpec::media("cleared", source, range, Time::ZERO, Speed::NORMAL);
-    let clip = project.add_clip(track, clip).unwrap();
+    let (project, clip) = shot(&film);
     bench.host.open(Opened::new(project)).unwrap();
     bench.person(EditorCommand::SetClipSteadiness {
         clip,
@@ -552,4 +565,113 @@ fn a_cleared_shelf_leaves_nothing_in_the_hand() {
         is_ready(told) && record.is_file()
     });
     std::fs::remove_file(&record).unwrap();
+}
+
+/// Монтаж из одного ролика в три секунды.
+fn shot(film: &std::path::Path) -> (Project, ClipId) {
+    let length = Time::try_from_secs_f64(3.0).unwrap();
+    let spec = MediaSourceSpec::new("shot", MediaStreams::only(MediaKind::Video), length)
+        .with_video_frame_size(FrameSize::new(320, 180).unwrap())
+        .with_path(film.to_str().unwrap());
+    let mut project = Project::new(Default::default());
+    let source = project.add_source(spec).unwrap();
+    let track = project.add_track(TrackKind::Video, "V1");
+    let range = TimeRange::new(Time::ZERO, length).unwrap();
+    let clip = ClipSpec::media("shot", source, range, Time::ZERO, Speed::NORMAL);
+    let clip = project.add_clip(track, clip).unwrap();
+    (project, clip)
+}
+
+/// Настоящий ролик заменили посреди настоящего замера. Клип не остаётся с отказом: служба сама смотрит новый, и замер лежит под его именем.
+#[test]
+fn a_film_replaced_in_the_middle_is_studied_anew_by_itself() {
+    let sources = ["testsrc2", "testsrc"].map(|picture| {
+        media_engine::test_support::media(
+            &format!("steady-{picture}.avi"),
+            &format!("-f lavfi -i {picture}=s=320x180:r=30:d=3 -pix_fmt yuv420p -c:v rawvideo"),
+        )
+    });
+    let folder = TempDir::new("steady-replaced");
+    let film = folder.file("film.avi");
+    std::fs::copy(&sources[0], &film).unwrap();
+    let kit = live_kit(&folder);
+    let bench = Bench::with(|tools| {
+        tools.workshop = Arc::new(LiveShop(kit));
+        tools.objects = Objects::new(ObjectMeans::default(), &CacheGates::default());
+    });
+    let (project, clip) = shot(&film);
+    bench.host.open(Opened::new(project)).unwrap();
+    bench.person(EditorCommand::SetClipSteadiness {
+        clip,
+        steadiness: Some(Steadiness::default()),
+    });
+    let ask = SteadyAsk::all_of(&bench.document()).remove(0);
+    let SteadyBy::Camera(filmed) = &ask.need.by else {
+        unreachable!("держат не предмет");
+    };
+    let record = || steady_shelf(0).record_of(filmed).unwrap();
+    let former = record();
+    let until = |what: &str, is_so: &dyn Fn(&Value) -> bool| {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let input = json!({ "clip": format!("clip:{}", clip.value()) });
+            let told = bench.reads(bench.owner, "stabilize.progress", input);
+            let told = told.unwrap()[0].clone();
+            if is_so(&told) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "не дождались: {what}; {told}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    until("половины замера", &|told| {
+        told["progress"].as_f64().is_some_and(|share| share > 0.2)
+    });
+    media_engine::test_support::replace_file(&film, &sources[1]);
+    until("пути", &|told| told["state"] == "ready");
+    assert_ne!(record(), former);
+    assert!(record().is_file() && !former.exists());
+    std::fs::remove_file(record()).unwrap();
+}
+
+/// То же глазами службы: замена — не неудача клипа, и просить никого не надо.
+#[test]
+fn a_replaced_film_is_no_failure_of_the_clip() {
+    let folder = TempDir::new("steady-no-failure");
+    let film = folder.file("film.mp4");
+    std::fs::write(&film, "video").unwrap();
+    let making = FakeSteadyMaking::default();
+    making.state().progress = Some(path_of(1.1));
+    making.state().unmeasurable = Some(EngineError::SourceChanged(film.clone()));
+    let bench = Bench::with(|tools| {
+        let means = ObjectMeans::default().steadied_by(fake::steady(&making));
+        tools.objects = Objects::new(means, &CacheGates::default());
+    });
+    let (project, clip) = shot(&film);
+    bench.host.open(Opened::new(project)).unwrap();
+    bench.person(EditorCommand::SetClipSteadiness {
+        clip,
+        steadiness: Some(Steadiness::default()),
+    });
+    let state = || {
+        let input = json!({ "clip": format!("clip:{}", clip.value()) });
+        let told = bench.reads(bench.owner, "stabilize.progress", input);
+        told.unwrap()[0]["state"].as_str().unwrap().to_owned()
+    };
+    let until = |what: &str, is_so: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + PATIENCE;
+        while !is_so() {
+            assert!(
+                Instant::now() < deadline,
+                "не дождались: {what}; {}",
+                state()
+            );
+            assert_ne!(state(), "failed", "замену приняли за неудачу");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    until("замера", &|| !making.state().measured.is_empty());
+    making.state().unmeasurable = None;
+    std::fs::write(&film, "another video").unwrap();
+    until("пути", &|| state() == "ready");
 }

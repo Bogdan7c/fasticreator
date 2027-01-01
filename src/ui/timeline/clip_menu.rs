@@ -12,12 +12,17 @@ use crate::widgets::deed::LeadsTo as _;
 use crate::widgets::menu::{menu_hint_row, menu_row};
 use egui::{Response, Ui};
 
+/// Пункты собирают, только когда меню открыто: ради них обходят весь монтаж, а клипов на экране бывают тысячи.
 pub(super) fn show(
     response: &Response,
     ctx: ClipsContext<'_>,
     clip: &Clip,
     actions: &mut Vec<TimelineAction>,
 ) {
+    response.context_menu(|menu| rows(menu, ctx, clip, actions));
+}
+
+fn rows(menu: &mut Ui, ctx: ClipsContext<'_>, clip: &Clip, actions: &mut Vec<TimelineAction>) {
     use EditorActionRequest as Do;
     let link = if ctx.document.has_link(clip.id()) {
         ("Detach audio", Do::DetachAudio)
@@ -89,17 +94,15 @@ pub(super) fn show(
             ("Delete and close gap", Do::RippleDeleteSelection),
         ],
     ];
-    response.context_menu(|menu| {
-        let groups = groups.into_iter().filter(|group| !group.is_empty());
-        for (index, group) in groups.enumerate() {
-            if index > 0 {
-                menu.separator();
-            }
-            for item in group {
-                request_row(menu, ctx, *item, actions);
-            }
+    let groups = groups.into_iter().filter(|group| !group.is_empty());
+    for (index, group) in groups.enumerate() {
+        if index > 0 {
+            menu.separator();
         }
-    });
+        for item in group {
+            request_row(menu, ctx, *item, actions);
+        }
+    }
 }
 
 /// Точка, на которой открыли меню пустого места: указатель с тех пор уехал к пунктам.

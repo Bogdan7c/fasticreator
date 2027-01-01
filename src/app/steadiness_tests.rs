@@ -81,10 +81,13 @@ pub(in crate::app) fn reply(window: &mut Window, progress: SteadyProgress) {
         asks.iter().all(|ask| {
             let state = steady.state_of(ask, known);
             match (&state, &progress) {
+                // Начатое посреди очистки кеша пересмотрят ещё раз: такой ответ не последний.
                 (SteadyState::Ready(path), SteadyProgress::Ready(given)) => {
-                    Arc::ptr_eq(path, given)
+                    Arc::ptr_eq(path, given) && steady.has_settled(ask)
                 }
-                (SteadyState::Failed(error), SteadyProgress::Failed(given)) => error == given,
+                (SteadyState::Failed(error), SteadyProgress::Failed(given)) => {
+                    error == given && steady.has_settled(ask)
+                }
                 (SteadyState::Working(share), SteadyProgress::Working(given)) => share == given,
                 _ => false,
             }

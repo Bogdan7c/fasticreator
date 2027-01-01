@@ -1,6 +1,10 @@
 //! Слова о работе, которой не место в своём файле.
-use crate::{ending::NotSafe, refusal_words::not_kept_text, session::project::Lost};
-use std::path::PathBuf;
+use crate::{
+    ending::NotSafe,
+    refusal_words::not_kept_text,
+    session::{project::Lost, services::media::unfinished::FoundVoice},
+};
+use std::path::{Path, PathBuf};
 
 pub const CHANGED_OUTSIDE_TITLE: &str = "This file was changed by another program.";
 /// Чего стоит каждый ответ: два из трёх оставляют чью-то работу.
@@ -31,6 +35,39 @@ pub const ONLY_FOR_NOW_TITLE: &str = "Your work is kept only until the computer 
 
 pub const LOST_TITLE: &str = "Some work could not be saved last time.";
 pub const LOST_SEEN: &str = "OK";
+
+pub const UNFINISHED_VOICES_TITLE: &str = "A voice recording was cut off.";
+pub const RESTORE_VOICES: &str = "Restore";
+pub const VOICE_NOT_RESTORED: &str =
+    "The recording could not be restored. Its file is still in place.";
+
+/// Что нашлось и что будет с этим, если вернуть.
+pub fn unfinished_voices_text(found: &[FoundVoice]) -> String {
+    let length = |own: &FoundVoice| {
+        let whole = own.seconds.max(0.0) as u64;
+        format!("{}:{:02}", whole / 60, whole % 60)
+    };
+    let lengths: Vec<_> = found.iter().map(length).collect();
+    let what = match &lengths[..] {
+        [one] => format!("{one} of sound was not saved to the end."),
+        many => format!(
+            "{} recordings were not saved to the end: {}.",
+            many.len(),
+            many.join(", ")
+        ),
+    };
+    format!(
+        "{what} Everything said until then can be restored and added to the library of this project."
+    )
+}
+
+pub fn voice_restored(file: &Path) -> String {
+    let name = file.file_stem().unwrap_or(file.as_os_str());
+    format!(
+        "{} is restored. It is in the library.",
+        name.to_string_lossy()
+    )
+}
 
 /// Вопрос о работе, которой не нашлось надёжного места.
 #[derive(Debug)]

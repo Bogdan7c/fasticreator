@@ -18,17 +18,13 @@ use road::{ROUTES, Road, Route, Traces};
 use samples::{Act, Apart, Ends, Film, Scene};
 use serde_json::{Value, json};
 
-/// Право читать файлы отдельной программе человек даёт только на папки, а эта операция просит его, не называя ни одного файла: в шаблоне их может быть много. Пока права не
-/// спрашивают о каждом, из отдельного процесса она не проходит, и сверяют её на двух дорогах.
-const CLOSED_BY_FOLDERS: &str = "template.accept";
-
 /// Пример операции — часть языка: его же читает программа, которая видит редактор впервые. После каждого — одна отмена, и проект прежний.
 #[test]
 fn every_command_ends_the_same_on_three_roads() {
     let demo = Demo::new();
     let mut roads = Beside::open(&demo.project, &ROUTES);
     let mut wrong = Vec::new();
-    for operation in Operation::all().filter(|own| own.name != CLOSED_BY_FOLDERS) {
+    for operation in Operation::all() {
         let sample = [(operation.name, demo.example(operation).input)];
         let before = roads.file();
         let done = roads.step(operation.name, |speaker, _| {
@@ -46,27 +42,6 @@ fn every_command_ends_the_same_on_three_roads() {
     }
     wrong.extend(roads.differences());
     assert_nothing(&wrong);
-}
-
-/// Держит названное исключение честным: права научатся спрашивать о каждом файле — проверка упадёт, и исключение уберут.
-#[test]
-fn a_folder_does_not_open_a_template_yet() {
-    let demo = Demo::new();
-    let operation = Operation::all().find(|own| own.name == CLOSED_BY_FOLDERS);
-    let sample = [(CLOSED_BY_FOLDERS, demo.example(operation.unwrap()).input)];
-    let accept = |speaker: &mut dyn Speaker, _: &std::path::Path| {
-        let receipt = speaker.package(VariantId::MAIN, &sample)?;
-        Ok(serde_json::to_value(receipt).unwrap())
-    };
-    let mut roads = Beside::open(&demo.project, &[Route::Kernel, Route::Service]);
-    let before = roads.file();
-    let mut wrong: Vec<String> = Vec::from_iter(why_not(&roads.step(CLOSED_BY_FOLDERS, accept)));
-    wrong.extend(taken_back(&mut roads, CLOSED_BY_FOLDERS, &before));
-    wrong.extend(roads.differences());
-    assert_nothing(&wrong);
-    let mut process = Beside::open(&demo.project, &[Route::Process]);
-    let refused = why_not(&process.step(CLOSED_BY_FOLDERS, accept));
-    assert_eq!(refused.as_deref(), Some("right.place_not_named"));
 }
 
 /// Одна отмена возвращает проект, каким он был до просьбы.
@@ -180,10 +155,8 @@ fn what_a_separate_process_lacks_is_refused_honestly() {
     let mut wrong = walk(&film, differing(), &[Route::Kernel, Route::Service]);
     let mut process = Beside::open(&film.project, &[Route::Process]);
     for act in differing() {
-        let reason = match act.apart {
-            Apart::Refused(reason) => Some(reason),
-            Apart::Done => None,
-            Apart::Same => continue,
+        let Apart::Refused(reason) = act.apart else {
+            continue;
         };
         let name = act.name;
         process.step(name, |speaker, folder| {
@@ -208,7 +181,7 @@ fn what_a_separate_process_lacks_is_refused_honestly() {
             )
         });
         let ended = why_not(&seen);
-        if ended.as_deref() != reason {
+        if ended.as_deref() != Some(reason) {
             wrong.push(format!(
                 "{name}: процесс ответил {ended:?}, а не {reason:?}: {}",
                 seen.told

@@ -16,9 +16,11 @@ use crate::{
     widgets::{control::Availability, icons::IconKind, letter_art, menu::menu_row},
 };
 use egui::{
-    Align2, FontId, Popup, PopupCloseBehavior, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui,
-    Vec2, WidgetInfo, WidgetType,
+    Color32, FontId, Galley, Painter, Popup, PopupCloseBehavior, Pos2, Rect, Response, Sense,
+    Stroke, StrokeKind, Ui, Vec2, WidgetInfo, WidgetType,
+    text::{LayoutJob, TextWrapping},
 };
+use std::sync::Arc;
 
 const COLUMNS: usize = 3;
 /// Остальные стили открывает ссылка: иначе настройки ниже ушли бы за край панели.
@@ -27,6 +29,9 @@ const GAP: f32 = 6.0;
 const ART_HEIGHT: f32 = 44.0;
 const LABEL_HEIGHT: f32 = 16.0;
 const SAMPLE: &str = "My title";
+const NAME_SIZE: f32 = 10.0;
+/// Мельче этого имя уже не прочесть.
+const LEAST_NAME_SIZE: f32 = 8.0;
 
 pub(super) fn show(ui: &mut Ui, rows: &mut TitleRows<'_, '_>, styles: &TitleStyles) {
     let button = rows.selection.single_clip().map(|_| HeaderButton {
@@ -121,18 +126,32 @@ fn tile(
         Stroke::new(1.0, edge),
         StrokeKind::Inside,
     );
-    painter.text(
-        Pos2::new(art.center().x, art.bottom() + LABEL_HEIGHT / 2.0),
-        Align2::CENTER_CENTER,
-        &template.name,
-        FontId::proportional(10.0),
-        theme.text_secondary,
-    );
+    let name = fitted_name(&painter, &template.name, width, theme.text_secondary);
+    let middle = Pos2::new(art.center().x, art.bottom() + LABEL_HEIGHT / 2.0);
+    let left_top = middle - name.size() / 2.0;
+    painter.galley(left_top, name, theme.text_secondary);
     match availability.reason() {
         Some(reason) => response.on_disabled_hover_text(reason),
         None if template.motions.is_empty() => response,
         None => response.on_hover_text("With animation"),
     }
+}
+
+/// Имя стиля под плиткой. В узком инспекторе оно мельчает, а своё длинное имя заканчивается многоточием.
+fn fitted_name(painter: &Painter, name: &str, room: f32, ink: Color32) -> Arc<Galley> {
+    let written = |size: f32| {
+        let font = FontId::proportional(size);
+        painter.layout_no_wrap(name.to_owned(), font, ink)
+    };
+    let usual = written(NAME_SIZE);
+    if usual.size().x <= room {
+        return usual;
+    }
+    let size = (NAME_SIZE * room / usual.size().x).max(LEAST_NAME_SIZE);
+    let font = FontId::proportional(size);
+    let mut job = LayoutJob::simple_singleline(name.to_owned(), font, ink);
+    job.wrap = TextWrapping::truncate_at_width(room);
+    painter.layout_job(job)
 }
 
 /// Спрашивает имя нового стиля.

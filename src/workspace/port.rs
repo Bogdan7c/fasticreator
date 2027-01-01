@@ -168,7 +168,7 @@ impl Readings for SettingsPort {
         vec![
             reading(
                 LIST,
-                "Какие у программы настройки: имя, что она значит, каким бывает значение, пределы, исходное значение, на какой странице окна её ручка и что нужно, чтобы её видеть. О закрытых сказано, что они есть и почему закрыты.",
+                "Какие у программы настройки: имя, что она значит, каким бывает значение, пределы, исходное значение, на какой странице окна её ручка и что нужно, чтобы её видеть или менять. `engineering` — менять её нужно ещё и с инженерным правом. О закрытых сказано, что они есть и почему закрыты.",
                 json!({}),
                 listed_shape(),
                 &[],
@@ -235,7 +235,15 @@ impl Actions for SettingsPort {
 
     fn access(&self, action: &str, input: &Value) -> Result<Vec<Access>, Refusal> {
         let mut needed = Vec::new();
-        for (setting, value) in wish(action, input)?.values {
+        let values = wish(action, input)?.values;
+        // Ход вычислений меняют с инженерным правом вдобавок к праву на настройки.
+        if values
+            .iter()
+            .any(|(setting, _)| setting.field.how.is_engineering)
+        {
+            needed.push(Right::Engineering.into());
+        }
+        for (setting, value) in values {
             let Some(right) = file_right(setting) else {
                 continue;
             };
@@ -376,6 +384,17 @@ fn file_right(setting: &Setting) -> Option<Right> {
     }
 }
 
+/// Права, которых может потребовать названная настройка: та, что меняет ход вычислений, и та, что называет место на диске.
+fn rights_of_values() -> Vec<Right> {
+    let settings = registry::settings().iter();
+    let engineering = settings
+        .clone()
+        .filter(|setting| setting.field.how.is_engineering)
+        .map(|_| Right::Engineering);
+    let all: BTreeSet<Right> = engineering.chain(settings.filter_map(file_right)).collect();
+    all.into_iter().collect()
+}
+
 /// Пути, которые лежат в значении: один, несколько или ни одного.
 fn paths_in(value: &Value) -> Vec<&str> {
     match value {
@@ -439,6 +458,7 @@ fn listed_shape() -> Value {
             "why": { "type": "string", "description": "Почему настройку меняет только хозяин." },
             "schema": { "type": "object", "additionalProperties": true, "description": "Каким бывает значение." },
             "also_needs": { "type": "string", "description": "Право, без которого это место не назвать." },
+            "engineering": { "type": "boolean", "description": "Менять её нужно ещё и с инженерным правом. Поля нет — не нужно." },
         },
         "required": ["name", "summary", "applies", "access"],
     } })
@@ -468,6 +488,9 @@ fn described(setting: &Setting) -> Value {
     if let Some(right) = file_right(setting) {
         told["access"] = "place".into();
         told["also_needs"] = json!(right);
+    }
+    if setting.field.how.is_engineering {
+        told["engineering"] = true.into();
     }
     told
 }
@@ -539,6 +562,7 @@ fn action(id: &str, summary: &str, properties: Value, required: &[&str]) -> Capa
         reasons::OUTSIDE_FOLDERS,
     ];
     Capability {
+        rights_by_input: rights_of_values(),
         refusals: refusals.map(str::to_owned).to_vec(),
         ..capability(id, summary, (properties, required), output)
     }
@@ -562,6 +586,7 @@ fn capability(
         }),
         output,
         rights: vec![Right::ChangeSettings],
+        rights_by_input: Vec::new(),
         // Настройки у программы одни на все ветки.
         acts_on: ActsOn::Whole,
         history: HistoryEffect::None,

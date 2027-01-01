@@ -139,7 +139,7 @@ pub(super) fn all() -> Vec<Capability> {
         "enum": ["refuse", "discard", "save", "keep_copy"],
         "default": "refuse",
         "description": "Что делать с работой, которой нет в файле: отказать; потерять (вместе с work); сперва записать в свой файл; \
-                        отложить копией — где она лежит, скажет kept_copy в ответе. Для двух последних нужно право save_project.",
+                        отложить копией — где она лежит, скажет kept_copy в ответе, а если проект не сменился — в отказе. Для двух последних нужно право save_project.",
     });
     let work = json!({
         "type": "integer",
@@ -228,6 +228,8 @@ fn saving(action: Capability) -> Capability {
 fn replacing(action: Capability) -> Capability {
     Capability {
         output: output_schema::<ProjectOpened>(),
+        // Расставаясь, работу могут попросить сберечь: тогда нужно и право на сохранение.
+        rights_by_input: vec![Right::SaveProject],
         ..action
     }
 }
@@ -253,6 +255,7 @@ fn action(
         output: json!({ "type": "null" }),
         rights: rights.to_vec(),
         // Файл у веток один, и открывают проект тоже целиком.
+        rights_by_input: Vec::new(),
         acts_on: ActsOn::Whole,
         history: HistoryEffect::None,
         can_cancel: false,
@@ -289,6 +292,7 @@ pub(super) fn why_not_read(error: &LoadError) -> String {
         LoadError::Read { kind, .. } => kind.to_string(),
         LoadError::Malformed { line, column, .. } => format!("broken at {line}:{column}"),
         LoadError::NotAProjectFile { .. } => "not a project file".to_owned(),
+        LoadError::NotTheChosen { .. } => "another project lies there now".to_owned(),
         LoadError::UnsupportedVersion { found, supported } => {
             format!("version {found}, this program reads up to {supported}")
         }

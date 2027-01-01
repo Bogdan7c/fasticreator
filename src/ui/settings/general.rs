@@ -1,18 +1,20 @@
 //! Вид окна и сохранение проекта.
 use super::{
     SettingsAction, SettingsView,
-    rows::{hint, row, switch, wide},
+    rows::{hint, number, row, switch, wide},
 };
+use crate::widgets::deed;
 use crate::{
     config::AppConfig,
     model::motion::MotionParameter,
+    preferences::touched::Touched,
     theme::ThemeChoice,
     widgets::{
         control::Availability,
         number_field::{NumberEdit, NumberField, NumberSpec, NumberValue},
         segmented::segmented,
     },
-    workspace::{UiScale, WorkspaceAction, WorkspaceSettings},
+    workspace::{UiScale, VoiceSettings, WorkspaceAction, WorkspaceSettings},
 };
 use egui::{ComboBox, Ui};
 use std::time::Duration;
@@ -47,11 +49,15 @@ pub(super) fn show(
             actions.push(SettingsAction::Workspace(WorkspaceAction::SetScale(scale)));
         }
     });
-    if switch(ui, config, "Autosave", settings.autosave) {
+    if deed::leading(ui, deed::OWNER_ONLY, |ui| {
+        switch(ui, config, "Autosave", settings.autosave)
+    }) {
         actions.push(SettingsAction::ToggleAutosave);
     }
     if settings.autosave {
-        autosave_period(ui, config, settings, actions);
+        deed::leading(ui, deed::OWNER_ONLY, |ui| {
+            autosave_period(ui, config, settings, actions)
+        });
     }
     hint(ui, config, "Starts after the project is saved once.");
     if switch(ui, config, "Keep music whole", settings.keep_music) {
@@ -62,6 +68,7 @@ pub(super) fn show(
         config,
         "Cutting words out of the text leaves the music under them playing on.",
     );
+    voice_countdown(ui, config, settings.voice, actions);
     if switch(ui, config, "Round motion paths", settings.round_paths) {
         actions.push(SettingsAction::ToggleRoundPaths);
     }
@@ -102,6 +109,28 @@ fn autosave_period(
             actions.push(SettingsAction::SetAutosavePeriod(every));
         }
     });
+}
+
+fn voice_countdown(
+    ui: &mut Ui,
+    config: &AppConfig,
+    current: VoiceSettings,
+    actions: &mut Vec<SettingsAction>,
+) {
+    const LABEL: &str = "Voice countdown";
+    let mut wanted = current;
+    row(ui, config, LABEL, |knob| {
+        let limits = VoiceSettings::COUNTDOWN_SECONDS;
+        let seconds = &mut wanted.countdown_seconds;
+        number(knob, config, LABEL, " s", limits, seconds);
+    });
+    let touched = Touched::between(current, wanted);
+    actions.extend(touched.map(SettingsAction::SetVoice));
+    hint(
+        ui,
+        config,
+        "Before a voice recording starts. 0: it starts as soon as the microphone is on.",
+    );
 }
 
 /// Общая длина новых появлений и уходов. Выключена — у каждого движения длина своя.

@@ -85,7 +85,7 @@ impl Inside {
         self.check_sound()?;
         self.branch(variant)?;
         let needs = needs.into_iter();
-        let needs = needs.map(|need| need.for_operation(turn.case.operation.clone()));
+        let needs = needs.map(|need| turn.case.need(need));
         let needs: Vec<_> = needs.collect();
         let permits = self.hub.authorize_all(link, &needs, now);
         let begun = Begun {

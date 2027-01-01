@@ -11,6 +11,7 @@ mod orders;
 mod prices;
 mod reports;
 mod shapes;
+mod shots;
 mod sounds;
 mod waiting;
 
@@ -140,6 +141,19 @@ impl Actions for Both {
 
     fn access(&self, action: &str, input: &Value) -> Result<Vec<operations::Access>, Refusal> {
         self.owner(action).access(action, input)
+    }
+
+    fn names_files_later(&self, action: &str) -> bool {
+        self.owner(action).names_files_later(action)
+    }
+
+    fn access_for(
+        &self,
+        client: protocol::ClientId,
+        action: &str,
+        input: &Value,
+    ) -> Result<Vec<operations::Access>, Refusal> {
+        self.owner(action).access_for(client, action, input)
     }
 
     fn perform(

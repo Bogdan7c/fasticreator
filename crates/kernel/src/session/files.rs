@@ -3,14 +3,14 @@
 use super::{
     Session,
     lock::shielded,
-    package::Halt,
+    package::{Case, Halt},
     state::{Ground, Inside, Site},
 };
 use crate::{
     clients::Link,
     jobs::JobRun,
     reasons,
-    rights::{Need, Permit, RealPath},
+    rights::{Deed, Need, Permit, RealPath},
     time::Now,
 };
 use operations::{Access, access_of, settle_files};
@@ -136,19 +136,19 @@ impl Inside {
         &mut self,
         link: Link,
         demands: &Demands,
-        operation: Option<&OperationId>,
+        asked: Purpose<'_>,
         mode: EditMode,
         now: Now,
     ) -> Result<Vec<Permit>, Barred> {
         if let Some((need, refusal)) = demands.unreadable.first() {
             // Нельзя — отказ в праве, велено спрашивать — вопрос владельцу. О беде говорят, только когда туда можно.
-            let need = named(need, operation);
+            let need = asked.name(need);
             let seen = self.hub.foresee_all(link, &[need], now);
             seen.map_err(Barred::Told)?;
             return Err(Barred::Untold(refusal.clone()));
         }
         let needs = demands.needs.iter();
-        let needs: Vec<Need> = needs.map(|need| named(need, operation)).collect();
+        let needs: Vec<Need> = needs.map(|need| asked.name(need)).collect();
         let permits = match mode {
             EditMode::Apply => self.hub.authorize_all(link, &needs, now),
             EditMode::DryRun => self.hub.foresee_all(link, &needs, now).map(|()| Vec::new()),
@@ -164,16 +164,36 @@ impl Inside {
         operation: Option<&OperationId>,
         now: Now,
     ) -> Result<(), Barred> {
-        let need = named(need, operation);
+        let need = match operation {
+            Some(operation) => need.clone().for_operation(operation.clone()),
+            None => need.clone(),
+        };
         let denied = self.hub.authorize(link, &need, now);
         denied.map(drop).map_err(Barred::Told)
     }
 }
 
-fn named(need: &Need, operation: Option<&OperationId>) -> Need {
-    match operation {
-        Some(operation) => need.clone().for_operation(operation.clone()),
-        None => need.clone(),
+/// Как назвать то, ради чего спрашивают права: именем операции, если оно есть, и самим делом.
+#[derive(Clone, Copy)]
+pub(super) struct Purpose<'a> {
+    pub operation: Option<&'a OperationId>,
+    pub deed: &'a Deed,
+}
+
+impl<'a> Purpose<'a> {
+    pub fn of(case: &'a Case) -> Self {
+        Self {
+            operation: Some(&case.operation),
+            deed: &case.deed,
+        }
+    }
+
+    fn name(self, need: &Need) -> Need {
+        let need = need.clone().for_deed(self.deed);
+        match self.operation {
+            Some(operation) => need.for_operation(operation.clone()),
+            None => need,
+        }
     }
 }
 
@@ -242,13 +262,18 @@ impl Session {
             path: Some(path.to_owned()),
         };
         let demands = self.demands_of(Ground::Whole, [access])?;
+        let deed = Deed::new(run.kind(), &path);
+        let asked = Purpose {
+            operation: None,
+            deed: &deed,
+        };
         self.within(|inside, now| {
             let expected = inside.hub.expected(run, now);
             let expected = expected.ok_or_else(|| Refusal::new(RefusalCode::Cancelled))?;
             // Работу самой программы никто ни в чём не ограничивал.
             if let Some(customer) = expected.customer {
                 let link = inside.hub.link_of(customer.client)?;
-                let permits = inside.permit(link, &demands, None, EditMode::Apply, now)?;
+                let permits = inside.permit(link, &demands, asked, EditMode::Apply, now)?;
                 inside.hub.add_permits(run, permits);
             }
             Ok::<_, Barred>(())

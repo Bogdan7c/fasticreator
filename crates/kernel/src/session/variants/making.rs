@@ -4,7 +4,7 @@ use crate::{
     clients::{Link, Standing},
     detail::{Detail, Shown, ToldRefusal},
     reasons,
-    rights::{Need, Permit},
+    rights::{Deed, Need, Permit},
     session::{
         bases::Base,
         branches::{Branch, Grown, no_such},
@@ -135,7 +135,7 @@ impl Inside {
             needs.extend(self.reading_to_carry(link, (parent, next), now)?);
         }
         let needs = needs.into_iter();
-        let needs = needs.map(|need| need.for_operation(case.operation.clone()));
+        let needs = needs.map(|need| case.need(need));
         let needs: Vec<_> = needs.collect();
         // Есть ли такая ветка, говорят только тому, кому можно в неё заглянуть. А согласие «один раз» на отказ не тратят.
         self.hub
@@ -227,7 +227,7 @@ impl Inside {
         now: Now,
     ) -> Result<Vec<Permit>, Halted> {
         let site = self.site(case.link, variant, now)?;
-        let need = site.editing().for_operation(case.operation.clone());
+        let need = case.need(site.editing());
         let needs = std::slice::from_ref(&need);
         let foreseen = self.hub.foresee_all(case.link, needs, now);
         foreseen.map_err(Halted::Told)?;
@@ -356,7 +356,7 @@ impl Inside {
         let link = case.link;
         self.begin_deed(case, now)?;
         let need = Need::new(Right::ReadProject).in_variant(variant);
-        let need = need.for_operation(case.operation.clone());
+        let need = case.need(need);
         let permit = self.hub.authorize(link, &need, now);
         let permit = permit.map_err(Halted::Told)?;
         self.branch(variant)?;
@@ -405,7 +405,9 @@ impl Session {
     pub(super) fn list_page(&self, link: Link, read: &Read) -> Result<PageOf, Refusal> {
         let variant = read.place.variant;
         let (all, revision, event) = self.within(|inside, now| {
-            let need = Need::new(Right::ReadProject).in_variant(variant);
+            let need = Need::new(Right::ReadProject)
+                .in_variant(variant)
+                .for_deed(&Deed::new("variants.list", &variant.0));
             let _permit = inside.hub.authorize(link, &need, now)?;
             let revision = inside.revision(variant)?;
             let event = inside.hub.last_event();

@@ -13,6 +13,10 @@ pub const HEIGHT: f32 = 28.0;
 /// Зазор между дорожкой и выбранным сегментом.
 const INSET: f32 = 2.0;
 
+/// Свободного места вокруг названия, чтобы соседние не слипались.
+const LABEL_ROOM: f32 = 4.0;
+const LABEL_SIZE: f32 = 12.0;
+
 /// Радиус точки у сегмента, за которым что-то настроено.
 const MARK_RADIUS: f32 = 2.0;
 
@@ -22,6 +26,53 @@ pub enum Mark {
     None,
     /// Точка рядом с названием.
     Changed,
+}
+
+/// Где стоит сегмент внутри дорожки: ряд сверху и отрезок по ширине.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Place {
+    row: usize,
+    left: f32,
+    width: f32,
+}
+
+/// Делит ширину `room` между сегментами, которым нужно столько-то под название. Пока все названия помещаются в равные
+/// доли, доли равные. Тесно одному — свободное делят поровну сверх нужного. Тесно всем — лишние уходят на следующий ряд:
+/// названия не режутся и не налезают друг на друга.
+fn arrange(needed: &[f32], room: f32) -> Vec<Place> {
+    let equal = room / needed.len().max(1) as f32;
+    if needed.iter().all(|needed| *needed <= equal) {
+        let place = |index| Place {
+            row: 0,
+            left: equal * index as f32,
+            width: equal,
+        };
+        return (0..needed.len()).map(place).collect();
+    }
+    let mut places = Vec::with_capacity(needed.len());
+    let mut row = 0;
+    while places.len() < needed.len() {
+        let rest = &needed[places.len()..];
+        // Сколько названий подряд входит в ряд; одно входит всегда.
+        let mut taken = 0;
+        let mut sum = 0.0;
+        for needed in rest {
+            if taken > 0 && sum + needed > room {
+                break;
+            }
+            sum += needed;
+            taken += 1;
+        }
+        let spare = (room - sum).max(0.0) / taken as f32;
+        let mut left = 0.0;
+        for needed in &rest[..taken] {
+            let width = (needed + spare).min(room);
+            places.push(Place { row, left, width });
+            left += width;
+        }
+        row += 1;
+    }
+    places
 }
 
 /// Рисует сегменты во всю ширину места и записывает выбранный в `current`.
@@ -45,7 +96,19 @@ pub fn segmented_with_marks<T: Copy + PartialEq>(
     config: &AppConfig,
 ) {
     let theme = &config.theme;
-    let size = Vec2::new(ui.available_width(), HEIGHT);
+    let font = FontId::proportional(LABEL_SIZE);
+    let available = ui.available_width();
+    let needed = choices.iter().map(|(_, label, _)| {
+        let text = (*label).to_owned();
+        let written = ui
+            .painter()
+            .layout_no_wrap(text, font.clone(), theme.text_primary);
+        written.size().x + LABEL_ROOM
+    });
+    let places = arrange(&needed.collect::<Vec<_>>(), available - INSET * 2.0);
+    let rows = places.last().map_or(1, |place| place.row + 1);
+    let row_height = HEIGHT - INSET * 2.0;
+    let size = Vec2::new(available, row_height * rows as f32 + INSET * 2.0);
     let (track, _) = ui.allocate_exact_size(size, Sense::hover());
     ui.painter()
         .rect_filled(track, CONTROL_RADIUS, theme.field_bg);
@@ -56,15 +119,14 @@ pub fn segmented_with_marks<T: Copy + PartialEq>(
         StrokeKind::Inside,
     );
     let inner = track.shrink(INSET);
-    let width = inner.width() / choices.len().max(1) as f32;
     // У соседних переключателей бывают одинаковые подписи. Без имени всего ряда один щелчок нажал бы обе кнопки.
     let row = choices.iter().map(|(_, label, _)| *label);
     let row = ui.id().with(("segments", row.collect::<Vec<_>>()));
-    for (index, (value, label, mark)) in choices.iter().enumerate() {
-        let left = inner.left() + width * index as f32;
+    for ((value, label, mark), place) in choices.iter().zip(&places) {
+        let top = inner.top() + row_height * place.row as f32;
         let rect = Rect::from_min_size(
-            Pos2::new(left, inner.top()),
-            Vec2::new(width, inner.height()),
+            Pos2::new(inner.left() + place.left, top),
+            Vec2::new(place.width, row_height),
         );
         let id = row.with(*label);
         let response = ui.interact(rect, id, Sense::click());
@@ -81,7 +143,7 @@ pub fn segmented_with_marks<T: Copy + PartialEq>(
             rect.center(),
             Align2::CENTER_CENTER,
             *label,
-            FontId::proportional(12.0),
+            font.clone(),
             ControlStyle::tab_text(theme).text(state),
         );
         if *mark == Mark::Changed {
@@ -105,6 +167,30 @@ pub fn segmented_with_marks<T: Copy + PartialEq>(
 mod tests {
     use super::*;
     use egui_kittest::{Harness, kittest::Queryable as _};
+
+    #[test]
+    fn crowded_segments_take_what_they_need_and_go_to_a_new_row() {
+        let lefts = |needed: &[f32], room| {
+            let places = arrange(needed, room);
+            let place = |place: &Place| (place.row, place.left, place.width);
+            places.iter().map(place).collect::<Vec<_>>()
+        };
+        // Помещаются в равные доли.
+        assert_eq!(
+            lefts(&[20.0, 30.0], 80.0),
+            [(0, 0.0, 40.0), (0, 40.0, 40.0)]
+        );
+        // Одному тесно в равной доле, но всем вместе просторно.
+        assert_eq!(
+            lefts(&[20.0, 50.0], 80.0),
+            [(0, 0.0, 25.0), (0, 25.0, 55.0)]
+        );
+        // Не помещаются вместе: лишний уходит вниз и занимает свой ряд целиком.
+        let three = lefts(&[30.0, 40.0, 60.0], 80.0);
+        assert_eq!(three, [(0, 0.0, 35.0), (0, 35.0, 45.0), (1, 0.0, 80.0)]);
+        // Название длиннее всего ряда не выходит за дорожку.
+        assert_eq!(lefts(&[90.0], 80.0), [(0, 0.0, 80.0)]);
+    }
 
     #[test]
     fn clicking_a_segment_selects_it() {

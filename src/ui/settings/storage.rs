@@ -4,7 +4,7 @@ use super::{
     rows::{hint, row, wide},
 };
 use crate::preferences::touched::Touched;
-use crate::widgets::deed::LeadsTo as _;
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::{
     config::AppConfig,
     engine::cache_care::{CacheKind, CacheUsage},
@@ -39,18 +39,20 @@ pub(super) fn show(
     ui.add_space(6.0);
     let storage = &view.settings.storage;
     let mut wanted = storage.clone();
-    row(ui, config, "Use up to", |knob| {
-        let limits = StorageSettings::LIMITS_GB;
-        let spec = NumberSpec::new("settings_cache_limit", "Use up to")
-            .range(f64::from(*limits.start())..=f64::from(*limits.end()))
-            .suffix(" GB")
-            .width(84.0);
-        let value = NumberValue::Single(f64::from(storage.limit_gb));
-        let field = NumberField::new(spec, value, config);
-        if let NumberEdit::Changed(limit) = field.show(knob, Availability::enabled()).edit {
-            // Поле уже держит число в своих границах.
-            wanted.limit_gb = limit as u32;
-        }
+    deed::leading(ui, deed::OWNER_ONLY, |ui| {
+        row(ui, config, "Use up to", |knob| {
+            let limits = StorageSettings::LIMITS_GB;
+            let spec = NumberSpec::new("settings_cache_limit", "Use up to")
+                .range(f64::from(*limits.start())..=f64::from(*limits.end()))
+                .suffix(" GB")
+                .width(84.0);
+            let value = NumberValue::Single(f64::from(storage.limit_gb));
+            let field = NumberField::new(spec, value, config);
+            if let NumberEdit::Changed(limit) = field.show(knob, Availability::enabled()).edit {
+                // Поле уже держит число в своих границах.
+                wanted.limit_gb = limit as u32;
+            }
+        })
     });
     hint(
         ui,
@@ -64,13 +66,15 @@ pub(super) fn show(
         (KeepFor::Month, "30 days"),
         (KeepFor::Always, "Always"),
     ];
-    keep_row(
-        ui,
-        config,
-        "Keep outdated frames",
-        &outdated,
-        &mut wanted.keep_outdated,
-    );
+    deed::leading(ui, deed::OWNER_ONLY, |ui| {
+        keep_row(
+            ui,
+            config,
+            "Keep outdated frames",
+            &outdated,
+            &mut wanted.keep_outdated,
+        )
+    });
     hint(
         ui,
         config,
@@ -82,13 +86,15 @@ pub(super) fn show(
         (KeepFor::ThreeMonths, "90 days"),
         (KeepFor::Always, "Always"),
     ];
-    keep_row(
-        ui,
-        config,
-        "Keep unused work",
-        &unused,
-        &mut wanted.keep_unused,
-    );
+    deed::leading(ui, deed::OWNER_ONLY, |ui| {
+        keep_row(
+            ui,
+            config,
+            "Keep unused work",
+            &unused,
+            &mut wanted.keep_unused,
+        )
+    });
     hint(
         ui,
         config,

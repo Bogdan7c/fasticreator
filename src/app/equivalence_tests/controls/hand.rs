@@ -44,7 +44,9 @@ impl Pressed {
         // Просят о просмотре по одному делу за нажатие. Пауза вместе с переходом — это уже следствие: открыли другой монтаж.
         let has_deed = self.reached.len() > 1;
         let reached = self.reached.iter();
-        let meant = reached.filter(|name| !has_deed || is_deed(name));
+        // Настройку владельца программе не сменить. Ошибка — если управление при этом обещает ей `settings.set`; промолчало — всё верно.
+        let is_told = |name: &String| *name != reached::OWNER_ONLY || !declared.is_empty();
+        let meant = reached.filter(|name| (!has_deed || is_deed(name)) && is_told(name));
         meant.filter(|name| !declared.contains(name)).collect()
     }
 }

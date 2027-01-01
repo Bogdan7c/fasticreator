@@ -223,17 +223,20 @@ class Idle:
     # Миллисекунд видеокарты. `None` — видеокарты не видно.
     card_ms: float | None
     memory_mb: float
+    # Кто просыпался: {имя потока: раз в секунду}, самый беспокойный первым.
+    awake: dict[str, float]
 
 
 def _threads(pid):
-    """{поток: (наносекунды процессора, сколько раз засыпал)}."""
+    """{поток: (наносекунды процессора, сколько раз засыпал, имя)}."""
     found = {}
     for thread in _listed(f"{PROC}/{pid}/task"):
         folder = f"{PROC}/{pid}/task/{thread}"
         spent, status = _read(f"{folder}/schedstat").split(), _read(f"{folder}/status")
-        slept = [line.split()[1] for line in status.splitlines() if line.startswith("voluntary_ctxt_switches")]
+        told = dict(line.split(":", 1) for line in status.splitlines() if ":" in line)
+        slept = told.get("voluntary_ctxt_switches")
         if spent and slept:
-            found[thread] = (int(spent[0]), int(slept[0]))
+            found[thread] = (int(spent[0]), int(slept), told["Name"].strip())
     return found
 
 
@@ -251,14 +254,18 @@ def watch(pid, seconds):
     if not after:
         raise Unmeasured(f"программа {pid} кончилась посреди замера")
     # Поток, который родился за это время, считается с нуля, а умерший унёс свой счёт с собой.
-    news = [
-        tuple(now - then for now, then in zip(own, before.get(thread, (0, 0))))
-        for thread, own in after.items()
-    ]
+    news = []
+    awake = {}
+    for thread, (spent, slept, name) in after.items():
+        spent_before, slept_before, _ = before.get(thread, (0, 0, name))
+        news.append((spent - spent_before, slept - slept_before))
+        if slept > slept_before:
+            awake[name] = awake.get(name, 0) + (slept - slept_before) / lasted
     held = [line.split()[1] for line in _read(f"{PROC}/{pid}/status").splitlines() if line.startswith("VmRSS")]
     return Idle(
         processor_ms=sum(spent for spent, _ in news) / 1e6 / lasted,
         wakes=sum(slept for _, slept in news) / lasted,
         card_ms=(sum(card.seconds().values()) - busy) * 1e3 / lasted if has_card() else None,
         memory_mb=int(held[0]) / 1024 if held else 0.0,
+        awake=dict(sorted(awake.items(), key=lambda own: -own[1])),
     )

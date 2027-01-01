@@ -14,6 +14,23 @@ use std::{
 pub struct Errand {
     thing: Arc<dyn Any + Send + Sync>,
     taken: Option<Taken>,
+    over: Option<Over>,
+}
+
+/// Кончилась ли работа — чем угодно: и та, что не успела начаться. Ядро отмечает это под тем же замком, под которым она кончается: кто увидел конец, увидит и
+/// отметку. Поручение для этого не годится: исполнитель отпускает его позже. Копия — о том же.
+#[derive(Clone, Debug, Default)]
+pub struct Over(Arc<AtomicBool>);
+
+impl Over {
+    pub fn is_so(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+
+    /// Зовут под замком ядра: здесь только отметка.
+    pub(super) fn mark(&self) {
+        self.0.store(true, Ordering::Release);
+    }
 }
 
 /// Взяло ли ядро работу. Поручение пропадает и тогда, когда заказ не приняли, и тогда, когда принятую работу отменили до начала, а это не одно и то же: от первого не остаётся
@@ -32,7 +49,20 @@ impl Errand {
         Self {
             thing: Arc::new(errand),
             taken: None,
+            over: None,
         }
+    }
+
+    /// То же, и по `over` видно, кончилась ли работа.
+    #[must_use]
+    pub fn marking(mut self, over: Over) -> Self {
+        self.over = Some(over);
+        self
+    }
+
+    /// Отметку ядро оставляет у себя: поручение уйдёт к исполнителю.
+    pub(super) fn over(&self) -> Option<Over> {
+        self.over.clone()
     }
 
     /// То же, и по `taken` видно, взяли ли работу.

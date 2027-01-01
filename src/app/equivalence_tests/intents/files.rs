@@ -26,6 +26,7 @@ checked! {
     a_table_takes_another_file_alike: OTHER_TABLE,
     a_lost_file_is_found_alike: FOUND,
     subtitles_are_saved_alike: SUBTITLES,
+    a_recording_that_was_cut_off_is_restored_alike: CUT_OFF,
 }
 
 /// Папка, одна на все проверки: все исполнители читают одни и те же файлы.
@@ -274,6 +275,43 @@ const SUBTITLES: Intent = Intent {
     },
     ends: Ends::Outside,
 };
+
+/// Запись голоса, которую никто не дописал. Рука отвечает на вопрос окна, программа находит её сама.
+const CUT_OFF: Intent = Intent {
+    name: "вернуть недописанную запись голоса",
+    covers: &["voice.find_unfinished", "voice.restore"],
+    start: Start::plain,
+    hand: |window, _| {
+        let home = cut_off_again();
+        window.app().data_folder = Some(home);
+        wait_until(window, "вопроса", |window| {
+            window.app().modal_blocks_editor_input()
+        });
+        // Свежий вопрос первые кадры ещё встаёт на своё место.
+        window.settle();
+        window.click("Restore");
+        window.wait_for_files();
+    },
+    program: |speaker, _| {
+        let folder = cut_off_again().join(VOICES);
+        let found = speaker.work("voice.find_unfinished", json!({ "folders": [folder] }))?;
+        let cut_off = found[0]["found"][0]["file"].clone();
+        let restored = speaker.work("voice.restore", json!({ "file": cut_off }))?;
+        let input = json!({ "paths": [restored[0]["file"]] });
+        speaker.work("media.import", input).map(drop)
+    },
+    ends: DONE,
+};
+
+const VOICES: &str = "Voice recordings";
+
+/// Кладёт запись заново: каждый исполнитель возвращает её сам, и ложится она под одним и тем же именем.
+fn cut_off_again() -> PathBuf {
+    let home = file("cut off");
+    let _ = std::fs::remove_dir_all(&home);
+    media_engine::recording::leave_unfinished(&home.join(VOICES), 1);
+    home
+}
 
 const SAVED: &str = "film.srt";
 

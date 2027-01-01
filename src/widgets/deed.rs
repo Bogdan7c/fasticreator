@@ -35,6 +35,9 @@ impl LeadsTo for Response {
     }
 }
 
+/// Решает только человек за этим окном: программе такого не разрешают, и имени у этого нет.
+pub const OWNER_ONLY: &[&str] = &[];
+
 /// Рисует то, что всё вместе доводит до `names`: и сами управления, и меню, которые они открыли.
 pub fn leading<Drawn>(ui: &mut Ui, names: &[&str], draw: impl FnOnce(&mut Ui) -> Drawn) -> Drawn {
     let before = Mark::now(ui.ctx());
@@ -50,6 +53,7 @@ pub fn leading<Drawn>(ui: &mut Ui, names: &[&str], draw: impl FnOnce(&mut Ui) ->
 }
 
 /// Имена из `author_id` узла.
+#[cfg(test)]
 pub fn named(author: &str) -> Vec<String> {
     author.split_whitespace().map(str::to_owned).collect()
 }

@@ -229,6 +229,7 @@ pub(super) fn described(limits: &ServingLimits) -> Capability {
         input: input::schema_of::<FrameInput>(),
         output: serde_json::json!({ "type": "null" }),
         rights: vec![Right::ReadFrames],
+        rights_by_input: Vec::new(),
         acts_on: ActsOn::OneVariant,
         history: HistoryEffect::None,
         can_cancel: false,
@@ -254,6 +255,31 @@ pub(super) struct FrameOrder {
     if_lacking: IfLacking,
     handing: Handing,
     asker: Asker,
+}
+
+impl FrameOrder {
+    /// Кадр, который нужен самому счёту и никому не показан: чего не хватило, скажет ответ. Веществу довольно черновика: цвет у него тот же, а чистового ждали бы минуты.
+    pub(super) fn for_counting(
+        (frozen, place): (&Frozen, Place),
+        at: MediaTime,
+        look: FrameLook,
+    ) -> Self {
+        let quality = Quality::Draft;
+        Self {
+            need: Need {
+                frozen: frozen.clone(),
+                place,
+                purpose: quality.purpose(),
+                show: Show::Picture(look),
+            },
+            at,
+            within: None,
+            quality,
+            if_lacking: IfLacking::Show,
+            handing: Handing::Texture,
+            asker: Asker::nobody(),
+        }
+    }
 }
 
 /// Какой кадр монтажа рисуют: миг, рамка и точность. Одинаковые дают одну и ту же картинку.
@@ -347,7 +373,7 @@ fn bytes_of(size: PixelSize) -> u64 {
     u64::from(size.width) * u64::from(size.height) * POINT
 }
 
-fn standing_at(document: &Project, place: Place) -> Result<Project, Refusal> {
+pub(super) fn standing_at(document: &Project, place: Place) -> Result<Project, Refusal> {
     let opened = document.opened_at(place.sequence);
     opened.map_err(|_| Refusal::new(RefusalCode::NotFound).in_field("place"))
 }

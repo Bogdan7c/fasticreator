@@ -31,7 +31,7 @@ use crate::model::{
     readings::Readings,
     window_view::{PreviewQuality, WindowView},
 };
-use crate::session::project::{Destination, Look, Next, NotBegun, ProjectHome, Saving};
+use crate::session::project::{Destination, Leaving, Look, Next, NotBegun, ProjectHome, Saving};
 use crate::session::works::{Clerk, PriorEdit};
 use crate::state::client_view::{ClientView, Seat};
 use kernel::{Cause, Ear, Host, Link, Package, Parting, Refused, Session, View, Waker};
@@ -604,7 +604,7 @@ impl WindowController {
 
     /// Открывает другой проект, если в нынешнем не потеряется больше разрешённого. Смотреть на него начинают с начала, а
     /// остальное — как помнит его файл. Отказали — в окне всё по-прежнему.
-    pub(super) fn replace_project(&mut self, next: Next, parting: Parting) -> Result<(), Refusal> {
+    pub(super) fn replace_project(&mut self, next: Next, leaving: Leaving) -> Result<(), Refusal> {
         let view = match &next {
             Next::File(file) => file.view,
             Next::New(_) => WindowView::USUAL,
@@ -614,7 +614,7 @@ impl WindowController {
             Next::File(_) => "project.open",
             Next::New(_) => "project.new",
         });
-        self.home.replace(&self.host, next, parting)?;
+        self.home.replace(&self.host, next, leaving)?;
         self.view = ClientView::default();
         self.view.draw_in(view.preview_quality);
         self.look_at_variants();
@@ -637,7 +637,7 @@ impl WindowController {
         self.tell_the_look();
     }
 
-    pub(super) fn begin_save(&mut self, to: Destination<'_>) -> Result<Saving, NotBegun> {
+    pub(super) fn begin_save(&mut self, to: Destination) -> Result<Saving, NotBegun> {
         let (view, cause) = (self.view.kept(), Cause::client(self.link.client()));
         #[cfg(test)]
         super::reached::note(match &to {

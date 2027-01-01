@@ -258,19 +258,65 @@ fn readiness_is_not_claimed_while_it_is_counted_again() {
         |window: &mut Window| checked(window).is_some_and(|own| own.work == OriginalsWork::Ready);
     until(&mut bench.window, "готовности", is_ready);
     let known = bench.window.app().engine_ports.ahead().clone();
+    // Поток планов придержан: иначе на занятой машине пересчёт кончался раньше, чем окно успевало нарисовать кадр.
+    let gate = known.frames.planning_gate();
+    let held = gate.lock().unwrap();
+    known.cleared(CacheKind::Originals);
+    bench.window.harness.step();
+    assert!(known.frames.settled().is_none(), "пересчёт не придержан");
+    assert!(
+        !is_ready(&mut bench.window),
+        "готовым назвали непосчитанное"
+    );
+    drop(held);
+    until(&mut bench.window, "готовности", is_ready);
+}
+
+/// Проверяемый отрезок повторяется, а человек начал говорить внутри него. Край отрезка — не конец фразы: монтаж играет дальше, и запись идёт. После неё отрезок прежний и сам не
+/// включается.
+#[test]
+fn a_repeated_range_does_not_cut_the_speaker_off() {
+    let mut bench = Bench::new("originals-voice");
+    bench.window.seek(0.5);
+    bench.window.press(Modifiers::NONE, Key::I);
+    bench.window.seek(2.5);
+    bench.window.press(Modifiers::NONE, Key::O);
+    bench.window.click("Original");
+    bench.window.settle();
+    bench.finish();
+    let device = device(&mut bench.window);
+    until(&mut bench.window, "показа", |_| {
+        device.state().phase == PlaybackPhase::Playing
+    });
+    let folder = crate::test_support::TempDir::new("originals-voice");
+    let app = bench.window.app();
+    app.data_folder = Some(folder.path().to_owned());
+    app.change_settings(|own| own.voice.countdown_seconds = 0);
+    let microphone = app.fake_microphone.clone();
+    bench.window.press(Modifiers::NONE, Key::R);
+    microphone.state().phase = media_engine::recording::RecordingPhase::Recording;
     until(
         &mut bench.window,
-        "кадра посреди пересчёта",
-        |window| {
-            known.cleared(CacheKind::Originals);
-            window.harness.step();
-            // Ответа нет и после кадра — не было его и посреди него.
-            if known.frames.settled().is_none() {
-                assert!(!is_ready(window), "готовым назвали непосчитанное");
-                return true;
-            }
-            false
-        },
+        "речи дальше отрезка",
+        |window| window.app().state.player.playhead() > seconds(4.0),
     );
-    until(&mut bench.window, "готовности", is_ready);
+    let app = bench.window.app();
+    assert!(
+        app.voice.as_ref().is_some_and(|voice| voice.is_rolling()),
+        "запись оборвали"
+    );
+    assert_eq!(device.state().phase, PlaybackPhase::Playing);
+    bench.window.press(Modifiers::NONE, Key::R);
+    let failed = media_engine::error::EngineError::Microphone("gone".into());
+    microphone.state().phase = media_engine::recording::RecordingPhase::Failed(failed);
+    until(&mut bench.window, "конца записи", |window| {
+        window.app().voice.is_none()
+    });
+    bench.window.settle();
+    assert_ne!(
+        device.state().phase,
+        PlaybackPhase::Playing,
+        "включился сам"
+    );
+    assert!(checked(&mut bench.window).is_some(), "отрезок забыт");
 }

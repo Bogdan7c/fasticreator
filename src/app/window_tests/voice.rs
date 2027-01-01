@@ -1,20 +1,28 @@
 //! Запись голоса по просьбе программы. Микрофон здесь подставной, а дорога та же, что у кнопки: отсчёт, показ, дубль на монтаже.
 use super::*;
 use crate::{
-    app::voice_recording::StartedBy, engine::recorder::fake::FakeMicrophone, test_support::TempDir,
+    app::voice_recording::StartedBy,
+    engine::recorder::fake::FakeMicrophone,
+    session::door::{Access, Level},
+    test_support::TempDir,
 };
 use egui::{Key, Modifiers};
-use kernel::reasons;
+use kernel::{DiskFiles, Rights, reasons};
 use media_engine::{
     error::EngineError,
     recording::{RecordingPhase, Take},
     time::MediaTime,
 };
-use protocol::window::{VoiceRecordingEnd, VoiceRecordingStage, WindowBusy};
+use protocol::{
+    ConnectorId,
+    window::{VoiceRecordingEnd, VoiceRecordingStage, WindowBusy},
+};
 
 /// Окно с микрофоном и программа, которой его открыли.
 struct Studio {
     desk: Desk,
+    /// Коннектор программы: его права и меняют.
+    connector: ConnectorId,
     microphone: FakeMicrophone,
     _folder: TempDir,
 }
@@ -22,15 +30,32 @@ struct Studio {
 impl Studio {
     fn new() -> Self {
         let mut desk = Desk::new();
-        desk.client = desk.bench.helper_with([Right::Microphone]).0;
+        let (client, connector) = desk.bench.helper_with([Right::Microphone]);
+        desk.client = client;
         let folder = TempDir::new("asked-voice");
         desk.app().data_folder = Some(folder.path().to_owned());
         let microphone = desk.app().fake_microphone.clone();
         Self {
             desk,
+            connector,
             microphone,
             _folder: folder,
         }
+    }
+
+    /// Владелец отбирает у программы всё, что было сверх ступени `edit`, то есть микрофон.
+    fn take_microphone_away(&mut self) {
+        self.sets_rights([]);
+    }
+
+    fn give_microphone_back(&mut self) {
+        self.sets_rights([Right::Microphone]);
+    }
+
+    fn sets_rights(&mut self, more: impl IntoIterator<Item = Right>) {
+        let grants = Access::usual(Level::Edit).grants_with(more);
+        let host = self.desk.app().controller.host().clone();
+        host.set_rights(&self.connector, Rights::read(&DiskFiles, grants));
     }
 
     fn step(&mut self) {
@@ -60,12 +85,7 @@ impl Studio {
     /// Что отдаст микрофон, когда его остановят: столько секунд от этого мига.
     fn will_give(&mut self, length: f64) {
         let path = self.microphone.state().started.last().unwrap().clone();
-        let take = Take {
-            path,
-            length: MediaTime::from_secs_f64(length),
-            captured_at: Instant::now(),
-            interrupted: None,
-        };
+        let take = Take::whole(path, MediaTime::from_secs_f64(length), Instant::now());
         self.microphone.state().on_finish = Some(RecordingPhase::Finished(take));
     }
 
@@ -101,6 +121,12 @@ fn a_program_records_a_take_in_plain_sight() {
     studio.step();
     let told = studio.desk.client.voice_recording().unwrap();
     assert_eq!((told.level, told.from.as_deref()), (Some(0.6), Some("0s")));
+    assert_eq!((told.is_microphone_open, told.lost), (true, None));
+    // Пропажу программа видит тогда же, когда и человек.
+    studio.microphone.state().lost.by_card = MediaTime::from_secs_f64(0.5);
+    studio.step();
+    let told = studio.desk.client.voice_recording().unwrap();
+    assert_eq!(told.lost.as_deref(), Some("0.5s"));
 
     studio.will_give(6.0);
     studio.desk.done("voice.stop", Value::Null);
@@ -115,6 +141,70 @@ fn a_program_records_a_take_in_plain_sight() {
     let document = studio.desk.app().document();
     let own = document.clip(ClipId::from_value(number)).unwrap();
     assert!(own.name().starts_with("Voice"), "{}", own.name());
+}
+
+/// Право программы отобрали посреди записи: микрофон выключается сам, и на монтаж от её имени ничего не встаёт, а сказанное лежит в
+/// папке записей. Возвращённое право прежней записи не оживляет.
+#[test]
+fn a_program_that_loses_the_microphone_is_not_recorded_further() {
+    let mut studio = Studio::new();
+    studio.desk.done("voice.record", json!({}));
+    studio.counts_down();
+    studio.will_give(6.0);
+    studio.take_microphone_away();
+    studio.give_microphone_back();
+    studio.steps_until(VoiceRecordingStage::Idle);
+    let Some(VoiceRecordingEnd::Failed { refusal }) = studio.last() else {
+        panic!("записи не видно конца: {:?}", studio.last());
+    };
+    assert_eq!(
+        refusal.missing_right, None,
+        "право уже вернули: {refusal:?}"
+    );
+    assert_eq!(studio.takes(), 0, "дубль встал без права");
+    let notice = studio.desk.app().state.last_notice.clone().unwrap();
+    assert!(notice.contains("lost its right"), "{notice}");
+
+    // Отобрали ещё на отсчёте — сказано ничего не было.
+    studio.desk.done("voice.record", json!({}));
+    studio.microphone.state().phase = RecordingPhase::Recording;
+    studio.steps_until(VoiceRecordingStage::Counting);
+    studio.take_microphone_away();
+    studio.steps_until(VoiceRecordingStage::Idle);
+    assert_eq!(studio.last(), Some(VoiceRecordingEnd::Cancelled));
+    assert_eq!(studio.takes(), 0);
+}
+
+/// Диск задумался, окно записи не дождалось, а право отобрали, пока файл дописывался: позже на монтаж он не встаёт.
+#[test]
+fn a_take_the_disk_held_past_the_right_is_kept_aside() {
+    let mut studio = Studio::new();
+    studio.desk.done("voice.record", json!({}));
+    studio.counts_down();
+    studio.microphone.state().holds_on = true;
+    let app = studio.desk.app();
+    app.last_work.ends_within(Duration::ZERO);
+    app.keep_voice_take_now();
+    assert_eq!(app.leaving_voices.len(), 1);
+    studio.take_microphone_away();
+    studio.microphone.state().holds_on = false;
+    let path = studio.microphone.state().started.last().unwrap().clone();
+    let take = Take::whole(path, MediaTime::from_secs_f64(6.0), Instant::now());
+    studio.microphone.state().phase = RecordingPhase::Finished(take);
+    for _ in 0..200 {
+        studio.step();
+        if studio.desk.app().leaving_voices.is_empty() {
+            break;
+        }
+    }
+    assert!(studio.desk.app().leaving_voices.is_empty());
+    assert_eq!(studio.takes(), 0, "дубль встал без права");
+    assert!(matches!(
+        studio.last(),
+        Some(VoiceRecordingEnd::Failed { .. })
+    ));
+    let notice = studio.desk.app().state.last_notice.clone().unwrap();
+    assert!(notice.contains("lost its right"), "{notice}");
 }
 
 /// Остановили во время отсчёта — отменили, как и кнопкой. Лишняя остановка ничего не меняет.
@@ -146,7 +236,7 @@ fn the_person_owns_the_microphone() {
         );
     }
     let voice = studio.desk.app().voice.as_ref();
-    assert_eq!(*voice.unwrap().started_by(), StartedBy::Person);
+    assert!(matches!(voice.unwrap().started_by(), StartedBy::Person));
     studio.desk.window().press(Modifiers::NONE, Key::Escape);
     assert_eq!(studio.stage(), VoiceRecordingStage::Idle);
 

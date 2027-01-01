@@ -20,7 +20,7 @@ use crate::{
     engine::{format_trials::FormatTrials, ports::LentCard, shelves::Shelves},
     export::{ExportDesk, HelperProcess},
     project_file::{AtomicProjectWriter, ProjectRecord, load_document, save_document},
-    serve::Headless,
+    serve::{Headless, grants_of_the_stand},
     session::{
         ClientSettings, EnginePorts, ProgramPorts,
         project::{ProjectActions, ProjectHome, ReplacesItself},
@@ -33,7 +33,7 @@ use crate::{
 };
 use client::{Client, Entrance, Local, Settings};
 use egui::{Key, Modifiers};
-use kernel::{Arrival, DiskFiles, Host, Opened, Rights, Standing};
+use kernel::{Arrival, DiskFiles, Host, Opened, Rights, Standing, names_a_place};
 use media_engine::test_support::gpu;
 use model_store::Presence;
 use protocol::{
@@ -62,13 +62,15 @@ const FRAME_HEIGHT: u32 = 180;
 pub(super) const SOUND_FRAMES: u32 = 5 * 48_000;
 
 /// Права сверх правки монтажа: часть намерений меняет настройки и полки, часть читает и пишет файлы, одно выводит видео, и одно пробует кодеры. Папка не названа: человеку в окне открыта любая.
-pub(super) const SETS_UP: [Right; 6] = [
+pub(super) const SETS_UP: [Right; 7] = [
     Right::ChangeSettings,
     Right::ChangeShelves,
     Right::Export,
     Right::ReadFiles,
     Right::WriteFiles,
     Right::Engineering,
+    // Недописанную запись голоса возвращает тот, кому доверили микрофон.
+    Right::Microphone,
 ];
 
 /// Как выглядит окно у исполнителя.
@@ -139,12 +141,13 @@ fn keep_settings(window: &mut Window) {
     window.app().keep_settings().unwrap();
 }
 
-/// Предметы у всех четверых ищут и вырезают, а камеру изучают одни и те же подставные, и отвечают они сразу. И помощник кеша тоже.
+/// Предметы у всех четверых ищут и вырезают, камеру изучают и цвет меряют одни и те же подставные, и отвечают они сразу. И помощник кеша тоже.
 fn answer_at_once(window: &mut Window) {
     window.app().fake_cache_maker.state().always = Some(Ok(()));
     fake::answer_at_once(&window.app().fake_tracker);
     fake::make_at_once(&window.app().fake_masks);
     fake::steady_at_once(&window.app().fake_steady);
+    fake::measure_at_once(&window.app().fake_shots);
 }
 
 /// Окну проверок дают видеокарту: чужим программам и наблюдателю оно считает на своей.
@@ -189,8 +192,9 @@ impl Stage {
                     window.app().puts_model(model, Presence::Ready);
                 }
                 let mut bench = Bench::around(window);
-                let (client, connector) = bench.helper_with(SETS_UP);
-                author = Some(connector.as_str().to_owned());
+                let (connector, secret) = bench.connector("Helper", grants_of_the_stand(&SETS_UP));
+                let client = bench.enter(&connector, &secret);
+                author = Some(connector);
                 Actor::Program(bench, client)
             }
             Way::Service => {
@@ -589,7 +593,14 @@ pub(super) fn direct(host: &Host, name: &str) -> Direct {
     let grants = Right::ALL.iter().map(|right| Grant {
         right: *right,
         decision: Decision::Allow,
-        scope: Scope::default(),
+        scope: if names_a_place(*right) {
+            Scope {
+                folders: vec!["/".to_owned()],
+                ..Scope::default()
+            }
+        } else {
+            Scope::default()
+        },
     });
     host.set_rights(&connector, Rights::read(&DiskFiles, grants.collect()));
     let session = host.session();

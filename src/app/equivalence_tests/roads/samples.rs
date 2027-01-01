@@ -16,6 +16,7 @@ use crate::{
     },
     test_support::{DirectEdits as _, TempDir, sample_effect},
 };
+use media_engine::recording::leave_unfinished;
 use protocol::{JobId, VariantId};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -26,6 +27,8 @@ const OTHER: VariantId = VariantId(2);
 const OWN_EFFECT: &str = "anamorphic-flare";
 /// Куда писать нельзя: такой папки нет.
 const NOWHERE: &str = "/nonexistent/film.mp4";
+/// Папка, где лежит запись голоса, которую никто не дописал.
+const VOICES: &str = "voices";
 
 /// Фильм, на котором исполняются все образцы, и файлы, которые они читают.
 pub(super) struct Film {
@@ -57,6 +60,8 @@ impl Film {
         ] {
             std::fs::write(files.file(name), content).unwrap();
         }
+        // Одна на всех: когда запись сделана, дороги обязаны назвать одинаково.
+        leave_unfinished(&files.file(VOICES), 1);
         let start = Start::with_a_lost_car();
         let shown = json!({
             "shape": "object",
@@ -136,11 +141,11 @@ pub(super) enum Apart {
     Same,
     /// Честный отказ этой причиной. Проекта он не касается.
     Refused(&'static str),
-    /// Сделано, хотя у двух других дорог отказ: чёрный ящик есть только у настоящей программы.
-    Done,
 }
 
 const NO_CARD: Apart = Apart::Refused("card.not_opened");
+/// Инженерное право и микрофон ключами запуска не дают.
+const NOT_GRANTED: Apart = Apart::Refused("right.not_granted");
 
 /// Чтение и его вход.
 type Reading = (&'static str, fn(Scene<'_>) -> Value);
@@ -408,8 +413,6 @@ fn program() -> Vec<Act> {
             name: "export.retry",
             input: |_, _| json!({ "export": 1 }),
             ends: Ends::Refused("not_found"),
-            // Куда писать, просьба не называет, а право писать у отдельной программы только на папки.
-            apart: Apart::Refused("right.place_not_named"),
             ..PLAIN
         },
     ]
@@ -417,7 +420,6 @@ fn program() -> Vec<Act> {
 
 /// Службы: у прямого вызова и у службы рядом исполнители подставные и одинаковые, а у отдельного процесса — настоящие.
 fn services() -> Vec<Act> {
-    let engineering = Apart::Refused("right.not_granted");
     vec![
         Act {
             name: "sound.balance",
@@ -439,6 +441,19 @@ fn services() -> Vec<Act> {
             ..PLAIN
         },
         Act {
+            name: "voice.find_unfinished",
+            input: |_, scene| json!({ "folders": [scene.film.file(VOICES)] }),
+            apart: NOT_GRANTED,
+            ..PLAIN
+        },
+        Act {
+            name: "voice.restore",
+            // Возвращённой записи на прежнем месте уже нет, поэтому у каждой дороги она своя.
+            input: |_, scene| json!({ "file": leave_unfinished(&scene.out(VOICES), 1) }),
+            apart: NOT_GRANTED,
+            ..PLAIN
+        },
+        Act {
             name: "voice.clean",
             first: |speaker, scene| {
                 let care = json!({ "evenness": 0.0, "cleaning": 50.0 });
@@ -446,6 +461,24 @@ fn services() -> Vec<Act> {
                 edits(speaker, VariantId::MAIN, "clip.set_voice_care", input);
             },
             input: |_, scene| json!({ "clip": scene.film.tone }),
+            apart: NO_CARD,
+            ..PLAIN
+        },
+        Act {
+            name: "color.match",
+            input: |_, scene| {
+                // От тёмного к светлому, с уклоном в красное.
+                let bands = (1..=6).map(|step| {
+                    let light = f64::from(step) / 8.0;
+                    json!({ "color": [light + 0.1, light, light - 0.1], "spread": 0.05 })
+                });
+                let bands: Vec<Value> = bands.collect();
+                json!({
+                    "clip": scene.film.street,
+                    "at": "3s",
+                    "sample": { "from": "measured", "bands": bands },
+                })
+            },
             apart: NO_CARD,
             ..PLAIN
         },
@@ -529,19 +562,19 @@ fn services() -> Vec<Act> {
         Act {
             name: "diagnostics.capture",
             ends: Ends::Refused("recording.off"),
-            apart: Apart::Done,
+            apart: NOT_GRANTED,
             ..PLAIN
         },
         Act {
             name: "cache.measure",
             input: |_, _| json!({}),
-            apart: engineering,
+            apart: NOT_GRANTED,
             ..PLAIN
         },
         Act {
             name: "proxy.try",
             ends: Ends::Refused("cache.trial_broke"),
-            apart: engineering,
+            apart: NOT_GRANTED,
             ..PLAIN
         },
         Act {
@@ -550,25 +583,24 @@ fn services() -> Vec<Act> {
                 let range = json!({ "start": "0s", "end": "1s" });
                 json!({ "frames": { "range": range } })
             },
-            apart: engineering,
+            apart: NOT_GRANTED,
             ..PLAIN
         },
         Act {
             name: "cache.forget",
             ends: Ends::Refused("cache.nothing_waits"),
             input: |_, _| json!({ "request": 1 }),
-            apart: engineering,
             ..PLAIN
         },
         Act {
             name: "cache.clear",
             input: |_, _| json!({ "kinds": ["frames"] }),
-            apart: engineering,
+            apart: NOT_GRANTED,
             ..PLAIN
         },
         Act {
             name: "cache.tidy",
-            apart: engineering,
+            apart: NOT_GRANTED,
             ..PLAIN
         },
     ]

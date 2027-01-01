@@ -5,6 +5,7 @@ use crate::{
         editing_tests::Window,
         picker::{DrawingChoice, FilePicker},
     },
+    shelves::ShelvesHome,
     test_support::TempDir,
 };
 use crate::{
@@ -13,7 +14,10 @@ use crate::{
 };
 use std::{
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
 const SUN: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><circle cx="20" cy="20" r="9" fill="#ff7a3d"/></svg>"##;
@@ -66,6 +70,13 @@ impl FilePicker for Obliging {
     fn pick_folder(&self) -> Option<PathBuf> {
         Some(self.files.file(""))
     }
+}
+
+/// Личные полки ещё ни в одном окне не виданные: нажатия их меняют.
+pub(super) fn empty_shelves(files: &TempDir) -> ShelvesHome {
+    static TAKEN: AtomicUsize = AtomicUsize::new(0);
+    let number = TAKEN.fetch_add(1, Ordering::Relaxed);
+    ShelvesHome::in_folder(&files.file(&format!("shelves {number}")))
 }
 
 /// Файлы, которые показывает человек. Одни на все окна.

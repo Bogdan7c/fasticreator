@@ -165,7 +165,7 @@ fn a_failure_is_remembered_until_the_file_is_asked_for_again() {
     });
     bench.host.session().cancel_job(bench.owner, job).unwrap();
     assert_eq!(bench.ended(job), JobState::Cancelled);
-    bench.until_so("тишины", || bench.under_import().is_empty());
+    assert!(bench.under_import().is_empty());
 }
 
 /// Файл уже в проекте: второй раз он не ложится, номер назван, а в истории ничего.
@@ -345,6 +345,47 @@ fn the_last_wish_is_the_one_asked_last() {
     };
     let picture = document.media_source(*media).unwrap();
     assert_eq!(picture.name(), "second.mp4");
+}
+
+/// Вторую просьбу приняли, а составить ещё не успели, и первая тем временем уже дала клипу картинку. Это не выбор человека: победить обязана вторая. А выбранное рукой она не
+/// трогает.
+#[test]
+fn a_picture_given_by_a_former_wish_is_not_a_choice_of_the_person() {
+    for by_hand in [false, true] {
+        let files = FakeFiles::default();
+        let bench = bench_with(&files);
+        let cloud = snow(&bench);
+        files.answer(FileAnswer::Named);
+        let asks = |path: &str| {
+            let input = json!({ "paths": [path], "for": cloud.name(), "variant": VariantId::MAIN });
+            bench.accepts(IMPORT, input)
+        };
+        let (first, second) = (asks("/files/first.mp4"), asks("/files/second.mp4"));
+        let job = |asked: kernel::Placing| asked.place().unwrap().jobs().next().unwrap();
+        result(&bench.ended(job(first)));
+        if by_hand {
+            result(&bench.ended(bench.imports(json!({ "paths": ["/files/own.mp4"] }))[0]));
+            let own = bench.document().media_sources().iter().last().unwrap().id();
+            let edit = crate::editor::ParticlesEdit::Media(own);
+            bench.person(EditorCommand::EditParticles { clip: cloud, edit });
+        }
+        let picture = |document: &Project| {
+            let clip = document.clip(cloud).unwrap();
+            clip.simulation().unwrap().picture().cloned()
+        };
+        let chosen = picture(&bench.document());
+        result(&bench.ended(job(second)));
+        let document = bench.document();
+        let shown = picture(&document);
+        if by_hand {
+            assert_eq!(shown, chosen);
+        } else {
+            let Some(ParticlePicture::Media(media)) = shown else {
+                panic!("картинки нет вовсе");
+            };
+            assert_eq!(document.media_source(media).unwrap().name(), "second.mp4");
+        }
+    }
 }
 
 /// Пока файл читали, ушли в другую ветку или открыли другой проект. Файл ложится туда, где о нём просили, а в чужой проект не ложится.

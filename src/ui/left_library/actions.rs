@@ -266,7 +266,8 @@ impl TranscriptAction {
         match self {
             Self::Start => &["speech.transcribe", "models.fetch"],
             Self::Stop => &["speech.stop"],
-            Self::ChooseModel(_) | Self::ToggleKeepMusic => &["settings.set"],
+            Self::ChooseModel(_) => crate::widgets::deed::OWNER_ONLY,
+            Self::ToggleKeepMusic => &["settings.set"],
             Self::Cut => &["timeline.remove_ranges"],
             Self::Restore => &["timeline.restore_cuts"],
             Self::Correct | Self::Fix(_) => &["media.fix_speech"],

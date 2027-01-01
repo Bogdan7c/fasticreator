@@ -336,6 +336,12 @@ pub struct VoiceRecordingState {
     /// Чем кончилась прошлая запись в этом проекте. Новая это стирает.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last: Option<VoiceRecordingEnd>,
+    /// Открыт ли микрофон на самом деле. Бывает и после записи: устройство закрывается, когда может.
+    #[serde(default)]
+    pub is_microphone_open: bool,
+    /// Сколько сказанного пропало: диск не поспевал или звуковая карта пропустила. На этих местах тишина той же длины. Нет записи — о последней.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lost: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

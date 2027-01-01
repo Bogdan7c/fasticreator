@@ -21,9 +21,26 @@ use crate::{
     workspace::SettingsHome,
 };
 use kernel::Host;
-use protocol::{Decision, Right};
+use protocol::{Decision, Grant, Right};
 use std::path::Path;
 use std::sync::Arc;
+
+/// Права программы в проверках: обычная правка монтажа, файлы всего диска и названное сверх этого.
+pub(crate) fn grants_of_the_stand(more: &[Right]) -> Vec<Grant> {
+    let usual = Access::usual(Level::Edit);
+    let access = Access {
+        // Права на файлы без папки нет ни у кого, а лежат они у каждой проверки в своей временной.
+        folders: vec!["/".to_owned()],
+        // На обычной ступени о видео спрашивают владельца, а решает первая выдача этого права: добавленная следом ничего бы не дала.
+        export: if more.contains(&Right::Export) {
+            Decision::Allow
+        } else {
+            usual.export
+        },
+        ..usual
+    };
+    access.grants_with(more.iter().copied())
+}
 
 pub(crate) struct Headless {
     /// Адрес локального канала и коннектор с правом править: с ними входит клиент.
@@ -75,17 +92,7 @@ impl Headless {
         let Ok(DoorAnswer::Secret { connector, secret }) = added else {
             panic!("коннектор не заведён: {added:?}");
         };
-        let usual = Access::usual(Level::Edit);
-        let access = Access {
-            // На обычной ступени о видео спрашивают владельца, а решает первая выдача этого права: добавленная следом ничего бы не дала.
-            export: if more.contains(&Right::Export) {
-                Decision::Allow
-            } else {
-                usual.export
-            },
-            ..usual
-        };
-        let grants = access.grants_with(more.iter().copied());
+        let grants = grants_of_the_stand(more);
         let name = connector.as_str().to_owned();
         let set = DoorAction::SetGrants { connector, grants };
         lock(&service.desk).carry_out(set).unwrap();

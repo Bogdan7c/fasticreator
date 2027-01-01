@@ -123,10 +123,12 @@ fn from_row(ui: &mut Ui, rows: &mut TitleRows<'_, '_>) {
     let mut typed = None;
     ui.horizontal(|row| {
         label_column(row, FROM, rows.config);
+        // В узком инспекторе поле уже обычного, но строку не распирает.
+        let width = row.available_width().min(FROM_WIDTH);
         let spec = NumberSpec::new("count-from", FROM)
             .range(-MOST_FROM..=MOST_FROM)
             .decimals(FROM_DECIMALS)
-            .width(FROM_WIDTH);
+            .width(width);
         let field = NumberField::new(spec, value, rows.config).show(row, rows.availability);
         rows.edits.drag.follow(&field.response);
         if let NumberEdit::Changed(value) = field.edit {

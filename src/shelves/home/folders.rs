@@ -5,6 +5,7 @@
 use super::{Credit, Index, ShelvesHome, clean, lock, not_written, print_of};
 use crate::{
     atomic_file::{new_draft, settle},
+    disk_news::{Found, Places},
     effect_library::{self, EffectFolder, Snapshot, is_id_taken, put_effect_folder, read_alone},
     font_shelf::ShelfError,
     lut_file::read_lut,
@@ -26,10 +27,19 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
     sync::Arc,
+    time::Instant,
 };
 
 /// С какой версией сверяться и чья это просьба.
 type Terms = (Option<u64>, Cause);
+
+const fn found(is_restless: bool) -> Found {
+    if is_restless {
+        Found::Change
+    } else {
+        Found::Same
+    }
+}
 
 impl ShelvesHome {
     /// Кладёт эффект новой папкой под именем `id`. Имя внутри описания становится таким же.
@@ -379,42 +389,80 @@ impl ShelvesHome {
         })
     }
 
-    pub(super) fn look_at_effects(&self) {
+    /// Папка эффектов со всем, что в ней обходят.
+    pub(super) fn places_of_effects(&self) -> Places {
+        let mut places = Places::default();
+        let folder = lock(&self.0.effects);
+        let folders = folder.iter().flat_map(EffectFolder::folders);
+        folders.for_each(|folder| places.add_folder(folder));
+        places
+    }
+
+    /// Когда таблицы обойдут снова, если прошлый взгляд их пропустил. `None` — увидели всё.
+    pub(super) fn next_walk_for_luts(&self) -> Option<Instant> {
+        lock(&self.0.effects).as_ref()?.next_walk_for_luts()
+    }
+
+    pub(super) fn places_of_templates(&self) -> Places {
+        let mut places = Places::default();
+        let folder = self.templates_folder().into_iter();
+        folder.for_each(|folder| places.add_folder(folder));
+        places
+    }
+
+    pub(super) fn look_at_effects(&self) -> Found {
         let mut folder = lock(&self.0.effects);
         let Some(folder) = folder.as_mut() else {
             for shelf in [ShelfName::Luts, ShelfName::Effects] {
                 self.complain(shelf, NotDone::Nowhere);
             }
-            return;
+            return Found::Same;
         };
         if let Some(snapshot) = folder.look() {
             self.accept_effects(Arc::new(snapshot), Credit::Whole(&Cause::kernel()));
         }
+        found(folder.is_restless())
+    }
+
+    /// То же, но и таблицы ищут сейчас же, сколько бы ни длился прошлый обход: на занятой машине отдых после него растягивается, а проверка ждать не станет.
+    #[cfg(test)]
+    pub(super) fn look_at_effects_now(&self) {
+        let mut folder = lock(&self.0.effects);
+        if let Some(folder) = folder.as_mut() {
+            self.look_in(folder, Credit::Whole(&Cause::kernel()));
+            return;
+        }
+        drop(folder);
+        self.look_at_effects();
     }
 
     /// Первый взгляд на папку. Обходят её дважды подряд: шаблон читают, только когда видели его таким же и в прошлый раз.
-    pub(super) fn meet_templates(&self) {
+    pub(super) fn meet_templates(&self) -> Found {
         self.look_at_templates();
-        self.look_at_templates();
+        self.look_at_templates()
     }
 
-    pub(super) fn look_at_templates(&self) {
+    pub(super) fn look_at_templates(&self) -> Found {
         let mut folder = lock(&self.0.templates);
         let Some(folder) = folder.as_mut() else {
-            return self.complain(ShelfName::Templates, NotDone::Nowhere);
+            self.complain(ShelfName::Templates, NotDone::Nowhere);
+            return Found::Same;
         };
         if let Some(shelf) = folder.look() {
             self.accept_templates(Arc::new(shelf), Credit::Whole(&Cause::kernel()));
         }
+        found(folder.is_restless())
     }
 
-    pub(super) fn look_at_fonts(&self) {
+    pub(super) fn look_at_fonts(&self) -> Found {
         let kernel = Cause::kernel();
-        self.look_at_fonts_in(&mut lock(&self.0.font_folder), Credit::Whole(&kernel));
+        let mut folder = lock(&self.0.font_folder);
+        self.look_at_fonts_in(&mut folder, Credit::Whole(&kernel));
+        found(folder.is_restless())
     }
 
     /// Обходит папку прямо сейчас и отдаёт то, что в ней лежит.
-    fn look_in(&self, folder: &mut EffectFolder, credit: Credit<'_>) -> Arc<Snapshot> {
+    pub(super) fn look_in(&self, folder: &mut EffectFolder, credit: Credit<'_>) -> Arc<Snapshot> {
         if let Some(snapshot) = folder.look_now() {
             self.accept_effects(Arc::new(snapshot), credit);
         }

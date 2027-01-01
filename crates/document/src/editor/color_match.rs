@@ -4,11 +4,21 @@
 //! самой светлой: тени с тенями, света со светами. Средний цвет каждой части даёт по точке на
 //! кривых Red, Green и Blue, разброс цветов — насыщенность. Получаются обычные ручки, их можно
 //! подправить рукой. Ни окна, ни видеокарты здесь нет.
+use crate::model::{
+    creative::{EffectInstance, EffectKind},
+    effects::BuiltInEffect,
+    ids::EffectId,
+    project::Clip,
+};
 use color::signal::{ToneBand, Tones, luma};
-use property::{Curve, KnobValue};
+use property::{Curve, Id, KnobValue};
+
+/// Как называется коррекция, которую ставит подгонка. По этому имени она узнаёт свою прежнюю: переименовали её — это уже правка человека, и новая встанет рядом.
+pub const MATCH_NAME: &str = "Color match";
 
 /// Границы частей в долях всех точек. У краёв части узкие: там стоят точка чёрного и точка белого.
 const BORDERS: [f32; 7] = [0.0, 0.04, 0.2, 0.45, 0.7, 0.93, 1.0];
+const PARTS: usize = BORDERS.len() - 1;
 /// Ближе друг к другу точки кривой не стоят: крутой излом между ними дал бы полосы.
 const CLOSEST: f32 = 0.05;
 /// Круче и положе этого кривая не идёт: иначе шум стал бы заметен, а детали пропали.
@@ -23,15 +33,59 @@ const COLORLESS: f32 = 0.004;
 /// Ручки коррекции, которые двигает подгонка: имя и значение.
 pub type MatchedKnob = (&'static str, KnobValue);
 
-/// Ручки коррекции, которая сделает `shot` похожим на `sample`. `None` — в одном из кадров нечего
-/// сравнивать.
-pub fn matched_knobs(shot: &Tones, sample: &Tones) -> Option<Vec<MatchedKnob>> {
-    let bands = |tones: &Tones| -> Option<Vec<ToneBand>> {
+/// Цвет кадра несколькими числами: каким цветом окрашены его тени, середина и света. Больше подгонке о кадре знать не нужно, поэтому образцу довольно и портрета: самого кадра к
+/// этому времени может уже не быть.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Portrait([ToneBand; PARTS]);
+
+impl Portrait {
+    /// `None` — в кадре нечего сравнивать: он чёрный или пустой.
+    pub fn of(tones: &Tones) -> Option<Self> {
         let pairs = BORDERS.windows(2);
-        pairs.map(|pair| tones.band(pair[0], pair[1])).collect()
+        let bands: Option<Vec<_>> = pairs.map(|pair| tones.band(pair[0], pair[1])).collect();
+        Self::of_bands(&bands?)
+    }
+
+    /// Портрет, который сняли раньше: части от самой тёмной к самой светлой. `None` — частей не столько или таких цветов не бывает.
+    pub fn of_bands(bands: &[ToneBand]) -> Option<Self> {
+        let is_share = |number: &f32| (0.0..=1.0).contains(number);
+        let is_real = |band: &ToneBand| band.color.iter().all(is_share) && is_share(&band.spread);
+        let bands: [ToneBand; PARTS] = bands.try_into().ok()?;
+        bands.iter().all(is_real).then_some(Self(bands))
+    }
+
+    pub const fn bands(&self) -> &[ToneBand] {
+        &self.0
+    }
+}
+
+/// Прежняя подгонка этого клипа: новая встаёт на её место.
+pub fn earlier_match(clip: &Clip) -> Option<EffectId> {
+    let mut effects = clip.effects().instances().iter();
+    let is_match = |effect: &&EffectInstance| {
+        effect.title() == MATCH_NAME && effect.kind().is(BuiltInEffect::Correction)
     };
-    let (shot, sample) = (bands(shot)?, bands(sample)?);
-    let saturation = saturation(&shot, &sample);
+    effects.find(is_match).map(EffectInstance::id)
+}
+
+/// Коррекция, которая сделает `shot` похожим на `sample`.
+#[expect(
+    clippy::expect_used,
+    reason = "ручки встроенной коррекции известны, и имена их проверяет тест"
+)]
+pub fn matching_correction(shot: &Portrait, sample: &Portrait) -> EffectKind {
+    let knobs = matched_knobs(shot, sample);
+    let start = EffectKind::from(BuiltInEffect::Correction);
+    let kind = knobs.iter().try_fold(start, |kind, (name, value)| {
+        kind.with_value(Id::new(name)?, value)
+    });
+    kind.expect("у встроенной коррекции есть эти ручки")
+}
+
+/// Ручки коррекции, которая сделает `shot` похожим на `sample`.
+pub fn matched_knobs(shot: &Portrait, sample: &Portrait) -> Vec<MatchedKnob> {
+    let (Portrait(shot), Portrait(sample)) = (shot, sample);
+    let saturation = saturation(shot, sample);
     // Насыщенность в коррекции срабатывает раньше кривых: они получат уже изменённый цвет.
     let received: Vec<[f32; 3]> = shot
         .iter()
@@ -42,17 +96,17 @@ pub fn matched_knobs(shot: &Tones, sample: &Tones) -> Option<Vec<MatchedKnob>> {
         })
         .collect();
     let curve = |channel: usize| {
-        let pairs = received.iter().zip(&sample);
+        let pairs = received.iter().zip(sample);
         let pairs = pairs.map(|(from, to)| [from[channel], to.color[channel]]);
         KnobValue::Curve(curve_through(&pairs.collect::<Vec<_>>()))
     };
     let percent = ((saturation - 1.0) * 100.0).round();
-    Some(vec![
+    vec![
         ("saturation", KnobValue::Number(percent)),
         ("red", curve(0)),
         ("green", curve(1)),
         ("blue", curve(2)),
-    ])
+    ]
 }
 
 /// Во сколько раз изменить насыщенность.
@@ -128,6 +182,45 @@ mod tests {
         let faded = [[0.1, 0.2], [0.9, 0.8]];
         assert!((height(&faded, 0.0) - 0.1).abs() < 1e-3);
         assert!((height(&faded, 1.0) - 0.9).abs() < 1e-3);
+    }
+
+    fn portrait(levels: [f32; PARTS]) -> Portrait {
+        let bands = levels.map(|level| ToneBand {
+            color: [level; 3],
+            spread: 0.05,
+        });
+        Portrait::of_bands(&bands).unwrap()
+    }
+
+    #[test]
+    fn a_portrait_is_made_only_of_real_colours() {
+        let good = portrait([0.05, 0.2, 0.4, 0.6, 0.8, 0.95]);
+        assert_eq!(Portrait::of_bands(good.bands()), Some(good));
+        assert_eq!(Portrait::of_bands(&good.bands()[1..]), None);
+        for wrong in [f32::NAN, f32::INFINITY, -0.1, 1.5] {
+            let mut bands = good.bands().to_vec();
+            bands[2].color[1] = wrong;
+            assert_eq!(Portrait::of_bands(&bands), None, "{wrong}");
+            bands[2] = ToneBand {
+                spread: wrong,
+                ..good.bands()[2]
+            };
+            assert_eq!(Portrait::of_bands(&bands), None, "{wrong}");
+        }
+        assert_eq!(Portrait::of(&Tones::of_steps(Vec::new())), None);
+    }
+
+    /// Все найденные ручки у встроенной коррекции есть, и ложатся они ровно такими.
+    #[test]
+    fn the_correction_holds_every_knob_that_was_found() {
+        let dark = portrait([0.02, 0.1, 0.2, 0.3, 0.4, 0.5]);
+        let light = portrait([0.1, 0.3, 0.5, 0.7, 0.85, 0.98]);
+        let kind = matching_correction(&dark, &light);
+        assert!(kind.is(BuiltInEffect::Correction));
+        for (name, value) in matched_knobs(&dark, &light) {
+            let laid = kind.settings().unwrap().value(Id::new(name).unwrap());
+            assert_eq!(laid, Some(&value), "{name}");
+        }
     }
 
     #[test]

@@ -156,6 +156,7 @@ impl Actions for WindowPort {
             client: asked.client,
             operation: asked.operation.clone(),
             project: asked.project,
+            permit: asked.permit.clone().map(Box::new),
             place: self.desk.told()?.place_seen_at(wish.version())?,
         };
         self.errands.ask_window(wish, by)?;

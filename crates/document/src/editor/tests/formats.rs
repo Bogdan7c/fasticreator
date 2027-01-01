@@ -2,7 +2,7 @@
 use super::*;
 use crate::model::knowledge::Knowledge;
 use crate::{
-    editor::CompoundEdit,
+    editor::{CompoundEdit, FamilyEdit},
     model::{
         clip_style::StyleEdit,
         frame_place::{Fit, PlacePart},
@@ -197,6 +197,89 @@ fn a_moved_title_stays_moved_only_in_its_format() {
 }
 
 /// Опечатку правят один раз, а цвет и громкость у форматов общие.
+/// Клип, которого правка не касалась, стоит в другом кадре по памяти. Что бы ни поменяли — сам клип, соседа, за которого он теперь держится, кадр или его
+/// края, — разложенное заново обязано совпасть с тем, что на экране.
+#[test]
+fn a_remembered_layout_is_the_same_as_a_fresh_one() {
+    let (mut montage, format) = Montage::vertical();
+    let (video, title) = (montage.video, montage.title);
+    let is_true_to_the_document = |montage: &Montage, what: &str| {
+        let seen = montage.controller.document();
+        let knowledge = montage.controller.knowledge().forgetting_layouts();
+        let stored = montage.controller.confirmed_document();
+        let afresh = stored.seen_from(seen.place(), &knowledge).unwrap();
+        assert!(afresh == *seen, "после «{what}» память отстала");
+    };
+    let opacity = |clip| opacity(clip, 40.0);
+    let zone = SafeZone {
+        name: "App".to_owned(),
+        left: 0.0,
+        top: 0.1,
+        right: 0.0,
+        bottom: 0.3,
+    };
+    let steps: Vec<(&str, EditorCommand)> = vec![
+        ("прозрачность ролика", opacity(video)),
+        ("прозрачность титра", opacity(title)),
+        (
+            "края кадра",
+            EditorCommand::Frames(FrameEdit::SetZone {
+                format: Some(format),
+                zone: Some(zone),
+            }),
+        ),
+        (
+            "как встаёт",
+            EditorCommand::Frames(FrameEdit::Fit {
+                format,
+                clips: vec![video],
+                fit: Fit::Whole,
+            }),
+        ),
+        (
+            "размер кадра",
+            EditorCommand::EditProjectSettings {
+                edits: vec![SettingsEdit::FrameSize(FrameSize::new(1000, 1000).unwrap())],
+            },
+        ),
+        // До сих пор титр стоял сам по себе, и место его помнили.
+        (
+            "титр держится за ролик",
+            EditorCommand::Family(FamilyEdit::SetParent {
+                clip: title,
+                parent: Some(video),
+                at: seconds(1.0),
+            }),
+        ),
+        ("родителя подвинули", {
+            let style = ClipStyle {
+                pos_x: 120.0,
+                ..ClipStyle::default()
+            };
+            EditorCommand::SetClipStyle { clip: video, style }
+        }),
+        (
+            "разрез",
+            EditorCommand::SplitClips {
+                clips: vec![video, title],
+                at: seconds(4.0),
+                links: LINKS,
+            },
+        ),
+    ];
+    for (what, command) in steps {
+        apply_ok(&mut montage.controller, command);
+        is_true_to_the_document(&montage, what);
+    }
+    montage.controller.undo().unwrap();
+    is_true_to_the_document(&montage, "отмена");
+    let square = montage.add(FrameAspectPreset::Square);
+    montage.wear(Some(square));
+    is_true_to_the_document(&montage, "другой формат");
+    montage.wear(Some(format));
+    is_true_to_the_document(&montage, "и обратно");
+}
+
 #[test]
 fn text_and_looks_are_shared() {
     let (mut montage, _) = Montage::vertical();

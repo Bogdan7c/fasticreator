@@ -6,9 +6,14 @@
 //!
 //! Знак остановки заводит билет, и работа рождается уже с ним. Поэтому передумать можно в любой миг: ещё не принятая просьба станет работой,
 //! которую никто не начнёт.
+//!
+//! Бывает, что вход просьбы известен только по итогу другой: [`Clerk::ask_with_result_of`]. Ждут за окно и здесь: [`early`].
+mod early;
+
 use super::service::crashed;
+use early::{Early, Ripeness, UNTIL_A_RING, WaitingRoom};
 use kernel::{Link, PlacedOrder, Placing, Session, StopFlag, Waker, reasons};
-use protocol::{Action, JobId, JobState, Refusal, RefusalCode};
+use protocol::{Action, JobId, JobState, Refusal, RefusalCode, Value};
 use std::sync::{
     Arc, Condvar, Mutex, MutexGuard, PoisonError,
     atomic::{AtomicUsize, Ordering},
@@ -34,6 +39,8 @@ enum Fate {
     Underway,
     Taken(PlacedOrder),
     Refused(Refusal),
+    /// Передумали или просить стало не о чем раньше, чем её составили.
+    GivenUp,
 }
 
 /// Как дела у просьбы.
@@ -88,6 +95,7 @@ impl Ticket {
         match &*fate.unwrap_or_else(PoisonError::into_inner) {
             Fate::Taken(placed) => Ok(*placed),
             Fate::Refused(refusal) => Err(refusal.clone()),
+            Fate::GivenUp => Err(dependency_failed(None)),
             Fate::Underway => Err(crashed()),
         }
     }
@@ -117,6 +125,7 @@ impl Ticket {
     /// Как дела. Работу, чей итог ядро уже забыло, готовой или отменённой не зовут: чем она кончилась, неизвестно.
     pub fn look(&self, session: &Session, link: Link) -> Look {
         let placed = match &*self.fate() {
+            Fate::GivenUp => return JobState::Cancelled.into(),
             Fate::Underway if self.0.stop.is_raised() => return JobState::Cancelled.into(),
             Fate::Underway => return JobState::Queued { ahead: None }.into(),
             Fate::Refused(refusal) => {
@@ -190,6 +199,13 @@ impl Ticket {
 /// Составляет просьбы одного клиента. Каждую — в своём потоке: та, что зависла на диске, соседних не держит.
 #[derive(Clone)]
 pub struct Clerk {
+    scribe: Scribe,
+    early: Arc<WaitingRoom>,
+}
+
+/// От чьего имени составляют и сколько разом.
+#[derive(Clone)]
+struct Scribe {
     session: Session,
     link: Link,
     /// Окну пора взглянуть: просьба решилась. О самой работе расскажет ядро, а об отказе — только так.
@@ -214,6 +230,20 @@ struct InHands {
 }
 
 impl InHands {
+    fn seated(mut self, seat: Seat) -> Self {
+        self.seat = Some(seat);
+        self
+    }
+
+    fn is_recalled(&self) -> bool {
+        self.ticket.0.stop.is_raised()
+    }
+
+    /// Не понадобилась. Отказом это не зовут.
+    fn give_up(self) {
+        *self.ticket.fate() = Fate::GivenUp;
+    }
+
     fn end(self, answer: Result<PlacedOrder, Refusal>) {
         *self.ticket.fate() = answer.map_or_else(Fate::Refused, Fate::Taken);
     }
@@ -234,13 +264,57 @@ impl Drop for InHands {
     }
 }
 
+impl Scribe {
+    /// Место для ещё одной просьбы. `None` — составляют столько, сколько можно.
+    fn seat(&self) -> Option<Seat> {
+        let seat = Seat(Arc::clone(&self.busy));
+        (self.busy.fetch_add(1, Ordering::AcqRel) < AT_ONCE).then_some(seat)
+    }
+
+    /// Новая просьба. Места она ещё не заняла.
+    fn take_up(&self) -> InHands {
+        InHands {
+            ticket: Ticket::of(StopFlag::default(), Fate::Underway),
+            told: self.told.clone(),
+            seat: None,
+        }
+    }
+
+    /// Составляет в стороне. Чем кончилось, скажет билет.
+    fn compose(&self, in_hands: InHands, action: Action, first: Option<Ticket>) {
+        let stop = in_hands.ticket.0.stop.clone();
+        let placing = match self.session.begin_order(self.link, action, stop) {
+            Ok(placing) => placing,
+            Err(refusal) => return in_hands.end(Err(refusal)),
+        };
+        let thread = std::thread::Builder::new().name("works-order".to_owned());
+        let thread = thread.spawn(move || {
+            let first = first.map(|first| first.placed()).transpose();
+            let placed = first.and_then(|first| {
+                let jobs = first.into_iter().flat_map(PlacedOrder::jobs);
+                jobs.fold(placing, Placing::after).place()
+            });
+            in_hands.end(placed);
+        });
+        if let Err(error) = thread {
+            // Просьба осталась в теле потока и вместе с ним уже кончилась отказом.
+            eprintln!("Просьбу некому составить: {error}");
+        }
+    }
+}
+
 impl Clerk {
+    /// `told` — звонок этого же подключения: [`Session::ear`]. Им же будят того, кто ждёт за ранние просьбы.
     pub fn new(session: Session, link: Link, told: Waker) -> Self {
-        Self {
+        let scribe = Scribe {
             session,
             link,
             told,
             busy: Arc::default(),
+        };
+        Self {
+            early: Arc::new(WaitingRoom::new(scribe.clone())),
+            scribe,
         }
     }
 
@@ -255,37 +329,68 @@ impl Clerk {
         self.ask_then(action, Some(first.clone()))
     }
 
-    fn ask_then(&self, action: Action, first: Option<Ticket>) -> Ticket {
-        let seat = Seat(Arc::clone(&self.busy));
-        if self.busy.fetch_add(1, Ordering::AcqRel) >= AT_ONCE {
-            let busy = Refusal::new(RefusalCode::Busy).because(reasons::TOO_MANY_ORDERS);
-            return Ticket::refused(busy);
-        }
-        let stop = StopFlag::default();
-        let placing = match self.session.begin_order(self.link, action, stop.clone()) {
-            Ok(placing) => placing,
+    /// То же, когда и вход второй известен только по итогу первой: `next` читает его и составляет просьбу. Ответил `None` — просить не о чем, и вторая кончается отменой, а не отказом.
+    ///
+    /// Кадров окна и здесь не нужно. «Стоп», другой проект и закрытие отпускают ждущего сразу. Просьб таких бывает сколько угодно: ждёт за них один поток, а составляют в том же
+    /// пределе, что и остальные, и без места просьба не отказывает, а ждёт его.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "первой понадобится броску на картинку")
+    )]
+    pub fn ask_with_result_of(
+        &self,
+        first: &Ticket,
+        next: impl FnOnce(&Value) -> Option<Action> + Send + 'static,
+    ) -> Ticket {
+        let scribe = &self.scribe;
+        // Номера в обеих просьбах — этого проекта.
+        let project = match scribe.session.view(scribe.link) {
+            Ok(view) => view.project,
             Err(refusal) => return Ticket::refused(refusal),
         };
-        let ticket = Ticket::of(stop, Fate::Underway);
-        let in_hands = InHands {
-            ticket: ticket.clone(),
-            told: self.told.clone(),
-            seat: Some(seat),
+        let in_hands = scribe.take_up();
+        let ticket = in_hands.ticket.clone();
+        let (first, mut next) = (first.clone(), Some(next));
+        let when = move |scribe: &Scribe| match first.state(&scribe.session, scribe.link) {
+            JobState::Done { result } => {
+                let told = result.unwrap_or_default();
+                let action = next.take().and_then(|next| next(&told));
+                action.map_or(Ripeness::NotNeeded, Ripeness::Ripe)
+            }
+            // Первую не взяли вовсе: причина у обеих одна.
+            JobState::Failed { refusal } if !first.is_placed() => Ripeness::Never(refusal),
+            state if state.is_over() => Ripeness::Never(dependency_failed(first.job())),
+            _ => Ripeness::NotYet(UNTIL_A_RING),
         };
-        let thread = std::thread::Builder::new().name("works-order".to_owned());
-        let thread = thread.spawn(move || {
-            let first = first.map(|first| first.placed()).transpose();
-            let placed = first.and_then(|first| {
-                let jobs = first.into_iter().flat_map(PlacedOrder::jobs);
-                jobs.fold(placing, Placing::after).place()
-            });
-            in_hands.end(placed);
-        });
-        if let Err(error) = thread {
-            eprintln!("Просьбу некому составить: {error}");
-            return Ticket::refused(Refusal::new(RefusalCode::Failed));
-        }
+        self.early
+            .take(Early::new(in_hands, project, Box::new(when)));
         ticket
+    }
+
+    fn ask_then(&self, action: Action, first: Option<Ticket>) -> Ticket {
+        let Some(seat) = self.scribe.seat() else {
+            let busy = Refusal::new(RefusalCode::Busy).because(reasons::TOO_MANY_ORDERS);
+            return Ticket::refused(busy);
+        };
+        let in_hands = self.scribe.take_up().seated(seat);
+        let ticket = in_hands.ticket.clone();
+        self.scribe.compose(in_hands, action, first);
+        ticket
+    }
+
+    /// Сколько раз заводили поток, который ждёт за ранние просьбы, и есть ли он сейчас.
+    #[cfg(test)]
+    pub fn waiting_threads(&self) -> (usize, bool) {
+        self.early.threads()
+    }
+}
+
+/// Та, которую ждали, итога не дала.
+fn dependency_failed(job: Option<JobId>) -> Refusal {
+    let refusal = Refusal::new(RefusalCode::Failed).because(reasons::JOB_DEPENDENCY_FAILED);
+    match job {
+        Some(job) => refusal.with("job", job.0),
+        None => refusal,
     }
 }
 

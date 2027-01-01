@@ -8,10 +8,12 @@
 //! спрашивает, пока система не убьёт его сама.
 use super::{EditorApp, close::CloseState};
 use crate::{
-    ending::{AtTheEnd, DISK_ANSWERS_WITHIN, Kept, LastSave, NotSafe, Stop},
+    ending::{
+        AtTheEnd, DISK_ANSWERS_WITHIN, HURRIED_PLACE_ANSWERS_WITHIN, Kept, LastSave, NotSafe, Stop,
+    },
     export::ExportDesk,
     refusal_words::not_kept_text,
-    session::project::{LOOKS_EVERY, ProjectHome},
+    session::project::{LOOKS_EVERY, PLACE_ANSWERS_WITHIN, ProjectHome},
     shelves::ShelvesHome,
     terminal::say,
     workspace::SettingsHome,
@@ -30,6 +32,9 @@ use std::{
 /// полторы минуты, но многие сборки, и CachyOS среди них, — десять секунд, а потом убивает. Оставшихся двух хватает, чтобы
 /// сберечь работу, если главный поток так и не ответил.
 pub(super) const ENDS_WITHIN: Duration = Duration::from_secs(8);
+
+/// Сколько из этого времени остаётся тем, кто прощается после голоса: проекту, настройкам и помощникам.
+const REST_AFTER_VOICE: Duration = Duration::from_secs(2);
 
 /// Сколько из этого времени у помощника экспорта, чтобы убрать недописанное. Зависшего останавливают силой.
 const HELPER_LEAVES_WITHIN: Duration = Duration::from_secs(3);
@@ -131,6 +136,19 @@ impl LastWork {
         self.host.accept_edits(NoEdits::Ending);
         self.settings.accept_again();
         self.shelves.accept_again();
+    }
+
+    /// До какого мига ждать файл записи голоса. Срок общий со всем прощанием: система не ждёт микрофон отдельно. А не торопит никто — столько же, чтобы зависший диск не держал окна.
+    pub(super) fn voice_is_kept_until(&self) -> Instant {
+        let until = *self.signs.until();
+        let until = until.unwrap_or_else(|| Instant::now() + ENDS_WITHIN);
+        until.checked_sub(REST_AFTER_VOICE).unwrap_or(until)
+    }
+
+    /// Столько осталось у окна, как если бы его торопила система.
+    #[cfg(test)]
+    pub(super) fn ends_within(&self, left: Duration) {
+        *self.signs.until() = Some(Instant::now() + left);
     }
 
     /// Бережёт то, чего ещё не сберегли. Ошибка — надёжного места нет.
@@ -236,6 +254,10 @@ impl LastWork {
         self.exports.queue().stop_all(Duration::ZERO);
         self.exports.queue().advance();
         self.home.let_go();
+        self.home.finish_chores(match signs.is_hurried() {
+            true => HURRIED_PLACE_ANSWERS_WITHIN,
+            false => PLACE_ANSWERS_WITHIN,
+        });
         std::process::exit(i32::from(!is_kept));
     }
 }
@@ -263,7 +285,7 @@ impl EditorApp {
         }
         // Дальше ждут микрофона и чужих программ, а времени может и не хватить. О неудаче скажет вторая попытка.
         let _ = self.last_work.keep();
-        self.keep_voice_take_now();
+        self.keep_voice_at_the_end();
         self.errands.give_up();
         self.engine_ports.pause();
         self.last_work.stop_accepting();

@@ -1,11 +1,10 @@
 //! Просьбы чужих программ, которые может исполнить только окно: открыть другой проект, указать, пустить. Очередь на всех
 //! одна, поэтому исполняют их в том порядке, в каком просили.
-use super::{Next, ReplacesProject};
+use super::{Leaving, Next, ReplacesProject};
 use crate::session::window::WindowWish;
-use kernel::{Parting, ProjectTurn, reasons};
+use kernel::{Permit, ProjectTurn, reasons};
 use protocol::{ClientId, OperationId, Place, Refusal, RefusalCode};
 use std::{
-    path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel},
@@ -24,6 +23,8 @@ pub struct Asker {
     pub operation: OperationId,
     /// Пока просьба ждала, мог открыться другой проект: она не о нём.
     pub project: ProjectTurn,
+    /// На чьём праве просят. Берёт его тот, чьё дело продолжается и после ответа: запись с микрофона.
+    pub permit: Option<Box<Permit>>,
     /// Что было в окне открыто, когда просили: время и номера вещей в другом месте другие.
     pub place: Place,
 }
@@ -34,10 +35,8 @@ pub enum Wish {
     Project {
         next: Next,
         /// С каким проектом и с какой его работой согласились расстаться: пока просьба ждала, могло стать иначе.
-        parting: Parting,
+        leaving: Leaving,
     },
-    /// Сказать человеку, что его прежняя работа лежит копией.
-    TellKept(PathBuf),
     /// Указать, пустить, остановить. Документ от этого не меняется.
     Window { wish: Box<WindowWish>, by: Asker },
 }
@@ -173,12 +172,7 @@ impl Errands {
 }
 
 impl ReplacesProject for Errands {
-    fn replace(&self, next: Next, parting: Parting) -> Result<(), Refusal> {
-        self.ask(Wish::Project { next, parting })
-    }
-
-    fn tell_kept(&self, copy: &Path) {
-        // Ответа не ждут: проект уже сменился.
-        self.put(Wish::TellKept(copy.to_owned()));
+    fn replace(&self, next: Next, leaving: Leaving) -> Result<(), Refusal> {
+        self.ask(Wish::Project { next, leaving })
     }
 }

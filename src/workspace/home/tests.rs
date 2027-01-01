@@ -19,7 +19,11 @@ const PATIENCE: Duration = Duration::from_secs(20);
 const QUICK: Pace = Pace {
     written_after: Duration::from_millis(60),
     written_within: Duration::from_secs(3600),
-    looks_every: Duration::from_millis(10),
+    // Редкий взгляд проверки не дождётся: чужое здесь замечают по новостям диска.
+    looks: LookPace {
+        settling: Duration::from_millis(10),
+        quiet: Duration::from_secs(3600),
+    },
     news_every: Duration::from_millis(40),
 };
 
@@ -509,4 +513,37 @@ fn a_disk_that_never_answers_is_not_waited_for() {
         let waited = began.elapsed();
         assert!(waited < Duration::from_secs(most), "{waited:?}");
     }
+}
+
+/// Файл застали посреди записи, и новости об этом не было. Читать его рано, а вернуться надо скоро, а не через тихий срок.
+#[test]
+fn a_file_met_half_written_asks_for_another_look() {
+    let directory = TempDir::new("home-half");
+    let path = directory.file(FILE_NAME);
+    let home = SettingsHome::load(WorkspaceStore::at(path.clone()), QUICK);
+    assert_eq!(home.look(), Found::Same);
+    for text in ["version = 2\n", "version = 2\nscale = \"150\"\n"] {
+        fs::write(&path, text).unwrap();
+        assert_eq!(home.look(), Found::Change, "ещё пишут");
+        assert_eq!(home.now().scale, UiScale::default());
+    }
+    assert_eq!(home.look(), Found::Same);
+    assert_eq!(home.now().scale, UiScale::Percent150, "улёгся и прочитан");
+    assert_eq!(home.look(), Found::Same);
+}
+
+/// Папка настроек на сетевом диске. О чужой записи система не расскажет, и ждать тихого срока нельзя: смотрят так часто, как будто новости идут.
+#[test]
+fn settings_on_a_network_folder_are_looked_at_without_news() {
+    let directory = TempDir::new("home-remote");
+    let _remote = crate::disk_news::deaf::Deaf::remote(directory.path());
+    let path = directory.file(FILE_NAME);
+    let home = SettingsHome::load(WorkspaceStore::at(path.clone()), QUICK);
+    let _keeper = SettingsKeeper::start(home.clone()).unwrap();
+    // Первые частые взгляды уже позади.
+    std::thread::sleep(QUICK.looks.settling * 20);
+    fs::write(&path, "version = 2\nscale = \"150\"\n").unwrap();
+    wait_for("чужая правка", || {
+        home.now().scale == UiScale::Percent150
+    });
 }

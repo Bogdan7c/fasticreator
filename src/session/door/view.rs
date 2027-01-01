@@ -1,10 +1,15 @@
 //! Всё о двери, что показывает окно настроек. Слов для человека здесь почти нет: их подбирает окно.
-use super::{Access, Connector, Deed, DoorDesk, gates::Gate, seconds_since_1970};
+use super::{
+    Access, Connector, Deed, DoorDesk,
+    gates::Gate,
+    roles::{self, Role},
+    seconds_since_1970,
+};
 use channel::{TurnedAway, Way};
-use kernel::{DiskFiles, FolderProblem, Rights};
+use kernel::{FolderProblem, Ruling};
 use protocol::{
     ClientId, ClientName, ConnectorId, Participant, Question, RefusalNote, Request, RequestId,
-    ServerMessage,
+    RuledRight, ServerMessage,
 };
 use std::{collections::BTreeMap, time::SystemTime};
 
@@ -13,12 +18,15 @@ pub struct DoorView {
     pub local: GateView,
     pub web: GateView,
     pub connectors: Vec<ConnectorView>,
+    pub roles: Vec<RoleView>,
     /// Вопросы, на которые ждут ответа владельца.
     pub questions: Vec<Question>,
     /// Кого не пустили, последние в конце. Незнакомая страница с её адресом — готовая просьба разрешить её.
     pub turned_away: Vec<TurnedAway>,
     /// Список коннекторов не прочитан: никого не пускают, и менять его нельзя.
     pub problem: Option<String>,
+    /// Номер показанного списка: правку по этому снимку принимают, только пока список тот же.
+    pub revision: u64,
 }
 
 /// Просьба и имя, которым владелец назвал программу: её собственным словам о себе верить незачем.
@@ -39,8 +47,14 @@ pub enum GateView {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ConnectorView {
     pub connector: Connector,
-    /// Права ступенью. `None` — составлены по-своему.
+    /// Свои права ступенью. `None` — составлены по-своему.
     pub access: Option<Access>,
+    /// Имя надетой роли.
+    pub role: Option<String>,
+    /// Ответ ядра по каждому праву: без решений об отдельных подключениях.
+    pub rulings: Vec<Ruling>,
+    /// Чем урезаны новые подключения: тем же, чем урезали какое-то из нынешних.
+    pub newcomers: Vec<RuledRight>,
     /// Папки из прав, которые не прочитались: разрешение на них не действует.
     pub problems: Vec<FolderProblem>,
     /// Кто сейчас подключён через него.
@@ -53,6 +67,13 @@ pub struct ConnectorView {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct RoleView {
+    pub role: Role,
+    /// Имена коннекторов, которые её носят.
+    pub worn_by: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct ClientView {
     pub id: ClientId,
     /// Как программа назвала себя сама. Это слова, а не доказательство.
@@ -61,6 +82,10 @@ pub struct ClientView {
     /// Страница, с которой пришёл браузер.
     pub page: Option<String>,
     pub since: SystemTime,
+    /// Что владелец решил об этом подключении.
+    pub rules: Vec<RuledRight>,
+    /// Ответ ядра по каждому праву этому подключению, с этими решениями.
+    pub rulings: Vec<Ruling>,
     /// В чём ей отказали.
     pub refusals: Vec<RefusalNote>,
 }
@@ -75,14 +100,34 @@ impl DoorDesk {
             .as_ref()
             .map(super::Watch::seen)
             .unwrap_or_default();
+        // Номер берут раньше списка: сменись список между ними, правка по такому снимку не пройдёт, а не пройдёт лишней.
+        let revision = self.admission.revision();
         let list = self.admission.list();
+        let roles = self.admission.roles();
+        let role_views = roles.iter().map(|role| {
+            let worn_by = list
+                .iter()
+                .filter(|one| one.role.as_ref() == Some(&role.id));
+            RoleView {
+                role: role.clone(),
+                worn_by: worn_by.map(|one| one.name.clone()).collect(),
+            }
+        });
+        let role_views = role_views.collect();
         let connectors = list.into_iter().map(|connector| {
             let id = &connector.id;
-            let rights = Rights::read(&DiskFiles, connector.grants.clone());
+            let rights = self.admission.rights(id);
+            let newcomers = self.watch.as_ref().and_then(|watch| {
+                let told = self.session.newcomer_rules(watch.owner, id);
+                told.ok()
+            });
             let seen_now = seen.get(id).copied().map(seconds_since_1970);
             ConnectorView {
-                access: Access::read(&connector.grants),
+                access: Access::read(&roles::own(&connector)),
+                role: roles::worn(&connector, &roles).map(|role| role.name.clone()),
                 problems: rights.problems().to_vec(),
+                rulings: self.host.rulings(id, rights),
+                newcomers: newcomers.unwrap_or_default(),
                 clients: clients.remove(id).unwrap_or_default(),
                 people: self
                     .watch
@@ -98,9 +143,11 @@ impl DoorDesk {
             local: view_of(&self.gates.local, |open| open.path().display().to_string()),
             web: view_of(&self.gates.web, |open| format!("ws://{}/", open.address())),
             connectors: connectors.collect(),
+            roles: role_views,
             questions,
             turned_away: self.door.turned_away(),
             problem: self.admission.problem(),
+            revision,
         }
     }
 
@@ -160,6 +207,15 @@ impl DoorDesk {
         }
     }
 
+    fn client_rulings(&self, client: ClientId) -> Vec<Ruling> {
+        let told = self.watch.as_ref().and_then(|watch| {
+            let told = self.session.client_rulings(watch.owner, client);
+            told.ok()
+        });
+        // Клиент мог только что уйти: показывать о нём нечего.
+        told.unwrap_or_default()
+    }
+
     fn clients_by_connector(
         &self,
         participants: &[Participant],
@@ -179,6 +235,8 @@ impl DoorDesk {
                 way: connection.way,
                 page: connection.page.map(|page| page.to_string()),
                 since: connection.since,
+                rules: known.rules.clone(),
+                rulings: self.client_rulings(id),
                 refusals: known.refusals.clone(),
             });
         }

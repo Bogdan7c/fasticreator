@@ -52,21 +52,34 @@ pub(super) fn record_button(ui: &mut Ui, voice: Option<&VoiceView>, config: &App
 pub(super) fn show_progress(
     painter: &Painter,
     stage: Rect,
-    voice: Option<&VoiceView>,
+    (voice, microphone_is_open): (Option<&VoiceView>, bool),
     config: &AppConfig,
 ) {
     let Some(voice) = voice else {
+        if microphone_is_open {
+            badge(painter, stage, "The microphone is still on…", config);
+        }
         return;
     };
     match voice.stage {
         VoiceStage::Preparing => badge(painter, stage, "Turning on the microphone…", config),
         VoiceStage::Counting(left) => countdown(painter, stage.center(), left, config),
+        // Пропажа важнее тишины: её ещё можно переговорить, если узнать сразу.
+        VoiceStage::Recording(_) if !voice.lost.is_none() => {
+            let lost = voice.lost.whole().as_secs_f64().max(0.01);
+            let elapsed = minutes(voice.elapsed.as_secs_f64());
+            let text = format!("Recording {elapsed} — {lost:.2} s lost");
+            badge(painter, stage, &text, config);
+        }
         VoiceStage::Recording(MicrophoneSound::Heard) => {
             let elapsed = format!("Recording {}", minutes(voice.elapsed.as_secs_f64()));
             badge(painter, stage, &elapsed, config);
         }
         VoiceStage::Recording(MicrophoneSound::Missing) => {
             badge(painter, stage, "No sound from the microphone", config);
+        }
+        VoiceStage::Saving if microphone_is_open => {
+            badge(painter, stage, "Turning off the microphone…", config);
         }
         VoiceStage::Saving => badge(painter, stage, "Saving the recording…", config),
     }

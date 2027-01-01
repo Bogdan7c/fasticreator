@@ -5,7 +5,7 @@ use super::{
     rows::{hint, number, row, switch, wide},
 };
 use crate::preferences::touched::Touched;
-use crate::widgets::deed::LeadsTo as _;
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::{
     config::AppConfig,
     engine::format_trials::Verdict,
@@ -281,11 +281,13 @@ fn processor_format(ui: &mut Ui, config: &AppConfig, wanted: &mut ProxySettings,
         config,
         &format!("{about}. Written by the processor, which is slower."),
     );
-    row(ui, config, "Encoder options", |knob| {
-        let field = TextEdit::singleline(&mut wanted.options)
-            .hint_text("profile=dnxhr_lb:pix_fmt=yuv422p")
-            .desired_width(COMBO_WIDTH);
-        knob.add(field);
+    deed::leading(ui, deed::OWNER_ONLY, |ui| {
+        row(ui, config, "Encoder options", |knob| {
+            let field = TextEdit::singleline(&mut wanted.options)
+                .hint_text("profile=dnxhr_lb:pix_fmt=yuv422p")
+                .desired_width(COMBO_WIDTH);
+            knob.add(field);
+        })
     });
     hint(
         ui,

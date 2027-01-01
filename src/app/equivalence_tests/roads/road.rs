@@ -39,7 +39,7 @@ const LATE: [&str; 2] = ["settings_changed", "shelf_changed"];
 const AUTHOR: &str = "программа";
 
 /// Права сверх правки монтажа: у службы рядом и у прямого вызова есть и инженерное, иначе прогонов и чистки кеша не сверить.
-const MORE: [Right; 10] = [
+const MORE: [Right; 11] = [
     Right::CompileShaders,
     Right::ReadSettings,
     Right::ChangeSettings,
@@ -49,6 +49,8 @@ const MORE: [Right; 10] = [
     Right::ReadDeep,
     Right::ReadFiles,
     Right::WriteFiles,
+    // Без него не тронуть и записей голоса, которые уже лежат на диске.
+    Right::Microphone,
     Right::Engineering,
 ];
 /// Те же права ключами, которыми их даёт человек, когда заводит коннектор. Инженерного среди них нет: ключа для него не бывает. Папка названа любая.

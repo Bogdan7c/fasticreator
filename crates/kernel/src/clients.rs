@@ -6,7 +6,7 @@ use crate::{
     limits::ClientLimits,
     operations::Operations,
     reasons,
-    rights::{Permit, Questions, Rights},
+    rights::{Effective, Permit, Personal, Questions, Warrant},
     time::Now,
 };
 use protocol::{
@@ -78,11 +78,15 @@ pub(crate) struct Client {
     pub turn: u64,
     pub presence: Presence,
     pub deliveries: Vec<Delivery>,
+    /// Что владелец решил об этом подключении поверх прав коннектора.
+    pub personal: Personal,
     pub questions: Questions,
     /// `None` — не подписан.
     pub mailbox: Option<Mailbox>,
     pub operations: Operations,
     pub gestures: BTreeMap<GestureId, Permit>,
+    /// Дела, которые служба продолжает по прежней просьбе этого клиента.
+    pub warrants: Vec<Warrant>,
     pub refusals: Refusals,
     pub bell: Bell,
 }
@@ -113,8 +117,8 @@ impl Client {
         self.presence == Presence::Here
     }
 
-    /// `rights` — нынешние права его коннектора.
-    pub fn eyes<'a>(&'a self, rights: &'a Rights, now: Now) -> Eyes<'a> {
+    /// `rights` — что ему сейчас можно: [`Accounts::effective`](crate::accounts::Accounts::effective).
+    pub fn eyes<'a>(&'a self, rights: Effective<'a>, now: Now) -> Eyes<'a> {
         Eyes {
             client: self.id,
             is_owner: self.is_owner(),
@@ -140,6 +144,7 @@ impl Client {
             },
             is_here: self.is_here(),
             grants,
+            rules: self.personal.rules(),
             refusals: self.refusals.notes(allowed),
         }
     }

@@ -1,6 +1,7 @@
 //! Чтение: снимок берут под замком вместе с номером события, а разбирают снаружи.
 use super::{
     Session,
+    branches::Branch,
     host::{Learned, ProjectTurn},
     lock::shielded,
     paging::{Paging, moved_if_forgotten},
@@ -8,7 +9,13 @@ use super::{
     saving::WorkVersion,
     state::{Ground, Inside, Released, Where, forgotten, named, told},
 };
-use crate::{clients::Link, detail::Detail, reasons, rights::Need, time::Now};
+use crate::{
+    clients::Link,
+    detail::Detail,
+    reasons,
+    rights::{Deed, Need},
+    time::Now,
+};
 use document::{
     editor::{Author, Basis, Direction, DocumentRevision, GestureDraft, GestureStamp, SaveState},
     model::{
@@ -118,7 +125,10 @@ type Asked = (Arc<Project>, Released);
 impl Inside {
     fn take(&mut self, link: Link, read: &Read, now: Now) -> Result<Taken, Refusal> {
         let variant = read.place.variant;
-        let need = Need::new(Right::ReadProject).in_variant(variant);
+        let deed = Deed::of("read", &(&read.place, read.state));
+        let need = Need::new(Right::ReadProject)
+            .in_variant(variant)
+            .for_deed(&deed);
         // Разрешение на чтение дальше этого замка не живёт: снимок уже снят.
         let _permit = self.hub.authorize(link, &need, now)?;
         let author = self.author_of(link)?;
@@ -217,12 +227,14 @@ impl Inside {
     fn admit_reading(
         &mut self,
         link: Link,
-        (reading, variant): (&Capability, VariantId),
+        (reading, read): (&Capability, &Read),
         now: Now,
     ) -> Result<(Frozen, EventNumber, Content), Refusal> {
+        let variant = read.place.variant;
+        let deed = Deed::of(&reading.id, &(&read.place, &read.input));
         let need = |right| match reading.acts_on {
-            ActsOn::OneVariant => Need::new(right).in_variant(variant),
-            ActsOn::Whole => Need::new(right),
+            ActsOn::OneVariant => Need::new(right).in_variant(variant).for_deed(&deed),
+            ActsOn::Whole => Need::new(right).for_deed(&deed),
         };
         for right in &reading.rights {
             let _permit = self.hub.authorize(link, &need(*right), now)?;
@@ -242,25 +254,27 @@ impl Inside {
 
     fn situation(&mut self, link: Link, now: Now) -> Result<Situation, Refusal> {
         let author = self.author_of(link)?;
-        let variant = self.chosen_by(link);
+        let shown = self.readable_choice(link, now)?;
         let snapshot = self.hub.snapshot(link, now)?;
         let hand = self.open_hand(link)?.map(|(_, hand)| OpenGesture {
             gesture: hand.gesture,
             number: hand.number,
         });
         let playback = snapshot.playback.into_iter();
-        let branch = self.branch(variant)?;
+        let branch = shown.map(|variant| self.branch(variant)).transpose()?;
+        let can_step =
+            |direction| branch.is_some_and(|branch| branch.editor.can_step(author, direction));
         let work = self.branches.work_version();
         Ok(Situation {
             work,
             project: self.world.project.clone(),
-            variant,
-            revision: branch.revision(),
+            variant: shown.unwrap_or(VariantId::MAIN),
+            revision: branch.map_or(Revision(0), Branch::revision),
             event: snapshot.event,
             file: self.file_state(),
             file_trouble: self.file_trouble.map(str::to_owned),
-            can_undo: branch.editor.can_step(author, Direction::Back),
-            can_redo: branch.editor.can_step(author, Direction::Forward),
+            can_undo: can_step(Direction::Back),
+            can_redo: can_step(Direction::Forward),
             gesture: hand,
             grants: snapshot.grants,
             jobs: snapshot.jobs,
@@ -274,6 +288,18 @@ impl Inside {
         })
     }
 
+    /// Ветка, о которой снимку состояния можно говорить: та, что клиент показывает, а закрыта она ему — главная. Закрыта и та —
+    /// ни о какой: версия и отмена чужой ветки тоже сведения о ней.
+    fn readable_choice(&mut self, link: Link, now: Now) -> Result<Option<VariantId>, Refusal> {
+        for variant in [self.chosen_by(link), VariantId::MAIN] {
+            let need = Need::new(Right::ReadProject).in_variant(variant);
+            if self.hub.lacks(link, [need], now)?.is_none() {
+                return Ok(Some(variant));
+            }
+        }
+        Ok(None)
+    }
+
     fn view(
         &mut self,
         link: Link,
@@ -284,7 +310,9 @@ impl Inside {
             Where::Named(variant) => variant,
             Where::Chosen => self.chosen_by(link),
         };
+        let deed = Deed::new("view", &variant.0);
         for need in self.site(link, variant, now)?.seeing() {
+            let need = need.for_deed(&deed);
             let _permit = self.hub.authorize(link, &need, now)?;
         }
         let hand = self.in_hand(link, variant)?;
@@ -427,8 +455,8 @@ impl Session {
                 .because(reasons::ONLY_ROOT)
                 .in_field("place"));
         }
-        let (frozen, event, content) = self
-            .within(|inside, now| inside.admit_reading(link, (reading, read.place.variant), now))?;
+        let (frozen, event, content) =
+            self.within(|inside, now| inside.admit_reading(link, (reading, read), now))?;
         let revision = frozen.revision;
         let port = &self.0.ports.readings;
         let asked = ReadingAsked {

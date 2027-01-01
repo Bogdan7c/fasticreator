@@ -313,6 +313,11 @@ impl Watching {
         })
     }
 
+    /// Закончил ли приёмник: ни писать, ни менять в папке он больше ничего не будет.
+    pub fn is_over(&self) -> bool {
+        self.0.line().is_closed
+    }
+
     fn wait(&self, patience: Duration, is_done: impl Fn(&Line) -> bool) -> bool {
         // `None` — срока нет: столько часы не насчитают.
         let deadline = Instant::now().checked_add(patience);

@@ -208,7 +208,7 @@ fn trouble_is_noticed_without_being_asked() {
     });
 }
 
-/// Пока никому ничего не нужно, поток спит до зова: записи есть, а проходов нет.
+/// Пока никому ничего не нужно, поток спит до зова.
 #[test]
 fn nobody_interested_means_no_work() {
     let mut settings = quiet();
@@ -224,14 +224,8 @@ fn nobody_interested_means_no_work() {
     }
     let stand = stand(settings);
     std::thread::sleep(ms(1300));
-    // Скорость считает только проход, и за секунду их обязано было не быть.
-    let status = stand.flight.status();
-    assert_eq!(status.cost, recorder::Cost::default());
-    let lacks = status
-        .unavailable
-        .iter()
-        .any(|one| one.metric == recorder::Metric::Rates);
-    assert!(lacks);
+    // Что проходов при этом нет вовсе, проверяет `asleep.rs`.
+    assert_eq!(stand.flight.status().cost, recorder::Cost::default());
     // А просьба будит его.
     stand.flight.trigger(TriggerKind::Manual);
     wait_until("просьба услышана", || {

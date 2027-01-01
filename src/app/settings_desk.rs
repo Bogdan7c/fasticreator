@@ -41,7 +41,8 @@ impl EditorApp {
             .then(|| self.diagnostics_view(ui.ctx()));
         let door =
             (self.state.settings.page == SettingsPage::Connections).then(|| self.door_view());
-        if door.is_some() {
+        if let Some(door) = &door {
+            self.state.settings.connections.seen = Some(door.revision);
             // Сроки и последние дела идут и без движения мыши.
             let every = self.config.background.diagnostics_interval;
             ui.ctx().request_repaint_after(every);
@@ -161,10 +162,12 @@ impl EditorApp {
     pub(super) fn change_settings(&mut self, edit: impl FnOnce(&mut WorkspaceSettings)) {
         let cause = self.settings_signature();
         #[cfg(test)]
-        super::reached::note("settings.set");
+        let before = self.workspace.settings().clone();
         let home = self.workspace.home();
         home.change_as_owner(cause, self.workspace.settings(), edit);
         self.follow_settings();
+        #[cfg(test)]
+        super::reached::note_settings(&before, self.workspace.settings());
     }
 
     /// То же для раздела, который панель отдаёт целиком: из него берут только то, что человек тронул. Сличают с тем, что ему
@@ -178,12 +181,14 @@ impl EditorApp {
         *section(&mut shown) = touched.shown;
         let cause = self.settings_signature();
         #[cfg(test)]
-        super::reached::note("settings.set");
+        let before = self.workspace.settings().clone();
         let home = self.workspace.home();
         home.change_as_owner(cause, &shown, |own| {
             *section(own) = touched.wanted;
         });
         self.follow_settings();
+        #[cfg(test)]
+        super::reached::note_settings(&before, self.workspace.settings());
     }
 
     /// Одна на всё движение руки: ползунок меняет настройку каждый кадр, а операция у этого одна.
@@ -302,6 +307,7 @@ impl EditorApp {
             SettingsAction::SetMotionSeconds(seconds) => {
                 self.change_settings(|own| own.motion_seconds = seconds);
             }
+            SettingsAction::SetVoice(voice) => self.change_section(voice, |own| &mut own.voice),
             SettingsAction::SetTracking(tracking) => {
                 self.change_section(tracking, |own| &mut own.tracking);
             }

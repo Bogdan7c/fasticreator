@@ -9,7 +9,7 @@
 //! перечень пунктов и выбор пользователя.
 
 // Импортируем всплывающую панель egui: она открывается по нажатию кнопки и закрывается сама.
-use crate::widgets::deed::LeadsTo as _;
+use crate::widgets::deed::{self, LeadsTo as _};
 use egui::containers::menu::SubMenu;
 use egui::{Popup, PopupCloseBehavior, Ui};
 use std::path::{Path, PathBuf};
@@ -146,7 +146,7 @@ pub fn show(
         menu_separator(ui, config);
         // Строка автоматического сохранения с переключателем.
         if menu_switch_row(ui, "Autosave", autosave, config)
-            .leads_to(&["settings.set"])
+            .leads_to(deed::OWNER_ONLY)
             .clicked()
         {
             // Запоминаем выбранный пункт.

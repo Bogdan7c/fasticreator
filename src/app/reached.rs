@@ -2,7 +2,12 @@
 //!
 //! Записывают это двери, через которые окно правит документ, заказывает работы и меняет настройки, полки и ветки: их немного, и мимо них оно до ядра не
 //! доходит. Окно проверки рисует и исполняет в одном потоке, поэтому записи соседних проверок не смешиваются.
-use crate::{editor::EditorCommand, shelves::Deed, state::player::TransportAction};
+use crate::{
+    editor::EditorCommand,
+    shelves::Deed,
+    state::player::TransportAction,
+    workspace::{WorkspaceSettings, changed_settings},
+};
 use operations::Operation;
 use std::{cell::RefCell, collections::BTreeSet};
 
@@ -21,6 +26,20 @@ pub(super) fn note_command(command: &EditorCommand) {
         commands.iter().for_each(note_command);
     } else {
         note(Operation::write(command).name());
+    }
+}
+
+/// Так в журнале названа настройка, которую меняет только человек за окном: программе до неё не достучаться, и имени у неё нет.
+pub(super) const OWNER_ONLY: &str = "(решает только владелец)";
+
+/// Окно сменило настройки: какие именно, видно по ним самим.
+pub(super) fn note_settings(before: &WorkspaceSettings, now: &WorkspaceSettings) {
+    for setting in changed_settings(before, now) {
+        note(if setting.is_closed() {
+            OWNER_ONLY
+        } else {
+            "settings.set"
+        });
     }
 }
 

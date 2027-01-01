@@ -7,6 +7,7 @@ mod completing;
 mod copies;
 mod downloads;
 mod drafts_kept;
+mod early;
 mod effect_checks;
 mod endings;
 mod files;
@@ -17,6 +18,7 @@ mod hands;
 mod hearing;
 mod importing;
 mod masks;
+mod matching;
 mod moved_footage;
 mod objects;
 mod orders;
@@ -33,6 +35,7 @@ mod sound;
 mod speech;
 mod stands;
 mod steady;
+mod unfinished;
 mod voices;
 
 use super::{
@@ -120,6 +123,25 @@ struct Bench {
     /// Настройки, какими их видят службы.
     chosen: Arc<Mutex<Chosen>>,
     asked: std::cell::Cell<u32>,
+}
+
+fn allowing(rights: &[Right]) -> Rights {
+    let grants = rights.iter().map(|right| Grant {
+        right: *right,
+        decision: Decision::Allow,
+        scope: anywhere(*right),
+    });
+    Rights::read(&DiskFiles, grants.collect())
+}
+
+/// Права на файлы всегда выдают на папку, поэтому проверкам им названа вся файловая система.
+fn anywhere(right: Right) -> Scope {
+    let mut scope = Scope::default();
+    if kernel::names_a_place(right) {
+        let root = std::path::absolute("/").unwrap();
+        scope.folders = vec![root.display().to_string()];
+    }
+    scope
 }
 
 impl Bench {
@@ -303,15 +325,20 @@ impl Bench {
         }
     }
 
+    /// Ждёт, пока тот, кто несёт отложенное, кончит свой заход. Заход, начатый раньше перемены на диске, мог посмотреть на файл ещё
+    /// до неё, а лечь уже после.
+    fn nothing_is_being_handed_in(&self) {
+        let deadline = Instant::now() + PATIENCE;
+        let row = self.engine.works.row.as_ref().unwrap();
+        while row.crew().handed_in().is_some() {
+            assert!(Instant::now() < deadline, "отложенное всё несут");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
     fn guest(&self, name: &str, rights: &[Right]) -> Link {
         let connector = ConnectorId::new(name).unwrap();
-        let grants = rights.iter().map(|right| Grant {
-            right: *right,
-            decision: Decision::Allow,
-            scope: Scope::default(),
-        });
-        let rights = Rights::read(&DiskFiles, grants.collect());
-        self.host.load_rights(&connector, rights).unwrap();
+        self.host.load_rights(&connector, allowing(rights)).unwrap();
         let joined = self.host.session().connect(Arrival {
             greeting: Greeting {
                 version: protocol::VERSION,
@@ -324,6 +351,12 @@ impl Bench {
             deliveries: Vec::new(),
         });
         joined.unwrap().link
+    }
+
+    /// Права коннектора с этого мига: ровно эти.
+    fn gives(&self, name: &str, rights: &[Right]) {
+        let connector = ConnectorId::new(name).unwrap();
+        self.host.set_rights(&connector, allowing(rights));
     }
 
     fn acts(&self, link: Link, action: &str, input: Value) -> Result<Value, Refusal> {

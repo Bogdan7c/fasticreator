@@ -15,6 +15,7 @@ Binding contract: `docs/core/contracts.md` §8 "Настройки". For outside
 5. In doubt choose the more closed audience: what opens access, writes or erases by itself, watches the person, or needs a warning is `owner_only`.
 
 ## Invariants
+- A setting that changes how or how much the program computes (speed, memory, spare), not what comes out, gets `.engineering()` (on the field or the whole section): changing it from outside also needs `Right::Engineering`; test `only_the_course_of_computation_asks_for_the_engineering_right` in `registry.rs`.
 - Settings are not the project: no history, no undo, no document revision. Own version, counted from the start of the program, grows only from changes of open settings.
 - Nothing speaks about closed settings or about paths the client may not see: answers, events, refusals, journal. Refusals name the setting, never a value.
 - Owner's silly number goes to the edge; a client gets `settings.out_of_range`. All or nothing.
@@ -30,3 +31,4 @@ Binding contract: `docs/core/contracts.md` §8 "Настройки". For outside
 
 ## Tests
 `src/app/door_tests/settings.rs` and `settings/at_the_window.rs` (real socket + live window), `src/app/ending_tests.rs` (window as a process), `tests/serve_settings.rs` (real processes, one file), `src/workspace/{home/tests,file_tests,tests}.rs`, `registry.rs`, `tests/guide.rs` (dialog `with the settings`). A window under test does not start the keeper thread: call `app.keep_settings()` when the test needs the file, the news or another program, and `shut_down()` + `settings_home()` + `write_last` when it needs the end.
+- `SettingsKeeper` sleeps until news of the folder (`mem:core`, Rest), a deadline of a write, or `quiet_check_interval` (10 s; on a network disk the settling pace instead). `Known.looks` decides when to look; `DiskNews::keep` is called without any lock that `ring` takes.

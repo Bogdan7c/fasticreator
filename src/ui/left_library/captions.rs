@@ -9,24 +9,26 @@ mod making;
 mod music;
 mod selected;
 
-use super::{LibraryAction, TranscriptAction, creative, labelled_icon_button};
+use super::{LibraryAction, TranscriptAction, creative, labelled_icon_button, labelled_icon_width};
 use crate::config::AppConfig;
 use crate::spoken::TranscriptLine;
 use crate::state::UiState;
 use crate::state::transcript::{SpeechClips, SpeechModelView, TranscriptStage, TranscriptView};
 use crate::theme::shape::BUTTON_HEIGHT;
 use crate::ui::notices;
-use crate::widgets::button::{ButtonLook, labelled_button};
+use crate::widgets::button::{ButtonLook, button_width, fitting_button};
 use crate::widgets::control::{Availability, Selection};
 use crate::widgets::deed::{self, LeadsTo as _};
 use crate::widgets::icons::IconKind;
 use crate::widgets::menu::menu_choice_row;
-use egui::{Align, Layout, Popup, ProgressBar, ScrollArea, Ui};
+use egui::{Align, Id, Layout, Popup, ProgressBar, ScrollArea, Ui};
 use lines::Shown;
 
 /// Пояснение самой многословной модели помещается целиком.
 const MODEL_MENU_WIDTH: f32 = 280.0;
 const PROGRESS_HEIGHT: f32 = 6.0;
+/// Поле под полосой у нижнего края.
+const BAR_GAP: f32 = 8.0;
 
 pub(super) fn show(
     ui: &mut Ui,
@@ -39,11 +41,19 @@ pub(super) fn show(
     let selected = state.speech_selection.words(&state.transcript.lines);
     let gaps = state.transcript.gaps.as_ref();
     // Полоса снизу не сдвигает строк: по ним ещё щёлкают.
-    let bar = match (gaps, &selected) {
+    let usual = match (gaps, &selected) {
         (Some(_), _) => gaps::HEIGHT,
         (None, Some(_)) => selected::HEIGHT,
         (None, None) => 0.0,
     };
+    // В узкой панели строки полосы переносятся и она выше обычной. Высоту знают только после рисования, поэтому берут
+    // ту, что вышла кадр назад.
+    let seen = ui.id().with(("captions bar", gaps.is_some()));
+    let bar = ui.data(|data| data.get_temp::<f32>(seen));
+    let bar = bar.map_or(
+        usual,
+        |seen| if usual > 0.0 { seen.max(usual) } else { 0.0 },
+    );
     let height = (ui.available_height() - bar).max(0.0);
     ScrollArea::vertical()
         .max_height(height)
@@ -72,10 +82,21 @@ pub(super) fn show(
             }
             lines::show(list, lines, Shown::All, state, config, actions);
         });
+    let top = ui.min_rect().bottom();
     if let Some(gaps) = gaps {
         gaps::show(ui, gaps, state, config, actions);
     } else if let Some(words) = selected {
         selected::show(ui, &words, state, config, actions);
+    }
+    remember_height(ui, seen, ui.min_rect().bottom() - top + BAR_GAP);
+}
+
+/// Запоминает высоту полосы для следующего кадра и просит его, если она изменилась.
+fn remember_height(ui: &Ui, seen: Id, height: f32) {
+    let before = ui.data(|data| data.get_temp::<f32>(seen));
+    if before != Some(height) {
+        ui.data_mut(|data| data.insert_temp(seen, height));
+        ui.ctx().request_repaint();
     }
 }
 
@@ -92,33 +113,52 @@ fn is_found(line: &TranscriptLine, search: &str) -> bool {
     search.is_empty() || line.text.to_lowercase().contains(search)
 }
 
-/// Кнопка субтитра слева, выбор модели речи справа.
+/// Кнопка субтитра слева, выбор модели речи справа. Не помещаются рядом — выбор уходит на свою строку.
 fn header(ui: &mut Ui, state: &UiState, config: &AppConfig, actions: &mut Vec<LibraryAction>) {
-    ui.horizontal(|row| {
+    let transcript = &state.transcript;
+    let chosen = transcript.models.get(transcript.chosen);
+    let needed = chosen.map(|chosen| labelled_icon_width(ui, &chosen.name, config));
+    let fits = ui.horizontal(|row| {
         creative::subtitle_button(row, state, config, actions);
-        let transcript = &state.transcript;
-        row.with_layout(Layout::right_to_left(Align::Center), |row| {
-            let Some(chosen) = transcript.models.get(transcript.chosen) else {
-                return;
-            };
-            let button = labelled_icon_button(row, IconKind::MoveDown, &chosen.name, config)
-                .on_hover_text("Speech model");
-            Popup::menu(&button).show(|menu| {
-                menu.set_min_width(MODEL_MENU_WIDTH);
-                for (index, model) in transcript.models.iter().enumerate() {
-                    let selection = Selection::of(index == transcript.chosen);
-                    let detail = model_detail(model);
-                    let row = menu_choice_row(menu, &model.name, &detail, selection, config)
-                        .leads_to(&["settings.set"]);
-                    if row.clicked() {
-                        let choose = TranscriptAction::ChooseModel(model.id.clone());
-                        actions.push(LibraryAction::Transcript(choose));
-                    }
-                }
+        let fits = needed.is_none_or(|needed| row.available_width() >= needed);
+        if fits {
+            row.with_layout(Layout::right_to_left(Align::Center), |row| {
+                model_choice(row, transcript, config, actions);
             });
-        });
+        }
+        fits
     });
+    if !fits.inner {
+        ui.horizontal(|row| model_choice(row, transcript, config, actions));
+    }
     ui.add_space(8.0);
+}
+
+/// Кнопка с именем модели речи и меню выбора.
+fn model_choice(
+    row: &mut Ui,
+    transcript: &TranscriptView,
+    config: &AppConfig,
+    actions: &mut Vec<LibraryAction>,
+) {
+    let Some(chosen) = transcript.models.get(transcript.chosen) else {
+        return;
+    };
+    let button = labelled_icon_button(row, IconKind::MoveDown, &chosen.name, config)
+        .on_hover_text("Speech model");
+    Popup::menu(&button).show(|menu| {
+        menu.set_min_width(MODEL_MENU_WIDTH);
+        for (index, model) in transcript.models.iter().enumerate() {
+            let selection = Selection::of(index == transcript.chosen);
+            let detail = model_detail(model);
+            let row = menu_choice_row(menu, &model.name, &detail, selection, config)
+                .leads_to(deed::OWNER_ONLY);
+            if row.clicked() {
+                let choose = TranscriptAction::ChooseModel(model.id.clone());
+                actions.push(LibraryAction::Transcript(choose));
+            }
+        }
+    });
 }
 
 /// Чем модель хороша и во что обойдётся.
@@ -243,7 +283,7 @@ fn start_button(ui: &mut Ui, transcript: &TranscriptView, config: &AppConfig) ->
 }
 
 fn button(ui: &mut Ui, label: &str, look: ButtonLook, config: &AppConfig) -> bool {
-    labelled_button(ui, None, label, look, Availability::enabled(), config).clicked()
+    fitting_button(ui, label, look, Availability::enabled(), config).clicked()
 }
 
 fn progress_bar(ui: &mut Ui, share: f32, config: &AppConfig) {
@@ -256,13 +296,18 @@ fn progress_bar(ui: &mut Ui, share: f32, config: &AppConfig) {
 
 /// Слова о ходе работы и кнопка, которая её прекращает. Отвечает, нажата ли кнопка.
 fn progress_row(ui: &mut Ui, text: &str, stop: &str, config: &AppConfig) -> bool {
+    let needed = button_width(ui, stop);
     let row = ui.horizontal(|row| {
         // Иначе слова прижмутся к верху строки, не дождавшись высоты кнопки.
         row.set_min_height(BUTTON_HEIGHT);
         row.colored_label(config.theme.text_secondary, text);
-        let layout = Layout::right_to_left(Align::Center);
-        row.with_layout(layout, |row| button(row, stop, ButtonLook::Raised, config))
-            .inner
+        (row.available_width() >= needed).then(|| {
+            let layout = Layout::right_to_left(Align::Center);
+            row.with_layout(layout, |row| button(row, stop, ButtonLook::Raised, config))
+                .inner
+        })
     });
+    // Не поместилась рядом со словами — стоит под ними.
     row.inner
+        .unwrap_or_else(|| button(ui, stop, ButtonLook::Raised, config))
 }

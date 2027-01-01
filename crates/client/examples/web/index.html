@@ -128,13 +128,15 @@ let isStale = false;
 
 async function read() {
   const { situation } = await editor.ask("situation", {});
-  revision = situation.revision;
-  show("revision", revision);
   show("file", situation.file.replaceAll("_", " "));
   show("rights", situation.grants.filter((one) => one.decision !== "deny").map((one) => one.right).join(", ") || "none");
   heard = Math.max(heard, situation.event);
   seen = situation.event;
   const { page } = await editor.ask("read", { query: "project.get", place: PLACE });
+  // Версию называет тот же ответ, что и счётчики: между двумя чтениями могла выйти правка, и версия из первого оказалась бы
+  // старее того, что уже на странице, — а от неё человек и правит.
+  revision = page.revision;
+  show("revision", revision);
   show("duration", page.items.duration);
   show("clips", page.items.counts.clips);
   show("markers", page.items.counts.markers);
