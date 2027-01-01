@@ -55,7 +55,7 @@ use crate::model::motion::Edge;
 use crate::model::motion_blur::{ClipBlur, ShutterAngle};
 use crate::model::project::{
     Clip, ClipEdge, ClipEnds, ClipFades, ClipPace, EndLengths, EndMarks, Material, MotionEdit,
-    PathEdit, PlaceAxes, Project, SequenceId, SourceEdit, Speed, TakePlace, Track,
+    OtherTakes, PathEdit, PlaceAxes, Project, SequenceId, SourceEdit, Speed, TakePlace, Track,
     TrackEffectChange, TrackKind, TrackState,
 };
 use crate::model::settings::{FrameRate, SettingsEdit};
@@ -816,7 +816,10 @@ fn voice_take(document: &Project, dice: &mut Dice) -> EditorCommand {
             timeline: TimeRange::new(frame(from), frame(to)).unwrap(),
             source_start,
         },
-        older: document.voice_takes(super::voice_recording::is_take),
+        takes: OtherTakes {
+            older: document.voice_takes(super::voice_recording::is_take),
+            newer: Vec::new(),
+        },
     }
 }
 

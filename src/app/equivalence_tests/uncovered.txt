@@ -27,7 +27,6 @@ clip.set_speed_rendering	ещё не сделано
 clip.set_speeds	ещё не сделано
 clip.stand_beside	ещё не сделано
 clip.trim	ещё не сделано
-clip.trim_to	ещё не сделано
 clip.unlink	ещё не сделано
 copies.add	ещё не сделано
 copies.add_zone	ещё не сделано
@@ -66,7 +65,6 @@ format.remove	ещё не сделано
 format.rename	ещё не сделано
 format.set_zone	ещё не сделано
 graphic.add_drawing	ещё не сделано
-graphic.break_apart	ещё не сделано
 graphic.make_independent	ещё не сделано
 graphic.place_rows	ещё не сделано
 graphic.remove	ещё не сделано
@@ -113,6 +111,7 @@ mask.show_object	ещё не сделано
 material.place	ещё не сделано
 media.add	ещё не сделано
 media.fix_speech	ещё не сделано
+media.recognize	нет пути в окне
 media.relink	ещё не сделано
 media.renew	нет пути в окне
 media.set_color	ещё не сделано

@@ -8,6 +8,7 @@ use super::{
     time::{Length, SourceMoment},
 };
 use crate::{fault::Fault, reasons, refusals::fault_of_model};
+use document::file_stamp::ContentMark as ModelMark;
 use document::model::{
     media::{FileContent as ModelContent, MediaSourceSpec, MediaStreams},
     settings::{FrameRate as ModelRate, FrameSize as ModelSize},
@@ -154,6 +155,9 @@ pub struct MediaFile {
     #[serde(default, skip_serializing_if = "is_default")]
     #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub color: SourceColor,
+    /// Примета содержимого. Не названа — её снимет сам редактор.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<ContentMark>,
 }
 
 impl Wire for MediaFile {
@@ -166,7 +170,8 @@ impl Wire for MediaFile {
         };
         let duration = field!(around, self.duration, "duration");
         let mut spec = MediaSourceSpec::new(&self.name, streams, duration)
-            .with_color(field!(around, self.color, "color"));
+            .with_color(field!(around, self.color, "color"))
+            .with_mark(field!(around, self.content, "content"));
         if let Some(path) = &self.path {
             spec = spec.with_path(path);
         }
@@ -194,6 +199,7 @@ impl Wire for MediaFile {
             frame_rate: Wire::write(&model.frame_rate()),
             is_still: model.is_still(),
             color: SourceColor::write(&model.color()),
+            content: Wire::write(&model.mark()),
         }
     }
 }
@@ -215,6 +221,27 @@ pub struct FileContent {
     pub frame_size: Option<FrameSize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame_rate: Option<FrameRate>,
+    /// Примета содержимого. Не названа — её снимет сам редактор.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<ContentMark>,
+}
+
+/// Примета содержимого файла: размер в байтах, дефис и 32 шестнадцатеричных знака. У переехавшего файла она та же, у другого под прежним именем — другая.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(transparent)]
+pub struct ContentMark(#[schemars(regex(pattern = "^[0-9]+-[0-9a-f]{32}$"))] String);
+
+impl Wire for ContentMark {
+    type Model = ModelMark;
+
+    fn read(self, _: &Around<'_>) -> Result<ModelMark, Fault> {
+        let wrong = |_| Fault::new(reasons::VALUE_OUT_OF_RANGE);
+        self.0.parse().map_err(wrong)
+    }
+
+    fn write(model: &ModelMark) -> Self {
+        Self(model.to_string())
+    }
 }
 
 impl Wire for FileContent {
@@ -233,7 +260,7 @@ impl Wire for FileContent {
         if let Some(rate) = field!(around, self.frame_rate, "frame_rate") {
             content = content.with_frame_rate(rate);
         }
-        Ok(content)
+        Ok(content.with_mark(field!(around, self.content, "content")))
     }
 
     fn write(model: &ModelContent) -> Self {
@@ -243,6 +270,7 @@ impl Wire for FileContent {
             duration: Wire::write(&model.duration()),
             frame_size: Wire::write(&model.frame_size()),
             frame_rate: Wire::write(&model.frame_rate()),
+            content: Wire::write(&model.mark()),
         }
     }
 }

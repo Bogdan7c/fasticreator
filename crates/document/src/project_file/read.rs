@@ -27,6 +27,7 @@ use super::steadiness::steadiness_of;
 use super::tables::table_of;
 use super::text::text_presentation_of;
 use super::tracking::{FollowFile, follow_of, object_of};
+use crate::file_stamp::ContentMark;
 use crate::model::blend::BlendMode;
 use crate::model::copies::{Copies, ZoneNumber};
 use crate::model::keyframe::StyleParameter;
@@ -487,7 +488,13 @@ fn source_of(file: &SourceFile, shelf: &Shelf) -> Result<SourceRestore, LoadErro
         corrections: effects_of(&file.corrections, &[], shelf)?,
         // Путь к файлу материала, если он записан.
         asset_path: file.path.clone(),
+        content: [&file.content, &file.first_content].map(|text| mark_of(text.as_deref())),
     })
+}
+
+/// Испорченная примета — то же, что неизвестная: снимут её заново, и терять из-за неё проект незачем.
+fn mark_of(text: Option<&str>) -> Option<ContentMark> {
+    text?.parse().ok()
 }
 
 /// Неизвестное имя — отказ: молча показать съёмку серой хуже, чем назвать причину.

@@ -1,12 +1,14 @@
 //! Файл переписали под прежним именем: что становится другим, что остаётся и как это уживается с отменой.
 #![allow(clippy::unwrap_used)]
 use super::*;
+use crate::file_stamp::ContentMark;
 use crate::model::{
     ids::MediaId,
     media::{FileContent, MediaContentKey, MediaSource, MediaStreams},
     project::{Clip, GapPolicy, LinkPolicy, Place, Sides},
     source_color::SourceColor,
 };
+use crate::test_support::TempDir;
 
 /// Двадцатисекундный ролик, из которого монтаж берёт секунды со второй по шестую.
 struct Desk {
@@ -225,4 +227,95 @@ fn branches_that_both_saw_it_agree_on_the_later_look() {
         let merged = Sides { base, ours, theirs }.merge(&Default::default());
         assert_eq!(key(&merged.unwrap()), key(&later));
     }
+}
+
+/// Примета файла, в котором лежит это.
+fn mark(content: &str) -> ContentMark {
+    let folder = TempDir::new("content-of-a-source");
+    let file = folder.file("film.mp4");
+    std::fs::write(&file, content).unwrap();
+    ContentMark::at(&file).unwrap()
+}
+
+impl Desk {
+    /// Так примету старого проекта дописывает служба.
+    fn recognize(&mut self, mark: ContentMark) {
+        let media = self.film;
+        let stand = self
+            .editor
+            .standpoint(Author::OWNER, self.editor.revision());
+        let prepared = stand.unwrap().prepare(Place::MAIN, &[], |batch| {
+            batch.take(EditorCommand::RecognizeMediaSource { media, mark })?;
+            Ok::<_, CommandError>(())
+        });
+        let (ready, ()) = prepared.unwrap();
+        let released = self.editor.release_beside_history(ready, &Signature::OWNER);
+        released.unwrap();
+    }
+
+    fn known(&self) -> [Option<ContentMark>; 2] {
+        let source = self.source();
+        [source.content_mark(), source.first_content_mark()]
+    }
+}
+
+/// Примета дописана старому проекту: он тот же, сохранять нечего, и посчитанное по файлу верно. Отмена правок её не трогает, а известную вторым взглядом не сменить.
+#[test]
+fn an_old_project_learns_the_content_of_its_file_silently() {
+    let mut desk = desk();
+    assert_eq!(desk.known(), [None; 2]);
+    desk.trim_to(3.0);
+    let content = desk.content();
+    let (film, other) = (mark("film"), mark("other"));
+    desk.recognize(film);
+    assert_eq!(desk.known(), [Some(film); 2]);
+    assert_eq!(desk.content(), content);
+    desk.undo();
+    assert_eq!(desk.known(), [Some(film); 2]);
+    desk.redo();
+    assert_eq!(desk.known(), [Some(film); 2]);
+    desk.recognize(other);
+    assert_eq!(desk.known(), [Some(film); 2]);
+    let untouched = self::desk();
+    let mut seen = self::desk();
+    seen.recognize(film);
+    assert_eq!(seen.editor.document(), untouched.editor.document());
+    assert_eq!(seen.editor.has_unsaved(), Some(false));
+}
+
+/// Файл переписали: нынешняя примета новая, а каким его увидели впервые, помнят. Прочесть не вышло — нынешнюю не знают. И то и другое переживает отмену и файл проекта.
+#[test]
+fn another_content_is_remembered_beside_the_first_one() {
+    let mut desk = desk();
+    let (film, other) = (mark("film"), mark("other"));
+    desk.recognize(film);
+    desk.trim_to(3.0);
+    desk.renew(Some(content(20.0).with_mark(Some(other))));
+    assert_eq!(desk.known(), [Some(other), Some(film)]);
+    desk.undo();
+    assert_eq!(desk.known(), [Some(other), Some(film)]);
+    let written = crate::project_file::encode(desk.editor.document()).unwrap();
+    let read = crate::project_file::decode(&written).unwrap();
+    let source = read.media_source(desk.film).unwrap();
+    assert_eq!(source.content_mark(), Some(other));
+    assert_eq!(source.first_content_mark(), Some(film));
+    desk.renew(None);
+    assert_eq!(desk.known(), [None, Some(film)]);
+    desk.renew(Some(content(20.0).with_mark(Some(film))));
+    assert_eq!(desk.known(), [Some(film); 2]);
+}
+
+/// Указали другой файл: что в нём, ещё не знают. Отмена возвращает прежний вместе с приметой.
+#[test]
+fn a_relinked_file_is_unknown_until_it_is_read() {
+    let mut desk = desk();
+    let film = mark("film");
+    desk.recognize(film);
+    desk.edit(EditorCommand::RelinkMediaSource {
+        media: desk.film,
+        path: "/films/moved.mp4".to_owned(),
+    });
+    assert_eq!(desk.known(), [None, Some(film)]);
+    desk.undo();
+    assert_eq!(desk.known(), [Some(film); 2]);
 }

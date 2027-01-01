@@ -4,7 +4,7 @@ use crate::wire::{
     graphics::MediaRemovalPolicy,
     ids::{ClipRef, FormatRef, MediaRef, TableRef},
     is_default,
-    media::{FileContent, FrameSize, MediaFile, SourceColor, SpeechFix},
+    media::{ContentMark, FileContent, FrameSize, MediaFile, SourceColor, SpeechFix},
     project::{FrameFit, PlacePart, SafeZone, Settings},
     tables::{DecimalMark, NewTable, Sheet, TableFile},
     time::Span,
@@ -63,6 +63,15 @@ operations! {
         }
         refuses [MEDIA_FRAME_WITHOUT_PICTURE, MEDIA_HAS_NO_LENGTH, MEDIA_HAS_NO_STREAMS]
         example { "media": "media:1", "file": { "has_audio": true, "duration": "9s" } };
+
+        /// Записывает примету содержимого файла, которой в проекте ещё не было: по ней потом видно, что посчитано по другому видео. Известную не меняет. Файл при этом тот же, и
+        /// посчитанное по нему остаётся верным.
+        "media.recognize" RecognizeMedia {
+            media: MediaRef,
+            content: ContentMark,
+        }
+        refuses [VALUE_OUT_OF_RANGE]
+        example { "media": "media:1", "content": "10485760-00112233445566778899aabbccddeeff" };
 
         /// Назначает файлам профиль цвета. Изменятся все их клипы.
         "media.set_color" SetMediaColor {

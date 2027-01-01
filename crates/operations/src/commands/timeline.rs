@@ -64,13 +64,16 @@ operations! {
             "place": { "track": "track:1" }
         };
 
-        /// Ставит записанный голос: файл в библиотеку, клип на монтаж, прежние дубли под ним выключает.
+        /// Ставит записанный голос: файл в библиотеку, клип на монтаж, прежние дубли под ним выключает, а под сказанными позже выключает его.
         "voice.add_take" AddVoiceTake {
             file: MediaFile,
             place: TakePlace,
             /// Дубли, которые новый заменяет.
             #[serde(default, skip_serializing_if = "Vec::is_empty")]
             older: Vec<ClipRef>,
+            /// Дубли, которые сказали позже него: под ними он молчит.
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            newer: Vec<ClipRef>,
         }
         refuses [
             CLIP_SOURCE_BEFORE_START, MEDIA_FRAME_WITHOUT_PICTURE, MEDIA_HAS_NO_LENGTH, MEDIA_HAS_NO_STREAM,

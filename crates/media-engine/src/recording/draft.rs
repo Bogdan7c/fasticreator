@@ -1,6 +1,8 @@
 //! Рабочий файл записи. Звук в него только дописывают в конец, а размеры в заголовке меняют отдельно и только по тому, что диск уже подтвердил: чем бы запись ни кончилась, обещанное
 //! заголовком в файле есть.
-use super::wav::{HEADER_BYTES, LARGEST_SAMPLES, SAMPLE_BYTES, after_mark, header, mark};
+use super::wav::{
+    HEADER_BYTES, LARGEST_SAMPLES, SAMPLE_BYTES, after_mark, begins_as_ours, header, mark,
+};
 use crate::error::{EngineError, Result};
 use free_place::FileIdentity;
 use std::{
@@ -137,12 +139,14 @@ pub(super) enum Broken {
     Append(EngineError),
     /// Не подтвердилось. Диск мог потерять всё после прошлого подтверждения, и второй раз его уже не спросишь: повторный вопрос отвечает «хорошо», ничего не сделав.
     Confirm(EngineError),
+    /// Файл обрезали или дописали со стороны, не подменяя его самого. Верить можно только уцелевшему началу.
+    Spoiled(EngineError),
 }
 
 impl Broken {
     pub(super) const fn why(&self) -> &EngineError {
         match self {
-            Self::Append(error) | Self::Confirm(error) => error,
+            Self::Append(error) | Self::Confirm(error) | Self::Spoiled(error) => error,
         }
     }
 }
@@ -157,6 +161,11 @@ pub(super) struct Draft {
     confirmed: u64,
     /// Размеры в заголовке целы. Их правка могла оборваться на полуслове.
     is_header_whole: bool,
+    /// Сколько байт в него положили и сколько из них последним разом: по длине видно, что файл тронул кто-то ещё.
+    bytes: u64,
+    last_put: u64,
+    /// В файле всё ещё запись. Переписанный чужим файл не правят и не убирают: он больше не наш, хоть и тот же самый.
+    is_ours: bool,
 }
 
 impl Draft {
@@ -169,9 +178,16 @@ impl Draft {
             written: 0,
             confirmed: 0,
             is_header_whole: false,
+            bytes: 0,
+            last_put: 0,
+            is_ours: true,
         };
-        match own.file.append(&mark()) {
-            Ok(()) => Ok(own),
+        let mark = mark();
+        match own.file.append(&mark) {
+            Ok(()) => {
+                own.bytes = mark.len() as u64;
+                Ok(own)
+            }
             Err(error) => {
                 own.remove();
                 Err(error)
@@ -179,10 +195,62 @@ impl Draft {
         }
     }
 
+    /// Дописывает в конец. Раньше сверяет длину: обрезать или дописать файл могла и другая программа, а личность у него от этого прежняя.
+    fn put(&mut self, bytes: &[u8]) -> std::result::Result<(), Broken> {
+        let length = self.length()?;
+        if length != self.bytes {
+            return Err(self.is_spoiled(length));
+        }
+        let put = self.file.append(bytes);
+        put.map_err(|error| Broken::Append(self.failure(error)))?;
+        self.last_put = bytes.len() as u64;
+        self.bytes += self.last_put;
+        Ok(())
+    }
+
+    fn length(&mut self) -> std::result::Result<u64, Broken> {
+        let length = self.file.length();
+        length.map_err(|error| Broken::Append(self.failure(error)))
+    }
+
+    /// Всё ли положенное ещё в файле. Лишнему в конце удивляться незачем: его оставляет и кусок, который диск принял наполовину.
+    fn holds_all_put(&mut self) -> std::result::Result<(), Broken> {
+        let length = self.length()?;
+        if length < self.bytes {
+            return Err(self.is_spoiled(length));
+        }
+        Ok(())
+    }
+
+    /// Файл стал такой длины не от нас. Последнему куску не верят: он мог лечь уже после этого, не на своё место.
+    fn is_spoiled(&mut self, length: u64) -> Broken {
+        self.is_ours = self.begins_as_ours(length);
+        let sure = length.min(self.bytes).saturating_sub(self.last_put);
+        let sound = sure.saturating_sub(u64::from(HEADER_BYTES)) / u64::from(SAMPLE_BYTES);
+        let sound = if self.is_ours { sound } else { 0 };
+        self.written = self.written.min(sound);
+        self.confirmed = self.confirmed.min(sound);
+        Broken::Spoiled(self.failure("another program has changed the file"))
+    }
+
+    fn begins_as_ours(&mut self, length: u64) -> bool {
+        let mut start = vec![0; length.min(u64::from(HEADER_BYTES)) as usize];
+        self.file.read(0, &mut start).is_ok() && begins_as_ours(&start)
+    }
+
+    /// Последний взгляд перед тем, как отдать файл: дописали его, может быть, час назад, и тронуть его могли с тех пор.
+    pub(super) fn recheck(&mut self) {
+        // Диск не ответил — об этом скажет сама попытка отдать файл.
+        let Ok(length) = self.length() else { return };
+        if length != self.bytes || !self.begins_as_ours(length) {
+            let broken = self.is_spoiled(length);
+            self.seal(&broken);
+        }
+    }
+
     pub(super) fn begin(&mut self, sample_rate: u32) -> std::result::Result<(), Broken> {
         self.sample_rate = sample_rate;
-        let written = self.file.append(&after_mark(sample_rate));
-        written.map_err(|error| Broken::Append(self.failure(error)))?;
+        self.put(&after_mark(sample_rate))?;
         self.is_header_whole = true;
         Ok(())
     }
@@ -199,10 +267,10 @@ impl Draft {
         self.confirmed
     }
 
-    /// Верно ли, что под этим именем лежит он сам: за час записи папку могли переименовать, а файл убрать или подменить.
+    /// Верно ли, что под этим именем лежит он сам: за час записи папку могли переименовать, а файл убрать, подменить или переписать.
     pub(super) fn is_at(&self, path: &Path) -> bool {
         let own = self.file.identity();
-        own.is_some() && FileIdentity::at(path) == own
+        self.is_ours && own.is_some() && FileIdentity::at(path) == own
     }
 
     pub(super) fn identity(&self) -> Option<FileIdentity> {
@@ -215,14 +283,16 @@ impl Draft {
 
     pub(super) fn append(&mut self, samples: &[f32]) -> std::result::Result<(), Broken> {
         let bytes: Vec<u8> = samples.iter().flat_map(|one| one.to_le_bytes()).collect();
-        let appended = self.file.append(&bytes);
-        appended.map_err(|error| Broken::Append(self.failure(error)))?;
+        self.put(&bytes)?;
         self.written += samples.len() as u64;
         Ok(())
     }
 
     /// Сперва звук на накопителе, и только потом заголовок обещает его.
     pub(super) fn confirm(&mut self) -> std::result::Result<(), Broken> {
+        self.holds_all_put()?;
+        // Длина сошлась: и последний кусок лёг на своё место.
+        self.last_put = 0;
         let confirmed = self.file.confirm();
         confirmed.map_err(|error| Broken::Confirm(self.failure(error)))?;
         self.promise(self.written)
@@ -230,13 +300,22 @@ impl Draft {
 
     /// Файл больше не дописывают. Всё, что из него ещё можно спасти, подтверждено.
     pub(super) fn seal(&mut self, broken: &Broken) {
+        // Отказать диск мог и в файле, который до этого обрезали.
+        let is_cut = self.holds_all_put().is_err();
         let is_saved = match broken {
-            Broken::Append(_) => self.confirm().is_ok(),
+            // Чужого не правят.
+            _ if !self.is_ours => true,
             // Обещанное раньше цело. А если на полуслове оборвался заголовок, его пробуют дописать ещё раз.
-            Broken::Confirm(_) => self.promise(self.confirmed).is_ok(),
+            Broken::Confirm(_) if !is_cut => self.promise(self.confirmed).is_ok(),
+            // Написанное раньше подтвердить ещё можно.
+            _ => self.file.confirm().is_ok() && self.promise(self.written).is_ok(),
         };
         if !is_saved {
             eprintln!("Заголовок {} остался прежним", self.path.display());
+        }
+        // В конце мог остаться кусок, который диск принял наполовину: дальше файл узнают вместе с ним.
+        if let Ok(length) = self.length() {
+            (self.bytes, self.last_put) = (length, 0);
         }
     }
 
@@ -265,7 +344,7 @@ impl Draft {
 
     /// Можно ли отдать файл как он есть. Оборванный на полуслове заголовок перед ответом пробуют дописать ещё раз.
     pub(super) fn is_whole(&mut self) -> bool {
-        self.is_header_whole || self.promise(self.confirmed).is_ok()
+        self.is_ours && (self.is_header_whole || self.promise(self.confirmed).is_ok())
     }
 
     /// Переписывает подтверждённое в новый файл. Читают открытый файл, а не имя: под именем может лежать уже чужое. Оборвалось на середине — половина в копии цела и подтверждена.
@@ -285,8 +364,7 @@ impl Draft {
             let at = u64::from(HEADER_BYTES) + copy.written * u64::from(SAMPLE_BYTES);
             let read = self.file.read(at, &mut bytes);
             read.map_err(|error| Broken::Append(self.failure(error)))?;
-            let written = copy.file.append(&bytes);
-            written.map_err(|error| Broken::Append(copy.failure(error)))?;
+            copy.put(&bytes)?;
             copy.written += samples;
         }
         Ok(())

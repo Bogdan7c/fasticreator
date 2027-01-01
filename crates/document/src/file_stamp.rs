@@ -1,10 +1,12 @@
 //! Приметы файла: который это файл, какого он размера и когда менялся. По ним, не читая содержимого, узнают, что с прошлого взгляда
 //! его кто-то записал.
+use sha2::{Digest as _, Sha256};
 use std::{
+    fmt,
     fs::{self, File, Metadata},
-    hash::{DefaultHasher, Hash, Hasher},
     io::{Read, Seek as _, SeekFrom},
     path::Path,
+    str::FromStr,
     time::SystemTime,
 };
 
@@ -56,10 +58,13 @@ impl FileStamp {
 
 /// Приметы содержимого, где бы файл ни лежал: переехавший — тот же, а другой под прежним именем — нет. Прочесть гигабайты целиком слишком долго, поэтому берут размер и
 /// куски, разбросанные по всей длине: у двух разных роликов вместе они не совпадают.
+///
+/// Записывают её одной строкой, `размер-отпечаток`: она лежит в файле проекта и на другом компьютере должна выйти той же.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ContentMark {
     size: u64,
-    pieces: u64,
+    /// Начало SHA-256 всех кусков подряд.
+    pieces: u128,
 }
 
 impl ContentMark {
@@ -73,7 +78,7 @@ impl ContentMark {
         let mut file = File::open(path).ok()?;
         let size = file.metadata().ok()?.len();
         let last = size.saturating_sub(Self::PIECE);
-        let mut hasher = DefaultHasher::new();
+        let mut digest = Sha256::new();
         let mut piece = Vec::new();
         for number in 0..Self::PIECES {
             let start = last / (Self::PIECES - 1) * number;
@@ -87,12 +92,43 @@ impl ContentMark {
             piece.clear();
             let mut read = Read::by_ref(&mut file).take(Self::PIECE);
             read.read_to_end(&mut piece).ok()?;
-            piece.hash(&mut hasher);
+            digest.update(&piece);
         }
+        let digest = digest.finalize();
+        let (start, _) = digest.split_first_chunk()?;
         Some(Self {
             size,
-            pieces: hasher.finish(),
+            pieces: u128::from_be_bytes(*start),
         })
+    }
+
+    /// Сколько байтов в файле.
+    pub const fn size(self) -> u64 {
+        self.size
+    }
+}
+
+impl fmt::Display for ContentMark {
+    fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(to, "{}-{:032x}", self.size, self.pieces)
+    }
+}
+
+/// Строка записана не так, как её пишет [`ContentMark`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NotAMark;
+
+impl FromStr for ContentMark {
+    type Err = NotAMark;
+
+    fn from_str(text: &str) -> Result<Self, NotAMark> {
+        let (size, pieces) = text.split_once('-').ok_or(NotAMark)?;
+        let mark = Self {
+            size: size.parse().map_err(|_| NotAMark)?,
+            pieces: u128::from_str_radix(pieces, 16).map_err(|_| NotAMark)?,
+        };
+        // Одна и та же примета пишется одним способом: строки сравнивают и без разбора.
+        (mark.to_string() == text).then_some(mark).ok_or(NotAMark)
     }
 }
 
@@ -124,5 +160,27 @@ mod tests {
         let short = ContentMark::at(&write("d.mkv", &film[..100]));
         assert!(short.is_some() && short != Some(first));
         assert_eq!(ContentMark::at(&folder.file("nowhere")), None);
+        assert_eq!(first.size(), film.len() as u64);
+        assert_eq!(first.to_string().parse(), Ok(first));
+    }
+
+    /// Примета переживает и программу, и компьютер: эта строка уже лежит в файлах проектов.
+    #[test]
+    fn a_mark_is_written_the_same_for_ever() {
+        let folder = TempDir::new("content-mark-text");
+        let path = folder.file("a.mkv");
+        fs::write(&path, b"Fasticreator").unwrap();
+        let written = "12-e804173afbc3090c65775b7d9b34850c";
+        assert_eq!(ContentMark::at(&path).unwrap().to_string(), written);
+        for wrong in [
+            "",
+            "12",
+            "12-",
+            "-1",
+            "12-zz",
+            "012-e804173afbc3090c65775b7d9b34850c",
+        ] {
+            assert_eq!(wrong.parse::<ContentMark>(), Err(NotAMark), "{wrong}");
+        }
     }
 }

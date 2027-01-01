@@ -4,6 +4,7 @@
 //! лежит клип и в каком поле хранится значение. Объекты адресуются устойчивыми идентификаторами,
 //! поэтому команда, собранная до изменения документа, не попадёт «в соседний» объект.
 
+use crate::file_stamp::ContentMark;
 use crate::model::motion_blur::ClipBlur;
 use crate::model::project::ClipEnds;
 use crate::model::project::LaidArea;
@@ -38,9 +39,9 @@ use crate::model::media::{FileContent, MediaRemovalPolicy, MediaSourceSpec};
 use crate::model::project::{
     Caption, CaptionDress, CaptionEdit, ClipClipboard, ClipEdge, ClipFades, ClipPace, ClipSpec,
     CutPlace, FineTrim, GapPolicy, InstrumentEdit, InstrumentPlace, LinkPolicy, MaskEdit, Material,
-    MediaPlace, MotionEdit, MusicEdit, OutsideEdit, OutsideListEdit, PathEdit, PatternEdit,
-    PerformanceEdit, PlaceAxes, SourceEdit, TableEdit, TakePlace, TrackEffectChange, TrackState,
-    TrackingEdit,
+    MediaPlace, MotionEdit, MusicEdit, OtherTakes, OutsideEdit, OutsideListEdit, PathEdit,
+    PatternEdit, PerformanceEdit, PlaceAxes, SourceEdit, TableEdit, TakePlace, TrackEffectChange,
+    TrackState, TrackingEdit,
 };
 // Импортируем настройки проекта: команда заменяет их целиком.
 use crate::model::settings::SettingsEdit;
@@ -105,6 +106,11 @@ pub enum EditorCommand {
         media: MediaId,
         /// Что в нём теперь. `None` — прочесть его не вышло.
         found: Option<FileContent>,
+    },
+    /// Записать примету содержимого файла, которой в проекте ещё не было. Файл при этом не меняли: посчитанное по нему верно.
+    RecognizeMediaSource {
+        media: MediaId,
+        mark: ContentMark,
     },
     /// Назначить файлам профиль цвета: изменятся все их клипы.
     SetSourceColor {
@@ -591,12 +597,12 @@ pub enum EditorCommand {
     RemoveTransition {
         transition: TransitionId,
     },
-    /// Поставить записанный голос: файл в библиотеку, клип на монтаж, прежние дубли `older`
-    /// под ним выключить.
+    /// Поставить записанный голос: файл в библиотеку, клип на монтаж, прежние дубли
+    /// под ним выключить, а под сказанными позже — его.
     AddVoiceTake {
         source: MediaSourceSpec,
         place: TakePlace,
-        older: Vec<ClipId>,
+        takes: OtherTakes,
     },
     /// Изменить эффекты целой звуковой дорожки.
     ChangeTrackEffects {
