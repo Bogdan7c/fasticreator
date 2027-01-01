@@ -4,6 +4,7 @@
 //! ветки, где запись стоит, и новая после каждого чтения.
 //!
 //! О файлах, с которыми проект только открыли, документ говорит по памяти: их ещё сверяют ([`check`](super::check)).
+use crate::session::works::of_project::{OfProject, Turned};
 use crate::{
     file_watch::{Standing, Stood},
     model::time::Time,
@@ -25,7 +26,7 @@ pub struct KnownFiles(Arc<Mutex<Known>>);
 
 #[derive(Default)]
 struct Known {
-    project: Option<ProjectTurn>,
+    project: OfProject,
     files: HashMap<PathBuf, SeenFile>,
     /// После какой перемены файла прочитали то, что сказано в этой записи библиотеки.
     read: HashMap<Record, u64>,
@@ -81,19 +82,26 @@ impl SeenFile {
 }
 
 impl Known {
-    /// Речь теперь об этом проекте. Номера в другом свои, и прежнее забывают.
+    /// Речь теперь об этом проекте. Номера в другом свои, и прежнее забывают. `false` — спрашивающий опоздал, и не изменилось ничего.
+    #[must_use = "опоздавшему память менять нельзя"]
     fn is_about<'a>(
         &mut self,
         project: ProjectTurn,
         records: impl Iterator<Item = (MediaContentKey, &'a Path)>,
-    ) {
-        if self.project != Some(project) {
-            *self = Self {
-                project: Some(project),
-                brought: records.map(|(own, path)| (own, path.to_owned())).collect(),
-                ..Self::default()
-            };
+    ) -> bool {
+        let mut turned_to = self.project;
+        match turned_to.turn_to(project) {
+            Turned::Same => {}
+            Turned::Late => return false,
+            Turned::First | Turned::Newer => {
+                *self = Self {
+                    project: turned_to,
+                    brought: records.map(|(own, path)| (own, path.to_owned())).collect(),
+                    ..Self::default()
+                };
+            }
         }
+        true
     }
 }
 
@@ -111,7 +119,10 @@ impl KnownFiles {
         stood: impl Fn(&'a Path) -> Option<Stood>,
     ) -> Vec<Option<u64>> {
         let mut known = self.known();
-        known.is_about(project, sources.iter().copied());
+        if !known.is_about(project, sources.iter().copied()) {
+            // Спрашивают о прежнем проекте: перечитывать для него нечего.
+            return vec![None; sources.len()];
+        }
         let Known {
             files,
             read,
@@ -162,7 +173,10 @@ impl KnownFiles {
         records: &[((MediaContentKey, &Path), Option<ContentMark>)],
     ) -> Vec<bool> {
         let mut known = self.known();
-        known.is_about(project, records.iter().map(|(own, _)| *own));
+        if !known.is_about(project, records.iter().map(|(own, _)| *own)) {
+            // Прежнему проекту сверять нечего.
+            return vec![false; records.len()];
+        }
         let unchecked = records.iter().map(|((content, path), mark)| {
             let record = (*content, (*path).to_owned());
             match known.checked.get(&record) {
@@ -187,7 +201,7 @@ impl KnownFiles {
         found: impl IntoIterator<Item = ((MediaContentKey, PathBuf), Checked)>,
     ) {
         let mut known = self.known();
-        if known.project == Some(project) {
+        if known.project.is(project) {
             known.checked.extend(found);
         }
     }
@@ -232,8 +246,10 @@ mod tests {
         media::{MediaKind, MediaSourceSpec, MediaStreams},
         project::Project,
     };
-    use crate::test_support::{DirectEdits as _, TempDir};
-    use kernel::Opened;
+    use crate::{
+        session::works::of_project::two_turns,
+        test_support::{DirectEdits as _, TempDir},
+    };
 
     /// Записи об одном файле: одна о прежнем, другую прочитали позже.
     fn records(path: &Path) -> [MediaContentKey; 2] {
@@ -245,6 +261,35 @@ mod tests {
             film.media_source(media.unwrap()).unwrap().content_key()
         };
         [record(), record()]
+    }
+
+    /// Вопрос о прежнем проекте, пришедший после нового, памяти о новом не стирает: перемена, которую в нём ждут, не теряется.
+    #[test]
+    fn a_late_question_about_the_former_project_forgets_nothing() {
+        let (former, newer) = two_turns();
+        let folder = TempDir::new("known-files-late");
+        let path = folder.file("voice.wav");
+        let [record, _] = records(&path);
+        let write = |text: &str| {
+            std::fs::write(&path, text).unwrap();
+            Standing::Here(FileStamp::at(&path).unwrap())
+        };
+        let known = KnownFiles::default();
+        let sources = [(record, path.as_path())];
+        let ask = |project, now| {
+            let stood = Stood { first: now, now };
+            known.changed(project, &sources, |_| Some(stood))
+        };
+        assert_eq!(ask(newer, write("whole")), [None]);
+        let other = write("another one");
+        assert_eq!(ask(newer, other), [Some(1)]);
+        assert_eq!(ask(former, other), [None], "прежнему читать нечего");
+        assert_eq!(
+            known.unchecked(former, &[((record, path.as_path()), None)]),
+            [false],
+            "и сверять прежнему нечего"
+        );
+        assert_eq!(ask(newer, other), [Some(1)]);
     }
 
     #[test]
@@ -286,15 +331,6 @@ mod tests {
     }
 
     /// Проект и тот, что открыли после него.
-    fn two_projects() -> (ProjectTurn, ProjectTurn) {
-        let film = || Project::new(Default::default());
-        let limits = crate::session::ClientSettings::default();
-        let host = crate::session::open(film(), &limits, Default::default()).unwrap();
-        let former = host.project_turn();
-        host.open(Opened::new(film())).unwrap();
-        (former, host.project_turn())
-    }
-
     /// Сверяют то, с чем проект открыли, и то, о чём приметы нет. Сказанное о прежнем проекте к новому не относится, хотя номера и пути те же.
     #[test]
     fn what_was_brought_is_checked_once_in_each_project() {
@@ -304,7 +340,7 @@ mod tests {
         let mark = ContentMark::at(&path);
         let [first, second] = records(&path);
         let known = KnownFiles::default();
-        let (former, next) = two_projects();
+        let (former, next) = two_turns();
         let asks = |project, own: &[(MediaContentKey, Option<ContentMark>)]| {
             let own: Vec<_> = own
                 .iter()
