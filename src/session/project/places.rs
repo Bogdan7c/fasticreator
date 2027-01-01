@@ -22,7 +22,6 @@ mod sweep;
 mod tour;
 
 pub(super) use answers::Decided;
-pub use answers::KeepsDiscarded;
 #[cfg(test)]
 pub use disk::Step;
 use leftovers::PLACES_ANSWER_WITHIN;
@@ -40,6 +39,7 @@ use super::{
 use crate::{
     personal_home::{Home, spare_homes},
     project_file::{FILE_EXTENSION, WorkMark, WorkMarks},
+    saving::KeepsDiscarded,
     terminal::say,
 };
 use document::atomic_file::{LONGEST_NAME, fit_name, sibling_name};

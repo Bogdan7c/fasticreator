@@ -7,6 +7,7 @@
 use super::SafePlaces;
 use crate::{
     project_file::{WorkMark, WorkMarks},
+    saving::KeepsDiscarded,
     terminal::say,
 };
 use document::atomic_file::replace_private;
@@ -39,23 +40,6 @@ pub(super) struct Answer {
     /// С каких пор известно, что срок вышел. Часы могли и перевести, поэтому сразу никого не убирают.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     overdue_since: Option<u64>,
-}
-
-/// Сроки, которые выбрал человек.
-#[derive(Debug, Clone, Copy)]
-pub struct KeepsDiscarded {
-    /// Сколько лежит копия работы, от которой отказались.
-    pub for_at_least: Duration,
-    /// Сколько ещё ждут, когда срок вышел: часы, которые ушли вперёд, успеют вернуться.
-    pub then_waits: Duration,
-}
-
-impl KeepsDiscarded {
-    /// Всегда. Так живут, пока не сказали иного.
-    pub const FOREVER: Self = Self {
-        for_at_least: Duration::MAX,
-        then_waits: Duration::MAX,
-    };
 }
 
 fn seconds(time: SystemTime) -> u64 {

@@ -1,6 +1,6 @@
 //! Работа, которой нет в файле проекта: раздел `[unsaved_work]` файла настроек.
 use super::described::described;
-use crate::{saving::SafetyCopies, session::project::KeepsDiscarded};
+use crate::saving::{KeepsDiscarded, SafetyCopies};
 use serde::{Deserialize, Serialize};
 use std::{ops::RangeInclusive, time::Duration};
 

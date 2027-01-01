@@ -2,6 +2,7 @@
 use super::{offered::Survivor, *};
 use crate::{
     ending::{AtTheEnd, Kept, LastSave},
+    saving::KeepsDiscarded,
     session::project::slow_file::SlowFile,
 };
 use std::{fs, os::unix::fs::PermissionsExt as _, time::Instant};

@@ -59,8 +59,7 @@ pub use names::{ChosenFile, Destination, Spot, Wanted};
 #[cfg(test)]
 pub use places::Step;
 pub use places::{
-    KeepsDiscarded, LeftCopy, LeftOver, Lifetime, Lost, Offered, PLACE_ANSWERS_WITHIN, SafePlaces,
-    Search,
+    LeftCopy, LeftOver, Lifetime, Lost, Offered, PLACE_ANSWERS_WITHIN, SafePlaces, Search,
 };
 pub use saving::{NotWritten, Saving, StoreError, write};
 pub use scribe::{Ended, Scribe, Told};
