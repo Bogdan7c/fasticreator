@@ -192,3 +192,79 @@ fn a_shorter_video_is_searched_as_far_as_it_goes() {
         assert_eq!(reason(&refusal), "tracking.frame_gone");
     }
 }
+
+/// Поиск устарел — предмет свободен в тот же миг, шёл он или ещё стоял в очереди: просить снова можно, едва об этом услышал. Новый предмет тем временем ищут своим чередом, и повтор того поиска
+/// принимают рядом с повтором этого.
+#[test]
+fn an_outdated_search_lets_its_object_go_at_once() {
+    let (street, object) = led();
+    let asks = |input: Value| street.bench.orders(street.bench.owner, TRACK_AGAIN, input);
+    let again = || json!({ "object": object });
+    for number in 2..12 {
+        let running = street.tracks_again(&object);
+        street.is_replaced(number, 8.0);
+        assert_eq!(street.bench.ended(running), JobState::Outdated);
+    }
+    for number in 12..22 {
+        // Сети заняты поиском нового предмета, и этот ждёт.
+        let new = street.searches(street.input());
+        let former = street.bench.job(new).operation.unwrap();
+        let waiting = asks(again());
+        assert!(matches!(
+            street.bench.job(waiting).state,
+            JobState::Queued { .. }
+        ));
+        street.is_replaced(number, 8.0);
+        assert_eq!(street.bench.ended(waiting), JobState::Outdated);
+        let next = asks(again());
+        assert_eq!(street.bench.ended(new), JobState::Outdated);
+        let mut repeated = street.input();
+        repeated["repeats"] = json!(former);
+        let new = street.bench.orders(street.bench.owner, SEARCH, repeated);
+        let session = street.bench.host.session();
+        for job in [next, new] {
+            session.cancel_job(street.bench.owner, job).unwrap();
+            assert_eq!(street.bench.ended(job), JobState::Cancelled);
+        }
+        street.bench.quiet(SEARCH);
+    }
+}
+
+/// Повтор называет первую просьбу. Видео стало другим — искать продолжают, и сколько бы раз оно ни менялось. А путь поправили рукой — повторяет не человек, и тронуть поправленное нельзя.
+/// О просьбе, которой не было, и говорить не о чем.
+#[test]
+fn a_repeat_never_touches_a_path_put_right_by_hand() {
+    let (street, object) = led();
+    let first = street.tracks_again(&object);
+    let asked = street.bench.job(first).operation.unwrap();
+    let repeat = json!({ "object": object, "repeats": asked });
+    let orders = || {
+        street
+            .bench
+            .orders(street.bench.owner, TRACK_AGAIN, repeat.clone())
+    };
+    let mut job = first;
+    for number in 2..5 {
+        street.is_replaced(number, 8.0);
+        assert_eq!(street.bench.ended(job), JobState::Outdated);
+        job = orders();
+    }
+    let own = street.bench.document();
+    let own = own.tracked_objects().iter().next().unwrap();
+    let mended = TrackingEdit::Mend {
+        object: own.id(),
+        path: own.path().clone(),
+        checked: Some(Time::try_from_secs_f64(1.0).unwrap()),
+    };
+    street.bench.person(EditorCommand::EditTracking(mended));
+    assert_eq!(street.bench.ended(job), JobState::Outdated);
+    for repeats in [json!(asked), json!("nobody")] {
+        let input = json!({ "object": object, "repeats": repeats });
+        let refused = street.bench.acts(street.bench.owner, TRACK_AGAIN, input);
+        let refused = refused.unwrap_err();
+        assert_eq!(reason(&refused), "tracking.path_changed");
+        assert_eq!(refused.field.as_deref(), Some("repeats"));
+    }
+    // Просит сам человек, заново — ищут.
+    street.tracks_again(&object);
+}

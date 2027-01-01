@@ -47,6 +47,8 @@ fn the_same_is_asked_again_about_the_present_montage() {
     let customer = Customer::of(&bench);
     let pursued = customer.stands_on(DRAW, json!({}));
     bench.draws.wait_for_work();
+    // Работа начинается раньше, чем её номер записан в билет: составивший просьбу поток пишет его строкой ниже, чем пускает работу.
+    until("билета с работой", || pursued.is_placed());
     let first = pursued.job().unwrap();
     louder(&bench, -3.0);
     bench.draws.open();
@@ -130,6 +132,7 @@ fn nothing_is_repeated_when_there_is_no_more_need() {
         let customer = Customer::of(&bench);
         let pursued = customer.stands_on(DRAW, json!({}));
         bench.draws.wait_for_work();
+        until("билета с работой", || pursued.is_placed());
         let first = pursued.job().unwrap();
         louder(&bench, -3.0);
         bench.draws.open();

@@ -74,7 +74,7 @@ impl EditorApp {
     pub(super) fn follow_asked_works(&mut self) {
         for mut asked in std::mem::take(&mut self.asked_works) {
             let state = self.controller.work_state(&asked.work);
-            let is_over = state.is_over();
+            let mut is_over = state.is_over();
             let is_same_project = asked.project == self.controller.project_turn();
             if let AskedFor::Files(files) = &mut asked.what {
                 let left = files.left(is_over).into_iter();
@@ -91,6 +91,9 @@ impl EditorApp {
                     };
                     self.follow_file(files, at, ending);
                 }
+                // Взгляд на файл мог разойтись со взглядом на всю просьбу: между ними пришла новость, и «готово» о файле
+                // отложено до следующего кадра. Забыть просьбу раньше, чем сказано о каждом, значит оставить карточку навсегда.
+                is_over &= files.is_all_told();
             }
             if !is_over {
                 self.asked_works.push(asked);

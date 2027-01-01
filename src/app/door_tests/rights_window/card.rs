@@ -1,0 +1,190 @@
+//! Карточка программы: срок и папки видны всегда, а выбранная ступень заменяет всё прежнее. Всё нажатиями в окне, и
+//! записанное перечитывает заново открытый редактор.
+use super::*;
+use crate::{app::editing_tests::Window, session::door::Level};
+
+/// Окно, настройки и список коннекторов которого лежат в своей папке: его можно закрыть и открыть заново.
+struct Kept {
+    home: TempDir,
+    bench: Bench,
+    connector: ConnectorId,
+}
+
+impl Kept {
+    /// Программа со ступенью `Edit` и одной папкой, её карточка раскрыта.
+    fn with_a_card() -> Self {
+        let home = TempDir::new("door-card");
+        let file = home.file("workspace.toml");
+        std::fs::write(&file, "version = 2\n").unwrap();
+        let mut bench = Bench::around(Window::with_settings(SettingsHome::at(file)));
+        let (_, connector) = bench.helper_with([]);
+        open_page(&mut bench.window);
+        press(&mut bench.window, "Change…");
+        Self {
+            home,
+            bench,
+            connector,
+        }
+    }
+
+    fn window(&mut self) -> &mut Window {
+        &mut self.bench.window
+    }
+
+    /// Один ответ из полного списка прав: после него права составлены по-своему.
+    fn answer_one(&mut self, right: Right, answer_as: &str) {
+        let window = self.window();
+        press(window, ALL_RIGHTS);
+        answer(window, right, answer_as);
+        press(window, words::HIDE_RIGHTS);
+    }
+
+    /// Закрывает окно и открывает новое над теми же файлами.
+    fn reopened(self) -> (TempDir, Window) {
+        let Self { home, bench, .. } = self;
+        drop(bench);
+        let file = home.file("workspace.toml");
+        let mut window = Window::with_settings(SettingsHome::at(file));
+        open_page(&mut window);
+        // Наша программа заведена первой, и её карточка стоит первой.
+        let first = window.harness.query_all_by_label("Change…").next();
+        let first = first.expect("карточка программы").rect().center();
+        press_at(&mut window, first);
+        (home, window)
+    }
+}
+
+fn says_step(window: &Window, level: Level) {
+    assert!(is_shown(window, level.hint()), "{level:?}");
+    assert!(!is_shown(window, words::CUSTOM), "{level:?}");
+}
+
+/// Что записано о праве на запись файлов.
+fn writing(window: &mut Window) -> Vec<(Decision, Vec<String>)> {
+    let grants = view(window).connector.grants;
+    let writes = grants.iter().filter(|own| own.right == Right::WriteFiles);
+    writes
+        .map(|own| (own.decision, own.scope.folders.clone()))
+        .collect()
+}
+
+/// Права, составленные по-своему, не прячут то, что принадлежит программе: срок и папки меняют прямо на карточке.
+#[test]
+fn a_card_of_hand_made_rights_still_has_its_time_and_folders() {
+    let mut kept = Kept::with_a_card();
+    kept.answer_one(Right::Merge, "No");
+    let shots = kept.home.file("shots");
+    std::fs::create_dir(&shots).unwrap();
+    let connector = kept.connector.clone();
+    let window = kept.window();
+    assert!(is_shown(window, words::CUSTOM));
+    assert!(is_shown(window, "Add folder…"));
+    assert!(!is_shown(window, words::NO_FOLDERS));
+
+    // Папку, выбранную в диалоге, записывают на саму программу.
+    window.app().open_folder_to(&connector, &shots);
+    window.settle();
+    let shots = shots.display().to_string();
+    assert!(view(window).connector.folders.contains(&shots));
+
+    line_of(window, "Add folder…");
+    let works = window.harness.get_by_value("Until I turn it off").rect();
+    press_at(window, works.center());
+    press(window, "1 hour");
+    let until = view(window).connector.until;
+    assert!(until.is_some());
+
+    let (_home, mut window) = kept.reopened();
+    assert!(is_shown(&window, words::CUSTOM));
+    assert!(is_shown(&window, &shots));
+    assert_eq!(view(&mut window).connector.until, until);
+}
+
+/// Карточка обещает: выбор ступени заменяет то, что было. Запрет, оставшийся от прежнего, подпись не держит, а папки
+/// программы ступень берёт с неё самой — и после «No access», где выдач нет вовсе.
+#[test]
+fn a_chosen_step_replaces_a_former_no() {
+    for level in Level::ALL {
+        let mut kept = Kept::with_a_card();
+        kept.answer_one(Right::WriteFiles, "No");
+        let window = kept.window();
+        assert!(is_shown(window, words::CUSTOM), "{level:?}");
+        let folders = view(window).connector.folders;
+        assert_eq!(folders.len(), 1);
+
+        press(window, level.title());
+        says_step(window, level);
+        assert!(writing(window).iter().all(|own| own.0 != Decision::Deny));
+        assert_eq!(view(window).connector.folders, folders, "{level:?}");
+        assert!(is_shown(window, "Add folder…"), "{level:?}");
+
+        // Со следующей ступени всё как положено: прежнего запрета нет и в файле.
+        let next = if level == Level::Suggest {
+            Level::Edit
+        } else {
+            Level::Suggest
+        };
+        press(window, next.title());
+        says_step(window, next);
+        let (_home, mut window) = kept.reopened();
+        says_step(&window, next);
+        assert_eq!(writing(&mut window), [(Decision::Allow, folders)]);
+    }
+}
+
+/// Роль надели, убрали под ней папку, сняли: на месте разрешения остался запрет. Выбранная ступень заменяет и его.
+#[test]
+fn a_step_after_a_role_replaces_the_no_it_left() {
+    let mut kept = Kept::with_a_card();
+    let connector = kept.connector.clone();
+    let app = kept.window().app();
+    let name = "Renderer".to_owned();
+    let added = app.door.carry_out(DoorAction::Add {
+        name: "Model".to_owned(),
+        profile: Profile::LocalProgram,
+    });
+    let Ok(DoorAnswer::Secret {
+        connector: model, ..
+    }) = added
+    else {
+        panic!("коннектор не заведён: {added:?}");
+    };
+    app.door
+        .carry_out(DoorAction::MakeRole { name, from: model })
+        .unwrap();
+    let role = app.door_view().roles[0].role.id.clone();
+    // Своё разрешение на файлы поверх роли: убранная папка выключит именно его.
+    app.door
+        .carry_out(DoorAction::Wear {
+            connector: connector.clone(),
+            role: Some(role),
+        })
+        .unwrap();
+    app.door
+        .carry_out(DoorAction::SetRight {
+            connector: connector.clone(),
+            right: Right::WriteFiles,
+            choice: RightChoice::Allow,
+        })
+        .unwrap();
+    let window = kept.window();
+    window.settle();
+    line_of(window, "Add folder…");
+    press(window, "Remove");
+    let denied = (Decision::Deny, Vec::new());
+    assert_eq!(writing(window), std::slice::from_ref(&denied));
+    press(window, words::TAKE_OFF_ROLE);
+    assert_eq!(writing(window), [denied]);
+
+    let shots = kept.home.file("shots");
+    std::fs::create_dir(&shots).unwrap();
+    let window = kept.window();
+    window.app().open_folder_to(&connector, &shots);
+    window.settle();
+    press(window, "Suggest");
+    says_step(window, Level::Suggest);
+    let shots = vec![shots.display().to_string()];
+    assert_eq!(writing(window), [(Decision::Allow, shots)]);
+    let (_home, window) = kept.reopened();
+    says_step(&window, Level::Suggest);
+}

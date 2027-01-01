@@ -184,6 +184,7 @@ pub fn show_clips(
         );
         // Отметка выбора приходит от модели состояния интерфейса.
         let selection = Selection::of(state.is_clip_selected(clip.id()));
+        let sign = former_marks::sign_of(&painter, rect, (&**ctx.document, clip), ctx.config);
         // Рисуем плашку в её настоящих координатах.
         clip_chip(
             &painter,
@@ -194,6 +195,7 @@ pub fn show_clips(
                 fill: clip_color(track.kind(), clip, ctx.config),
                 config: ctx.config,
                 track: presence_of(track, ctx.document),
+                sign: sign.as_ref().map(|sign| sign.place),
                 inside: clip
                     .is_group()
                     .then(|| ctx.document.members_of(clip.id()).len()),
@@ -243,7 +245,9 @@ pub fn show_clips(
             let key = key.map(|key| ctx.frame.screen_x(ctx.view, clip.key_on_timeline(key.at)));
             pointing_marks::around_clip(&painter, edge, name, key, ctx.config);
         }
-        former_marks::show(ui, &painter, rect, (&**ctx.document, clip), ctx.config);
+        if let Some(sign) = sign {
+            former_marks::show(ui, &painter, sign, (&**ctx.document, clip), ctx.config);
+        }
         // Полосы захвата видны там, где пользователь может взяться за край.
         draw_edge_handles(&painter, rect, &response, ctx.config);
         // Рамка выделения отмечает клип, которого коснулась, — прямо во время рисования.

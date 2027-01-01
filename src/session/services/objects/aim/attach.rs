@@ -283,7 +283,7 @@ pub struct AttachErrand {
     networks: Networks,
 }
 
-pub(in super::super) struct AttachDropped(pub Firsts);
+pub(in super::super) struct AttachDropped(pub Firsts<First>);
 
 /// Под точкой ничего нет.
 fn nothing_here(to: Wished) -> Refusal {
