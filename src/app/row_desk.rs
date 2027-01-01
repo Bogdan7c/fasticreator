@@ -2,20 +2,16 @@
 use super::{
     EditorApp, file_dialogs::FilePurpose, file_requests::UseOf, window_controller::SeenVersion,
 };
-use crate::model::knowledge::KnownProject;
 use crate::{
     editor::EditorCommand,
     model::{
-        ids::{ClipId, MediaId, TableId},
-        outside::OutsideValue,
+        ids::{ClipId, TableId},
         per_row::{
-            Field, FilledRow, FoundPicture, NameTemplate, RowFill, Trouble, fill_row,
-            matched_columns, usual_template,
+            Field, FilledRow, NameTemplate, RowCheck, Whereabouts, matched_columns, media_at,
+            usual_template,
         },
-        project::{OutsideEdit, Project, SequenceId},
-        table::Table,
+        project::{OutsideEdit, SequenceId},
     },
-    session::services::media::pages::followed::{Followed, Whereabouts},
     state::row_maker::RowPlan,
     ui::{export::RowFile, inspector::LivePreview, notices, tables::RowAction},
 };
@@ -113,18 +109,27 @@ impl EditorApp {
         };
         let started = Instant::now();
         let has_unanswered = Cell::new(false);
-        let pictures = Pictures {
-            document,
-            table,
-            located: &asked.located,
-            pages,
-            looked_for: RefCell::new(&mut self.rows.looked_for),
-            has_unanswered: &has_unanswered,
+        let looked_for = RefCell::new(&mut self.rows.looked_for);
+        // Лежит ли файл на диске, спрашивают у службы, а она отвечает по памяти.
+        let look = |file: &Path| {
+            let place = pages.whereabouts(file);
+            has_unanswered.set(has_unanswered.get() || place == Whereabouts::Unknown);
+            let mut looked_for = looked_for.borrow_mut();
+            looked_for.insert(file.to_owned(), place.clone());
+            place
         };
-        let find = |cell: &str| pictures.find(cell);
+        let check = RowCheck {
+            document,
+            knowledge: document.knowledge(),
+            table,
+            clip: asked.clip,
+            fields: &plan.fields,
+            located: &asked.located,
+            look: &look,
+        };
         while !plan.is_checked() && started.elapsed() < CHECK_BUDGET {
             let row = plan.rows.len();
-            let fill = checked_row(document, plan.clip, &plan.fields, table, row, &find);
+            let fill = check.row(row);
             plan.rows.push(fill);
         }
         // Проверка идёт не один кадр, и встретить такой файл могли в прошлом.
@@ -277,113 +282,4 @@ impl EditorApp {
         self.state.rows.shown = None;
         self.open_export_of(files);
     }
-}
-
-/// Читает строку и добавляет к найденному слова, которые не помещаются.
-fn checked_row(
-    document: &KnownProject<'_>,
-    clip: ClipId,
-    fields: &[Field],
-    table: &Table,
-    row: usize,
-    find: &dyn Fn(&str) -> FoundPicture,
-) -> RowFill {
-    let mut fill = fill_row(fields, table, row, find);
-    let Some(copy) = document.clip(clip) else {
-        return fill;
-    };
-    for (id, value) in &fill.values {
-        let OutsideValue::Words(words) = value else {
-            continue;
-        };
-        let percent = (document.squeeze_in(copy, *id, words) * 100.0).round() as u32;
-        let field = fields.iter().find(|field| field.knob.id == *id);
-        if let Some(field) = field.filter(|_| percent < 100) {
-            let knob = field.knob.name.clone();
-            fill.troubles.push(Trouble::Shrinks { knob, percent });
-        }
-    }
-    for id in document.words_beyond_frame(copy, &fill.values, document.knowledge()) {
-        if let Some(field) = fields.iter().find(|field| field.knob.id == id) {
-            let knob = field.knob.name.clone();
-            fill.troubles.push(Trouble::BeyondFrame { knob });
-        }
-    }
-    fill
-}
-
-/// Где ищут картинки строк.
-struct Pictures<'a> {
-    document: &'a Project,
-    table: &'a Table,
-    /// Файлы, которые показал человек.
-    located: &'a BTreeMap<String, PathBuf>,
-    pages: &'a Followed,
-    looked_for: RefCell<&'a mut BTreeMap<PathBuf, Whereabouts>>,
-    /// О каком-то файле ещё не ответили.
-    has_unanswered: &'a Cell<bool>,
-}
-
-impl Pictures<'_> {
-    /// Картинка ячейки: показанный человеком файл, потом библиотека, потом папка самой таблицы.
-    fn find(&self, cell: &str) -> FoundPicture {
-        if let Some(file) = self.located.get(cell) {
-            return self.at(file);
-        }
-        let written = Path::new(cell);
-        let file = self.table.file();
-        let folder = file.and_then(|file| Path::new(&file.path).parent());
-        let beside = folder.map(|folder| folder.join(written));
-        if let Some(file) = beside
-            .as_deref()
-            .or(written.is_absolute().then_some(written))
-        {
-            let found = self.at(file);
-            if found != FoundPicture::Missing {
-                return found;
-            }
-        }
-        // По имени: файл могли ввезти из другой папки.
-        let name = written.file_name().unwrap_or(written.as_os_str());
-        let mut sources = self.document.media_sources().iter();
-        let named = sources.find(|source| {
-            let path = source.asset_path().map(Path::new);
-            path.and_then(Path::file_name) == Some(name) || source.name() == cell
-        });
-        named.map_or(FoundPicture::Missing, |source| {
-            FoundPicture::InLibrary(source.id())
-        })
-    }
-
-    /// Этот самый файл. Лежит ли он на диске, спрашивают у службы, а она отвечает по памяти.
-    fn at(&self, file: &Path) -> FoundPicture {
-        if let Some(media) = media_at(self.document, file) {
-            return FoundPicture::InLibrary(media);
-        }
-        let place = self.pages.whereabouts(file);
-        let found = match &place {
-            // В проекте файл лежит под настоящим путём, а строка могла назвать его через ссылку.
-            Whereabouts::At(real) => match media_at(self.document, real) {
-                Some(media) => FoundPicture::InLibrary(media),
-                None => FoundPicture::OnDisk(file.to_owned()),
-            },
-            Whereabouts::Nowhere => FoundPicture::Missing,
-            Whereabouts::Unknown => {
-                self.has_unanswered.set(true);
-                FoundPicture::Missing
-            }
-        };
-        self.looked_for.borrow_mut().insert(file.to_owned(), place);
-        found
-    }
-}
-
-fn media_at(document: &Project, file: &Path) -> Option<MediaId> {
-    let mut sources = document.media_sources().iter();
-    let known = sources.find(|source| {
-        source
-            .asset_path()
-            .is_some_and(|path| Path::new(path) == file)
-    });
-    known.map(|source| source.id())
 }

@@ -166,7 +166,7 @@ impl From<EarTrouble> for DeafBecause {
 }
 
 /// Документ вместе с услышанным: таким его видят клипы.
-fn seen(frozen: &Frozen) -> Result<Project, Refusal> {
+pub(super) fn seen(frozen: &Frozen) -> Result<Project, Refusal> {
     let seen = frozen.document.seen_from(Place::MAIN, &frozen.knowledge);
     seen.map_err(|gone| Refusal::from(operations::fault_of_place(gone)))
 }
