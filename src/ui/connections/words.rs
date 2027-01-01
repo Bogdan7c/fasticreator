@@ -186,6 +186,17 @@ pub fn reason(decision: Decision, source: &Source) -> String {
     }
 }
 
+/// Почему папка программы лежит без дела: право на файлы выключено переключателем или ролью, и новая папка его не включит.
+pub fn folder_unused(ruling: &Ruling) -> Option<&'static str> {
+    let is_off = ruling.decision == Decision::Deny
+        && matches!(ruling.because, Because::Denied | Because::NotGranted);
+    match ruling.right {
+        Right::ReadFiles if is_off => Some("Reading files is off. Turn it on to use this folder."),
+        Right::WriteFiles if is_off => Some("Writing files is off. Turn it on to use this folder."),
+        _ => None,
+    }
+}
+
 /// Причина под переключателем — только когда он сам её не показывает. `worn` — роль, которую носит программа:
 /// при ней переключатель может стоять на «Role» и ничего не говорить о том, что из роли выходит.
 pub fn shown_reason(ruling: &Ruling, worn: Option<&str>) -> Option<String> {
