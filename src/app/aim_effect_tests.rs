@@ -1,7 +1,7 @@
 //! Плитку эффекта бросают на картинку настоящего окна: чем он ограничен и чем отменяется.
 use super::{
     super::{
-        aim_desk::tests::{FACE, ON_FACE, drop_tile, finish, stage, undo},
+        aim_desk::tests::{FACE, ON_FACE, drop_tile, faces_are_seen, finish, stage, undo},
         editing_tests::{Window, seconds},
         tracking_desk::tests::{objects, order_count, ordered},
     },
@@ -9,16 +9,18 @@ use super::{
 };
 use crate::test_support::DirectEdits;
 use crate::{
+    editor::EditorCommand,
     library::{CardKey, LibraryTab},
     model::{
-        mask::{MaskLook, MaskVector},
+        mask::{MaskLook, MaskParameter, MaskShape, MaskVector},
         media::{MediaKind, MediaSourceSpec, MediaStreams},
         project::{ClipSpec, MediaPlace, NewTrackPlace, Speed, TrackKind},
         settings::FrameSize,
         time::{Time, TimeRange},
+        tracking::WhenHidden,
     },
     state::last_choice::LastChoice,
-    workspace::TrackingSettings,
+    workspace::{HiddenFace, TrackingSettings},
 };
 use egui::{Key, Modifiers};
 
@@ -134,7 +136,7 @@ fn past_a_target_or_with_alt_the_effect_takes_the_whole_clip() {
         drop_tile(&mut window, TILE, place, keys);
         assert!(effect_masks(&window, clip).is_empty());
         assert_eq!(order_count(&mut window), 0);
-        assert!(!window.app().is_aiming());
+        assert!(window.app().aim.is_settled());
     }
 }
 
@@ -262,8 +264,7 @@ fn a_late_mask_does_not_take_the_choice_away() {
                 window.app().state.library.select_tab(LibraryTab::Media);
                 window.app().state.choose_card(card);
             }
-            window.app().fake_faces.state().is_slow = false;
-            window.settle();
+            faces_are_seen(&mut window);
             assert_eq!(effect_masks(&window, clip), [shape], "маска не встала");
             let last = window.app().state.last_choice();
             if chooses {

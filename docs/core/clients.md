@@ -331,8 +331,10 @@ macOS отвечает «connection refused» и живому редактору
 | `export.video` | `path`, `if_exists`, `agreed`, `row`, `also`, `variant`, `range`, `frame`, `size`, `frame_rate`, `codec`, `quality`, `sound`, `if_shape_differs`, `if_client_leaves` | `export`, `write_files` |
 | `export.retry` | `export`, `agreed` | `export`, `write_files` |
 | `masks.cut_out` | `clip`, `mask`, `variant` | `edit_directly` |
+| `masks.pick` | `clip`, `at`, `points`, `around`, `owner`, `mask`, `step`, `edge`, `place` | `edit_directly` |
 | `stabilize.study` | `clip`, `variant` | `edit_directly` |
 | `color.match` | `clip`, `at`, `sample`, `place` | `edit_directly`, `read_frames` |
+| `tracking.attach` | `clip`, `effect`, `at`, `point`, `to`, `seen`, `stance`, `completes`, `place` | `edit_directly` |
 | `tracking.object.repair` | `object`, `at`, `pose`, `within`, `network`, `variant` | `edit_directly` |
 | `tracking.surface.cover` | `clip`, `variant` | `edit_directly` |
 | `tracking.object.search` | `source`, `drawn_at`, `outline`, `surface`, `span`, `subject`, `name`, `network`, `attach`, `place`, `repeats` | `edit_directly` |
@@ -498,6 +500,11 @@ macOS отвечает «connection refused» и живому редактору
   работает и тогда, когда сам он не берётся. Считают плёнку один раз: пока о ней просят, сам редактор за неё не берётся, а начатое своё отдаёт. Документ не меняется, готовое лежит в кеше, а в итоге `parts` — какие части файла вырезаны. Пока в окне идёт показ или пишется
   видео, работа стоит `paused` и потом продолжает с того же кадра. Сетей нет на диске — `masks.model_absent`, скачивают их по `fetch` из отказа; маску сейчас ничто не показывает —
   `masks.not_shown`; поправили маску, пока её считали, — `outdated`.
+- **`masks.pick`** отмечает предмет маской, как щелчок по нему в окне: вы называете точки кадра в пикселях проекта от его середины (`points`, у лишнего — `"side": "extra"`) или рамку
+  (`around`), а служба смотрит на кадр. Под одной точкой бывает и часть, и вещь целиком: в итоге `of` — сколько их, `number` — которую взяли, `sides` — её края в долях картинки, а `step` в просьбе берёт
+  крупнее (`1`) или мельче (`-1`) предложенной. `owner` — чья будет маска: клипа, его силуэта или эффекта. Чтобы поправить уже отмеченное, назовите `mask`: точки добавятся к прежним, но только на том же
+  кадре, иначе — `masks.other_frame` с моментом файла в `shown_at`. Кадр, поправленный кистью, точками не меняют — `masks.fixed_by_hand`. Вырезать нечего — `masks.nothing_here`, сетей нет на диске —
+  `masks.model_absent`. Точки и рамку долями картинки файла, без взгляда на кадр, ставит команда `mask.show_object`.
 - **`tracking.surface.cover`** узнаёт, что проходит перед поверхностью, на которой лежит клип, — если клип просит уходить за проходящих или перенимать свет съёмки. Тоже
   начинается само. Поверхность сама всё время меняется, как экран, — `engine.failed`, в `why` — `surface_changes`.
 - Как идёт каждая маска клипа, говорит чтение **`masks.progress`** (`{"clip": …}`, право `read_project`), а о поверхности — **`tracking.surface.progress`**. `state` бывает
@@ -514,6 +521,12 @@ macOS отвечает «connection refused» и живому редактору
   Слои коррекции над планами в счёт не идут. Выходит обычная коррекция «Color match», одной правкой; повторная подгонка меняет её же, а переименованную не трогает. В итоге — `effect` и
   `lacking`: чего не хватило кадрам, по которым мерили. План выключен, скрыт или стоит в другое время — `color.no_shot`, кадр чёрный — `color.nothing_to_match`. Поменяли картинку монтажа,
   пока считали, — `outdated`: попросите снова.
+- **`tracking.attach`** ставит клип возле того, что видно в точке кадра, или ограничивает этим эффект: то, что рука делает броском на картинку. Сам клип или эффект сначала ставят обычной
+  командой, а её версию присылают в `completes` — тогда отменятся они вместе. `to` — `thing` (лицо, а нет его — предмет; так и по умолчанию), `face` или `surface`. `stance` говорит, встать рядом
+  (`beside`), поверх (`over`) или не сдвигаться (`stays`); не назван — решает содержимое клипа. Знаете, что под точкой, — пришлите в `seen`, и на кадр смотреть не станут. В итоге `found` и `search` — готовый
+  вход для `tracking.object.search`: закажите его, дописав в `attach.completes` версию `revision` из этого же итога, и привязанное поедет за целью. Сама собой вторая работа не начинается. Предмету под
+  эффектом она не нужна: его очертания вырезает `masks.cut_out`. Ничего под точкой — `tracking.nothing_here`, и клип остаётся, где стоял. Сетей нет на диске — `masks.model_absent` или
+  `tracking.surfaces_absent`, скачивают их по `fetch` из отказа. Клип тем временем убрали, разрезали или подвинули картинку под точкой — `outdated`.
 - Не путайте с командой `tracking.follow`: она привязывает клип к предмету, который уже есть.
 
 #### Работа впрок и видео
