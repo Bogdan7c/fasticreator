@@ -26,6 +26,7 @@ use crate::model::physics::Bodies;
 use crate::model::project::{ClipContent, MontageView, Project, SequenceId, Surrounded, TrackKind};
 use crate::model::settings::{AudioSettings, FrameSize, ProjectSettings};
 use crate::model::time::Time;
+use essence::{Essence, Words};
 use media_engine::timeline::AfterEnd;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt::Write as _;
@@ -46,6 +47,27 @@ pub struct PlaybackPlan {
     compounds: BTreeMap<CompoundId, MontagePlan>,
     /// Тела, которые посчитают для него самого.
     bodies: Option<Arc<dyn Bodies>>,
+}
+
+/// Всё, что видно в снимке, без путей к файлам: на другом компьютере они другие. Файлы остаются по именам.
+impl Essence for PlaybackPlan {
+    fn tell(&self, words: &mut Words<'_>) {
+        let Self {
+            settings,
+            sources,
+            montage,
+            compounds,
+            // Это уже ответ расчёта.
+            bodies: _,
+        } = self;
+        words.open();
+        words.field("settings", settings);
+        words.field("montage", montage);
+        words.field("compounds", compounds);
+        let files: Vec<_> = sources.iter().map(PlaybackSource::named).collect();
+        words.field("sources", &files);
+        words.close();
+    }
 }
 
 /// Одинаковы планы одного и того же монтажа, кто бы и когда ни считал в нём тела.
@@ -74,11 +96,22 @@ pub struct MontagePlan {
     forces: Vec<PlaybackClip>,
 }
 
+essence::essence! {
+    struct MontagePlan { duration, frame, after_end, visual, transitions, view, forces }
+    apart {
+        audio: "это звук",
+    }
+}
+
 /// Отдельная visual/audio ветвь, включая выключенные и пустые дорожки.
 /// Активные queries фильтруют output, но сам snapshot сохраняет все дорожки.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PlaybackBranch {
     tracks: Vec<PlaybackTrack>,
+}
+
+essence::essence! {
+    struct PlaybackBranch { tracks }
 }
 
 impl PlaybackPlan {
@@ -155,20 +188,6 @@ impl PlaybackPlan {
     /// Тела открытого монтажа. `None` — в нём никто не падает.
     pub fn bodies(&self) -> Option<Arc<dyn Bodies>> {
         self.bodies.clone()
-    }
-    /// Всё, что видно в снимке, без путей к файлам: на другом компьютере они другие. Файлы остаются по именам.
-    pub(crate) fn essence(&self) -> impl std::fmt::Debug + '_ {
-        let names = self.sources.iter().map(|source| {
-            let path = source.resolved().asset_path();
-            let path = path.map(|path| std::path::Path::new(path.as_str()).file_name());
-            (source.resolved().media(), path)
-        });
-        (
-            &self.settings,
-            &self.montage,
-            &self.compounds,
-            names.collect::<Vec<_>>(),
-        )
     }
 
     /// Число, по которому видно, что звучать монтаж стал иначе. Годится, только пока программа работает: на диск его не кладут.

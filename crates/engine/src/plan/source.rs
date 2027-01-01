@@ -1,8 +1,11 @@
 //! Подтверждённые metadata материала без доступа исполнителя к MediaLibrary.
 use crate::media::request::MediaPathError;
 use crate::media::{MediaPath, ResolvedMediaSource};
+use crate::model::ids::MediaId;
 use crate::model::media::{MediaContentKey, MediaSource, MediaStreams};
 use crate::model::time::Time;
+use document::file_stamp::ContentMark;
+use std::path::Path;
 
 /// Content identity хранится отдельно: сравнение MediaSource для history
 /// намеренно не учитывает сессионную revision, а runtime должен её различать.
@@ -13,6 +16,8 @@ pub struct PlaybackSource {
     duration: Time,
     is_still: bool,
     resolved: ResolvedMediaSource,
+    /// Примета содержимого, если файл уже не тот, каким его увидели впервые.
+    replaced_by: Option<ContentMark>,
 }
 
 /// Ошибка преобразования metadata сохраняет адрес материала и исходную причину.
@@ -22,6 +27,18 @@ pub enum SnapshotError {
         source: MediaContentKey,
         reason: MediaPathError,
     },
+}
+
+/// Файл без пути: папки у каждого компьютера свои, а имя едет вместе с проектом.
+pub(super) struct NamedFile {
+    media: MediaId,
+    name: Option<String>,
+    /// Пока в файле то же, что увидели в первый раз, в отпечатке одно имя. А под прежним именем лежит другое — меняется и силуэт.
+    replaced_by: Option<ContentMark>,
+}
+
+essence::essence! {
+    struct NamedFile { media, name, replaced_by }
 }
 
 impl PlaybackSource {
@@ -46,7 +63,19 @@ impl PlaybackSource {
             duration: source.duration(),
             is_still: source.is_still(),
             resolved,
+            replaced_by: source.replaced_by(),
         })
+    }
+
+    /// Файл, каким его знают на любом компьютере.
+    pub(super) fn named(&self) -> NamedFile {
+        let path = self.resolved.asset_path();
+        let name = path.and_then(|path| Path::new(path.as_str()).file_name());
+        NamedFile {
+            media: self.resolved.media(),
+            name: name.map(|name| name.to_string_lossy().into_owned()),
+            replaced_by: self.replaced_by,
+        }
     }
 
     /// Адрес конкретного содержимого, а не только библиотечного MediaId.

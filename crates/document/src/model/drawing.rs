@@ -48,6 +48,13 @@ pub struct Origin {
     pub place: MaskVector,
 }
 
+essence::essence! {
+    struct Origin { values, place }
+    apart {
+        name: "подпись человека",
+    }
+}
+
 /// Чем кончилось обновление графики из файла.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DrawingUpdate {

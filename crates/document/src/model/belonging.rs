@@ -19,6 +19,10 @@ pub struct Stance {
     pub rotation: f32,
 }
 
+essence::essence! {
+    struct Stance { middle, scale, rotation }
+}
+
 impl Stance {
     pub fn of_style(style: &ClipStyle) -> Self {
         Self {
@@ -62,6 +66,10 @@ pub struct Belonging {
     pub pieces: Vec<ClipId>,
     /// Как родитель стоял, когда клип к нему привязали.
     pub home: Stance,
+}
+
+essence::essence! {
+    struct Belonging { pieces, home }
 }
 
 /// Куда родитель увёл принадлежащее ему к этому моменту.

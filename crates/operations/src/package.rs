@@ -9,7 +9,7 @@ use crate::{
     names::Names,
     reasons,
     refusals::{fault_of_command, fault_of_package},
-    report::{consequences_of, created_by, touched_name},
+    report::{consequences_of, created_by, note_contents, touched_name},
     wire::Around,
 };
 use document::{
@@ -123,15 +123,16 @@ impl Account {
             .into_iter()
             .collect();
         let created = self.names.named().into_iter();
+        let consequences = consequences_of(&difference, change, &self.named);
+        let touched = difference.into_iter();
+        let mut touched: Vec<_> = touched.map(|own| touched_name(own, variant)).collect();
+        note_contents(&mut touched, (before, after), variant);
         Report {
             created: created
                 .filter(|named| alive.contains(&named.object))
                 .collect(),
-            consequences: consequences_of(&difference, change, &self.named),
-            touched: difference
-                .into_iter()
-                .map(|touched| touched_name(touched, variant))
-                .collect(),
+            consequences,
+            touched,
         }
     }
 }

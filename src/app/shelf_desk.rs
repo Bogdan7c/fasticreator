@@ -111,6 +111,9 @@ impl EditorApp {
 
     /// Просит хозяина полок. Что сделать с ответом, говорит `awaited`.
     pub(super) fn ask_shelf(&mut self, order: impl Into<Order>, awaited: Awaited) {
+        let order: Order = order.into();
+        #[cfg(test)]
+        super::reached::note_deed(&order.deed);
         let ticket = self
             .shelves
             .home

@@ -89,7 +89,13 @@ pub(super) fn written_along(
     let calm = |timeline: &Timeline, _: &ExportSettings| {
         PhysicsWatch::of_sound(timeline, MediaRange::new(MediaTime::ZERO, MediaTime::ZERO))
     };
-    written_of((project, paths), FIRST_SECOND, false, &calm)
+    written_of(
+        (project, paths),
+        FIRST_SECOND,
+        false,
+        &calm,
+        &agreed_beforehand(),
+    )
 }
 
 /// То же, но за чем следить заранее, решает `foretell`.
@@ -100,14 +106,36 @@ fn written_with(
     foretell: &dyn Fn(&Timeline, &ExportSettings) -> PhysicsWatch,
 ) -> (Result<(), Stop>, Vec<String>) {
     let paths = ReadyPaths::default();
-    written_of((project, paths), seconds, waits_for_the_break, foretell)
+    let word = &agreed_beforehand();
+    written_of(
+        (project, paths),
+        seconds,
+        waits_for_the_break,
+        foretell,
+        word,
+    )
 }
 
 /// Слово редактора о переезде лежит заранее: здесь проверяют не право на файл.
-pub(super) fn agreed_beforehand() -> Receiver<()> {
-    let (say, word) = channel();
+pub(super) fn agreed_beforehand() -> EditorWord {
+    let (say, heard) = channel();
     say.send(()).unwrap();
-    word
+    EditorWord {
+        heard,
+        wait: PATIENCE,
+    }
+}
+
+/// [`written_along`] без звуковой и прочей физики, а слово редактора — какое назвали.
+pub(super) fn written_when(
+    project: &Project,
+    word: &EditorWord,
+) -> (Result<(), Stop>, Vec<String>) {
+    let calm = |timeline: &Timeline, _: &ExportSettings| {
+        PhysicsWatch::of_sound(timeline, MediaRange::new(MediaTime::ZERO, MediaTime::ZERO))
+    };
+    let paths = ReadyPaths::default();
+    written_of((project, paths), FIRST_SECOND, false, &calm, word)
 }
 
 fn written_of(
@@ -115,6 +143,7 @@ fn written_of(
     seconds: Range<f64>,
     waits_for_the_break: bool,
     foretell: &dyn Fn(&Timeline, &ExportSettings) -> PhysicsWatch,
+    word: &EditorWord,
 ) -> (Result<(), Stop>, Vec<String>) {
     let folder = TempDir::new("export-physics");
     let output = folder.file("film.mp4");
@@ -124,7 +153,7 @@ fn written_of(
     queue
         .submit(order, project, FilmStyle::default(), &shelves)
         .unwrap();
-    let mut task = ExportTask::new(queue.jobs()[0].snapshot()).unwrap();
+    let mut task = ExportTask::new(queue.jobs()[0].snapshot(), PATIENCE).unwrap();
     task.start_ticks = MediaTime::from_secs_f64(seconds.start).ticks();
     task.end_ticks = MediaTime::from_secs_f64(seconds.end).ticks();
     (task.width, task.height) = (320, 180);
@@ -150,7 +179,7 @@ fn written_of(
     }
     let settings = settings(&task);
     let physics = foretell(&timeline, &settings);
-    let (cancel, word) = (&cancel, &agreed_beforehand());
+    let cancel = &cancel;
     let outcome = write_down(project, &physics, (cancel, word), &mut |_| {}, |watch| {
         let errand = ExportErrand::default();
         export_for(errand, coder, &gpu, &timeline, &settings, cancel, watch)

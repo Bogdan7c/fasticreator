@@ -24,6 +24,10 @@ pub struct FrameSize {
     height: u32,
 }
 
+essence::essence! {
+    struct FrameSize { width, height }
+}
+
 // Реализация создания и чтения размера кадра.
 impl FrameSize {
     // Создаём размер кадра с проверкой, что он не вырожденный.
@@ -89,6 +93,10 @@ impl FrameSize {
 pub struct FrameRate {
     // Частота кадров в секунду как дробь.
     fps: Rational,
+}
+
+essence::essence! {
+    struct FrameRate { fps }
 }
 
 // Реализация создания и чтения частоты кадров.
@@ -392,6 +400,14 @@ pub struct ProjectSettings {
     audio: AudioSettings,
     keep_ends: KeepEnds,
     motion_blur: MotionBlur,
+}
+
+essence::essence! {
+    struct ProjectSettings { frame_size, material_frame, frame_rate, motion_blur }
+    apart {
+        audio: "это звук",
+        keep_ends: "привычка при правке",
+    }
 }
 
 inherits!(ProjectSettings {

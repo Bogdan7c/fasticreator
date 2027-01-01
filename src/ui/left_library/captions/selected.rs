@@ -1,5 +1,6 @@
 //! Полоса под текстом: что сделать с выделенными словами.
 use super::{correcting, music};
+use crate::widgets::deed::LeadsTo as _;
 use crate::{
     config::AppConfig,
     state::{UiState, speech_selection::SelectedWords},
@@ -42,28 +43,34 @@ pub(super) fn show(
     // В узкой панели кнопки переходят на новую строку.
     ui.horizontal_wrapped(|row| {
         row.spacing_mut().item_spacing.x = BUTTON_GAP;
-        let mut button = |label, look, availability, hint| {
+        let mut button = |label, look, hint, action: &TranscriptAction| {
+            let availability = Availability::enabled();
             let button = labelled_button(row, None, label, look, availability, config);
-            button.on_hover_text(hint).clicked()
+            button
+                .leads_to(action.leads_to())
+                .on_hover_text(hint)
+                .clicked()
         };
-        let enabled = Availability::enabled();
         if words.has_heard() {
             let hint = "Cuts these words out of the video (Delete)";
-            if button("Cut", ButtonLook::Contrast, enabled, hint) {
-                ask(TranscriptAction::Cut);
+            let action = TranscriptAction::Cut;
+            if button("Cut", ButtonLook::Contrast, hint, &action) {
+                ask(action);
             }
         }
         if words.has_cut() {
             let hint = "Puts the crossed-out words back";
-            if button("Restore", ButtonLook::Raised, enabled, hint) {
-                ask(TranscriptAction::Restore);
+            let action = TranscriptAction::Restore;
+            if button("Restore", ButtonLook::Raised, hint, &action) {
+                ask(action);
             }
         }
         if words.correctable().is_some() {
             let hint = "Fixes the text, the video stays (double-click)";
-            if button("Correct", ButtonLook::Raised, enabled, hint) {
+            let action = TranscriptAction::Correct;
+            if button("Correct", ButtonLook::Raised, hint, &action) {
                 correcting::open(row.ctx());
-                ask(TranscriptAction::Correct);
+                ask(action);
             }
         }
     });

@@ -1,4 +1,5 @@
 //! Тумблеры полос под текстом. Тумблер «музыка остаётся целой» один и тот же, что бы ни вырезали.
+use crate::widgets::deed::LeadsTo as _;
 use crate::{
     config::AppConfig,
     state::transcript::MusicOnMontage,
@@ -41,7 +42,8 @@ pub(super) fn line_with_keep(
         if fits {
             row.with_layout(Layout::right_to_left(Align::Center), |row| {
                 let enabled = Availability::enabled();
-                let switch = toggle_switch_with(row, position, KEEP_LABEL, enabled, config);
+                let switch = toggle_switch_with(row, position, KEEP_LABEL, enabled, config)
+                    .leads_to(&["settings.set"]);
                 switch_label(row, KEEP_LABEL, config).on_hover_text(KEEP_HINT);
                 is_toggled = switch.on_hover_text(KEEP_HINT).clicked();
             });
@@ -69,7 +71,7 @@ fn line<R>(ui: &mut Ui, height: f32, content: impl FnOnce(&mut Ui) -> R) -> R {
 }
 
 /// Тумблер с подписью одним куском: в переносящейся строке они не расходятся. Подпись длиннее всей строки переносится по
-/// словам, а не режется. Отвечает, нажали ли тумблер.
+/// словам, а не режется. Отвечает, нажали ли тумблер. Все они — правила разбора речи, то есть настройки программы.
 pub(super) fn labelled_switch(
     row: &mut Ui,
     position: Selection,
@@ -82,7 +84,8 @@ pub(super) fn labelled_switch(
     let unit = row.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |unit| {
         unit.spacing_mut().item_spacing.x = SWITCH_GAP;
         let enabled = Availability::enabled();
-        let switch = toggle_switch_with(unit, position, text, enabled, config);
+        let switch =
+            toggle_switch_with(unit, position, text, enabled, config).leads_to(&["settings.set"]);
         switch_label(unit, text, config).on_hover_text(hint);
         switch.on_hover_text(hint).clicked()
     });

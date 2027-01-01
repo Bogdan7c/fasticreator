@@ -11,7 +11,7 @@ use crate::{
         graphics::{Joint, Socket, TemplateMark},
         ids::Key,
         knobs::KnobValues,
-        media::{FrameRate, FrameSize, SourceColor, SpeechFix},
+        media::{ContentMark, FrameRate, FrameSize, SourceColor, SpeechFix},
         project::{Ducking, SafeZone, Settings, TrackRole},
         shapes::DrawingFile,
         tables::{DecimalMark, TableFile},
@@ -24,7 +24,7 @@ use document::model::{
     creative::Transition,
     difference::DocumentObject,
     marker::Marker,
-    media::{MediaSource, MediaStreams},
+    media::{MadeFrom as ModelMadeFrom, MediaSource, MediaStreams},
     project::{Compound, FrameFormat, Look, Project, Track},
     settings::SettingsEdit,
     table::Table,
@@ -276,6 +276,9 @@ pub struct MediaView {
     pub frame_rate: Option<FrameRate>,
     pub is_still: bool,
     pub color: SourceColor,
+    /// Примета содержимого файла. Нет её — файл ещё не смотрели.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content: Option<ContentMark>,
     /// Правки, общие для всех клипов этого файла.
     #[serde(skip_serializing_if = "StackView::is_empty")]
     pub effects: StackView,
@@ -293,6 +296,7 @@ impl MediaView {
             frame_rate: Wire::write(&media.frame_rate()),
             is_still: media.is_still(),
             color: SourceColor::write(&media.color()),
+            content: Wire::write(&media.content_mark()),
             effects: StackView::of(media.corrections()),
         }
     }
@@ -507,6 +511,28 @@ impl TableView {
     }
 }
 
+/// По какому видео это посчитано. Файл под прежним именем могли подменить другим.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MadeFrom {
+    /// По тому, которое в файле и сейчас.
+    CurrentVideo,
+    /// По прежнему: на нынешнем оно может приходиться мимо.
+    FormerVideo,
+    /// Файл ещё не смотрели.
+    Unknown,
+}
+
+impl From<ModelMadeFrom> for MadeFrom {
+    fn from(model: ModelMadeFrom) -> Self {
+        match model {
+            ModelMadeFrom::Current => Self::CurrentVideo,
+            ModelMadeFrom::Former => Self::FormerVideo,
+            ModelMadeFrom::Unknown => Self::Unknown,
+        }
+    }
+}
+
 /// Отслеженный предмет без самого пути: его отдаёт `tracked_object.path` страницами.
 #[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
 pub struct TrackedObjectView {
@@ -522,6 +548,8 @@ pub struct TrackedObjectView {
     /// Кадры, которые человек поправил или проверил сам.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub checked: Vec<SourceMoment>,
+    /// По какому видео найден путь.
+    pub made_from: MadeFrom,
 }
 
 /// Сколько в пути точек, где он начинается и кончается.
@@ -537,7 +565,7 @@ pub struct PathRange {
 }
 
 impl TrackedObjectView {
-    pub(crate) fn of(object: &TrackedObject) -> Self {
+    pub(crate) fn of(object: &TrackedObject, project: &Project) -> Self {
         let points = object.path().points();
         let moment = |at: Time| SourceMoment::write(&at);
         Self {
@@ -554,6 +582,7 @@ impl TrackedObjectView {
                 print: print_of_path(points),
             },
             checked: object.checked().iter().map(|at| moment(*at)).collect(),
+            made_from: project.path_made_from(object).into(),
         }
     }
 }

@@ -52,6 +52,13 @@ impl fmt::Debug for Id {
     }
 }
 
+impl essence::Essence for Id {
+    fn tell(&self, words: &mut essence::Words<'_>) {
+        // Имя ручки — латинские буквы, цифры и черта: кавычки ему не нужны.
+        words.word(self.0);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

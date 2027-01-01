@@ -108,6 +108,20 @@ pub struct Clip {
     pub(in crate::model::project) link: Option<LinkGroupId>,
 }
 
+essence::essence! {
+    struct Clip {
+        id, content, text_presentation, stream, timeline, source_start, speed, speed_rendering,
+        motion, enabled, fades, motions, ends, blur, style, keyframes, effects, masks, silhouette,
+        follow, belonging, beside, matte, pins, copies, physics, repaint, outside, content_length,
+        steadiness, frames,
+    }
+    apart {
+        name: "подпись человека",
+        voice_care: "это звук",
+        link: "кто с кем двигается при правке",
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Track {
     // Устойчивый идентификатор дорожки.

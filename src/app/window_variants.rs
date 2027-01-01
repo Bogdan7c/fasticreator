@@ -59,6 +59,8 @@ impl WindowController {
             return Err(NotShown::GestureOpen);
         }
         self.finish_typing();
+        #[cfg(test)]
+        crate::app::reached::note("variant.choose");
         self.session.choose_variant(self.link, variant)?;
         self.look_at_variants();
         self.follow();
@@ -77,12 +79,16 @@ impl WindowController {
 
     /// То же от названной версии названной ветки: например, от записи истории ([`PastEdit::revision`]).
     pub fn make_variant_from(&mut self, wanted: &MakeVariant) -> Result<VariantId, Refusal> {
+        #[cfg(test)]
+        crate::app::reached::note("variant.make");
         let made = self.session.make_variant(self.link, wanted);
         self.look_at_variants();
         made.map(|made| made.id)
     }
 
     pub fn rename_variant(&mut self, wanted: RenameVariant) -> Result<(), Refusal> {
+        #[cfg(test)]
+        crate::app::reached::note("variant.rename");
         let done = self.session.rename_variant(self.link, &wanted);
         self.look_at_variants();
         done
@@ -119,6 +125,8 @@ impl WindowController {
     /// Убирает ветку вместе с тем, чего из неё не приняли. Вернуть её нечем, поэтому спрашивают об этом раньше. Показывали
     /// её — окно оказывается в той, из которой она выросла.
     pub fn remove_variant(&mut self, wanted: RemoveVariant) -> Result<(), Refusal> {
+        #[cfg(test)]
+        crate::app::reached::note("variant.remove");
         let done = self.session.remove_variant(self.link, wanted);
         self.look_at_variants();
         self.follow();
@@ -144,6 +152,8 @@ impl WindowController {
 
     /// Принимает работу. С `mode: DryRun` только рассказывает, что вошло бы и что потянулось бы следом.
     pub fn accept_work(&mut self, work: &AcceptWork) -> Result<AcceptedWork, Refusal> {
+        #[cfg(test)]
+        crate::app::reached::note("variant.accept");
         let done = self.session.accept_work(self.link, work);
         self.look_at_variants();
         self.follow();
@@ -157,6 +167,8 @@ impl WindowController {
 
     /// Отменяет правку, чья бы она ни была: одну или вместе со всеми следующими того же автора.
     pub fn revert_work(&mut self, work: RevertWork) -> Result<RevertedWork, Refusal> {
+        #[cfg(test)]
+        crate::app::reached::note("history.revert");
         let done = self.session.revert_work(self.link, work);
         self.look_at_variants();
         self.follow();

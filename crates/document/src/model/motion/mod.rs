@@ -127,6 +127,10 @@ pub enum Edge {
     Out,
 }
 
+essence::essence! {
+    enum Edge { In, Out }
+}
+
 impl Edge {
     pub const BOTH: [Self; 2] = [Self::In, Self::Out];
 }
@@ -186,6 +190,12 @@ pub enum MotionKind {
     },
     Cycle(Cycle),
     Travel(Travel),
+}
+
+essence::essence! {
+    enum MotionKind {
+        Move { edge, movement }, Join { edge, duration, effect }, Cycle(part), Travel(part),
+    }
 }
 
 /// Ручки одного и того же движения сходятся по одной; ставшее другим берут целиком.
@@ -409,6 +419,10 @@ pub struct Motion {
     /// Сколько движение шло до начала клипа: правая половина разрезанного клипа продолжает его с
     /// того же места.
     begun: Time,
+}
+
+essence::essence! {
+    struct Motion { id, kind, is_on, begun }
 }
 
 impl Motion {

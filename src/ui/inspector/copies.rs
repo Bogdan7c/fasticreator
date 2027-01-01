@@ -5,6 +5,7 @@ use super::{
     rows::{Edits, HeaderButton, combo_row, section_header_with},
     selection_view::{InspectorSelection, pack_commands},
 };
+use crate::widgets::deed;
 use crate::{
     config::AppConfig,
     editor::{CopiesEdit, EditorCommand},
@@ -42,7 +43,9 @@ pub(super) fn show(
             label: "Remove copies",
         },
     };
-    let button = section_header_with(ui, config, "Copies", Some(button), availability);
+    let button = deed::leading(ui, &["copies.add", "copies.remove"], |ui| {
+        section_header_with(ui, config, "Copies", Some(button), availability)
+    });
     if button.is_some_and(|button| button.clicked()) {
         let edit = match clip.copies() {
             None => CopiesEdit::Add(Box::new(first_copies(selection, clip))),
@@ -140,19 +143,21 @@ fn guide_row(
         return;
     }
     let shown = current.map_or("Choose a shape", Clip::title);
-    combo_row(ui, config, "Shape", shown, availability, |menu| {
-        for shape in offered {
-            // Фигуры с одинаковыми именами не должны нажиматься вместе.
-            menu.push_id(shape.id(), |menu| {
-                let row = menu_marked_row(menu, shape.title(), is_own(shape), config);
-                if row.clicked() && !is_own(shape) {
-                    edits.commands.push(EditorCommand::EditCopies {
-                        clip: clip.id(),
-                        edit: CopiesEdit::Guide(shape.id()),
-                    });
-                }
-            });
-        }
+    deed::leading(ui, &["copies.set_guide"], |ui| {
+        combo_row(ui, config, "Shape", shown, availability, |menu| {
+            for shape in offered {
+                // Фигуры с одинаковыми именами не должны нажиматься вместе.
+                menu.push_id(shape.id(), |menu| {
+                    let row = menu_marked_row(menu, shape.title(), is_own(shape), config);
+                    if row.clicked() && !is_own(shape) {
+                        edits.commands.push(EditorCommand::EditCopies {
+                            clip: clip.id(),
+                            edit: CopiesEdit::Guide(shape.id()),
+                        });
+                    }
+                });
+            }
+        })
     });
 }
 

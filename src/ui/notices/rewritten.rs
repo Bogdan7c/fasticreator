@@ -39,6 +39,48 @@ pub(crate) fn rewritten_file(name: &str, renewal: &Renewal) -> Option<String> {
     (!said.is_empty()).then(|| said.join(" "))
 }
 
+/// Что осталось от прежнего видео.
+pub(crate) struct FormerVideo<'a> {
+    /// Имена предметов, за которыми что-то едет.
+    pub(crate) paths: Vec<&'a str>,
+    /// Сколько масок вырезают предмет, который показали на нём.
+    pub(crate) cut_outs: usize,
+}
+
+/// Столько предметов называют по имени, об остальных говорят числом: строка читается одним взглядом. Не настройка: это длина одной строки, а весь список
+/// виден в инспекторе.
+const NAMED_AT_MOST: usize = 3;
+
+/// Видео `name` подменили другим, а это посчитано по прежнему. `None` — говорить не о чем.
+pub(crate) fn former_video(name: &str, left: &FormerVideo<'_>) -> Option<String> {
+    let (named, rest) = left.paths.split_at(left.paths.len().min(NAMED_AT_MOST));
+    let named: Vec<String> = named.iter().map(|name| format!("“{name}”")).collect();
+    let mut names = named.join(", ");
+    if !rest.is_empty() {
+        names = format!("{names} and {} more", rest.len());
+    }
+    let paths = match left.paths.len() {
+        0 => None,
+        1 => Some(format!(
+            "The path of {names} is from the previous video “{name}”: what follows it may miss."
+        )),
+        _ => Some(format!(
+            "The paths of {names} are from the previous video “{name}”: what follows them may miss."
+        )),
+    };
+    let cut_outs = match left.cut_outs {
+        0 => None,
+        1 => Some(format!(
+            "The object cut out of “{name}” was picked in the previous video: check its mask."
+        )),
+        many => Some(format!(
+            "{many} objects cut out of “{name}” were picked in the previous video: check their masks."
+        )),
+    };
+    let said: Vec<String> = paths.into_iter().chain(cut_outs).collect();
+    (!said.is_empty()).then(|| said.join(" "))
+}
+
 /// Одной строкой о нескольких: подробности лежат под ней.
 pub(crate) fn rewritten_files(count: usize) -> String {
     format!("{count} replaced files differ from before.")

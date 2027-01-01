@@ -15,6 +15,7 @@ use crate::model::time::Time;
 use crate::state::drag::TimelineDrag;
 use crate::ui::timeline::ClipChoice;
 use crate::widgets::clicks::Clicks as _;
+use crate::widgets::deed::LeadsTo as _;
 use crate::widgets::hand::hand_modifiers;
 // Импортируем прямоугольник, границы, живописец и отклик: плашка рисуется по готовому месту.
 use egui::{Color32, Painter, PointerButton, Pos2, Rangef, Rect, Response, Sense, Stroke, Ui};
@@ -61,8 +62,8 @@ use crate::state::timeline::TimelineTool;
 use super::keyframes;
 use super::volume_line::{self, VolumeLineView};
 use super::{
-    blade, clip_menu, fade_handles, fall_marks, fine_trim, groups, pointing_marks, speed_line,
-    variant_marks,
+    blade, clip_menu, fade_handles, fall_marks, fine_trim, former_marks, groups, pointing_marks,
+    speed_line, variant_marks,
 };
 use crate::ui::timeline::TimelineAction;
 use crate::ui::timeline::clip_body::{ClipBody, ClipVisuals};
@@ -242,6 +243,7 @@ pub fn show_clips(
             let key = key.map(|key| ctx.frame.screen_x(ctx.view, clip.key_on_timeline(key.at)));
             pointing_marks::around_clip(&painter, edge, name, key, ctx.config);
         }
+        former_marks::show(ui, &painter, rect, (&**ctx.document, clip), ctx.config);
         // Полосы захвата видны там, где пользователь может взяться за край.
         draw_edge_handles(&painter, rect, &response, ctx.config);
         // Рамка выделения отмечает клип, которого коснулась, — прямо во время рисования.
@@ -543,6 +545,11 @@ fn handle_clip_click(
     // Подпись нужна всегда: она объясняет и выбранность, и границы материала.
     let selection = Selection::of(state.is_clip_selected(clip.id()));
     announce_clip_chip(response, clip, selection);
+    let response = &response.clone().leads_to(match state.timeline.tool {
+        TimelineTool::Select => &["clip.move", "clip.trim", "clip.move_to_new_track"],
+        TimelineTool::Split => &["clip.split"],
+        TimelineTool::Trim => &["timeline.fine_trim", "timeline.restore_cuts"],
+    });
     // Дальше нас интересует только настоящий клик.
     if !response.clicked() {
         return;

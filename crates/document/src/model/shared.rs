@@ -126,10 +126,20 @@ impl<T, N: Default> From<T> for Shared<T, N> {
     }
 }
 
-/// Отладочный вид такой же, как у самого содержимого: по нему узнают закреплённый расчёт физики.
+/// Отладочный вид такой же, как у самого содержимого: общее оно или нет, видно не должно быть.
 impl<T: fmt::Debug, N> fmt::Debug for Shared<T, N> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         (**self).fmt(formatter)
+    }
+}
+
+impl<T: essence::Essence, N> essence::Essence for Shared<T, N> {
+    fn tell(&self, words: &mut essence::Words<'_>) {
+        (**self).tell(words);
+    }
+
+    fn is_absent(&self) -> bool {
+        (**self).is_absent()
     }
 }
 

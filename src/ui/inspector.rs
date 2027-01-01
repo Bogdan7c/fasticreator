@@ -68,6 +68,7 @@ mod zones;
 mod creative;
 mod family;
 mod follow;
+mod former;
 /// Формула на ручке.
 mod formula;
 mod frame_fit;
@@ -153,6 +154,8 @@ pub enum TrackRequest {
     NextTrouble(ObjectId),
     /// Починить путь открытого предмета там, где стоит плеер.
     Repair(RepairWay),
+    /// Найти весь путь заново, по видео, которое стоит теперь.
+    TrackAgain(ObjectId),
     Close,
     /// Прекратить поиск с этим номером.
     Cancel(u64),

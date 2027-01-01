@@ -14,7 +14,7 @@ Contract: `docs/core/contracts.md` §2–§5. The document knows nothing about w
 - **Identity** (`model/identity.rs`, port `IdentitySource`, program: `src/identity.rs`): `ProjectId`, Save As to another file makes a new one with `copied_from`.
 - Direct edits of `Project` copies in `src` are impossible (methods are crate-private; tests use `DirectEdits`). Rule: `tests/architecture/bypass.rs`.
 - Removed: `BodyBoard`, `IdAllocator`, `SetProjectSettings`, `SetClipVolumeLine`, `EditorAction::Complete`.
-- Kept physics files are found by `World::essence()` (Debug text): a change of model structs makes them count once again (`docs/backlog.md`).
+- Kept physics files are found by the words of the montage (`crates/essence`, `essence::essence!` next to every model struct): a new field does not compile until it is told or put into `apart` with a reason. `Option`/`Vec` fields are silent when empty. Golden samples: `engine solids/essence_tests.rs`; on purpose only — raise `COMPOSITION` in `solids/shelf.rs`.
 
 ## Several authors (since 27.12.2026)
 

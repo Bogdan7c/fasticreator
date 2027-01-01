@@ -6,6 +6,7 @@ use super::{
     FontTarget, TitleRequest,
     rows::TitleRows,
 };
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::{
     config::AppConfig,
     model::text::{FontChange, TextEdit, TextFont},
@@ -67,6 +68,7 @@ impl TitleRows<'_, '_> {
                 }
                 let width = (row.available_width() - RIGHT_MARGIN).max(0.0);
                 font_button(row, family.unwrap_or("Mixed"), width, self.config)
+                    .leads_to(self.led_font())
             })
             .inner;
         if let Some(family) = family.filter(|family| !Fonts::shared().has_family(family)) {
@@ -78,7 +80,11 @@ impl TitleRows<'_, '_> {
         let popup = Popup::from_toggle_button_response(&button)
             .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
             .width(LIST_WIDTH);
-        popup.show(|list| self.font_list(list, family, button.clicked()));
+        popup.show(|list| {
+            deed::leading(list, self.led_font(), |list| {
+                self.font_list(list, family, button.clicked())
+            })
+        });
     }
 
     fn font_list(&mut self, ui: &mut Ui, current: Option<&str>, just_opened: bool) {
@@ -138,7 +144,10 @@ impl TitleRows<'_, '_> {
             chosen = found.first().map(|family| family.name.clone());
         }
         menu_separator(ui, self.config);
-        if menu_row(ui, "Import font file…", self.config).clicked() {
+        if menu_row(ui, "Import font file…", self.config)
+            .leads_to(&["shelf.import"])
+            .clicked()
+        {
             self.edits.title = Some(TitleRequest::ImportFont(FontTarget {
                 clips: self.selection.clip_ids(),
                 part: self.part.clone(),
@@ -164,36 +173,38 @@ impl TitleRows<'_, '_> {
             face_label(font.weight, font.italic)
         });
         let (config, availability) = (self.config, self.availability);
-        combo_row(ui, config, "Style", &label, availability, |menu| {
-            let family = shown
-                .as_ref()
-                .and_then(|font| Fonts::shared().family(&font.family));
-            let weights = family
-                .as_ref()
-                .map(|family| family.weights.clone())
-                .filter(|weights| !weights.is_empty())
-                .unwrap_or_else(|| match &shown {
-                    Some(font) => vec![font.weight],
-                    // Шрифты у титров разные: каждый возьмёт ближайшее из своих начертаний.
-                    None => COMMON_WEIGHTS.to_vec(),
-                });
-            for italic in [false, true] {
-                if italic {
-                    menu_separator(menu, config);
-                }
-                for weight in weights.iter().copied() {
-                    let marked = shown
-                        .as_ref()
-                        .is_some_and(|font| (weight, italic) == (font.weight, font.italic));
-                    let name = face_label(weight, italic);
-                    if menu_marked_row(menu, &name, marked, config).clicked() && !marked {
-                        // Обе половины начертания уходят одной правкой истории.
-                        let changes = [FontChange::Weight(weight), FontChange::Italic(italic)];
-                        let edits = changes.map(|change| self.font_edit(change));
-                        self.apply_all(&edits);
+        deed::leading(ui, self.led_font(), |ui| {
+            combo_row(ui, config, "Style", &label, availability, |menu| {
+                let family = shown
+                    .as_ref()
+                    .and_then(|font| Fonts::shared().family(&font.family));
+                let weights = family
+                    .as_ref()
+                    .map(|family| family.weights.clone())
+                    .filter(|weights| !weights.is_empty())
+                    .unwrap_or_else(|| match &shown {
+                        Some(font) => vec![font.weight],
+                        // Шрифты у титров разные: каждый возьмёт ближайшее из своих начертаний.
+                        None => COMMON_WEIGHTS.to_vec(),
+                    });
+                for italic in [false, true] {
+                    if italic {
+                        menu_separator(menu, config);
+                    }
+                    for weight in weights.iter().copied() {
+                        let marked = shown
+                            .as_ref()
+                            .is_some_and(|font| (weight, italic) == (font.weight, font.italic));
+                        let name = face_label(weight, italic);
+                        if menu_marked_row(menu, &name, marked, config).clicked() && !marked {
+                            // Обе половины начертания уходят одной правкой истории.
+                            let changes = [FontChange::Weight(weight), FontChange::Italic(italic)];
+                            let edits = changes.map(|change| self.font_edit(change));
+                            self.apply_all(&edits);
+                        }
                     }
                 }
-            }
+            })
         });
     }
 }

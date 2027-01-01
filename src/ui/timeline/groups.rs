@@ -1,5 +1,6 @@
 //! Группы на таймлайне: отступ вложенных дорожек, свёрнутые строки и стрелка на самой группе.
 use super::{TimelineAction, clips::ClipsContext};
+use crate::widgets::deed::LeadsTo as _;
 use crate::{
     editor::{EditorAction, EditorCommand, FamilyEdit},
     model::project::{Clip, Project, Track},
@@ -43,6 +44,7 @@ pub(super) fn show_arrow(
         ("Fold group", "Hide what is inside")
     };
     arrow.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, name));
+    let arrow = arrow.leads_to(&["group.set_folded"]);
     if arrow.hovered() {
         let theme = &ctx.config.theme;
         ui.painter()

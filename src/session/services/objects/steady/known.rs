@@ -5,6 +5,7 @@ use super::super::{
     card::{Card, CardVisit},
     replaced::Replaced,
 };
+use crate::session::works::of_project::{OfProject, Turned};
 use crate::{
     engine::{
         cache_gate::CacheGates,
@@ -57,7 +58,7 @@ struct InWork {
 
 #[derive(Default)]
 struct State {
-    project: Option<ProjectTurn>,
+    project: OfProject,
     /// Просьбы того, что человек прямо сейчас ведёт рукой. В документе их ещё нет, а показать ответ надо сразу.
     in_hand: Arc<[SteadyAsk]>,
     /// О чём просят открытые ветки и рука, по порядку.
@@ -167,16 +168,17 @@ impl KnownSteady {
     /// Открыт этот проект: сделанное и не вышедшее в прежнем о нём не говорит. Назад счёт не идёт.
     pub(in crate::session::services::objects) fn opens(&self, project: ProjectTurn) {
         let mut state = self.state();
-        if state.project.is_none_or(|own| own < project) {
-            state.enter(project);
-        }
+        // Опоздавшему здесь и делать больше нечего.
+        let _ = state.turns_to(project);
     }
 
     /// Окно рассказывает, о чём просит документ под рукой. Пусто — рука свободна, и всё нужное видно в самом документе. Ответ — изменилось ли что-нибудь: тогда служб пора
     /// спросить снова.
     pub fn holds(&self, project: ProjectTurn, asks: Vec<SteadyAsk>) -> bool {
         let mut state = self.state();
-        state.enter(project);
+        if !state.turns_to(project) {
+            return false;
+        }
         if *state.in_hand == *asks {
             return false;
         }
@@ -186,7 +188,7 @@ impl KnownSteady {
 
     pub(super) fn in_hand(&self, project: ProjectTurn) -> Arc<[SteadyAsk]> {
         let state = self.state();
-        if state.project == Some(project) {
+        if state.project.is(project) {
             Arc::clone(&state.in_hand)
         } else {
             Arc::default()
@@ -196,7 +198,9 @@ impl KnownSteady {
     /// О чём просят теперь. Об остальном больше не помнят.
     pub(super) fn names(&self, project: ProjectTurn, named: Vec<Named>) {
         let mut state = self.state();
-        state.enter(project);
+        if !state.turns_to(project) {
+            return;
+        }
         let motions: HashSet<Print> = named.iter().filter_map(|own| own.motion).collect();
         state.motions.retain(|motion, _| motions.contains(motion));
         let prints: HashSet<Print> = named.iter().map(|own| own.print).collect();
@@ -293,7 +297,7 @@ impl KnownSteady {
             let is_own = |work: Print| work == ask.print() || Some(work) == ask.motion();
             // Дело прежнего проекта идёт, пока его поток не заметил отмену: о нынешнем оно не говорит.
             let own = state.work.filter(|work| {
-                let is_of_now = work.project.is_none() || work.project == state.project;
+                let is_of_now = work.project.is_none() || work.project == state.project.get();
                 is_of_now && is_own(work.print)
             });
             return own.map_or(SteadyState::Queued, |work| SteadyState::Working(work.share));
@@ -377,14 +381,20 @@ impl KnownSteady {
 }
 
 impl State {
-    /// В другом проекте номера свои, и прежнее к ним не относится.
-    fn enter(&mut self, project: ProjectTurn) {
-        if self.project.replace(project) != Some(project) {
-            self.in_hand = Arc::default();
-            self.asked.clear();
-            self.motions.clear();
-            self.answers.clear();
+    /// Переходит на `project`: в другом номера свои, и прежнее к ним не относится. `false` — спрашивающий опоздал, и не изменилось ничего.
+    #[must_use = "опоздавшему память менять нельзя"]
+    fn turns_to(&mut self, project: ProjectTurn) -> bool {
+        match self.project.turn_to(project) {
+            Turned::Same => {}
+            Turned::Late => return false,
+            Turned::First | Turned::Newer => {
+                self.in_hand = Arc::default();
+                self.asked.clear();
+                self.motions.clear();
+                self.answers.clear();
+            }
         }
+        true
     }
 }
 

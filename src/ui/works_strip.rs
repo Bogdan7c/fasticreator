@@ -2,6 +2,7 @@
 //!
 //! Место у них одно на все службы: слово служба называет в своём описании, а долю и остановку даёт ядро, и новой службе рисовать здесь нечего.
 use super::strip_button::strip_button;
+use crate::widgets::deed::LeadsTo as _;
 use crate::{
     config::AppConfig,
     state::works::{AwaitedNumber, AwaitedWork, WorkStage},
@@ -49,7 +50,8 @@ fn work(ui: &mut Ui, work: &AwaitedWork, width: f32, config: &AppConfig) -> Opti
     let names = ("Stop", format!("Stop: {}", work.doing));
     let style = ControlStyle::raised(&config.theme);
     let ready = Availability::enabled();
-    let stop = strip_button(ui, (names.0, &names.1), style, ready, config);
+    let stop = strip_button(ui, (names.0, &names.1), style, ready, config)
+        .leads_to(&["job.cancel", "cache.forget"]);
     stop.clicked().then_some(work.number)
 }
 

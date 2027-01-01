@@ -142,6 +142,10 @@ pub enum AfterEnd {
     LastFrame,
 }
 
+essence::essence! {
+    enum AfterEnd { Empty, LastFrame }
+}
+
 /// Полный неизменяемый снимок монтажа.
 #[derive(Clone, Debug)]
 pub struct Timeline {

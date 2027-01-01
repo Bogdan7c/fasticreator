@@ -28,8 +28,16 @@ impl EditorApp {
             return;
         }
         match &self.voice {
-            None => self.start_voice_recording(StartedBy::Person),
-            Some(_) => self.wind_up_voice_recording(),
+            None => {
+                #[cfg(test)]
+                super::reached::note("voice.record");
+                self.start_voice_recording(StartedBy::Person);
+            }
+            Some(_) => {
+                #[cfg(test)]
+                super::reached::note("voice.stop");
+                self.wind_up_voice_recording();
+            }
         }
     }
 

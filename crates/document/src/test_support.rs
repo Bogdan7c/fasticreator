@@ -272,7 +272,7 @@ pub fn project_with_asset_path(
             // Путь к файлу материала.
             corrections: Default::default(),
             asset_path: Some(asset_path.to_string()),
-            content: [None; 2],
+            content: Default::default(),
         }],
         // Одна видеодорожка с одним клипом.
         montage: MontageRestore {

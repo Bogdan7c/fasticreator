@@ -11,6 +11,7 @@ use super::{
     },
     selection_view::InspectorSelection,
 };
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::{
     config::AppConfig,
     editor::{EditorCommand, ParticlesEdit},
@@ -132,20 +133,22 @@ fn source_row(
         return;
     }
     let shown = current.map_or("Choose an object", Clip::title);
-    combo_row(ui, config, "Object", shown, availability, |menu| {
-        for other in offered {
-            // Клипы с одинаковыми именами не должны нажиматься вместе.
-            menu.push_id(other.id(), |menu| {
-                let row = menu_marked_row(menu, other.title(), is_own(other), config);
-                if row.clicked() && !is_own(other) {
-                    particle_meeting::ask_for_silhouette(document, other, edits);
-                    edits.commands.push(EditorCommand::EditParticles {
-                        clip: clip.id(),
-                        edit: ParticlesEdit::Source(other.id()),
-                    });
-                }
-            });
-        }
+    deed::leading(ui, &["particles.set_source"], |ui| {
+        combo_row(ui, config, "Object", shown, availability, |menu| {
+            for other in offered {
+                // Клипы с одинаковыми именами не должны нажиматься вместе.
+                menu.push_id(other.id(), |menu| {
+                    let row = menu_marked_row(menu, other.title(), is_own(other), config);
+                    if row.clicked() && !is_own(other) {
+                        particle_meeting::ask_for_silhouette(document, other, edits);
+                        edits.commands.push(EditorCommand::EditParticles {
+                            clip: clip.id(),
+                            edit: ParticlesEdit::Source(other.id()),
+                        });
+                    }
+                });
+            }
+        })
     });
 }
 
@@ -177,32 +180,39 @@ fn picture_row(
     let mut chosen = None;
     let mut asks_for_file = false;
     let shown = shown.unwrap_or("Choose a picture");
-    combo_row(ui, config, "Picture", shown, availability, |menu| {
-        asks_for_file = menu_row(menu, "Open a file…", config).clicked();
-        // Файл и его клип на таймлайне зовут одинаково: без заголовков их было бы не различить.
-        if !files.is_empty() {
-            menu_header(menu, "Project files", config);
-        }
-        for file in &files {
-            menu.push_id(file.id(), |menu| {
-                let is_own = picture == Some(&ParticlePicture::Media(file.id()));
-                if menu_marked_row(menu, file.name(), is_own, config).clicked() && !is_own {
-                    chosen = Some(ParticlesEdit::Media(file.id()));
-                }
-            });
-        }
-        if !clips.is_empty() {
-            menu_header(menu, "Clips on the timeline", config);
-        }
-        for other in &clips {
-            menu.push_id(other.id(), |menu| {
-                let is_own = matches!(picture,
+    deed::leading(ui, &["particles.use_media", "particles.use_clip"], |ui| {
+        combo_row(ui, config, "Picture", shown, availability, |menu| {
+            let other = menu_row(menu, "Open a file…", config);
+            asks_for_file = other
+                .leads_to(&["media.import", "particles.use_media"])
+                .clicked();
+            // Файл и его клип на таймлайне зовут одинаково: без заголовков их было бы не различить.
+            if !files.is_empty() {
+                menu_header(menu, "Project files", config);
+            }
+            for file in &files {
+                menu.push_id(file.id(), |menu| {
+                    let is_own = picture == Some(&ParticlePicture::Media(file.id()));
+                    let row = menu_marked_row(menu, file.name(), is_own, config);
+                    if row.leads_to(&["particles.use_media"]).clicked() && !is_own {
+                        chosen = Some(ParticlesEdit::Media(file.id()));
+                    }
+                });
+            }
+            if !clips.is_empty() {
+                menu_header(menu, "Clips on the timeline", config);
+            }
+            for other in &clips {
+                menu.push_id(other.id(), |menu| {
+                    let is_own = matches!(picture,
                     Some(ParticlePicture::Clips(pieces)) if pieces.contains(&other.id()));
-                if menu_marked_row(menu, other.title(), is_own, config).clicked() && !is_own {
-                    chosen = Some(ParticlesEdit::Clip(other.id()));
-                }
-            });
-        }
+                    let row = menu_marked_row(menu, other.title(), is_own, config);
+                    if row.leads_to(&["particles.use_clip"]).clicked() && !is_own {
+                        chosen = Some(ParticlesEdit::Clip(other.id()));
+                    }
+                });
+            }
+        })
     });
     if asks_for_file {
         edits.particle_file = Some(clip.id());
@@ -228,7 +238,9 @@ fn show_forces(
         icon: IconKind::Plus,
         label: "Add force",
     };
-    let button = section_header_with(ui, config, "Forces", Some(button), availability);
+    let button = deed::leading(ui, &["particles.add_force"], |ui| {
+        section_header_with(ui, config, "Forces", Some(button), availability)
+    });
     if button.is_some_and(|button| button.clicked()) {
         edits
             .commands
@@ -320,7 +332,9 @@ fn force_header(
         row.label(RichText::new(name).color(config.theme.text_primary));
         row.with_layout(Layout::right_to_left(Align::Center), |end| {
             end.add_space(4.0);
-            if small_button(end, IconKind::Trash, "Remove force", availability, config) {
+            if deed::leading(end, &["particles.remove_force"], |end| {
+                small_button(end, IconKind::Trash, "Remove force", availability, config)
+            }) {
                 edits.commands.push(EditorCommand::EditParticles {
                     clip: clip.id(),
                     edit: ParticlesEdit::RemoveForce(force),

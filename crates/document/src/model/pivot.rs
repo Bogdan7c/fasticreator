@@ -10,6 +10,10 @@ pub struct PivotSpot {
     down: i8,
 }
 
+essence::essence! {
+    struct PivotSpot { across, down }
+}
+
 impl PivotSpot {
     /// Построчно, сверху вниз: так же они стоят на сетке выбора.
     pub const ALL: [Self; 9] = [

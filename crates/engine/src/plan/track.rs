@@ -100,8 +100,14 @@ pub struct PlaybackClip {
     tune: Option<Arc<Tune>>,
 }
 
-/// По этому тексту узнают физику, закреплённую за проектом, поэтому у клипа без инструмента он тот же, что и до появления
-/// нот: иначе прежние проекты считали бы её заново.
+essence::essence! {
+    struct PlaybackClip { clip, sights, steady, shutter, inside, wardrobe, card }
+    apart {
+        tune: "это звук, а слышат его через `sights` и ручки",
+    }
+}
+
+/// У клипа без инструмента нот нет, и в сообщении об ошибке о них ни слова.
 impl Debug for PlaybackClip {
     fn fmt(&self, out: &mut Formatter<'_>) -> std::fmt::Result {
         // Перечислены все поля: забытое новое поле не соберётся.
@@ -137,6 +143,10 @@ pub struct Shutter {
     pub samples: BlurSamples,
 }
 
+essence::essence! {
+    struct Shutter { angle, samples }
+}
+
 /// Порядок слоя — индекс дорожки в документе до разделения visual/audio.
 /// Visible/muted сохраняются независимо: snapshot ничего молча не исключает.
 #[derive(Debug, Clone, PartialEq)]
@@ -151,6 +161,15 @@ pub struct PlaybackTrack {
     /// Клипы молчат: дорожка выключена или слушают соло других.
     silenced: bool,
     clips: Vec<PlaybackClip>,
+}
+
+essence::essence! {
+    struct PlaybackTrack { id, kind, layer_order, visible, effects, clips }
+    apart {
+        muted: "это звук",
+        mix: "это звук",
+        silenced: "это звук",
+    }
 }
 
 impl PlaybackTrack {

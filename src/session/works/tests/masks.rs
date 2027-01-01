@@ -14,6 +14,7 @@ use crate::{
     model::{
         ids::{ClipId, MaskId},
         mask::{MaskObject, MaskOwner, MaskTemplate, ObjectEdge},
+        media::FileContent,
         project::{ClipSpec, LinkPolicy, MaskEdit, Speed},
         time::{TICKS_PER_SECOND, TimeRange},
     },
@@ -437,13 +438,31 @@ fn a_failure_after_an_ask_is_left_to_the_person() {
         let mask = format!("mask:{}", studio.mask.value());
         let input = json!({ "clip": named(studio.clip), "mask": mask });
         let job = studio.bench.orders(studio.bench.owner, CUT_OUT, input);
-        films.ask_for(of);
+        films.ask_for(studio.bench.host.project_turn(), of);
         assert!(matches!(studio.bench.ended(job), JobState::Failed { .. }));
         studio.is_heard();
         studio.begun()
     };
     assert_eq!(ask(), 1);
     assert_eq!(ask(), 2);
+}
+
+/// Неудача в новом проекте случилась раньше, чем о нём впервые спросили службу: её первый круг неудачу не стирает, и человек её видит.
+#[test]
+fn a_failure_before_the_first_round_about_a_new_project_is_kept() {
+    let studio = Studio::choosing(|chosen| chosen.objects.cutting.starts_at_once = false);
+    studio.is("waiting");
+    // Поток служб встаёт со снимком прежнего проекта в руках.
+    let round = studio.bench.holds_next_settings_read();
+    let (_, film, _) = cut_film();
+    studio.bench.host.open(Opened::new(film)).unwrap();
+    studio.makes(MakingProgress::Failed(EngineError::NothingToTrack));
+    // Номера в таком же монтаже те же.
+    let job = studio.asks();
+    assert!(matches!(studio.bench.ended(job), JobState::Failed { .. }));
+    round.open();
+    studio.is_asked_again();
+    assert_eq!(studio.state(), "failed");
 }
 
 /// Настройку сменили и открыли монтаж, пока поток служб был посреди круга. Прежняя настройка новому монтажу не указ: иначе маску вырезали бы
@@ -524,7 +543,7 @@ fn a_stop_is_about_the_film_and_not_one_of_its_masks() {
         mask: Some(studio.mask_of(clip)),
     };
     let job = studio.asks();
-    films.take_back(of(studio.clip));
+    films.take_back(studio.bench.host.project_turn(), of(studio.clip));
     let session = studio.bench.host.session();
     session.cancel_job(studio.bench.owner, job).unwrap();
     studio.bench.ended(job);
@@ -535,7 +554,7 @@ fn a_stop_is_about_the_film_and_not_one_of_its_masks() {
     assert_eq!(studio.state(), "waiting");
     let of_other = studio.progress("masks.progress", other);
     assert_eq!(of_other[0]["state"], "waiting");
-    films.ask_for(of(other));
+    films.ask_for(studio.bench.host.project_turn(), of(other));
     studio.is_heard();
     assert!(studio.is_cutting(), "попросили о любой из них");
 }
@@ -767,11 +786,11 @@ fn a_stopped_mask_waits_to_be_asked() {
         clip: studio.clip,
         mask: Some(studio.mask),
     };
-    films.take_back(of);
+    films.take_back(studio.bench.host.project_turn(), of);
     studio.is_heard();
     studio.until("тишины", || !studio.is_cutting());
     studio.is("waiting");
-    films.ask_for(of);
+    films.ask_for(studio.bench.host.project_turn(), of);
     studio.edits_beside();
     studio.until("новой попытки", || studio.is_cutting());
     let project = studio.bench.host.everywhere().project;
@@ -956,6 +975,45 @@ fn a_film_replaced_meanwhile_is_begun_anew_by_itself() {
         std::fs::write(&film, "another video").unwrap();
         studio.until("готового", || state() == "ready");
     }
+}
+
+/// Маска и накидка готовы, а файл под тем же именем стал другим видео. Как только служба это увидела, готовыми они больше не зовутся, а новые считают без просьбы.
+#[test]
+fn ready_films_belong_to_their_own_video_only() {
+    let folder = TempDir::new("masks-another-video");
+    let film = folder.file("street.mp4");
+    std::fs::write(&film, "video").unwrap();
+    let studio = Studio::new();
+    let source = studio.bench.document().media_sources()[0].clone();
+    let media = source.id();
+    studio.bench.person(EditorCommand::RelinkMediaSource {
+        media,
+        path: film.to_str().unwrap().to_owned(),
+    });
+    let answers = |progress: MakingProgress| {
+        let mut state = studio.making.state();
+        state.progress = Some(progress.clone());
+        state.veil_progress = Some(progress);
+    };
+    let states = || {
+        let cover = studio.progress("tracking.surface.progress", studio.title);
+        [json!(studio.state()), cover[0]["state"].clone()]
+    };
+    answers(MakingProgress::Ready);
+    studio.until("готового", || states() == ["ready", "ready"]);
+    answers(MakingProgress::Working(0.5));
+    std::fs::write(&film, "another video").unwrap();
+    let found = FileContent::new(source.streams(), source.duration()).unwrap();
+    let found = found.with_frame_size(source.frame_size().unwrap()).unwrap();
+    studio.bench.person(EditorCommand::RenewMediaSource {
+        media,
+        found: Some(found),
+    });
+    // О ходе рассказывают по последнему кругу службы, и на миг он отстаёт от правки.
+    studio.until("замены", || !states().contains(&json!("ready")));
+    studio.until("счёта", || states().contains(&json!("working")));
+    answers(MakingProgress::Ready);
+    studio.until("новых", || states() == ["ready", "ready"]);
 }
 
 /// Маска вырезана, а накидка перед титром изучена.

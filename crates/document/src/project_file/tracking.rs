@@ -1,5 +1,6 @@
 //! Отслеженные предметы и привязки в файле проекта.
 use super::numbers::Number;
+use super::read::mark_of;
 use super::{error::LoadError, schema::is_default};
 use crate::model::{
     ids::{MediaId, ObjectId},
@@ -31,6 +32,9 @@ pub struct TrackedObjectFile {
     /// углов на поверхности и уверенность в наклоне. Обычным списком минута пути заняла бы в файле
     /// десять тысяч строк.
     pub path: String,
+    /// Примета содержимого файла, по которому найден путь. В старых проектах её нет.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made_from: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -101,6 +105,7 @@ pub(super) fn object_file(object: &TrackedObject) -> TrackedObjectFile {
         }),
         checked_ticks: object.checked().iter().map(|at| at.ticks()).collect(),
         path: points.collect::<Vec<_>>().join(";"),
+        made_from: object.made_from().map(|mark| mark.to_string()),
     }
 }
 
@@ -186,6 +191,7 @@ pub(super) fn object_of(file: &TrackedObjectFile) -> Result<(ObjectId, ObjectSpe
         },
         checked,
         path: points.and_then(MotionPath::new).ok_or_else(broken)?,
+        made_from: mark_of(file.made_from.as_deref()),
     };
     Ok((ObjectId::from(file.id), spec))
 }

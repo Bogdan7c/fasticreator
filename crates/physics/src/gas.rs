@@ -46,6 +46,10 @@ pub struct Air {
     pub clips: Vec<usize>,
 }
 
+essence::essence! {
+    struct Air { corner, cell, size, shown, clips }
+}
+
 /// Дым одного клипа на одном шаге. Длины — в единицах расчёта, время — в секундах.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Gas {
@@ -84,6 +88,13 @@ pub struct Gas {
     pub is_gone: bool,
 }
 
+essence::essence! {
+    struct Gas {
+        edges, source, stands, sizes, carrier, soot, heat, rise, sink, swirl, lasts, cools, fumes,
+        swells, windage, burns, relights, seed, is_gone,
+    }
+}
+
 /// Откуда идёт дым.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum GasSource {
@@ -93,6 +104,10 @@ pub enum GasSource {
     Box { sides: [f32; 2] },
     /// Форма предмета вместе с тонкой каймой вокруг.
     Form { form: usize },
+}
+
+essence::essence! {
+    enum GasSource { Spout { width, speed }, Box { sides }, Form { form } }
 }
 
 #[repr(C)]

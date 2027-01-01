@@ -24,6 +24,7 @@ impl EditorApp {
             TrackRequest::Lay(clip, laying) => self.lay_on_surface(clip, laying),
             TrackRequest::NextTrouble(object) => self.go_to_next_trouble(object),
             TrackRequest::Repair(way) => self.repair_track(way),
+            TrackRequest::TrackAgain(object) => self.track_path_again(object),
             TrackRequest::Close => self.state.leave_tracked(),
             TrackRequest::Cancel(number) => self.stop_search(number),
             TrackRequest::SearchAnyway(number) => self.search_anyway(number),

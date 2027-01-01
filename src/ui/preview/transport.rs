@@ -14,6 +14,7 @@ use crate::theme::fonts;
 use crate::theme::shape::{ICON_BUTTON, icon_in};
 use crate::widgets::chrome::{draw_focus_ring, icon_button, report_button_accessibility};
 use crate::widgets::control::{Availability, ControlState, ControlStyle, Selection};
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::widgets::icons::{IconKind, draw_icon};
 use crate::widgets::level_meter::level_meter;
 use egui::{Align, Layout, Pos2, Rect, Sense, Ui, UiBuilder, Vec2};
@@ -91,7 +92,10 @@ fn show_time(
     let rate = settings.frame_rate();
     if parts.timecode {
         // Поле показывает текущее время и переводит к точному кадру.
-        match timecode::show(ui, state.player.playhead(), rate, config) {
+        let entry = deed::leading(ui, &["player.seek"], |ui| {
+            timecode::show(ui, state.player.playhead(), rate, config)
+        });
+        match entry {
             Some(TimecodeEntry::GoTo(at)) => {
                 actions.push(PreviewAction::Transport(TransportAction::Seek(at)));
             }
@@ -116,7 +120,7 @@ fn show_playback(
     parts: TransportParts,
     actions: &mut Vec<PreviewAction>,
 ) {
-    let mut button = |ui: &mut Ui, shown: bool, icon, label, action| {
+    let mut button = |ui: &mut Ui, shown: bool, icon, label, action: TransportAction| {
         let color = config.theme.text_secondary;
         if shown
             && icon_button(
@@ -128,6 +132,7 @@ fn show_playback(
                 label,
                 config,
             )
+            .leads_to(action.leads_to())
             .clicked()
         {
             actions.push(PreviewAction::Transport(action));
@@ -186,7 +191,10 @@ fn play_button(ui: &mut Ui, playing: bool, config: &AppConfig) -> bool {
     draw_icon(painter, square, kind, style.text(state));
     draw_focus_ring(ui, rect, PLAY_SIZE / 2.0, state, config);
     report_button_accessibility(&response, Availability::enabled(), "Play / pause");
-    response.on_hover_text("Play / pause (Space)").clicked()
+    response
+        .leads_to(TransportAction::TogglePlayback.leads_to())
+        .on_hover_text("Play / pause (Space)")
+        .clicked()
 }
 
 fn show_view(

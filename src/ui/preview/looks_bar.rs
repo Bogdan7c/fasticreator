@@ -1,7 +1,7 @@
 //! Виды открытой графики в шапке просмотра: какой сейчас правят, и кнопка нового.
 use super::{
     PreviewAction,
-    chips_bar::{BarPlace, Chip, ChipEvent, ChipsBar, NewPress, Words},
+    chips_bar::{BarPlace, Chip, ChipDeeds, ChipEvent, ChipsBar, NewPress, Words},
 };
 use crate::{
     config::AppConfig,
@@ -47,6 +47,11 @@ pub(super) fn bar<'a>(
             hint: "what you change here stays in this look. Right click to rename, copy or delete it",
             copy: Some("Copy this look"),
             delete: "Delete this look",
+            deeds: ChipDeeds {
+                add: "look.add",
+                rename: "look.rename",
+                remove: "look.remove",
+            },
         },
         chips,
         current,

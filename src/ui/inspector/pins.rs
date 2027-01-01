@@ -7,6 +7,7 @@ use super::{
     rows::{Edits, HeaderButton, NumberChip, TALL_ROW_HEIGHT, number_chips, section_header_with},
     selection_view::InspectorSelection,
 };
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::{
     config::AppConfig,
     editor::{EditorCommand, PinEdit},
@@ -63,7 +64,11 @@ pub(super) fn show(
     }
     rows(ui, config, selection, clip, &common, availability, edits);
     let remove = Button::new("Remove all pins");
-    if ui.add_enabled(availability.is_enabled(), remove).clicked() {
+    if ui
+        .add_enabled(availability.is_enabled(), remove)
+        .leads_to(&["pin.clear"])
+        .clicked()
+    {
         edits.commands.push(EditorCommand::EditPins {
             clip: clip.id(),
             edit: PinEdit::Clear,
@@ -144,7 +149,9 @@ fn pin_header(
         row.label(RichText::new(name).color(config.theme.text_primary));
         row.with_layout(Layout::right_to_left(Align::Center), |end| {
             end.add_space(4.0);
-            if small_button(end, IconKind::Trash, "Remove pin", availability, config) {
+            if deed::leading(end, &["pin.remove"], |end| {
+                small_button(end, IconKind::Trash, "Remove pin", availability, config)
+            }) {
                 edits.commands.push(EditorCommand::EditPins {
                     clip: clip.id(),
                     edit: PinEdit::Remove(pin),

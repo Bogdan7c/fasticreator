@@ -104,6 +104,31 @@ fn a_new_version_waits_for_the_button_and_keeps_the_settings() {
     assert_eq!(code_version(&placed(&shop, clip)), old, "одна отмена");
 }
 
+/// Одна кнопка меняет код у всех таких эффектов проекта, и одна отмена возвращает прежний всем.
+#[test]
+fn a_new_version_is_given_to_every_clip_at_once() {
+    let (mut shop, first) = shop_with_a_placed_effect();
+    shop.window.seek(2.0);
+    shop.window.press(Modifiers::CTRL, Key::B);
+    let second = shop.window.video(1);
+    assert_ne!(first, second);
+    shop.window.app().state.select_clip(first);
+    let old = code_version(&placed(&shop, first));
+    shop.put(next_version);
+    shop.wait("кнопка обновления", |window| {
+        window.harness.query_by_label("Update").is_some()
+    });
+    choose(&mut shop, "Update everywhere");
+    for clip in [first, second] {
+        let now = code_version(&placed(&shop, clip));
+        assert_eq!(now.as_deref(), Some("9.0"));
+    }
+    shop.window.press(Modifiers::CTRL, Key::Z);
+    for clip in [first, second] {
+        assert_eq!(code_version(&placed(&shop, clip)), old, "одна отмена");
+    }
+}
+
 #[test]
 fn a_copy_replaces_the_original_on_the_clip_and_becomes_a_tile() {
     let (mut shop, clip) = shop_with_a_placed_effect();

@@ -207,16 +207,33 @@ pub fn touched_between(before: &Project, after: &Project, variant: VariantId) ->
     let mut touched: Vec<_> = touched
         .map(|touched| touched_name(touched, variant))
         .collect();
+    // Файл под прежним путём другой, а проект с виду прежний: посчитанное по файлу устарело.
     for media in after.files_rewritten_since(before) {
-        note_rewritten(&mut touched, media, variant);
+        note_of_file(&mut touched, (media, "revision"), variant);
     }
+    note_contents(&mut touched, (before, after), variant);
     touched
 }
 
-/// Файл под прежним путём другой, а проект с виду прежний: в отличиях документа этого нет, а посчитанное по файлу устарело.
-fn note_rewritten(touched: &mut Vec<Touched>, media: MediaId, variant: VariantId) {
+/// Дописывает источники, о содержимом которых узнали новое: чтение о них говорит уже другое, и отчёт о правке обязан это назвать.
+pub(crate) fn note_contents(
+    touched: &mut Vec<Touched>,
+    (before, after): (&Project, &Project),
+    variant: VariantId,
+) {
+    for media in after.contents_seen_since(before) {
+        note_of_file(touched, (media, "content"), variant);
+    }
+}
+
+/// Дописывает перемену, которой в отличиях документа нет: она о файле, а не о проекте.
+fn note_of_file(
+    touched: &mut Vec<Touched>,
+    (media, field): (MediaId, &'static str),
+    variant: VariantId,
+) {
     let object = DocumentObject::Media(media);
-    let path = property_path(object, Property::Field("revision"));
+    let path = property_path(object, Property::Field(field));
     let object = object_name(object);
     match touched.iter_mut().find(|own| own.object == object) {
         Some(own) if own.change == Change::Changed && !own.properties.contains(&path) => {

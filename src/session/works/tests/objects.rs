@@ -27,7 +27,7 @@ const PATH: &str = "tracking.path";
 /// Стенд с роликом, титром над ним и трекером, который ведёт проверка.
 pub(super) struct Street {
     pub(super) bench: Bench,
-    tracker: FakeObjectTracking,
+    pub(super) tracker: FakeObjectTracking,
     pub(super) video: MediaId,
     pub(super) clip: ClipId,
     pub(super) title: ClipId,
@@ -35,11 +35,11 @@ pub(super) struct Street {
 }
 
 impl Street {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self::with(|_| ())
     }
 
-    fn with(change: impl FnOnce(&mut Tools)) -> Self {
+    pub(super) fn with(change: impl FnOnce(&mut Tools)) -> Self {
         let tracker = FakeObjectTracking::default();
         let bench = Bench::with(|tools| {
             tools.objects = fake::objects(&tracker);
@@ -137,7 +137,7 @@ impl Street {
         })
     }
 
-    fn leading_title(&self) -> Value {
+    pub(super) fn leading_title(&self) -> Value {
         let mut input = self.input();
         input["attach"] = json!({ "who": { "clip": named(self.title) }, "at": "0s" });
         input
@@ -206,7 +206,7 @@ pub(super) fn named(clip: ClipId) -> String {
 }
 
 /// Предмет едет вправо по сотой доле картинки за кадр.
-fn sighting(order: &TrackOrder, frame: i64) -> Sighting {
+pub(super) fn sighting(order: &TrackOrder, frame: i64) -> Sighting {
     let [x, y] = order.outline.center;
     let center = [x + 0.001 * frame as f64, y];
     Sighting {
@@ -735,7 +735,8 @@ fn points_put_by_hand_meanwhile_are_not_covered_by_a_repair() {
 #[test]
 fn a_file_replaced_on_the_disk_meanwhile_gives_no_object() {
     let folder = TempDir::new("street-replaced");
-    let file = folder.file("street.mp4");
+    // Слежение тоже видит подмену и узнало бы о ней раньше поиска. Такой файл читают, пока не остановят, и проект остаётся при прежнем.
+    let file = folder.file(&format!("{}.mp4", fake::ENDLESS));
     std::fs::write(&file, b"one film").unwrap();
     let street = Street::over(&file);
     let job = street.searches(street.input());
@@ -761,7 +762,8 @@ fn a_file_replaced_on_the_disk_meanwhile_gives_no_object() {
 #[test]
 fn a_file_replaced_while_the_result_waits_is_noticed_too() {
     let folder = TempDir::new("street-waits");
-    let file = folder.file("street.mp4");
+    // Слежение тоже видит подмену и узнало бы о ней раньше поиска. Такой файл читают, пока не остановят, и проект остаётся при прежнем.
+    let file = folder.file(&format!("{}.mp4", fake::ENDLESS));
     std::fs::write(&file, b"one film").unwrap();
     let street = Street::over(&file);
     let session = street.bench.host.session();

@@ -35,6 +35,10 @@ pub struct Dressed {
     wardrobe: Option<Arc<Wardrobe>>,
 }
 
+essence::essence! {
+    struct Dressed { montage, wardrobe }
+}
+
 /// Откуда у клипа внутри графики значения, которые движутся снаружи.
 pub(super) struct Wardrobe {
     /// Копия графики, внутри которой лежит клип.
@@ -54,6 +58,20 @@ impl std::fmt::Debug for Wardrobe {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut words = formatter.debug_tuple("Wardrobe");
         words.field(&self.holder).finish()
+    }
+}
+
+impl essence::Essence for Wardrobe {
+    fn tell(&self, words: &mut essence::Words<'_>) {
+        let Self {
+            holder,
+            // Всё остальное — чем копию переодевают и что уже спрошено: следует оно из неё самой.
+            stage: _,
+            knowledge: _,
+            bodies: _,
+            worn: _,
+        } = self;
+        holder.tell(words);
     }
 }
 

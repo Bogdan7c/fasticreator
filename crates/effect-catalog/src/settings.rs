@@ -19,6 +19,10 @@ pub struct Settings {
     values: KnobValues,
 }
 
+essence::essence! {
+    struct Settings { effect, values }
+}
+
 impl PartialEq for Settings {
     fn eq(&self, other: &Self) -> bool {
         let same_effect = Arc::ptr_eq(&self.effect, &other.effect) || self.effect == other.effect;

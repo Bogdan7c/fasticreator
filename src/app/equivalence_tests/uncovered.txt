@@ -30,7 +30,6 @@ clip.trim	ещё не сделано
 clip.unlink	ещё не сделано
 copies.add	ещё не сделано
 copies.add_zone	ещё не сделано
-copies.remove	ещё не сделано
 copies.remove_zone	ещё не сделано
 copies.set	ещё не сделано
 copies.set_guide	ещё не сделано
@@ -231,6 +230,7 @@ tracking.hold_line_end	ещё не сделано
 tracking.lay	ещё не сделано
 tracking.mend	ещё не сделано
 tracking.rename	ещё не сделано
+tracking.retrack	нет пути в окне
 tracking.surface.cover	нет пути в окне
 transition.add	ещё не сделано
 transition.remove	ещё не сделано

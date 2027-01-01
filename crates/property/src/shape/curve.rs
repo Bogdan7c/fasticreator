@@ -8,6 +8,10 @@ pub struct Curve {
     ends: CurveEnds,
 }
 
+essence::essence! {
+    struct Curve { points, ends }
+}
+
 /// Что происходит у краёв кривой.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CurveEnds {
@@ -15,6 +19,10 @@ pub enum CurveEnds {
     Open,
     /// Правый край продолжается левым: так по кругу идут оттенки.
     Joined,
+}
+
+essence::essence! {
+    enum CurveEnds { Open, Joined }
 }
 
 impl Curve {

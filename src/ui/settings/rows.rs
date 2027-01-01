@@ -1,4 +1,5 @@
 //! Строки окна настроек: слева подпись, справа ручка, под ней короткое пояснение.
+use crate::widgets::spoken;
 use crate::{
     config::AppConfig,
     state::variants::Tick,
@@ -28,7 +29,7 @@ pub(in crate::ui) fn row(ui: &mut Ui, config: &AppConfig, label: &str, knob: imp
             cell.set_min_width(LABEL_WIDTH);
             cell.colored_label(config.theme.text_primary, label);
         });
-        knob(row);
+        spoken::called(row, label, knob);
     });
 }
 

@@ -13,6 +13,7 @@ use super::{
     rows::{Edits, TALL_ROW_HEIGHT, combo_row, section_header},
     selection_view::{InspectorSelection, pack_commands},
 };
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::{
     config::AppConfig,
     editor::{EditorCommand, PhysicsEdit},
@@ -148,7 +149,9 @@ pub(super) fn show_card(
         row.with_layout(Layout::right_to_left(Align::Center), |end| {
             end.add_space(4.0);
             let hint = "Remove physics";
-            if small_button(end, IconKind::Trash, hint, availability, config) {
+            if deed::leading(end, &["physics.remove"], |end| {
+                small_button(end, IconKind::Trash, hint, availability, config)
+            }) {
                 let clips = selection
                     .clips()
                     .filter(|clip| clip.physics().is_some() && clip.can_have_body());
@@ -169,7 +172,9 @@ pub(super) fn show_card(
     }
     let mut chosen = role;
     ui.add_enabled_ui(availability.is_enabled(), |ui| {
-        segmented(ui, roles, &mut chosen, config);
+        deed::leading(ui, &["physics.set", "physics.add"], |ui| {
+            segmented(ui, roles, &mut chosen, config)
+        });
     });
     if chosen != role {
         turn_on(selection, chosen, edits);
@@ -266,18 +271,21 @@ pub(super) fn meeting_rows(
     let rule = physics.meeting_rule();
     let shown = RULES.iter().find(|(known, _)| *known == rule);
     let shown = shown.map_or("", |(_, name)| name);
-    combo_row(ui, config, "Collides with", shown, availability, |menu| {
-        for (offered, name) in RULES {
-            if menu_marked_row(menu, name, offered == rule, config).clicked() && offered != rule {
-                edits.commands.push(EditorCommand::EditPhysics {
-                    clip: clip.id(),
-                    edit: PhysicsEdit::Values(KnobValues::from([(
-                        PhysicsKnob::Meets.id(),
-                        offered.value(),
-                    )])),
-                });
+    deed::leading(ui, &["physics.set"], |ui| {
+        combo_row(ui, config, "Collides with", shown, availability, |menu| {
+            for (offered, name) in RULES {
+                if menu_marked_row(menu, name, offered == rule, config).clicked() && offered != rule
+                {
+                    edits.commands.push(EditorCommand::EditPhysics {
+                        clip: clip.id(),
+                        edit: PhysicsEdit::Values(KnobValues::from([(
+                            PhysicsKnob::Meets.id(),
+                            offered.value(),
+                        )])),
+                    });
+                }
             }
-        }
+        })
     });
     if rule == MeetingRule::Everything {
         return;
@@ -323,7 +331,8 @@ pub(super) fn meeting_rows(
         // Клипы с одинаковыми именами не должны нажиматься вместе.
         ui.push_id(("met", other.id()), |ui| {
             let is_named = physics.named().contains(&other.id());
-            let row = menu_marked_row(ui, other.title(), is_named, config);
+            let row = menu_marked_row(ui, other.title(), is_named, config)
+                .leads_to(&["physics.toggle_name"]);
             if row.clicked() && availability.is_enabled() {
                 edits.commands.push(toggle(clip, other));
             }
@@ -364,7 +373,8 @@ fn keys_button(
         availability
     };
     let look = ButtonLook::Raised;
-    let button = labelled_button(ui, None, "Turn into keyframes", look, availability, config);
+    let button = labelled_button(ui, None, "Turn into keyframes", look, availability, config)
+        .leads_to(&["physics.turn_into_keys"]);
     let frame = document.settings().frame_rate().frame_duration();
     let fall = || clip.fall_takes(&sights, frame);
     if let Some((from, takes)) = button.clicked().then(fall).flatten() {
@@ -390,7 +400,11 @@ fn on_keys_rows(
     );
     let look = ButtonLook::Raised;
     let label = "Back to physics";
-    if labelled_button(ui, None, label, look, availability, config).clicked() {
+    if deed::leading(ui, &["physics.return_from_keys"], |ui| {
+        labelled_button(ui, None, label, look, availability, config)
+    })
+    .clicked()
+    {
         edits.commands.push(EditorCommand::EditPhysics {
             clip: clip.id(),
             edit: PhysicsEdit::BackToPhysics,
@@ -415,31 +429,33 @@ fn hit_rows(
     let document = selection.document();
     let released = document.hit_particles_of(clip.id());
     let shown = released.first().map_or(NOTHING, |own| own.title());
-    combo_row(ui, config, "Release", shown, availability, |menu| {
-        let mut release = |particles: Option<Box<ClipSpec>>| {
-            edits.commands.push(EditorCommand::EditPhysics {
-                clip: clip.id(),
-                edit: PhysicsEdit::Release(particles),
-            });
-        };
-        if menu_marked_row(menu, NOTHING, released.is_empty(), config).clicked()
-            && !released.is_empty()
-        {
-            release(None);
-        }
-        for preset in ParticlePreset::for_hits() {
-            let mut known = released.iter().filter_map(|own| own.simulation());
-            let is_own = known.any(|own| own.preset() == Some(preset.id()));
-            if menu_marked_row(menu, preset.name(), is_own, config).clicked() && !is_own {
-                let frame = document.settings().frame_size();
-                let own = preset.at_hits_of(clip.id(), frame);
-                // До конца монтажа, а не клипа: клип удлинят, и новые удары тоже дадут искры.
-                let end = document.content_duration().max(clip.end());
-                let range = TimeRange::assume(clip.start(), end);
-                let spec = ClipSpec::simulation(preset.name(), own, range);
-                release(Some(Box::new(spec)));
+    deed::leading(ui, &["physics.set_release"], |ui| {
+        combo_row(ui, config, "Release", shown, availability, |menu| {
+            let mut release = |particles: Option<Box<ClipSpec>>| {
+                edits.commands.push(EditorCommand::EditPhysics {
+                    clip: clip.id(),
+                    edit: PhysicsEdit::Release(particles),
+                });
+            };
+            if menu_marked_row(menu, NOTHING, released.is_empty(), config).clicked()
+                && !released.is_empty()
+            {
+                release(None);
             }
-        }
+            for preset in ParticlePreset::for_hits() {
+                let mut known = released.iter().filter_map(|own| own.simulation());
+                let is_own = known.any(|own| own.preset() == Some(preset.id()));
+                if menu_marked_row(menu, preset.name(), is_own, config).clicked() && !is_own {
+                    let frame = document.settings().frame_size();
+                    let own = preset.at_hits_of(clip.id(), frame);
+                    // До конца монтажа, а не клипа: клип удлинят, и новые удары тоже дадут искры.
+                    let end = document.content_duration().max(clip.end());
+                    let range = TimeRange::assume(clip.start(), end);
+                    let spec = ClipSpec::simulation(preset.name(), own, range);
+                    release(Some(Box::new(spec)));
+                }
+            }
+        })
     });
     if !released.is_empty() {
         note(ui, config, "Tune it as its own clip on the timeline");
@@ -460,19 +476,21 @@ fn hit_rows(
             edit: PhysicsEdit::Sound(sound),
         });
     };
-    combo_row(ui, config, "Play", shown, availability, |menu| {
-        if menu_marked_row(menu, NOTHING, current.is_none(), config).clicked() {
-            choose(None);
-        }
-        for source in &sounds {
-            // Файлы с одинаковыми именами не должны нажиматься вместе.
-            menu.push_id(source.id(), |menu| {
-                let is_own = physics.sound() == Some(source.id());
-                if menu_marked_row(menu, source.name(), is_own, config).clicked() {
-                    choose(Some(source.id()));
-                }
-            });
-        }
+    deed::leading(ui, &["physics.set_sound"], |ui| {
+        combo_row(ui, config, "Play", shown, availability, |menu| {
+            if menu_marked_row(menu, NOTHING, current.is_none(), config).clicked() {
+                choose(None);
+            }
+            for source in &sounds {
+                // Файлы с одинаковыми именами не должны нажиматься вместе.
+                menu.push_id(source.id(), |menu| {
+                    let is_own = physics.sound() == Some(source.id());
+                    if menu_marked_row(menu, source.name(), is_own, config).clicked() {
+                        choose(Some(source.id()));
+                    }
+                });
+            }
+        })
     });
     if current.is_some() {
         let hits = PhysicsPart::Hits;
@@ -534,15 +552,17 @@ fn force_kind_row(
     availability: Availability,
     edits: &mut Edits,
 ) {
-    combo_row(ui, config, "Kind", force.label(), availability, |menu| {
-        for offered in ForceKind::ALL {
-            let row = menu_marked_row(menu, offered.label(), offered == force, config);
-            if row.clicked() && offered != force {
-                edits.commands.push(EditorCommand::EditPhysics {
-                    clip: clip.id(),
-                    edit: PhysicsEdit::Force(offered),
-                });
+    deed::leading(ui, &["physics.set_force"], |ui| {
+        combo_row(ui, config, "Kind", force.label(), availability, |menu| {
+            for offered in ForceKind::ALL {
+                let row = menu_marked_row(menu, offered.label(), offered == force, config);
+                if row.clicked() && offered != force {
+                    edits.commands.push(EditorCommand::EditPhysics {
+                        clip: clip.id(),
+                        edit: PhysicsEdit::Force(offered),
+                    });
+                }
             }
-        }
+        })
     });
 }

@@ -15,6 +15,7 @@
 //! Тексты живут в `ui::notices`; здесь их нет.
 
 // Импортируем геометрию, живописца и отклик карточки.
+use crate::widgets::deed::LeadsTo as _;
 use egui::{
     Align2, Color32, CornerRadius, FontId, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui,
     Vec2, load::SizedTexture,
@@ -566,7 +567,7 @@ fn card_actions(
                     notices::CARD_RELINK_LABEL,
                     config,
                 );
-                if relink.clicked() {
+                if relink.leads_to(&["media.source.relink"]).clicked() {
                     actions.push(LibraryAction::RelinkSource { media });
                 }
             }
@@ -583,7 +584,7 @@ fn card_actions(
                     notices::CARD_REMOVE_LABEL,
                     config,
                 );
-                if remove.clicked() {
+                if remove.leads_to(&["media.remove"]).clicked() {
                     actions.push(LibraryAction::DeleteSource { media });
                 }
             }
@@ -606,7 +607,7 @@ fn card_actions(
                     notices::CARD_REMOVE_LABEL,
                     config,
                 );
-                if remove.clicked() {
+                if remove.leads_to(removal.leads_to()).clicked() {
                     // Политику удаления знает приложение: оно и объяснит отказ.
                     actions.push(removal);
                 }

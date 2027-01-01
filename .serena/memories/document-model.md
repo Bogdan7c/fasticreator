@@ -63,6 +63,7 @@
 ## Сессионные адреса источников
 
 - `MediaSource::content_key()` возвращает `MediaContentKey(MediaId, MediaRevision)`; общий счётчик `MediaLibrary` разделяется снимками Undo и выдаёт новые номера и для AddMediaSource, и для настоящего relink. Current key снимка возвращается при Undo/Redo, счётчик не откатывается. Сессионные поля не сериализуются и не влияют на PartialEq/Dirty. Реализация в `model/media/content.rs`, сквозная приёмка и инварианты — `mem:viewport-caches`.
+- Примета содержимого файла (`file_stamp::ContentMark`, `MediaSource::{content_mark, first_content_mark}`) — факт о мире, как ревизия: в равенство документов не входит, Undo её не возвращает, в файл проекта пишется строкой. Снимает её служба (`Examined::reading`), кладёт `RenewMediaSource` вместе с остальным `FileContent`; старому проекту дописывает `RecognizeMediaSource`, не меняя ревизии. Зачем — `mem:tracking`.
 
 ## Effect layers (2026-12)
 - `ClipContent::Adjustment` = clip without material; its effects change everything beneath. `Clip::stream` says what: Video layer on a Video track, Audio layer on an Audio track. Owner: `project/adjustment.rs` (`layer_place`, `insert_effect_layer`, `stream_of`, `Track::holds_only_layers`); tests `adjustment_tests.rs`.

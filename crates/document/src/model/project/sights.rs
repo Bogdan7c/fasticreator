@@ -21,7 +21,7 @@ use crate::model::{
     },
 };
 use projection::Projection;
-use std::{fmt, sync::Arc};
+use std::sync::Arc;
 
 #[cfg(test)]
 mod agreement;
@@ -56,10 +56,18 @@ pub(super) struct Stage {
     pub(super) sights: ClipSights,
 }
 
+essence::essence! {
+    struct Stage { clip, sights }
+}
+
 /// Другой клип вместе со всем, от чего зависит его место. Разрезанный — кусками по порядку времени.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct PiecesView {
     pieces: Vec<Stage>,
+}
+
+essence::essence! {
+    struct PiecesView { pieces }
 }
 
 impl PiecesView {
@@ -92,9 +100,13 @@ struct ObjectView {
     is_own: bool,
 }
 
+essence::essence! {
+    struct ObjectView { object, picture_width, stages, is_own }
+}
+
 /// Предметы, за которыми едут один клип и его маски. Считается один раз на правку документа, а
 /// спрашивают на каждый кадр.
-#[derive(Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ClipSights {
     carrier: Option<Arc<ObjectView>>,
     masks: Vec<Arc<ObjectView>>,
@@ -122,40 +134,13 @@ pub struct ClipSights {
     pub(super) carried_up_to: Option<ClipId>,
 }
 
-/// По этому виду зовут файлы посчитанной физики, которые лежат рядом с проектами: лишнее слово здесь — и у всех людей она посчитается заново.
-impl fmt::Debug for ClipSights {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self {
-            carrier,
-            masks,
-            parent,
-            neighbour,
-            wrapped,
-            guide,
-            source,
-            ends,
-            grips,
-            steady,
-            frame,
-            bodies,
-            // Следует из связей самих клипов, а они в виде уже есть.
-            carried_up_to: _,
-        } = self;
-        formatter
-            .debug_struct("ClipSights")
-            .field("carrier", carrier)
-            .field("masks", masks)
-            .field("parent", parent)
-            .field("neighbour", neighbour)
-            .field("wrapped", wrapped)
-            .field("guide", guide)
-            .field("source", source)
-            .field("ends", ends)
-            .field("grips", grips)
-            .field("steady", steady)
-            .field("frame", frame)
-            .field("bodies", bodies)
-            .finish()
+essence::essence! {
+    struct ClipSights {
+        carrier, masks, parent, neighbour, wrapped, guide, source, ends, grips, steady, frame,
+    }
+    apart {
+        bodies: "это уже ответ расчёта",
+        carried_up_to: "следует из связей самих клипов, а они уже названы",
     }
 }
 

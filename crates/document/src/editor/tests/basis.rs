@@ -313,6 +313,12 @@ fn worlds_of_different_places_live_side_by_side() {
 #[derive(Debug)]
 struct Shifted;
 
+impl essence::Essence for Shifted {
+    fn tell(&self, words: &mut essence::Words<'_>) {
+        words.word("Shifted");
+    }
+}
+
 const SHIFT: MaskVector = MaskVector::new(0.1, 0.0);
 
 impl SteadyPath for Shifted {

@@ -69,6 +69,15 @@ pub enum TrackingEdit {
         /// продолжили.
         checked: Option<Time>,
     },
+    /// Весь путь нашли заново от первой рамки, по тому видео, которое в файле теперь. Кадры, проверенные человеком на прежнем, больше ничего не значат.
+    Retrack {
+        object: ObjectId,
+        path: MotionPath,
+    },
+    /// Путь найден по прежнему видео, а человек посмотрел и сказал, что он годится и для нынешнего.
+    LooksRight {
+        object: ObjectId,
+    },
     /// Углы плоской поверхности предмета.
     Surface {
         object: ObjectId,
@@ -142,6 +151,16 @@ impl Project {
                     spec.checked.insert(index, checked);
                 }
             }),
+            TrackingEdit::Retrack { object, path } => {
+                let made_from = self.content_under(object)?;
+                // Углы поверхности отсчитаны от рамки предмета, а она прежняя: где бы он теперь ни был, они поедут с ним.
+                self.change_object(object, |spec| {
+                    spec.path = path;
+                    spec.checked = Vec::new();
+                    spec.made_from = made_from;
+                })
+            }
+            TrackingEdit::LooksRight { object } => self.accept_object(object),
             TrackingEdit::Surface { object, edit } => self.edit_surface(object, edit),
             TrackingEdit::Lay {
                 clip,
@@ -229,13 +248,14 @@ impl Project {
         &self.objects
     }
 
-    fn add_tracked_object(&mut self, spec: ObjectSpec) -> Result<ObjectId, ClipOpError> {
+    fn add_tracked_object(&mut self, mut spec: ObjectSpec) -> Result<ObjectId, ClipOpError> {
         let source = self
             .media_source(spec.source)
             .ok_or(ClipOpError::MediaSourceNotFound)?;
         if source.frame_size().is_none() || !spec.outline.is_sound() {
             return Err(ClipOpError::FollowRejected);
         }
+        spec.made_from = source.content_mark();
         let id = self.ids.object();
         self.objects.put(id, spec);
         Ok(id)
@@ -263,7 +283,7 @@ impl Project {
         self.change_object(object, |spec| name.clone_into(&mut spec.name))
     }
 
-    fn change_object(
+    pub(super) fn change_object(
         &mut self,
         object: ObjectId,
         change: impl FnOnce(&mut ObjectSpec),

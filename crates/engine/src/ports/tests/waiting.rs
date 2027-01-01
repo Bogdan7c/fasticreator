@@ -176,8 +176,16 @@ fn a_video_says_which_clips_were_left_as_filmed() {
         clip: 7,
         name: "Отпуск".to_owned(),
         lacks: vec![CacheKind::CleanFootage, CacheKind::DetailedFootage],
+        is_from_former_video: false,
     };
-    bench.runner.send(RunEvent::Unimproved(vec![left]));
+    // А этот вышел со всем, о чём просили, но маска на нём от прежнего видео.
+    let former = Unimproved {
+        clip: 8,
+        name: "Улица".to_owned(),
+        lacks: Vec::new(),
+        is_from_former_video: true,
+    };
+    bench.runner.send(RunEvent::Unimproved(vec![left, former]));
     bench.runner.send(RunEvent::Finished);
     let done = program.wait_for_job(job, JobState::is_over);
     let JobState::Done {
@@ -188,6 +196,7 @@ fn a_video_says_which_clips_were_left_as_filmed() {
     };
     let expected = json!([{ "clip": "clip:7", "lacks": ["clean-footage", "detailed-footage"] }]);
     assert_eq!(result["unimproved"], expected);
+    assert_eq!(result["former_video"], json!(["clip:8"]));
 }
 
 /// Экспорт программы сорвался, человек запустил его снова из своего списка. Программа узнаёт о своём срыве, а не о чужом

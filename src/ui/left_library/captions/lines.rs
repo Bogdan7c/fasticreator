@@ -5,6 +5,7 @@ use super::{
     dressing::{self, Chips, Dressed, LineLook},
 };
 use crate::widgets::clicks::Clicks as _;
+use crate::widgets::deed::LeadsTo as _;
 use crate::widgets::hand::hand_modifiers;
 use crate::{
     config::AppConfig,
@@ -250,6 +251,7 @@ fn show_line(
     }
     let label = || egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &line.text);
     response.widget_info(label);
+    let response = response.leads_to(&["player.seek", "media.fix_speech"]);
     let response = if line.is_doubtful {
         response.on_hover_text(notices::DOUBTFUL_LINE)
     } else {

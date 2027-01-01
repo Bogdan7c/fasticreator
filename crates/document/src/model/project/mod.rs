@@ -82,6 +82,7 @@ mod apart;
 pub(in crate::model) mod ears;
 mod fine_trim;
 mod first_clip;
+mod former;
 mod formulas;
 mod frames;
 mod keyframes;
@@ -185,6 +186,7 @@ pub use compound::{
 pub use difference::compared_fields;
 pub use ends::{ClipEnds, EndLengths, EndMarks};
 pub use fine_trim::{FineTrim, FineTrimKind, Part as FineTrimPart};
+pub use former::FormerWork;
 pub(in crate::model) use frames::Layouts;
 pub use frames::{Formats, FrameEdit, FrameFormat, SafeZone};
 pub use lay::{LaidArea, Laying};
@@ -242,6 +244,10 @@ pub enum TrackKind {
     Text,
     // Аудиодорожка с волной.
     Audio,
+}
+
+essence::essence! {
+    enum TrackKind { Video, Text, Audio }
 }
 
 // Реализация чтения вида дорожки: подпись нужна предпросмотру переноса.
@@ -333,6 +339,10 @@ pub struct Speed {
     ratio: Rational,
 }
 
+essence::essence! {
+    struct Speed { ratio }
+}
+
 // Реализация создания и чтения скорости.
 impl Speed {
     // Обычная скорость: секунда источника равна секунде таймлайна.
@@ -415,6 +425,13 @@ pub enum ClipContent {
         /// Спрятаны ли на таймлайне дорожки её клипов.
         is_folded: bool,
     },
+}
+
+essence::essence! {
+    enum ClipContent {
+        Media(part), Text { text }, Shape(part), Simulation(part), Matter, Force, Adjustment,
+        Compound(part), Instrument(part), Group { is_folded },
+    }
 }
 
 // Описание нового клипа: то, что команда вставки передаёт владельцу документа.
@@ -762,6 +779,8 @@ impl ClipSpec {
 /// документа общее, пока один из них его не изменит.
 #[derive(Clone, PartialEq)]
 pub struct Clip(Shared<parts::Clip, ties::AsksOthers>);
+
+essence::essence! { struct Clip(own) }
 
 points_to_shared!(Clip => parts::Clip);
 

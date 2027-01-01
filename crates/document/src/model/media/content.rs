@@ -150,23 +150,73 @@ impl PartialEq for ContentRevision {
     }
 }
 
+/// По тому ли содержимому файла посчитано то, что в проекте хранится готовым: путь предмета или место, где предмет показали.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MadeFrom {
+    /// По тому, которое в файле и сейчас.
+    Current,
+    /// Файл с тех пор подменили другим.
+    Former,
+    /// Файл ещё не смотрели: судить не по чему.
+    Unknown,
+}
+
 /// Какое содержимое у файла источника, насколько это известно.
 ///
 /// Это факт о мире, а не выбор человека: в сохранённое содержимое проекта он не входит, и `Ctrl+Z` его не возвращает.
 #[derive(Debug, Clone, Copy, Default)]
-pub(super) struct KnownContent {
+pub struct KnownContent {
     /// `None` — файл ещё не смотрели или прочесть его не вышло.
     now: Option<ContentMark>,
-    /// Каким его увидели впервые. К этому содержимому относят посчитанное, которое своей приметы не помнит: так было в проектах, где её ещё не записывали.
-    first: Option<ContentMark>,
+    first: FirstSeen,
 }
 
+/// Каким файл увидели впервые. К этому содержимому относят посчитанное, которое своей приметы не помнит: так было в проектах, где её ещё не записывали.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum FirstSeen {
+    /// Не смотрели ни разу. Каким увидят, таким он и был: старый проект верит файлу молча.
+    #[default]
+    Never,
+    /// Источнику указали другой путь раньше, чем посмотрели на прежний файл. Переехал тот же или положили новый, не сказать: верят тому, что найдут.
+    Moved,
+    Seen(ContentMark),
+    /// Переписали раньше, чем на него посмотрели: было в нём другое, а какое — уже не узнать.
+    Other,
+}
+
+/// Так [`FirstSeen::Other`] записан в файле проекта: примета с этим словом не совпадёт никогда.
+const OTHER: &str = "other";
+
 impl KnownContent {
-    pub(super) fn of(now: Option<ContentMark>, first: Option<ContentMark>) -> Self {
+    /// Файл только что взяли в проект.
+    pub(crate) fn imported(now: Option<ContentMark>) -> Self {
         Self {
             now,
-            first: first.or(now),
+            first: now.map_or(FirstSeen::Never, FirstSeen::Seen),
         }
+    }
+
+    /// Каким он записан в файле проекта: нынешнее и первое, если оно другое. Испорченная примета — то же, что неизвестная: терять из-за неё проект незачем.
+    pub(crate) fn read(now: Option<&str>, first: Option<&str>) -> Self {
+        let mark = |text: Option<&str>| text?.parse().ok();
+        let now = mark(now);
+        let first = match first {
+            Some(OTHER) => FirstSeen::Other,
+            first => mark(first)
+                .or(now)
+                .map_or(FirstSeen::Never, FirstSeen::Seen),
+        };
+        Self { now, first }
+    }
+
+    /// То же, как его записывают.
+    pub(crate) fn written(self) -> [Option<String>; 2] {
+        let first = match self.first {
+            FirstSeen::Seen(first) if Some(first) != self.now => Some(first.to_string()),
+            FirstSeen::Other => Some(OTHER.to_owned()),
+            FirstSeen::Never | FirstSeen::Moved | FirstSeen::Seen(_) => None,
+        };
+        [self.now.map(|mark| mark.to_string()), first]
     }
 
     pub(super) const fn now(self) -> Option<ContentMark> {
@@ -174,12 +224,54 @@ impl KnownContent {
     }
 
     pub(super) const fn first(self) -> Option<ContentMark> {
-        self.first
+        match self.first {
+            FirstSeen::Seen(first) => Some(first),
+            FirstSeen::Never | FirstSeen::Moved | FirstSeen::Other => None,
+        }
     }
 
-    /// Файл посмотрели ещё раз.
-    pub(super) fn look(&mut self, now: Option<ContentMark>) {
-        *self = Self::of(now, self.first);
+    /// По нынешнему ли содержимому посчитано то, что помнит эту примету. `None` — своей у него нет.
+    pub(super) fn made_from(self, mark: Option<ContentMark>) -> MadeFrom {
+        let Some(now) = self.now else {
+            return MadeFrom::Unknown;
+        };
+        match (mark, self.first) {
+            (Some(made), _) | (None, FirstSeen::Seen(made)) if made != now => MadeFrom::Former,
+            (None, FirstSeen::Other) => MadeFrom::Former,
+            _ => MadeFrom::Current,
+        }
+    }
+
+    /// Каким стал файл, если впервые его видели другим.
+    pub(super) fn replaced_by(self) -> Option<ContentMark> {
+        let is_first = self.made_from(None) == MadeFrom::Current;
+        self.now.filter(|_| !is_first)
+    }
+
+    /// Указали другой файл: что в нём, скажет тот, кто его прочтёт.
+    pub(super) fn moves(&mut self) {
+        self.now = None;
+        if self.first == FirstSeen::Never {
+            self.first = FirstSeen::Moved;
+        }
+    }
+
+    /// Файл под прежним путём переписали. `now` — что в нём теперь, если это удалось прочесть.
+    pub(super) fn is_rewritten(&mut self, now: Option<ContentMark>) {
+        self.now = now;
+        self.first = match (self.first, now) {
+            (FirstSeen::Never, _) => FirstSeen::Other,
+            (FirstSeen::Moved, Some(now)) => FirstSeen::Seen(now),
+            (first, _) => first,
+        };
+    }
+
+    /// На файл посмотрели, и никто его не менял.
+    pub(super) fn is_seen(&mut self, now: ContentMark) {
+        self.now = Some(now);
+        if matches!(self.first, FirstSeen::Never | FirstSeen::Moved) {
+            self.first = FirstSeen::Seen(now);
+        }
     }
 
     /// Знают ли оба одно и то же. Равенство о приметах молчит.
@@ -189,9 +281,10 @@ impl KnownContent {
 
     /// Один и тот же файл видели двое, и один из них знает больше.
     pub(super) fn or(self, other: Self) -> Self {
+        let is_unseen = matches!(self.first, FirstSeen::Never | FirstSeen::Moved);
         Self {
             now: self.now.or(other.now),
-            first: self.first.or(other.first),
+            first: if is_unseen { other.first } else { self.first },
         }
     }
 }

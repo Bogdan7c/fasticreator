@@ -18,6 +18,13 @@ pub enum BlendMode {
     Difference,
 }
 
+essence::essence! {
+    enum BlendMode {
+        Normal, Darken, Multiply, ColorBurn, Lighten, Screen, Add, ColorDodge, Overlay, SoftLight,
+        HardLight, Difference,
+    }
+}
+
 impl BlendMode {
     /// Режимы по смыслу: в списке между группами стоит черта.
     pub const GROUPS: [&'static [Self]; 5] = [

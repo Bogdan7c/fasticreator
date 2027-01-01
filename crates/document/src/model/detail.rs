@@ -10,12 +10,20 @@ pub enum DetailSize {
     Quadruple,
 }
 
+essence::essence! {
+    enum DetailSize { Same, Double, Quadruple }
+}
+
 /// Скорость против правдивости.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum DetailQuality {
     #[default]
     Fast,
     Best,
+}
+
+essence::essence! {
+    enum DetailQuality { Fast, Best }
 }
 
 /// Какие детали прибавить клипу.
@@ -25,6 +33,10 @@ pub struct DetailCare {
     pub strength: u8,
     pub size: DetailSize,
     pub quality: DetailQuality,
+}
+
+essence::essence! {
+    struct DetailCare { strength, size, quality }
 }
 
 impl DetailCare {

@@ -24,6 +24,17 @@ pub enum FaderTarget {
     Master,
 }
 
+impl FaderTarget {
+    /// Имя языка, которым ползунок правит проект.
+    pub const fn leads_to(self) -> &'static [&'static str] {
+        match self {
+            Self::Volume(_) => &["track.set_volume"],
+            Self::Balance(_) => &["track.set_balance"],
+            Self::Master => &["project.set"],
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SoundDrag {
     Line(VolumeLineDrag),

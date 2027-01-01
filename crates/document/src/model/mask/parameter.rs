@@ -37,6 +37,14 @@ pub enum MaskParameter {
     Opacity,
 }
 
+essence::essence! {
+    enum MaskParameter {
+        PositionX, PositionY, Width, Height, Scale, Rotation, Roundness, Path, Hue, HueWidth,
+        SaturationFrom, SaturationTo, BrightnessFrom, BrightnessTo, Softness, CalmEdge, CleanColor,
+        Feather, Expansion, Opacity,
+    }
+}
+
 impl MaskParameter {
     pub const ALL: [Self; 20] = [
         Self::PositionX,
@@ -122,6 +130,21 @@ impl Default for MaskValues {
     fn default() -> Self {
         let knobs = &*knobs::MASK;
         Self(MaskParameter::ALL.map(|parameter| knobs[parameter as usize].number().default()))
+    }
+}
+
+/// Названы только тронутые ручки: новая ручка масок прежних отпечатков не меняет.
+impl essence::Essence for MaskValues {
+    fn tell(&self, words: &mut essence::Words<'_>) {
+        let usual = Self::default();
+        words.open();
+        for parameter in MaskParameter::ALL {
+            let value = self.get(parameter);
+            if value != usual.get(parameter) {
+                words.field(parameter.key(), &value);
+            }
+        }
+        words.close();
     }
 }
 

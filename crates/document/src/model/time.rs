@@ -26,6 +26,12 @@ pub struct Time {
     ticks: i64,
 }
 
+impl essence::Essence for Time {
+    fn tell(&self, words: &mut essence::Words<'_>) {
+        words.plain(self.ticks);
+    }
+}
+
 // Реализация создания времени и арифметики по нему.
 impl Time {
     // Нулевой момент: начало координат времени документа.
@@ -176,6 +182,10 @@ pub struct TimeRange {
     end: Time,
 }
 
+essence::essence! {
+    struct TimeRange { start, end }
+}
+
 // Реализация создания и чтения интервала.
 impl TimeRange {
     // Создаём интервал из начала и конца с проверкой смысла.
@@ -257,6 +267,10 @@ pub struct TimeSpan {
     start: Time,
     // Конец отрезка исключительно: он может совпадать с началом.
     end: Time,
+}
+
+essence::essence! {
+    struct TimeSpan { start, end }
 }
 
 // Реализация создания и чтения отрезка.

@@ -3,6 +3,7 @@
 use super::{
     super::{
         picture_tests::rope,
+        shelf::key_of,
         stage::stage_of,
         tests::{Stage, choice, range, seconds},
     },
@@ -11,11 +12,14 @@ use super::{
 use crate::{
     model::{
         ids::ClipId,
+        knowledge::Knowledge,
+        mask::{ClueSide, MaskObject, MaskOwner, MaskTemplate, ObjectClue, ObjectEdge},
         media::{MediaKind, MediaSourceSpec, MediaStreams},
         physics::{Physics, PhysicsKnob as Knob, PhysicsRole},
-        project::{ClipSpec, MediaPlace, NewTrackPlace, Speed},
+        project::{ClipSpec, EditOutcome, MaskEdit, MediaPlace, NewTrackPlace, Speed},
         time::Time,
     },
+    plan::PlaybackPlan,
     test_support::DirectEdits as _,
 };
 use media_engine::test_support::media;
@@ -166,4 +170,64 @@ fn the_same_picture_on_two_cards() {
     }
     println!("дальше всего разошлось {farthest:.6}, допуск {BETWEEN_CARDS}");
     assert!(farthest < BETWEEN_CARDS);
+}
+
+/// Картинку подменили похожей, и силуэты сошлись бы, а расчёт всё равно назван иначе. Вернули прежнюю — подходит прежний. Пока файл тот, каким его увидели впервые, имя расчёта не меняется:
+/// закреплённое до того, как содержимое стали запоминать, остаётся годным.
+#[test]
+fn a_replaced_picture_gives_the_physics_another_name() {
+    let mut stage = Stage::new();
+    let (name, alpha) = PICTURES[0];
+    let clip = picture(&mut stage, name, alpha);
+    let source = stage.project.clip(clip).unwrap().media_source().unwrap();
+    let film = |number: u64| format!("{number}-{number:032x}").parse().unwrap();
+    let key = |stage: &Stage| {
+        let world = PlaybackPlan::world_of(&stage.project, &Knowledge::default());
+        key_of(&world.unwrap())
+    };
+    let unknown = key(&stage);
+    stage.project.sees_content(source, film(1));
+    assert_eq!(key(&stage), unknown);
+    stage.project.sees_content(source, film(2));
+    assert_ne!(key(&stage), unknown);
+    stage.project.sees_content(source, film(1));
+    assert_eq!(key(&stage), unknown);
+}
+
+/// Человек сказал, что предмет вырезан верно и на новом видео. Картинка от этого прежняя, и посчитанное по ней годится.
+#[test]
+fn a_mask_that_looks_right_keeps_the_name_of_the_physics() {
+    let mut stage = Stage::new();
+    let (name, alpha) = PICTURES[0];
+    let clip = picture(&mut stage, name, alpha);
+    let source = stage.project.clip(clip).unwrap().media_source().unwrap();
+    let film = |number: u64| format!("{number}-{number:032x}").parse().unwrap();
+    let key = |stage: &Stage| {
+        let world = PlaybackPlan::world_of(&stage.project, &Knowledge::default());
+        key_of(&world.unwrap())
+    };
+    stage.project.sees_content(source, film(1));
+    let shown = MaskObject {
+        shown_at: Time::ZERO,
+        frame: None,
+        clues: vec![ObjectClue {
+            at: [0.5, 0.5],
+            side: ClueSide::Object,
+        }],
+        reading: None,
+        edge: ObjectEdge::Soft,
+        fixes: Vec::new(),
+    };
+    let cut_out = MaskEdit::Add {
+        owner: MaskOwner::Clip,
+        template: MaskTemplate::cut_out(shown),
+    };
+    stage.project.edit_clip_mask(clip, cut_out).unwrap();
+    let mask = stage.project.clip(clip).unwrap().masks().masks()[0].id();
+    stage.project.sees_content(source, film(2));
+    let before = key(&stage);
+    let looks_right = MaskEdit::LooksRight { mask };
+    let said = stage.project.edit_clip_mask(clip, looks_right).unwrap();
+    assert_eq!(said, EditOutcome::Changed);
+    assert_eq!(key(&stage), before);
 }
