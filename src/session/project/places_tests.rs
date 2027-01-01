@@ -406,6 +406,20 @@ fn a_folder_with_an_unread_copy_is_not_forgotten() {
     assert!(copy.path().exists());
 }
 
+/// Место под копию заняли, а сама она ещё не легла. Это не «не прочлось»: работы там нет, и говорить человеку не о чем. И папку из-за такого места не помнят вечно.
+#[cfg(unix)]
+#[test]
+fn a_place_taken_for_a_copy_is_not_an_unread_one() {
+    let apart = Apart::new("copies-blank");
+    let copy = apart.copy();
+    fs::write(copy.path(), "").unwrap();
+    let mut search = Search::begin(&apart.places, &[], || ());
+    assert!(search.in_time().is_empty());
+    assert!(search.unread().is_empty(), "{:?}", search.unread());
+    assert!(apart.places.untold(&[]).is_empty());
+    assert_eq!(apart.remembered(), 0);
+}
+
 /// Запись о папке испорчена: какая это была папка и что в ней лежит, неизвестно. Об этом говорят, и запись не трогают.
 #[cfg(unix)]
 #[test]

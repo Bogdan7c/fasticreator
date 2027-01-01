@@ -15,7 +15,7 @@ use serde::{
 };
 use std::{
     fmt,
-    fs::File,
+    fs::{File, Metadata},
     io::{BufReader, ErrorKind},
     ops::Range,
     path::{Path, PathBuf},
@@ -103,6 +103,8 @@ pub struct Head {
 pub enum Unread {
     /// Файла нет.
     Gone,
+    /// Он пуст: место заняли, а сам файл ещё не лёг или уже не ляжет.
+    Blank,
     /// Диск его не отдал.
     Refused(ErrorKind),
     /// Он оборван или это вовсе не проект.
@@ -116,6 +118,11 @@ impl Head {
             ErrorKind::NotFound => Unread::Gone,
             kind => Unread::Refused(kind),
         })?;
+        // Размер спрашивают у того же файла, который читают: под его именем мог уже лечь настоящий.
+        let is_blank = |file: &Metadata| file.is_file() && file.len() == 0;
+        if file.metadata().as_ref().is_ok_and(is_blank) {
+            return Err(Unread::Blank);
+        }
         let mut reader = serde_json::Deserializer::from_reader(BufReader::new(file));
         let (mut found, mut is_read) = (Self::default(), false);
         // До конца не дочитывают нарочно, и разбор на этом обрывается: ответ уже в руках.
@@ -256,7 +263,9 @@ mod tests {
         let whole = copy_at(&path, None);
         fs::write(&path, &whole).unwrap();
         assert!(Head::read(&path).unwrap().label_at(&path).is_some());
-        for cut in [0, 1, 40] {
+        fs::write(&path, []).unwrap();
+        assert_eq!(Head::read(&path).unwrap_err(), Unread::Blank);
+        for cut in [1, 40] {
             fs::write(&path, &whole[..cut]).unwrap();
             assert_eq!(Head::read(&path).unwrap_err(), Unread::Damaged, "{cut}");
         }

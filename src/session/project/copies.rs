@@ -279,10 +279,15 @@ impl Contents {
     pub fn at(path: &Path) -> Self {
         let head = match Head::read(path) {
             Ok(head) => head,
-            Err(Unread::Gone) => return Self::NotACopy,
+            // В пустом файле работы нет: место только что заняли под копию или убили того, кто её клал.
+            Err(Unread::Gone | Unread::Blank) => return Self::NotACopy,
             Err(Unread::Refused(_) | Unread::Damaged) => return Self::Unknown,
         };
         if let Some(label) = head.label_at(path) {
+            if head.marks.own().is_none() {
+                // Копия, а какая работа в ней лежит, не сказано: такой мы не клали.
+                return Self::Unknown;
+            }
             return Self::Copy(Identity {
                 former: label.clone().into_former(),
                 work: head.marks,

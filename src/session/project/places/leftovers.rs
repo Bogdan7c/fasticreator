@@ -312,8 +312,6 @@ impl Place {
                     }
                 }
                 Contents::NotACopy => {}
-                // Пустое место завели под копию, которую пишут прямо сейчас.
-                Contents::Unknown if fs::metadata(&copy).is_ok_and(|file| file.len() == 0) => {}
                 Contents::Unknown => unread(&copy),
             }
         }
@@ -369,8 +367,13 @@ impl Place {
         if known.former_answer.is_some() {
             return None;
         }
-        // Копию могли и убрать.
-        let written_at = fs::metadata(&path).ok()?.modified().ok()?;
+        let written_at = match fs::metadata(&path).and_then(|file| file.modified()) {
+            Ok(written_at) => written_at,
+            // Копию только что убрали.
+            Err(error) if error.kind() == ErrorKind::NotFound => return None,
+            // Диск времени не назвал, а работа здесь есть. Молчать о ней из-за часов нельзя.
+            Err(_) => self.now(),
+        };
         let mark = known.work.own()?;
         // Та, что открыта в соседнем окне, уже нашла человека. А в той, которую держит живое окно, лежит работа, с которой в нём сидят прямо сейчас.
         let is_held = self.skips_open() && is_open(&path);
