@@ -83,6 +83,14 @@ pub enum Profile {
     LLog,
 }
 
+essence::essence! {
+    enum Profile {
+        Rec709, Pq, Hlg, SLog3Cine, SLog3, SLog2, CLog, CLog2, CLog3, CLog3Bt2020, VLog, FLog,
+        FLog2, FLog2C, NLog, DLog, LogC3, LogC4, Log3G10, FilmGen5, DavinciIntermediate, AppleLog,
+        LLog,
+    }
+}
+
 impl Profile {
     /// Порядок — как в списке выбора: сначала готовое видео, затем съёмка.
     pub const ALL: [Self; 23] = [

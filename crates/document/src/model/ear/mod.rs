@@ -29,6 +29,10 @@ pub enum EarSource {
     Track(TrackId),
 }
 
+essence::essence! {
+    enum EarSource { Everything, Track(part) }
+}
+
 /// На что откликаться.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Hears {
@@ -36,6 +40,10 @@ pub enum Hears {
     Beats,
     /// На громкость: чем громче, тем дальше.
     Loudness,
+}
+
+essence::essence! {
+    enum Hears { Beats, Loudness }
 }
 
 impl Hears {
@@ -121,6 +129,10 @@ pub struct Ear {
     /// Звук, который проект нашёл для этого уха. Не часть документа: в файл не идёт и при
     /// сравнении не считается.
     tied: Option<Arc<TiedSound>>,
+}
+
+essence::essence! {
+    struct Ear { from, low, high, hears, quiet, fade, delay, spread, tied }
 }
 
 /// Одинаковы настройки. Что по ним услышано, решает [`Ear::hears_like`].

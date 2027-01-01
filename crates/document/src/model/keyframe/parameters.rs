@@ -21,6 +21,10 @@ pub struct ParameterTracks<K: Ord, V = f32> {
     leads: BTreeMap<K, Lead>,
 }
 
+essence::essence! {
+    struct ParameterTracks<K: Ord, V> { tracks, leads }
+}
+
 impl<K: Ord + Copy, V: PartialEq> ParameterTracks<K, V> {
     /// Кривые, у которых другие ключи или другая ведущая. `id` — имя ручки. Подробно названы сами ключи, если строение
     /// кривой прежнее.

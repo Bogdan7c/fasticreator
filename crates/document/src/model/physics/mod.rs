@@ -365,6 +365,10 @@ pub struct Grip {
     pub spot: MaskVector,
 }
 
+essence::essence! {
+    struct Grip { pieces, spot }
+}
+
 /// Физика клипа вместе с ключами.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Physics {
@@ -379,6 +383,10 @@ pub struct Physics {
     /// Падение превращено в ключи: с этого момента от начала клипа его ведут они. Сам клип больше не падает, но другим
     /// по-прежнему мешает.
     on_keys: Option<Time>,
+}
+
+essence::essence! {
+    struct Physics { values, keyframes, named, grips, sound, on_keys }
 }
 
 impl Inherit for Physics {

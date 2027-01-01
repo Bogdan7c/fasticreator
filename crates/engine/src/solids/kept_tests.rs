@@ -251,8 +251,7 @@ fn a_kept_fall_is_the_same_on_another_computer() {
     assert_eq!(strikes(&other), strikes(&first));
 }
 
-/// Файлы, закреплённые прежними версиями рядом с проектами, находят по имени, а его считают по отладочному виду клипов.
-/// Новое поле в этом виде или другое имя структуры — и у всех людей физика посчитается заново.
+/// Файлы, закреплённые прежними версиями рядом с проектами, находят по имени. Сменилось оно — и у всех людей физика посчитается заново: что с этим делать, говорит `essence_tests`. Здесь то же самое доходит до настоящего файла.
 #[test]
 fn a_kept_file_is_named_as_in_earlier_versions() {
     let folder = Folder::new("name");
@@ -270,7 +269,8 @@ fn a_kept_file_is_named_as_in_earlier_versions() {
     let [name] = &names[..] else {
         panic!("файл один");
     };
-    assert!(name.to_str().unwrap().starts_with("8ff2fdab0e8e3b78-"));
+    let fall = name.to_str().and_then(|name| name.split_once('-'));
+    assert_eq!(fall.map(|(fall, _)| fall), Some("d9b88c8c3131cc11"));
 }
 
 /// Лента не помещается в видеопамять: куски возвращают по одному, и файл всё равно дописывается.

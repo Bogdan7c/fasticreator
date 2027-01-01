@@ -60,6 +60,10 @@ pub enum MatterKind {
     Fire,
 }
 
+essence::essence! {
+    enum MatterKind { Water, Honey, Jelly, Clay, Sand, Snow, Smoke, Fire }
+}
+
 /// На чём может стоять роль.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RoleGround {

@@ -35,6 +35,7 @@ const HEADLESS: &[&[&str]] = &[WINDOW, CARD, FFMPEG, SOUND];
 const PURE: &[&str] = &[
     "color",
     "effect-catalog",
+    "essence",
     "figures",
     "formula",
     "free-place",
@@ -109,6 +110,7 @@ const fn platform(name: &'static str, banned: &'static [&'static [&'static str]]
 const RULES: &[Rule] = &[
     pure("color", Reach::Mobile),
     pure("effect-catalog", Reach::Mobile),
+    pure("essence", Reach::Mobile),
     pure("figures", Reach::Mobile),
     pure("formula", Reach::DesktopLibraryOutsideLinux),
     pure("free-place", Reach::Mobile),

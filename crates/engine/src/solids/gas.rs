@@ -18,8 +18,8 @@ use crate::{
     },
     plan::{Purpose, track::PlaybackClip},
 };
+use essence::Mark;
 use physics::{Air, Gas, GasSource};
-use std::hash::{Hash, Hasher};
 
 /// Насколько сетка воздуха шире кадра: за краем дым ещё немного живёт, иначе у самого края он бы ломался.
 const WIDER: f32 = 1.2;
@@ -41,6 +41,14 @@ pub(super) struct Puff {
     pub(super) group: usize,
     /// Тело предмета, от которого дым идёт.
     object: Option<usize>,
+}
+
+essence::essence! {
+    struct Puff { object, kind }
+    apart {
+        link: "как он идёт, записано в шагах",
+        group: "следует из места среди остальных",
+    }
 }
 
 /// Дым клипа глазами рисования.
@@ -263,12 +271,9 @@ impl Cast {
         Some(opens)
     }
 
-    pub(super) fn note_gas(&self, hasher: &mut impl Hasher) {
-        // Запись словами различает любые два числа.
-        format!("{:?}", self.air).hash(hasher);
-        for puff in &self.puffs {
-            (puff.object, puff.kind).hash(hasher);
-        }
+    pub(super) fn note_gas(&self, mark: &mut Mark) {
+        mark.tell(&self.air);
+        mark.tell(&self.puffs);
     }
 }
 

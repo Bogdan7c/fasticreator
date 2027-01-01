@@ -12,6 +12,8 @@ pub const TICKS_PER_SECOND: i64 = 35_280_000;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ProjectTime(i64);
 
+essence::essence! { struct ProjectTime(own) }
+
 impl ProjectTime {
     pub const ZERO: Self = Self(0);
 

@@ -21,16 +21,12 @@ use crate::{
     },
     plan::{Company, Purpose, World, track::PlaybackClip},
 };
+use essence::Mark;
 use physics::{
     Air, Basin, Body, Brittle, End, Form, Grain, Knot, Living, MOST_SHARDS, Outline, Piece,
     PieceKind, Pond, ReelShape, Tie,
 };
-use std::{
-    collections::HashMap,
-    hash::{DefaultHasher, Hash, Hasher},
-    ops::Range,
-    sync::Arc,
-};
+use std::{collections::HashMap, ops::Range, sync::Arc};
 
 pub(super) struct Cast {
     pub(super) units: Units,
@@ -92,6 +88,21 @@ pub(super) struct Strip {
     pub(super) tears: Vec<Tear>,
     pub(super) ends: [Ending; 2],
     pub(super) asides: Asides,
+}
+
+essence::essence! {
+    struct Strip { owner, first, forms, chain, knots }
+    apart {
+        part: "номер буквы: расчёту он не нужен",
+        group: "следует из хозяина",
+        kind: "следует из связей",
+        columns: "нужно только рисованию",
+        window: "нужно только рисованию",
+        cover: "нужно только рисованию",
+        tears: "нужно только рисованию",
+        ends: "где концы, записано в шагах",
+        asides: "нужно только рисованию",
+    }
 }
 
 /// Какая порванная связь какого тела делает разрыв и где он.
@@ -156,16 +167,27 @@ pub(super) struct CastBody {
     pub(super) living: Option<LivingForms>,
 }
 
+essence::essence! {
+    struct CastBody { actor, part, form, living }
+    apart {
+        middle: "где тело стоит, записано в шагах",
+    }
+}
+
 /// Снятые силуэты по клипам.
 pub(super) type Films = HashMap<ClipId, Arc<Film>>;
 
 /// Формы предмета, который меняется на глазах: по одной на кадр силуэта.
-#[derive(Debug, Clone, PartialEq, Hash)]
+#[derive(Debug, Clone, PartialEq)]
 pub(super) struct LivingForms {
     /// Номер первого кадра.
     pub(super) first: i64,
     /// `None` — на этом кадре предмета не видно.
     pub(super) forms: Vec<Option<usize>>,
+}
+
+essence::essence! {
+    struct LivingForms { first, forms }
 }
 
 impl LivingForms {
@@ -637,43 +659,21 @@ impl Cast {
         }
     }
 
-    /// Отпечаток самих тел. Миры с разными отпечатками считают порознь с первого шага.
+    /// Отпечаток самих тел. Миры с разными отпечатками считают порознь с первого шага, а файл с посчитанным носит его в имени.
     pub(super) fn print(&self) -> u64 {
-        let mut hasher = DefaultHasher::new();
-        for body in &self.bodies {
-            (body.actor, body.part, body.form, &body.living).hash(&mut hasher);
-        }
-        for form in &self.forms {
-            form.print().hash(&mut hasher);
-        }
-        for strip in &self.strips {
-            (strip.owner, strip.first, &strip.forms, &strip.chain).hash(&mut hasher);
-            for knot in &strip.knots {
-                let numbers = knot.spot.iter().chain(&knot.puff);
-                numbers.for_each(|number| number.to_bits().hash(&mut hasher));
-                (knot.is_pinned == physics::Pinned::Yes).hash(&mut hasher);
-            }
-        }
-        for tie in &self.ties {
-            (tie.body, tie.bond, tie.length.to_bits()).hash(&mut hasher);
-            (tie.kind == physics::TieKind::Turns).hash(&mut hasher);
-            tie.arm.map(f32::to_bits).hash(&mut hasher);
-            match tie.other {
-                End::Body { body, arm } => (0, body, arm.map(f32::to_bits)).hash(&mut hasher),
-                End::Anchor(anchor) => (1, anchor).hash(&mut hasher),
-            }
-        }
-        for own in &self.brittle {
-            let grain = own.grain as u32;
-            (own.whole, &own.shards, grain, own.seed).hash(&mut hasher);
-        }
-        self.note_matter(&mut hasher);
-        self.note_gas(&mut hasher);
-        self.note_waves(&mut hasher);
-        self.bonds.0.hash(&mut hasher);
-        self.strangers().hash(&mut hasher);
-        self.units.pixels.to_bits().hash(&mut hasher);
-        hasher.finish()
+        let mut mark = Mark::default();
+        mark.tell(&self.bodies);
+        mark.tell(&self.forms.iter().map(Form::print).collect::<Vec<_>>());
+        mark.tell(&self.strips);
+        mark.tell(&self.ties);
+        mark.tell(&self.brittle);
+        self.note_matter(&mut mark);
+        self.note_gas(&mut mark);
+        self.note_waves(&mut mark);
+        mark.tell(&self.bonds.0);
+        mark.tell(&self.strangers());
+        mark.tell(&self.units.pixels);
+        mark.number()
     }
 
     /// Вес одного узелка куска: все они весят поровну.

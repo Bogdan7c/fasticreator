@@ -367,13 +367,58 @@ impl<'de> MapAccess<'de> for Fields<'de> {
             return Ok(None);
         };
         self.next = Some((name, value));
-        seed.deserialize(name.as_str().into_deserializer())
-            .map(Some)
+        seed.deserialize(Key(name)).map(Some)
     }
 
     fn next_value_seed<S: DeserializeSeed<'de>>(&mut self, seed: S) -> Result<S::Value, Error> {
         let (name, value) = self.next.take().unwrap_or(("", &Value::Null));
         seed.deserialize(self.owner.inside(name, value))
+    }
+}
+
+/// Имя поля. В записи это всегда строка, но бывают списки, где именем служит номер, и тогда просят число.
+struct Key<'a>(&'a str);
+
+impl Key<'_> {
+    fn number<'de, V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        match self.0.parse() {
+            Ok(number) => visitor.visit_u64(number),
+            Err(_) => visitor.visit_str(self.0),
+        }
+    }
+}
+
+impl<'de> Deserializer<'de> for Key<'_> {
+    type Error = Error;
+
+    fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        visitor.visit_str(self.0)
+    }
+
+    fn deserialize_u64<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        self.number(visitor)
+    }
+
+    fn deserialize_newtype_struct<V: Visitor<'de>>(
+        self,
+        _: &'static str,
+        visitor: V,
+    ) -> Result<V::Value, Error> {
+        visitor.visit_newtype_struct(self)
+    }
+
+    fn deserialize_enum<V: Visitor<'de>>(
+        self,
+        _: &'static str,
+        _: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, Error> {
+        visitor.visit_enum(self.0.into_deserializer())
+    }
+
+    forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u128 f32 f64 char str string bytes byte_buf option unit unit_struct seq tuple tuple_struct map
+        struct identifier ignored_any
     }
 }
 
@@ -439,9 +484,12 @@ impl<'de> VariantAccess<'de> for Spy<'de> {
 mod tests {
     use super::*;
     use crate::model::{
+        mask::MaskVector,
         media::{MediaKind, MediaSourceSpec, MediaStreams},
-        project::TrackKind,
-        time::Time,
+        physics::{Grip, LinkKind, Physics, PhysicsRole},
+        project::{ClipSpec, TrackKind},
+        shape::{Shape, ShapeKind},
+        time::{Time, TimeRange},
     };
 
     /// Меняют и то, что записано, и то, чего в файле нет, потому что стоит как обычно. Каждый раз — что-то одно.
@@ -509,5 +557,24 @@ mod tests {
             renewed += usize::from(!is_same_file);
         }
         assert!(renewed > 0);
+    }
+
+    /// Концы верёвки записаны под номерами. И у того, за что конец держится, меняют каждое поле.
+    #[test]
+    fn a_field_under_a_number_is_varied_too() {
+        let mut project = Project::new(Default::default());
+        let track = project.add_track(TrackKind::Text, "T");
+        let second = TimeRange::new(Time::ZERO, Time::from_ticks(1_000)).unwrap();
+        let held = ClipSpec::shape(Shape::new(ShapeKind::Star), second);
+        let pieces = vec![project.add_clip(track, held).unwrap()];
+        let track = project.add_track(TrackKind::Text, "T2");
+        let mut rope = Physics::new(PhysicsRole::Link(LinkKind::Rope));
+        let spot = MaskVector::new(5.0, 7.0);
+        rope.set_grip(1, Some(Grip { pieces, spot }));
+        let line = ClipSpec::shape(Shape::new(ShapeKind::Line), second).with_physics(rope);
+        project.add_clip(track, line).unwrap();
+        let found = variations(&project).unwrap().others;
+        let fields = found.iter().filter(|own| own.field.contains("/grips/1/"));
+        assert!(fields.count() > 0, "{found:#?}");
     }
 }

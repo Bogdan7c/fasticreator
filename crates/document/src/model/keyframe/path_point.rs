@@ -24,6 +24,10 @@ pub enum Bend {
     Free,
 }
 
+essence::essence! {
+    enum Bend { Smooth, Corner, Free }
+}
+
 /// Один из двух усов точки.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Whisker {
@@ -51,6 +55,10 @@ pub struct PathPoint {
     pub(super) arriving: MaskVector,
     pub(super) leaving: MaskVector,
     pub(super) bend: Bend,
+}
+
+essence::essence! {
+    struct PathPoint { place, arriving, leaving, bend }
 }
 
 impl PathPoint {

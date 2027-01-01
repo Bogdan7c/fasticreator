@@ -24,6 +24,10 @@ pub struct InstrumentKind {
     pub name: String,
 }
 
+essence::essence! {
+    struct InstrumentKind { provider, name }
+}
+
 impl InstrumentKind {
     /// Инструмент программы.
     pub fn ours(name: &str) -> Self {
@@ -52,6 +56,14 @@ pub struct Instrument {
     pub state: Option<Arc<[u8]>>,
     /// Имя выхода, в который инструмент играет. `None` — на дорожку своего клипа.
     pub output: Option<String>,
+}
+
+essence::essence! {
+    struct Instrument { kind, values, state }
+    apart {
+        name: "подпись человека",
+        output: "куда идёт звук",
+    }
 }
 
 impl Instrument {

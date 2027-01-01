@@ -12,6 +12,8 @@ license.workspace = true
 test-support = ["free-place/test-support"]
 
 [dependencies]
+# Какие поля модели входят в отпечаток посчитанной физики, решают рядом с самими полями.
+essence = { path = "../essence" }
 # Профили камер: документ хранит, чем снят файл.
 color = { path = "../color" }
 # Описания эффектов, их ручки и значения.

@@ -17,6 +17,10 @@ pub struct FitKey {
     pub corners: Corners,
 }
 
+essence::essence! {
+    struct FitKey { at, corners }
+}
+
 /// Все поставленные углы по порядку. Пусто — поверхностью считается сама рамка.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SurfaceFit {
@@ -24,6 +28,10 @@ pub struct SurfaceFit {
     /// Номер углов, поставленных первыми: по ним поверхность разворачивают в плоский прямоугольник.
     /// Он один на весь путь, иначе привязанное ездило бы по поверхности от каждой поправки.
     main: usize,
+}
+
+essence::essence! {
+    struct SurfaceFit { keys, main }
 }
 
 /// Правка углов поверхности.

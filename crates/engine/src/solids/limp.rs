@@ -44,6 +44,10 @@ pub(super) enum Owner {
     Waves,
 }
 
+essence::essence! {
+    enum Owner { Actor(number), Rope(number), Matter(number), Gas(number), Waves }
+}
+
 /// Узелки одного куска. Номера — среди них самих: место среди тел мира они получают в [`super::cast`].
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Bundle {
@@ -115,6 +119,13 @@ pub(super) enum BondSource {
     Jelly(usize),
     /// Соседние узелки мягкого держатся и друг за друга.
     JellySkin(usize),
+}
+
+essence::essence! {
+    enum BondSource {
+        Rope(own), RopeBend(own), Spring(own), Joint(own), Cloth(own), ClothBend(own), Jelly(own),
+        JellySkin(own),
+    }
 }
 
 /// Связь между своими узелками куска. Чья запись ею правит, решает `source`.

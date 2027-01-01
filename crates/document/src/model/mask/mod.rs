@@ -41,7 +41,6 @@ use crate::model::{
     time::Time,
     tracking::Follow,
 };
-use std::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MaskShape {
@@ -56,6 +55,10 @@ pub enum MaskShape {
     /// Точки похожего цвета, где бы они ни были. Цвет берётся у картинки перед эффектом, поэтому
     /// такая маска бывает только у эффекта.
     Color,
+}
+
+essence::essence! {
+    enum MaskShape { Object, Ellipse, Rectangle, Line, Contour, Color }
 }
 
 impl MaskShape {
@@ -117,6 +120,10 @@ pub enum MaskOperation {
     Intersect,
 }
 
+essence::essence! {
+    enum MaskOperation { Add, Subtract, Intersect }
+}
+
 /// К чему приклеена маска.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum MaskAnchor {
@@ -125,6 +132,10 @@ pub enum MaskAnchor {
     Clip,
     /// Стоит в кадре: клип двигается под ней.
     Frame,
+}
+
+essence::essence! {
+    enum MaskAnchor { Clip, Frame }
 }
 
 /// Чья это маска.
@@ -144,6 +155,10 @@ pub struct MaskSettings {
     pub anchor: MaskAnchor,
     /// Действует всё, кроме фигуры.
     pub inverted: bool,
+}
+
+essence::essence! {
+    struct MaskSettings { enabled, operation, anchor, inverted }
 }
 
 inherits!(MaskSettings { enabled, operation, anchor, inverted; });
@@ -300,7 +315,7 @@ pub struct MaskLook {
     pub presence: f32,
 }
 
-#[derive(Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Mask {
     id: MaskId,
     shape: MaskShape,
@@ -320,34 +335,10 @@ pub struct Mask {
     made_from: Option<ContentMark>,
 }
 
-/// По этому виду зовут файлы посчитанной физики, которые лежат рядом с проектами: лишнее слово здесь — и у всех людей она посчитается заново.
-impl fmt::Debug for Mask {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self {
-            id,
-            shape,
-            settings,
-            values,
-            contour,
-            keyframes,
-            poses,
-            follow,
-            object,
-            // Картинку не меняет: это память о том, по какому видео посчитано.
-            made_from: _,
-        } = self;
-        formatter
-            .debug_struct("Mask")
-            .field("id", id)
-            .field("shape", shape)
-            .field("settings", settings)
-            .field("values", values)
-            .field("contour", contour)
-            .field("keyframes", keyframes)
-            .field("poses", poses)
-            .field("follow", follow)
-            .field("object", object)
-            .finish()
+essence::essence! {
+    struct Mask { id, shape, settings, values, contour, keyframes, poses, follow, object }
+    apart {
+        made_from: "память о том, по какому содержимому посчитано",
     }
 }
 

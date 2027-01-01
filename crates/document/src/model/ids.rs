@@ -25,6 +25,8 @@ macro_rules! document_id {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
         pub struct $name(u64);
 
+        essence::essence! { struct $name(number) }
+
         // Реализация доступа к выданному значению.
         impl $name {
             // Отдаём числовое значение: нужно отладке, тестам и будущему формату проекта.

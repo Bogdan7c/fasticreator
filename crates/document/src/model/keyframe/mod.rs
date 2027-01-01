@@ -84,6 +84,13 @@ pub enum StyleParameter {
     Volume,
 }
 
+essence::essence! {
+    enum StyleParameter {
+        PositionX, PositionY, Scale, ScaleY, Rotation, Opacity, CropLeft, CropRight, CropTop,
+        CropBottom, Volume,
+    }
+}
+
 /// Подрезка хранится долями, а в ручках и ключах живёт в процентах.
 const PERCENT: f32 = 100.0;
 
@@ -270,6 +277,14 @@ pub enum KeyframeParameter {
     Outside(Id),
     /// Ручка инструмента: ключи у клипа свои, а постоянное значение — у самого инструмента, одно на все его клипы.
     Instrument(Id),
+}
+
+essence::essence! {
+    enum KeyframeParameter {
+        Position, Style(part), Effect { effect, key }, Mask { mask, parameter }, Text(part),
+        Shape(part), Paint(part), Pin(part), Copies(part), Simulation(part), Physics(part),
+        Outside(part), Instrument(part),
+    }
 }
 
 impl KeyframeParameter {

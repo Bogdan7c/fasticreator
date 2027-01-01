@@ -13,6 +13,10 @@ pub enum RepeatWay {
     BackAndForth,
 }
 
+essence::essence! {
+    enum RepeatWay { Again, BackAndForth }
+}
+
 impl RepeatWay {
     pub const ALL: [Self; 2] = [Self::Again, Self::BackAndForth];
 
@@ -30,6 +34,10 @@ pub struct Repeat {
     pub way: RepeatWay,
     /// Ключи раньше этого времени играются один раз.
     pub from: Time,
+}
+
+essence::essence! {
+    struct Repeat { way, from }
 }
 
 impl Repeat {

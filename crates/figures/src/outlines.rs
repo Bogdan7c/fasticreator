@@ -13,6 +13,10 @@ pub enum Rule {
     EvenOdd,
 }
 
+essence::essence! {
+    enum Rule { Winding, EvenOdd }
+}
+
 /// Контуры, внутренность которых считают вместе: у буквы «о» их два.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Piece {
@@ -20,11 +24,19 @@ pub struct Piece {
     pub rule: Rule,
 }
 
+essence::essence! {
+    struct Piece { tracks, rule }
+}
+
 /// Контуры вокруг нуля вместе со своим настоящим размером: под него их растягивают до нужного.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Outlines {
     pieces: Arc<[Piece]>,
     size: [f64; 2],
+}
+
+essence::essence! {
+    struct Outlines { pieces, size }
 }
 
 impl Outlines {

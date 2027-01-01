@@ -847,11 +847,12 @@ impl Fasteners {
                 let Some(links) = links else {
                     return Err(mismatch("верёвке не досталось звеньев"));
                 };
-                // Первое звено может держаться за картинку: тогда оно принадлежит тому же узелку, что и второе.
-                let is_whole = links.windows(2).all(|pair| match pair[0].other {
-                    End::Body { body, .. } => body == pair[1].body,
-                    End::Anchor(_) => pair[0].body == pair[1].body,
-                });
+                // Первое звено может держать верёвку за картинку или за предмет: тогда оно принадлежит тому же узелку, что и второе.
+                let is_start = |pair: &[Tie]| pair[0].body == pair[1].body;
+                let is_next = |pair: &[Tie]| matches!(pair[0].other, End::Body { body, .. } if body == pair[1].body);
+                let mut pairs = links.windows(2).enumerate();
+                let is_whole =
+                    pairs.all(|(place, pair)| is_next(pair) || (place == 0 && is_start(pair)));
                 if !is_whole {
                     return Err(mismatch("звенья верёвки идут не подряд"));
                 }

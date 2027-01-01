@@ -48,6 +48,10 @@ pub struct CropInsets {
     bottom: f32,
 }
 
+essence::essence! {
+    struct CropInsets { left, right, top, bottom }
+}
+
 /// Край кадра, который подрезают.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CropEdge {
@@ -196,6 +200,16 @@ pub struct ClipStyle {
     pub detail: DetailCare,
     // Автоматический рефрейминг.
     pub auto_reframe: bool,
+}
+
+essence::essence! {
+    struct ClipStyle {
+        scale, scale_y, pos_x, pos_y, pivot, separate_axes, rotation, opacity, uniform_scale, crop,
+        blend, stabilize, denoise, detail, auto_reframe,
+    }
+    apart {
+        volume: "это звук",
+    }
 }
 
 impl Inherit for ClipStyle {
