@@ -301,7 +301,10 @@ fn a_program_imports_files_of_every_kind() {
     let deadline = Instant::now() + PATIENCE;
     let mut failed = listed();
     while failed.as_array().unwrap().len() > 1 {
-        assert!(Instant::now() < deadline, "готовые так и в списке: {failed}");
+        assert!(
+            Instant::now() < deadline,
+            "готовые так и в списке: {failed}"
+        );
         std::thread::sleep(Duration::from_millis(1));
         failed = listed();
     }

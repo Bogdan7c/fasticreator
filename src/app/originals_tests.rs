@@ -264,7 +264,10 @@ fn readiness_is_not_claimed_while_it_is_counted_again() {
     known.cleared(CacheKind::Originals);
     bench.window.harness.step();
     assert!(known.frames.settled().is_none(), "пересчёт не придержан");
-    assert!(!is_ready(&mut bench.window), "готовым назвали непосчитанное");
+    assert!(
+        !is_ready(&mut bench.window),
+        "готовым назвали непосчитанное"
+    );
     drop(held);
     until(&mut bench.window, "готовности", is_ready);
 }

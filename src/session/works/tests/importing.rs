@@ -130,7 +130,9 @@ fn neither_a_bad_nor_a_slow_file_holds_the_others() {
         spec: ClipSpec::media("a", ready.id(), span, Time::ZERO, Speed::NORMAL),
     });
     // Запись о легшем файле служба снимает чуть позже, чем кончается его работа.
-    bench.until_so("ухода готовых из списка", || bench.under_import().len() <= 2);
+    bench.until_so("ухода готовых из списка", || {
+        bench.under_import().len() <= 2
+    });
     assert_eq!(
         bench.under_import(),
         [
