@@ -42,6 +42,21 @@ pub struct FootageLooks {
     pub smooth: SmoothRecipe,
 }
 
+impl Shelves {
+    /// Те же полки после того, как файлы с готовой физикой столько раз подвели помощника посреди дела. Испорченный файл помнят и второй раз не берут. А тот, которого не отдаёт диск, порченым не
+    /// назван и нашёлся бы снова и снова: дальше падения считают сами.
+    #[must_use]
+    pub(crate) fn after_let_downs(&self, let_downs: usize) -> Self {
+        /// Одного раза хватает, чтобы испорченный назвали испорченным.
+        const TRUSTED: usize = 1;
+        let mut own = self.clone();
+        if let_downs > TRUSTED {
+            own.physics = KeptShelf::default();
+        }
+        own
+    }
+}
+
 #[cfg(any(test, feature = "test-support"))]
 impl FootageLooks {
     /// Те же, что в чистых настройках: это сверяет `workspace::tests`.

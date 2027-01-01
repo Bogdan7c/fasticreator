@@ -3,7 +3,7 @@
 //! Второй кодер в том же процессе открывать нельзя нигде и никогда: после закрытого декодера он подвешивает видеоблок (см. [`crate::export`]). А кусков подряд бывает много, и у всех общий
 //! долгий расчёт. Поэтому кодер открывают один раз, раньше первого декодера, и закрывают последним, а пакеты каждого куска уходят в свой файл: он начинается с опорного кадра и от соседних не
 //! зависит.
-use super::{FRAME_RATE, FilmCoder, FilmRecipe, FilmStyle, processor::ProcessorTrack};
+use super::{FRAME_RATE, FilmCoder, FilmRecipe, FilmStyle, STEADY_RATE, processor::ProcessorTrack};
 use crate::{
     error::{EngineError, Result},
     export::{
@@ -74,8 +74,7 @@ impl FilmRoll {
 
     /// То же для роликов, кадры которых лежат через равное время.
     pub(crate) fn open_steady(gpu: Gpu, size: PixelSize, style: FilmStyle) -> Result<Self> {
-        let source_rate = f64::from(FRAME_RATE.numerator) / f64::from(FRAME_RATE.denominator);
-        Self::open(gpu, size, &style.into(), source_rate)
+        Self::open(gpu, size, &style.into(), STEADY_RATE)
     }
 
     /// Катушка проверки: видеокарте, у которой кодера нет, картинки читает и жмёт процессор.

@@ -114,6 +114,9 @@ enum Problem {
         /// себя меряет.
         circle: Vec<String>,
     },
+    /// В файле этот клип держался за другие по кругу: за родителя, соседа или маску. Такую связь не удержать, и при открытии её сняли. Сказано об
+    /// этом, пока проект открыт; привязать клип заново можно сразу.
+    TieLetGo,
     /// Движение ничего не слышит.
     NothingHeard {
         #[serde(flatten)]
@@ -227,6 +230,9 @@ fn problems(
     }
     let heard = frozen.knowledge.heard();
     for clip in document.clips_everywhere() {
+        if frozen.untied.contains(&clip.id()) {
+            say(clip.id().name(), Problem::TieLetGo);
+        }
         let kept = document.kept_apart(clip).filter(|_| clip.joins_in());
         let kept = kept.map(|because| Problem::InsideKeptApart {
             because: because.into(),

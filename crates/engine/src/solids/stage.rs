@@ -24,6 +24,7 @@ use physics::{Reel, ReelShape};
 use std::{
     any::Any,
     sync::{Arc, MutexGuard},
+    time::Duration,
 };
 
 /// Терпение того, кто спрашивает.
@@ -363,6 +364,37 @@ impl Bodies for Fallen {
 
     fn broken(&self) -> Option<Broken> {
         failure::broken(&self.course)
+    }
+
+    fn recounted(&self) -> u64 {
+        self.course.progress().round()
+    }
+
+    fn is_source_whole(&self, go_on: &dyn Fn() -> bool) -> bool {
+        /// Тела собирают не мгновенно, а откуда возьмут ленту, видно только потом.
+        const LOOKS_EVERY: Duration = Duration::from_millis(20);
+        let kept = loop {
+            let progress = self.course.progress();
+            if progress.layout().is_some() || progress.is_over() {
+                break progress.kept().cloned();
+            }
+            drop(progress);
+            if !go_on() {
+                return true;
+            }
+            std::thread::sleep(LOOKS_EVERY);
+        };
+        // Посчитанному здесь файл ни к чему.
+        let checked = kept.map(|kept| kept.is_whole(&|| !go_on()));
+        match checked {
+            None | Some(Ok(_)) => true,
+            Some(Err(error)) => {
+                eprintln!("Закреплённая физика не сошлась: {error}");
+                // Негодным файл уже назван, и расчёт заметит это сам, но только если его разбудят.
+                self.office.wonder(&self.course);
+                false
+            }
+        }
     }
 
     fn is_ready_until(&self, at: Time) -> bool {

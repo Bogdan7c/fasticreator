@@ -22,6 +22,8 @@ mod make;
 mod tests;
 mod wanted;
 
+#[cfg(test)]
+pub(crate) use make::clean_part;
 pub use make::make_clean;
 pub(crate) use make::{Developer, LONGEST_SIDE, print_part};
 pub use wanted::{CleanMark, CleanNeed, NoiseCleaning};

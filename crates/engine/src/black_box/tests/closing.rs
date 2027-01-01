@@ -51,6 +51,7 @@ fn a_session_closed_in_the_moment_of_a_trouble_stops_nobody() {
         document: document::model::project::Project::new(Default::default()),
         origin: DocumentOrigin::New,
         variants: Variants::NONE,
+        untied: Vec::new(),
     };
     let host = host_by(clock.clone(), opened);
     black_box.watch_project(&host);

@@ -80,7 +80,7 @@ pub fn make_clean(
 }
 
 /// То же, но чем писать ролик, решает `open`: проверкам кодер видеокарты недоступен.
-pub(super) fn clean_part(
+pub(crate) fn clean_part(
     gpu: &Gpu,
     shelf: &CleanShelf,
     part: &CleanPart,
@@ -117,10 +117,12 @@ pub(crate) fn print_part<L: CopyLook>(
     };
     let unfinished = Unfinished::beside(target)?;
     let span = part.span();
-    // Читатель открыт раньше кодера и закрывается последним: иначе видеоблок виснет.
-    let mut ribbon = Ribbon::open(gpu, &part.source, span, (developer, reach), progress)?;
+    // По первому кадру узнают размер и частоту, и сразу за ним открывают кодер. Соседей читают уже потом: ради них открывают и закрывают готовые ролики, а после закрытого декодера кодер не открыть
+    // (`ff::video_block`). Сам файл закрывается последним.
+    let (mut ribbon, first) = Ribbon::open(gpu, &part.source, span, (developer, reach), progress)?;
     let film = unfinished.path().join(FILM);
-    let mut writer = open(&film, ribbon.size, ribbon.rate())?;
+    let mut writer = open(&film, ribbon.size, rate_of(&first))?;
+    ribbon.unroll(first)?;
     let mut noise = None;
     let mut starts = Vec::new();
     let end = loop {
@@ -150,6 +152,13 @@ pub(crate) fn print_part<L: CopyLook>(
     };
     drop(ribbon);
     shelf.put(part, &about, unfinished.path())
+}
+
+/// Кадров в секунде исходника: по ней считается битрейт.
+fn rate_of(frame: &FootageFrame) -> f64 {
+    frame.until.map_or(USUAL_RATE, |until| {
+        1.0 / until.saturating_sub(frame.from).as_secs_f64().max(1e-3)
+    })
 }
 
 /// Сколько шума, и то же для шейдеров.
@@ -192,31 +201,20 @@ impl<'a> Ribbon<'a> {
         span: MediaRange,
         (developer, reach): (&'a mut dyn Developer, u32),
         progress: &'a mut dyn FnMut(f32),
-    ) -> Result<Self> {
-        let start = span.start;
+    ) -> Result<(Self, FootageFrame)> {
         let mut renderer = FrameRenderer::new(gpu.clone(), RenderPace::Offline);
         // Кадр, который виден в начале куска, мог начаться раньше.
-        let first = renderer.footage_frame(source, start)?;
+        let first = renderer.footage_frame(source, span.start)?;
         let Some(original) = first.original else {
             return Err(EngineError::InvalidRequest(
                 "у файла есть прозрачность, а чистый материал её не хранит".into(),
             ));
         };
-        // Соседи нужны и до начала куска, а читается файл только вперёд.
-        let own = first.from;
-        let length = first.until.map_or(0, |until| until.ticks() - own.ticks());
-        let before = own.ticks() - length * i64::from(reach);
-        let before = MediaTime::from_ticks(before.max(0));
-        let mut frame = if before < own {
-            renderer.footage_frame(source, before)?
-        } else {
-            first
-        };
         let size = developer.size(original.size());
         // Без соседей чистить нечем, и картинка пройдёт как есть.
         let look = NoiseLook { neighbours: reach };
         let cleaner = Cleaner::new(gpu, size, look.limited())?;
-        let mut ribbon = Self {
+        let ribbon = Self {
             gpu,
             renderer,
             source,
@@ -233,21 +231,35 @@ impl<'a> Ribbon<'a> {
             progress,
             span,
         };
+        Ok((ribbon, first))
+    }
+
+    /// Проявляет кадр, с которого начинается кусок, вместе с соседями с обеих сторон.
+    fn unroll(&mut self, first: FootageFrame) -> Result<()> {
+        // Соседи нужны и до начала куска, а читается файл только вперёд.
+        let own = first.from;
+        let length = first.until.map_or(0, |until| until.ticks() - own.ticks());
+        let before = own.ticks() - length * self.reach as i64;
+        let before = MediaTime::from_ticks(before.max(0));
+        let mut frame = if before < own {
+            self.renderer.footage_frame(self.source, before)?
+        } else {
+            first
+        };
         // До самого кадра, с которого начинается кусок.
         loop {
             let (from, next) = (frame.from, frame.until);
-            ribbon.take(&frame)?;
+            self.take(&frame)?;
             let Some(next) = next.filter(|_| from < own) else {
                 break;
             };
-            frame = ribbon.renderer.footage_frame(source, next)?;
+            frame = self.renderer.footage_frame(self.source, next)?;
             if frame.from <= from {
                 break;
             }
         }
-        ribbon.own = ribbon.shots.len() - 1;
-        ribbon.fill()?;
-        Ok(ribbon)
+        self.own = self.shots.len() - 1;
+        self.fill()
     }
 
     fn take(&mut self, frame: &FootageFrame) -> Result<()> {
@@ -303,14 +315,6 @@ impl<'a> Ribbon<'a> {
 
     fn own(&self) -> &Shot {
         &self.shots[self.own]
-    }
-
-    /// Кадров в секунде исходника: по ней считается битрейт.
-    fn rate(&self) -> f64 {
-        let own = self.own();
-        own.until.map_or(USUAL_RATE, |until| {
-            1.0 / until.saturating_sub(own.from).as_secs_f64().max(1e-3)
-        })
     }
 
     /// Меряет шум возле своего кадра. `before` — что намерили раньше: оно и остаётся, если судить не по чему.

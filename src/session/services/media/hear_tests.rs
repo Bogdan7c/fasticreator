@@ -39,6 +39,7 @@ impl Desk {
                     variant: VariantId::MAIN,
                     revision: Revision(1),
                     project: ProjectTurn::FIRST,
+                    untied: Default::default(),
                 }],
                 awaited: Vec::new(),
             },

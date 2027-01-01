@@ -156,6 +156,7 @@ mod tests {
             variant: VariantId::MAIN,
             revision: Revision(0),
             project: ProjectTurn::FIRST,
+            untied: Default::default(),
         }
     }
 

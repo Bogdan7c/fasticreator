@@ -37,6 +37,14 @@ impl Reckoning for Falls {
         // Момент рисуют по прошлому шагу и по нынешнему, а `over` начинается с первого, которого нет: до него верно всё.
         (over.start < end && start < over.end).then_some(number)
     }
+
+    fn recounted(&self) -> u64 {
+        self.0.recounted()
+    }
+
+    fn is_source_whole(&self, go_on: &dyn Fn() -> bool) -> bool {
+        self.0.is_source_whole(go_on)
+    }
 }
 
 /// Мир у всех клипов монтажа один, и расчёт они называют один и тот же: по этому его и узнают.

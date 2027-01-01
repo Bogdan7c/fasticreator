@@ -4,6 +4,7 @@ pub(crate) mod graph;
 pub(crate) mod hardware;
 pub(crate) mod shader_codecs;
 pub(crate) mod stream_header;
+pub(crate) mod video_block;
 
 use std::sync::OnceLock;
 

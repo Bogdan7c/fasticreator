@@ -297,6 +297,7 @@ fn four_hands_and_three_versions_of_a_film() {
             identity: loaded.identity,
         },
         variants: loaded.variants,
+        untied: loaded.untied,
     };
     let next = Desk::opening(opened, settings(), |ports| ports);
     assert_eq!(next.document(), desk.document());

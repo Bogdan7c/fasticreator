@@ -3,8 +3,9 @@ use super::protocol::{ExportTask, PLACE_WORD};
 use super::request::{ExportCodec, ExportContainer};
 use super::shortfall::{unimproved, with_contents_seen_now};
 use crate::black_box::{Errand, Settings};
-use crate::broken_physics::{PhysicsGuard, PhysicsWatch};
+use crate::broken_physics::{Halt, PhysicsGuard, PhysicsWatch};
 use crate::cache_making::{self, CacheTask, Control, lacks_masks, make};
+use crate::effect_permits::EffectPermits;
 use crate::effect_trial::{HelperJudge, permits_now};
 use crate::helper_channel::{HelperFailure, HelperMessage, Spoken, leave_anyway, to_line};
 use crate::helpers::Alone;
@@ -18,7 +19,7 @@ use crate::refusal::EngineRefusal;
 use crate::{
     automation::{SoundAutomation, listen_to},
     ears::hear_for_motions,
-    plan::PlaybackPlan,
+    plan::{PlaybackPlan, WorldMaker},
     shelves::{Shelves, steady_shelf},
     solids::{SolidsWorks, Stock},
     sound_graphs::SoundGraphs,
@@ -32,8 +33,8 @@ use media_engine::{
     copies::{CopyLook, CopyNeed, CopyPart, CopyShelf},
     error::EngineError,
     export::{
-        Container, DraftFile, ExportErrand, ExportSettings, ExportWatch, SoundTrack, VideoCodec,
-        export_for,
+        Container, DraftFile, ExportCoder, ExportErrand, ExportSettings, ExportWatch, SoundTrack,
+        VideoCodec, export_for,
     },
     reshape::SpareSpace,
     smooth::{SmoothNeed, SmoothShelf},
@@ -41,6 +42,7 @@ use media_engine::{
     timeline::{PixelSize, Timeline},
 };
 use std::{
+    cell::RefCell,
     collections::HashSet,
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
@@ -57,7 +59,8 @@ use std::{
 /// при провале это уходит в вывод ошибок.
 pub fn run(black_box: &Settings) -> ExitCode {
     let errand = Errand::start(black_box);
-    let done = read_task().and_then(|(task, control, word)| perform(&task, &control, &word));
+    let done = read_task()
+        .and_then(|(task, control, word)| perform(&task, (&control, &word), &ExportCoder::open));
     let message = match done {
         Ok(()) => HelperMessage::Finished,
         Err(Stop::Cancelled) => HelperMessage::Cancelled,
@@ -155,7 +158,15 @@ fn read_task() -> Result<(ExportTask, Arc<Control>, Receiver<()>), Stop> {
     Ok((task, control, word))
 }
 
-fn perform(task: &ExportTask, control: &Control, word: &Receiver<()>) -> Result<(), Stop> {
+/// Чем пишут: проверкам кодер видеокарты недоступен.
+type OpenCoder<'a> = &'a dyn Fn(&ExportErrand, &ExportSettings) -> Result<ExportCoder, EngineError>;
+
+/// `word` — сюда приходит слово редактора о переезде готового файла.
+fn perform(
+    task: &ExportTask,
+    (control, word): (&Control, &Receiver<()>),
+    open_coder: OpenCoder<'_>,
+) -> Result<(), Stop> {
     let cancel = &control.cancel;
     let project = with_contents_seen_now(task.montage()?);
     // Движения под звук нужны уже первому снимку монтажа: по нему видно, что показать.
@@ -189,10 +200,7 @@ fn perform(task: &ExportTask, control: &Control, word: &Receiver<()>) -> Result<
     let hearing = listen_to(&plan, cancel)?;
     let automation = SoundAutomation::of(&plan, &hearing);
     let gpu = Gpu::headless(Validation::from_environment()).map_err(EngineError::from)?;
-    let Assembled {
-        mut timeline,
-        shelves,
-    } = assemble(
+    let backstage = Backstage::new(
         &gpu,
         task,
         (&project, &knowledge),
@@ -200,16 +208,12 @@ fn perform(task: &ExportTask, control: &Control, word: &Receiver<()>) -> Result<
         &offline,
         &automation,
         cancel,
-    )?;
+    );
+    let shelves = &backstage.shelves;
     let settings = settings(task);
+    let mut timeline = backstage.without_falls()?;
     // Кадры отсчитываются так, как пойдут в файл: у него бывает своя частота.
     timeline.frame_rate = settings.frame_rate;
-    let physics = match settings.sound {
-        SoundTrack::None => PhysicsWatch::of_picture(&timeline, &settings.frames()),
-        SoundTrack::Aac { .. } => {
-            PhysicsWatch::of_film(&timeline, &settings.frames(), settings.range)
-        }
-    };
     // Каждый шаг берёт готовое у прошлого: шум, детали, плавные кадры.
     let before = prepared;
     let needs = timeline.footage_to_clean(settings.range);
@@ -231,11 +235,11 @@ fn perform(task: &ExportTask, control: &Control, word: &Receiver<()>) -> Result<
         &mut |done| report(before + done),
     )?;
     let before = prepared;
-    prepared += draw_smooth(task, &timeline, &settings, &shelves, control, &mut |done| {
+    prepared += draw_smooth(task, &timeline, &settings, shelves, control, &mut |done| {
         report(before + done);
     })?;
     // Всё, что могли, уже сделано. Чего не вышло, того в файле не будет, и узнать об этом надо не от зрителей.
-    let left = unimproved(&project, (&timeline, settings.range), range, &shelves);
+    let left = unimproved(&project, (&timeline, settings.range), range, shelves);
     if !left.is_empty() && send(&HelperMessage::Unimproved(left)).is_err() {
         cancel.store(true, Ordering::Relaxed);
     }
@@ -247,6 +251,21 @@ fn perform(task: &ExportTask, control: &Control, word: &Receiver<()>) -> Result<
         })?;
     }
     let cleaned = prepared;
+    // Готовое сделали другие процессы, и в этом ещё не открывали ни одного видео. Теперь — кодер, и только за ним монтаж с физикой: см. `Backstage::with_falls`.
+    let errand = ExportErrand::default();
+    let coder = open_coder(&errand, &settings)?;
+    let go_on = || !cancel.load(Ordering::Relaxed);
+    let (timeline, physics) = {
+        // Длинный файл с физикой читают не один миг, и молчать об этом нельзя.
+        let voice = RefCell::new(&mut report);
+        backstage.trusted(&coder, &settings, &|| {
+            (voice.borrow_mut())(cleaned);
+            go_on()
+        })?
+    };
+    if !go_on() {
+        return Err(Stop::Cancelled);
+    }
     // Последним: всё, что готовилось выше, меряло сам монтаж.
     let spare = if task.crops {
         SpareSpace::Crop
@@ -256,8 +275,7 @@ fn perform(task: &ExportTask, control: &Control, word: &Receiver<()>) -> Result<
     let timeline = timeline.in_shape_of(settings.size, spare);
     let mut report = |done| report(cleaned + (1.0 - cleaned) * done);
     write_down(&project, &physics, (cancel, word), &mut report, |watch| {
-        let errand = ExportErrand::default();
-        export_for(errand, &gpu, &timeline, &settings, cancel, watch)
+        export_for(errand, coder, &gpu, &timeline, &settings, cancel, watch)
     })
 }
 
@@ -283,8 +301,12 @@ fn write_down(
         Err(EngineError::Cancelled)
     };
     // Сорвалась физика — о ней и говорят, даже если не готова и маска: без физики и готовая маска стояла бы не там.
-    if telling.physics.has_stopped() {
-        return Err(Stop::Failed(EngineRefusal::Physics.into()));
+    if let Some(halt) = telling.physics.halted() {
+        let refusal = match halt {
+            Halt::Broke => EngineRefusal::Physics,
+            Halt::Recounted => EngineRefusal::PhysicsLost,
+        };
+        return Err(Stop::Failed(refusal.into()));
     }
     written.map_err(|error| match error {
         // Номер клипа человеку ничего не говорит.
@@ -328,44 +350,108 @@ impl ExportWatch for Telling<'_> {
     }
 }
 
-/// Монтаж, который ляжет в файл, и полки, откуда он берёт готовое.
-struct Assembled {
-    timeline: Timeline,
+/// Из чего собирают монтаж экспорта. Делают это не раз: сперва — чтобы узнать, что улучшить, потом — чтобы записать.
+struct Backstage<'a> {
+    gpu: &'a Gpu,
+    project: &'a Project,
+    knowledge: &'a Knowledge,
+    offline: &'a HashSet<MediaId>,
+    automation: &'a SoundAutomation,
+    /// Откуда монтаж берёт готовое.
     shelves: Shelves,
+    permits: EffectPermits,
 }
 
-/// Собирает его. Титры и маски едут за выправленным кадром, поэтому снимок проекта берётся заново: пути камеры `steadied` в нём уже
-/// показаны.
-fn assemble(
-    gpu: &Gpu,
-    task: &ExportTask,
-    (project, knowledge): (&Project, &Knowledge),
-    steadied: ReadyPaths,
-    offline: &HashSet<MediaId>,
-    automation: &SoundAutomation,
-    cancel: &AtomicBool,
-) -> Result<Assembled, Stop> {
-    let shelves = Shelves {
-        steadied,
-        sounds: SoundGraphs::of_helper(gpu.clone(), task.sound),
-        ..task.shelves()
-    };
-    let solids = SolidsWorks::new(gpu.clone(), Arc::new(|| {})).map_err(|error| {
-        eprintln!("export: физика не завелась: {error}");
-        Stop::Failed(EngineRefusal::Physics.into())
-    })?;
-    // Редактор обычно уже всё проверил, и итоги просто читаются с диска.
-    let permits = permits_now(&HelperJudge::new(gpu), project, &Alone::until(cancel));
-    let stock = Stock {
-        offline: offline.clone(),
-        shelves: shelves.clone(),
-        permits: permits.clone(),
-        purpose: crate::plan::Purpose::Final,
-    };
-    let plan = PlaybackPlan::snapshot_with(project, knowledge, Some(solids.maker(stock)))
-        .map_err(|error| format!("The project cannot be read: {error:?}"))?;
-    let timeline = build_timeline(&plan, offline, automation, &shelves, &permits);
-    Ok(Assembled { timeline, shelves })
+impl<'a> Backstage<'a> {
+    /// Титры и маски едут за выправленным кадром, поэтому снимок проекта берут заново: пути камеры `steadied` в нём уже показаны.
+    fn new(
+        gpu: &'a Gpu,
+        task: &ExportTask,
+        (project, knowledge): (&'a Project, &'a Knowledge),
+        steadied: ReadyPaths,
+        offline: &'a HashSet<MediaId>,
+        automation: &'a SoundAutomation,
+        cancel: &AtomicBool,
+    ) -> Self {
+        let shelves = Shelves {
+            steadied,
+            sounds: SoundGraphs::of_helper(gpu.clone(), task.sound),
+            ..task.shelves()
+        };
+        Self {
+            gpu,
+            project,
+            knowledge,
+            offline,
+            automation,
+            shelves,
+            // Редактор обычно уже всё проверил, и итоги просто читаются с диска.
+            permits: permits_now(&HelperJudge::new(gpu), project, &Alone::until(cancel)),
+        }
+    }
+
+    /// Монтаж, где падающие предметы стоят. Его не записывают: по нему только узнают, какие файлы улучшить.
+    fn without_falls(&self) -> Result<Timeline, Stop> {
+        self.timeline(&self.shelves, None)
+    }
+
+    /// Монтаж для записи. `_coder` — доказательство, что кодер уже открыт: силуэты предметов снимают с тех же видео и файлы при этом закрывают, а после закрытого декодера открытый кодер подвесил
+    /// бы видеоблок.
+    fn with_falls(&self, shelves: &Shelves, _coder: &ExportCoder) -> Result<Timeline, Stop> {
+        let solids = SolidsWorks::new(self.gpu.clone(), Arc::new(|| {})).map_err(|error| {
+            eprintln!("export: физика не завелась: {error}");
+            Stop::Failed(EngineRefusal::Physics.into())
+        })?;
+        let stock = Stock {
+            offline: self.offline.clone(),
+            shelves: shelves.clone(),
+            permits: self.permits.clone(),
+            purpose: crate::plan::Purpose::Final,
+        };
+        self.timeline(shelves, Some(solids.maker(stock)))
+    }
+
+    fn timeline(
+        &self,
+        shelves: &Shelves,
+        falls: Option<Arc<dyn WorldMaker>>,
+    ) -> Result<Timeline, Stop> {
+        let plan = PlaybackPlan::snapshot_with(self.project, self.knowledge, falls)
+            .map_err(|error| format!("The project cannot be read: {error:?}"))?;
+        Ok(build_timeline(
+            &plan,
+            self.offline,
+            self.automation,
+            shelves,
+            &self.permits,
+        ))
+    }
+
+    /// Монтаж, который ляжет в файл, и физика под ним. Файлы с готовыми падениями к этому мигу прочитаны до конца: подвёл хоть один — монтаж собирают снова, потому что удары, на которые отвечают
+    /// звук и пыль, в нём уже стоят по прежнему падению. `go_on` спрашивают, пока читают.
+    fn trusted(
+        &self,
+        coder: &ExportCoder,
+        settings: &ExportSettings,
+        go_on: &dyn Fn() -> bool,
+    ) -> Result<(Timeline, PhysicsWatch), Stop> {
+        let mut let_downs = 0;
+        loop {
+            let shelves = self.shelves.after_let_downs(let_downs);
+            let mut timeline = self.with_falls(&shelves, coder)?;
+            timeline.frame_rate = settings.frame_rate;
+            let physics = match settings.sound {
+                SoundTrack::None => PhysicsWatch::of_picture(&timeline, &settings.frames()),
+                SoundTrack::Aac { .. } => {
+                    PhysicsWatch::of_film(&timeline, &settings.frames(), settings.range)
+                }
+            };
+            if physics.has_whole_sources(go_on) {
+                return Ok((timeline, physics));
+            }
+            let_downs += 1;
+        }
+    }
 }
 
 /// Доля полосы, которая достаётся очистке голоса, если её ещё не сделал редактор.
@@ -631,6 +717,9 @@ fn send(message: &HelperMessage) -> Result<(), String> {
 #[path = "music_tests.rs"]
 mod music_tests;
 #[cfg(test)]
+#[path = "order_tests.rs"]
+mod order_tests;
+#[cfg(test)]
 #[path = "physics_tests.rs"]
 mod physics_tests;
 #[cfg(test)]
@@ -665,7 +754,7 @@ mod tests {
             let automation = SoundAutomation::default();
             let known = (&project, &Knowledge::default());
             let cancel = AtomicBool::new(false);
-            let Assembled { timeline, shelves } = assemble(
+            let backstage = Backstage::new(
                 &gpu,
                 &heard,
                 known,
@@ -673,9 +762,10 @@ mod tests {
                 &offline,
                 &automation,
                 &cancel,
-            )
-            .unwrap();
-            (timeline, shelves)
+            );
+            let coder = ExportCoder::ready_picture();
+            let timeline = backstage.with_falls(&backstage.shelves, &coder).unwrap();
+            (timeline, backstage.shelves)
         });
     }
 

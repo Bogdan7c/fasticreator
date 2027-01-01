@@ -4,7 +4,7 @@
 //! видеоблок не знает, см. [`super::shader_codecs`].
 //!
 //! Кадры рождаются в видеопамяти и остаются там до показа или кодирования.
-use super::shader_codecs;
+use super::{shader_codecs, video_block::VideoBlock};
 use crate::error::{EngineError, Result};
 use ffmpeg_next::{Error, ffi::*};
 use gpu::GpuFault;
@@ -76,15 +76,21 @@ fn refusal(status: i32) -> EngineError {
 }
 
 /// Берёт кадры в видеопамяти. Если профиль видеокарте не по силам, FFmpeg выберет программный.
+///
+/// Второй раз об этом спрашивают, когда посреди файла сменился размер или профиль: прежнее место на видеоблоке FFmpeg к этому мигу уже закрыл, и сторож должен о нём узнать.
 unsafe extern "C" fn prefer_vaapi(
     context: *mut AVCodecContext,
     formats: *const AVPixelFormat,
 ) -> AVPixelFormat {
     let mut cursor = formats;
-    // SAFETY: контекст действителен; FFmpeg передаёт список, завершённый AV_PIX_FMT_NONE.
+    // SAFETY: контекст действителен; FFmpeg передаёт список, завершённый AV_PIX_FMT_NONE. Поле `opaque` FFmpeg оставляет нам и сам не читает: здесь в нём пометка, что место уже занимали.
     unsafe {
+        if !(*context).opaque.is_null() {
+            VideoBlock::of_process().decoder_closes();
+        }
         while is_shareable((*context).sw_pix_fmt) && *cursor != AVPixelFormat::AV_PIX_FMT_NONE {
             if *cursor == AVPixelFormat::AV_PIX_FMT_VAAPI {
+                (*context).opaque = ptr::from_ref(VideoBlock::of_process()).cast_mut().cast();
                 return *cursor;
             }
             cursor = cursor.add(1);
@@ -170,7 +176,7 @@ pub(crate) unsafe fn attach_decoder(
 }
 
 /// Запас поверхностей кодера: кадры для B-кадров плюс тот, что рисуется сейчас.
-const ENCODER_POOL_SIZE: i32 = 20;
+pub(crate) const ENCODER_POOL_SIZE: i32 = 20;
 
 /// Как разложены отсчёты кадра, который получит кодер.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
