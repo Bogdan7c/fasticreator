@@ -1,8 +1,11 @@
-//! Конец прокрутки, о котором Wayland мог не сообщить.
+//! Прокрутка доходит до egui целиком: и её конец, о котором Wayland мог не сообщить, и сдвиг, который egui иначе выбросил бы.
 //!
 //! Тачпад говорит, когда пальцы подняли, а колесо с мелким шагом — нет: winit открывает
 //! прокрутку и не закрывает её. egui тогда вечно считает, что колесо крутят: подсказки не
 //! появляются, а зажатый при первом шаге Ctrl действует и после отпускания.
+//!
+//! Сдвиг egui берёт только из движений. Тот, что пришёл вместе с началом, он не читает, а конец стирает всё, что накопилось
+//! за этот же кадр. Короткое движение пальцев целиком умещается в кадр, и без [`WheelGesture::whole`] от него не осталось бы ничего.
 use std::time::{Duration, Instant};
 use winit::event::TouchPhase;
 
@@ -13,6 +16,8 @@ pub(super) struct WheelGesture {
     quiet_time: Duration,
     /// Есть только у начатой и ещё не законченной прокрутки.
     closes_at: Option<Instant>,
+    /// Конец прокрутки, чьи движения показывает уже отданный кадр: egui получит его следующим.
+    held_end: Option<egui::Event>,
 }
 
 impl WheelGesture {
@@ -20,6 +25,7 @@ impl WheelGesture {
         Self {
             quiet_time,
             closes_at: None,
+            held_end: None,
         }
     }
 
@@ -47,6 +53,57 @@ impl WheelGesture {
             phase: egui::TouchPhase::End,
             modifiers: egui::Modifiers::NONE,
         })
+    }
+
+    /// События кадра, из которых egui не потеряет ни одного сдвига.
+    pub(super) fn whole(&mut self, events: Vec<egui::Event>) -> Vec<egui::Event> {
+        let mut whole = Vec::with_capacity(events.len() + 1);
+        whole.extend(self.held_end.take());
+        let mut has_moved = false;
+        for event in events {
+            let egui::Event::MouseWheel {
+                unit,
+                delta,
+                phase,
+                modifiers,
+            } = event
+            else {
+                whole.push(event);
+                continue;
+            };
+            let wheel = |delta, phase| egui::Event::MouseWheel {
+                unit,
+                delta,
+                phase,
+                modifiers,
+            };
+            let moved = (delta != egui::Vec2::ZERO).then(|| wheel(delta, egui::TouchPhase::Move));
+            has_moved |= moved.is_some();
+            match phase {
+                egui::TouchPhase::Move => whole.push(event),
+                egui::TouchPhase::Start => {
+                    // Новая прокрутка продолжает прежнюю в том же кадре, конец у неё будет свой.
+                    self.held_end = None;
+                    whole.push(wheel(egui::Vec2::ZERO, phase));
+                    whole.extend(moved);
+                }
+                egui::TouchPhase::End | egui::TouchPhase::Cancel => {
+                    whole.extend(moved);
+                    let end = wheel(egui::Vec2::ZERO, phase);
+                    if has_moved {
+                        self.held_end = Some(end);
+                    } else {
+                        whole.push(end);
+                    }
+                }
+            }
+        }
+        whole
+    }
+
+    /// Ждёт ли конец прокрутки следующего кадра: тогда кадр нужен, даже если больше ничего не случится.
+    pub(super) const fn awaits_frame(&self) -> bool {
+        self.held_end.is_some()
     }
 }
 
@@ -102,5 +159,100 @@ mod tests {
         // Тачпад сам сказал, что пальцы подняли.
         gesture.on_wheel(TouchPhase::Ended, start + QUIET);
         assert_eq!(gesture.closes_at(), None);
+    }
+
+    /// Событие колеса: `down` — на сколько точек вниз.
+    fn wheel(phase: egui::TouchPhase, down: f32) -> egui::Event {
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -down),
+            phase,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    /// Окно с длинным списком, по которому крутят.
+    struct Page {
+        context: egui::Context,
+        gesture: WheelGesture,
+        time: f64,
+    }
+
+    impl Page {
+        fn new() -> Self {
+            let mut page = Self {
+                context: egui::Context::default(),
+                gesture: WheelGesture::new(QUIET),
+                time: 0.0,
+            };
+            // Список должен узнать, что курсор над ним.
+            page.scrolled_by(vec![egui::Event::PointerMoved(egui::pos2(50.0, 50.0))]);
+            page.scrolled_by(Vec::new());
+            page
+        }
+
+        /// Один кадр: где список стоит после него.
+        fn scrolled_by(&mut self, events: Vec<egui::Event>) -> f32 {
+            self.time += 1.0 / 60.0;
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 100.0));
+            let input = egui::RawInput {
+                time: Some(self.time),
+                screen_rect: Some(screen),
+                events: self.gesture.whole(events),
+                ..Default::default()
+            };
+            let mut offset = 0.0;
+            let mut output = self.context.run_ui(input, |ui| {
+                let list = egui::ScrollArea::vertical().animated(false);
+                let shown = list.show(ui, |ui| ui.allocate_space(egui::vec2(50.0, 5_000.0)));
+                offset = shown.state.offset.y;
+            });
+            output.textures_delta.clear();
+            offset
+        }
+    }
+
+    #[test]
+    fn a_swipe_that_fits_into_one_frame_scrolls_the_page() {
+        use egui::TouchPhase::{End, Move, Start};
+        let mut page = Page::new();
+        page.scrolled_by(vec![wheel(Start, 20.0), wheel(Move, 30.0), wheel(End, 0.0)]);
+        assert!(page.gesture.awaits_frame());
+        assert_eq!(page.scrolled_by(Vec::new()), 50.0);
+        assert!(!page.gesture.awaits_frame());
+        assert!(!page.context.input(egui::InputState::is_scrolling));
+    }
+
+    #[test]
+    fn a_long_swipe_loses_neither_its_first_nor_its_last_step() {
+        use egui::TouchPhase::{End, Move, Start};
+        let mut page = Page::new();
+        page.scrolled_by(vec![wheel(Start, 7.0)]);
+        page.scrolled_by(vec![wheel(Move, 11.0)]);
+        page.scrolled_by(vec![wheel(Move, 13.0), wheel(End, 0.0)]);
+        assert_eq!(page.scrolled_by(Vec::new()), 31.0);
+    }
+
+    /// Пальцы подняли и тут же повели снова: второе движение не обрывается концом первого.
+    #[test]
+    fn a_swipe_right_after_another_stays_open() {
+        use egui::TouchPhase::{End, Move, Start};
+        let mut page = Page::new();
+        page.scrolled_by(vec![wheel(Start, 5.0), wheel(End, 0.0), wheel(Start, 6.0)]);
+        assert!(!page.gesture.awaits_frame());
+        assert!(page.context.input(egui::InputState::is_scrolling));
+        page.scrolled_by(vec![wheel(Move, 4.0), wheel(End, 0.0)]);
+        assert_eq!(page.scrolled_by(Vec::new()), 15.0);
+    }
+
+    /// Мышь с обычным колесом шлёт одни движения, а тишина закрывает прокрутку сразу.
+    #[test]
+    fn plain_movement_and_a_quiet_end_pass_unchanged() {
+        use egui::TouchPhase::{End, Move};
+        let mut gesture = WheelGesture::new(QUIET);
+        let moved = vec![wheel(Move, 40.0), egui::Event::PointerGone];
+        assert_eq!(gesture.whole(moved.clone()), moved);
+        assert_eq!(gesture.whole(vec![wheel(End, 0.0)]), [wheel(End, 0.0)]);
+        assert!(!gesture.awaits_frame());
     }
 }
