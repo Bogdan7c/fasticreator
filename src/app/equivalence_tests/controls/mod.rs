@@ -157,10 +157,11 @@ fn every_deed_has_a_control_or_a_reason() {
 #[test]
 fn what_stays_in_the_window_is_named() {
     let known = Listed::of(include_str!("window_only.txt"));
-    let silent: BTreeSet<String> = FOUND.staying();
-    let unnamed = silent.iter().filter(|own| !known.has(own));
-    let unnamed = unnamed.map(|own| format!("ни до чего не довело и не названо: {own}"));
-    let stale = known.keys().filter(|own| !silent.contains(*own));
+    let silent = FOUND.staying();
+    let unnamed = silent.iter().filter(|(own, _)| !known.has(own));
+    let unnamed =
+        unnamed.map(|(own, met)| format!("ни до чего не довело и не названо: {own} ({met})"));
+    let stale = known.keys().filter(|own| !silent.contains_key(*own));
     let stale = stale.map(|own| format!("такого управления уже нет: {own}"));
     let wrong: Vec<String> = unnamed.chain(stale).collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));

@@ -52,6 +52,12 @@ impl Pressed {
         }
     }
 
+    /// Где оно встретилось: состояние окна и чем открыли то, на чём оно лежит.
+    fn met(&self) -> String {
+        let way = std::iter::once(self.state.as_str()).chain(self.way.iter().map(String::as_str));
+        way.collect::<Vec<_>>().join(" / ")
+    }
+
     /// До чего оно довело, а в имени у него этого нет. Просмотр, который идёт следом за делом или за переходом в другой монтаж, делом не считают.
     pub(super) fn undeclared(&self) -> Vec<&String> {
         let declared = &self.control.deeds;
@@ -139,11 +145,11 @@ impl Found {
             .flat_map(|own| own.reached.iter().cloned())
     }
 
-    /// Управления без имени, которые до ядра не довели ни разу.
-    pub(super) fn staying(&self) -> BTreeSet<String> {
+    /// Управления без имени, которые до ядра не довели ни разу, и где одно из таких нашлось.
+    pub(super) fn staying(&self) -> BTreeMap<String, String> {
         let silent = self.pressed.iter();
         let silent = silent.filter(|own| own.control.deeds.is_empty() && own.reached.is_empty());
-        silent.map(Pressed::shown).collect()
+        silent.map(|own| (own.shown(), own.met())).collect()
     }
 }
 
