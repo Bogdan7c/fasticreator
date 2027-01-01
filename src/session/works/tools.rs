@@ -21,7 +21,7 @@ use crate::{
         objects::{ObjectChoices, ObjectMemory, Objects},
     },
 };
-use document::file_stamp::FileStamp;
+use document::file_stamp::{ContentMark, FileStamp};
 use kernel::{ProjectTurn, Waker};
 use media_engine::error::EngineError;
 use std::{
@@ -93,13 +93,14 @@ pub struct Examined {
 }
 
 impl Examined {
-    /// Приметы снимают до чтения: файл, который подменили посреди него, уже не тот.
+    /// Приметы снимают до чтения: файл, который подменили посреди него, уже не тот. Ходит на диск.
     pub fn reading(
         path: &MediaPath,
         read: impl FnOnce() -> Result<SourceReport, EngineError>,
     ) -> Result<Self, EngineError> {
         let look = FileLook::at(path.as_str().into());
-        let report = read()?;
+        let mark = ContentMark::at(path.as_str().as_ref());
+        let report = read()?.with_mark(mark);
         Ok(Self { report, look })
     }
 }

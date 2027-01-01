@@ -1,5 +1,7 @@
 //! Экспорт целиком, каким его ведёт помощник: кодер открыт раньше, чем физика прочтёт и закроет видео, а готовому падению верят, только прочитав его файл до конца.
-use super::{super::queue::ExportQueue, super::request::tests::request, *};
+use super::{
+    super::queue::ExportQueue, super::request::tests::request, physics_tests::agreed_beforehand, *,
+};
 use crate::{
     export::fake,
     model::{
@@ -75,7 +77,8 @@ fn the_coder_opens_before_physics_closes_a_video() {
         has_opened.set(true);
         Ok(ExportCoder::ready_picture())
     };
-    perform(&task, &Control::default(), &open).unwrap();
+    let heard = (&Control::default(), &agreed_beforehand());
+    perform(&task, heard, &open).unwrap();
     assert!(has_opened.get() && output.is_file());
     let late = block.admits_encoder();
     assert!(late.is_err(), "силуэт снимали с видео, и его закрыли");
@@ -130,7 +133,8 @@ impl Hall {
         assert!(!physics.is_recounted(), "монтаж собран по прежнему расчёту");
         let is_kept = !backstage.shelves.physics.is_taken_by_spoiled(&self.kept);
         act();
-        let outcome = write_down(&self.project, &physics, &cancel, &mut |_| {}, |watch| {
+        let heard = (&cancel, &agreed_beforehand());
+        let outcome = write_down(&self.project, &physics, heard, &mut |_| {}, |watch| {
             let errand = ExportErrand::default();
             export_for(errand, coder, &gpu, &timeline, &settings, &cancel, watch)
         });

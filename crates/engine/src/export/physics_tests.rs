@@ -103,6 +103,13 @@ fn written_with(
     written_of((project, paths), seconds, waits_for_the_break, foretell)
 }
 
+/// Слово редактора о переезде лежит заранее: здесь проверяют не право на файл.
+pub(super) fn agreed_beforehand() -> Receiver<()> {
+    let (say, word) = channel();
+    say.send(()).unwrap();
+    word
+}
+
 fn written_of(
     (project, paths): (&Project, ReadyPaths),
     seconds: Range<f64>,
@@ -143,9 +150,10 @@ fn written_of(
     }
     let settings = settings(&task);
     let physics = foretell(&timeline, &settings);
-    let outcome = write_down(project, &physics, &cancel, &mut |_| {}, |watch| {
+    let (cancel, word) = (&cancel, &agreed_beforehand());
+    let outcome = write_down(project, &physics, (cancel, word), &mut |_| {}, |watch| {
         let errand = ExportErrand::default();
-        export_for(errand, coder, &gpu, &timeline, &settings, &cancel, watch)
+        export_for(errand, coder, &gpu, &timeline, &settings, cancel, watch)
     });
     let left = std::fs::read_dir(output.parent().unwrap()).unwrap();
     let left = left.map(|file| file.unwrap().file_name().into_string().unwrap());

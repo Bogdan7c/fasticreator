@@ -223,7 +223,7 @@ pub use track_effects::TrackEffectChange;
 pub use track_repair::{RepairSpot, Replaced, TrackRepair};
 pub use trackable::{DrawnBox, ObjectOnClip, TrackFor, TrackPlace};
 pub use tracking::{Follower, TrackingEdit, TrackingOutcome};
-pub use voice_takes::TakePlace;
+pub use voice_takes::{OtherTakes, TakePlace};
 pub use volume_line::VolumeLine;
 pub use wraps::{FittedFrames, WrappedTitle};
 // Буфер clipboard остаётся модельным значением: UI хранит его, но не видит внутренности клипов.

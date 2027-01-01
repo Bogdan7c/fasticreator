@@ -308,9 +308,10 @@ impl Written {
         let mut saved_to = 0;
         let mut saved: Vec<(u64, u64)> = Vec::new();
         let mut spare: Vec<Reel> = Vec::new();
-        for Reel { draft, from } in self.reels {
+        for Reel { mut draft, from } in self.reels {
+            draft.recheck();
             // Нового сверх прежних в нём нет. Нужен ли он, видно, когда улягутся все: неподтверждённого могло не оказаться больше нигде.
-            if from + draft.confirmed() <= saved_to {
+            if draft.confirmed() == 0 || from + draft.confirmed() <= saved_to {
                 spare.push(Reel { draft, from });
                 continue;
             }

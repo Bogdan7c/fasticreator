@@ -66,6 +66,8 @@ pub(super) const SHOWN: &[(&str, &[&str])] = &[
             "color_profile",
             "corrections",
             "path",
+            "content",
+            "first_content",
         ],
     ),
     ("MediaStreamsFile", &["video", "audio"]),

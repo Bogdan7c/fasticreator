@@ -359,6 +359,18 @@ fn a_closed_folder_does_not_ask_the_same_again() {
     }
 }
 
+/// Прежнюю копию из закрытой папки не убрать, а новая легла в другое место. От новой отказались — старую вместо неё не предлагают и в следующем запуске.
+#[test]
+fn an_older_copy_in_a_closed_folder_is_not_offered_instead() {
+    let mut closed = ClosedFolder::with_a_copy();
+    closed.desk.mark(2.0);
+    let kept = closed.last.keep(PATIENCE, &|| false);
+    assert!(matches!(kept, Ok(Kept::Aside { ref copy, .. }) if *copy != closed.copy));
+    closed.is_told();
+    closed.allows(0o700);
+    assert!(closed.copy.exists());
+}
+
 /// О копии просили не говорить, а потом работа снова осталась только в ней. Тогда о ней спрашивают опять, где бы ни было записано обратное.
 #[test]
 fn a_copy_needed_again_is_asked_about_again() {

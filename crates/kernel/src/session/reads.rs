@@ -125,7 +125,8 @@ type Asked = (Arc<Project>, Released);
 impl Inside {
     fn take(&mut self, link: Link, read: &Read, now: Now) -> Result<Taken, Refusal> {
         let variant = read.place.variant;
-        let deed = Deed::of("read", &(&read.place, read.state));
+        // Согласие «один раз» — на это самое чтение: имя и вход входят в дело, как у действий.
+        let deed = Deed::of(&read.query, &(&read.place, read.state, &read.input));
         let need = Need::new(Right::ReadProject)
             .in_variant(variant)
             .for_deed(&deed);
@@ -293,7 +294,8 @@ impl Inside {
     fn readable_choice(&mut self, link: Link, now: Now) -> Result<Option<VariantId>, Refusal> {
         for variant in [self.chosen_by(link), VariantId::MAIN] {
             let need = Need::new(Right::ReadProject).in_variant(variant);
-            if self.hub.lacks(link, [need], now)?.is_none() {
+            // Открыто — значит без вопроса: пока о чтении ещё надо спрашивать, о ветке молчат так же, как при запрете.
+            if self.hub.is_open(link, &need, now)? {
                 return Ok(Some(variant));
             }
         }

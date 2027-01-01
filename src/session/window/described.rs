@@ -111,6 +111,7 @@ pub(super) fn actions() -> Vec<Capability> {
                 &[&[
                     reasons::WINDOW_BUSY,
                     reasons::WINDOW_MOVED,
+                    reasons::WINDOW_HIDDEN,
                     reasons::VOICE_NO_PLACE,
                 ]],
             )

@@ -22,8 +22,8 @@ use document::{
         creative::FolderEdit,
         project::{
             CellEdit, FrameEdit, InstrumentEdit, LookEdit, MaskEdit, MotionEdit, MusicEdit, NewRow,
-            OutsideEdit, OutsideListEdit, PathEdit, PatternEdit, PerformanceEdit, TableEdit,
-            TakenSpot, TrackEffectChange, TrackState, TrackingEdit,
+            OtherTakes, OutsideEdit, OutsideListEdit, PathEdit, PatternEdit, PerformanceEdit,
+            TableEdit, TakenSpot, TrackEffectChange, TrackState, TrackingEdit,
         },
         shape::ShapeEdit,
         text::TextEdit,
@@ -102,7 +102,8 @@ both_ways! {
         PlaceMaterial { material, way: edit, at, links } = (Command::PlaceSource { material, edit, at, links });
         Connect { new: spec } = (Command::ConnectClip { spec });
         Insert { new: spec, place } = (Command::InsertMedia { spec, place });
-        AddVoiceTake { file: source, place, older } = (Command::AddVoiceTake { source, place, older });
+        AddVoiceTake { file: source, place, older, newer }
+            = (Command::AddVoiceTake { source, place, takes: OtherTakes { older, newer } });
         Paste { fragment, at, links } = (Command::PasteClipFragment { fragment, at, links });
         Delete { clips, gap, links } = (Command::DeleteClips { clips, gap, links });
         Split { clips, at, links } = (Command::SplitClips { clips, at, links });
@@ -376,6 +377,7 @@ both_ways! {
         RemoveMedia { media, policy } = (Command::RemoveMediaSource { media, policy });
         RelinkMedia { media, path } = (Command::RelinkMediaSource { media, path });
         RenewMedia { media, file: found } = (Command::RenewMediaSource { media, found });
+        RecognizeMedia { media, content: mark } = (Command::RecognizeMediaSource { media, mark });
         SetMediaColor { media: sources, color } = (Command::SetSourceColor { sources, color });
         FixSpeech { media, fix, heard } = (Command::FixSpeech { media, fix, heard });
         AddTable { table: spec } = (Command::EditTable(TableEdit::Add(spec)));

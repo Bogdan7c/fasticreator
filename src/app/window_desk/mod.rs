@@ -16,10 +16,12 @@ mod busy;
 mod named;
 mod playing;
 mod pointing;
+mod presence;
 mod recording;
 mod sight;
 mod wishes;
 
+pub(super) use presence::PutAway;
 pub(super) use wishes::has_person_acted;
 
 use super::EditorApp;

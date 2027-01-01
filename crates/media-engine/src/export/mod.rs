@@ -156,6 +156,12 @@ pub trait ExportWatch {
 
     /// Доля готового от 0 до 1.
     fn progress(&mut self, done: f64);
+
+    /// Файл дописан и сейчас встанет на место. `false` — не ставить: пока писали, дело отменили или отобрали право на него.
+    /// Спрашивают вплотную к переезду; кому сверять нечего, тот не отвечает ничего своего.
+    fn may_place(&mut self) -> bool {
+        true
+    }
 }
 
 /// Слушает того, кому нужна одна доля.
@@ -274,7 +280,7 @@ fn export_by<Picture: PictureTrack>(
         let mut muxer = Muxer::create(&unfinished.way_in(), settings.container, &settings.path)?;
         let picture = open_picture(&mut muxer)?;
         write_file(source, &mut story, muxer, picture, cancel, watch)?;
-        unfinished.publish_unless(cancel)
+        unfinished.publish_when(|| watch.may_place() && !cancel.load(Ordering::Acquire))
     });
     story.end(&outcome);
     outcome

@@ -66,10 +66,30 @@ fn recalling(id: &'static str, reading: &'static str) -> Bench {
 
 impl Bench {
     pub(super) fn reads(&self, link: Link, query: &str, input: Value) -> Result<Value, Refusal> {
+        self.reads_of(link, Place::root(VariantId::MAIN), query, input)
+    }
+
+    /// То же хозяину о другом месте.
+    pub(super) fn reads_in(
+        &self,
+        place: Place,
+        query: &str,
+        input: Value,
+    ) -> Result<Value, Refusal> {
+        self.reads_of(self.owner, place, query, input)
+    }
+
+    fn reads_of(
+        &self,
+        link: Link,
+        place: Place,
+        query: &str,
+        input: Value,
+    ) -> Result<Value, Refusal> {
         let request = Request::Read(Read {
             query: query.to_owned(),
             input,
-            place: Place::root(VariantId::MAIN),
+            place,
             state: Default::default(),
             at: None,
             page: None,

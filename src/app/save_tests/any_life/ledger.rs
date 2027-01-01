@@ -64,8 +64,8 @@ pub struct Ledger {
     /// Когда эта работа была открыта в последний раз. После отмены прежняя снова новее той, которую отменили.
     open_at: HashMap<Work, u64>,
     clock: u64,
-    /// Что лежало на диске в прошлый раз.
-    kept: HashSet<Work>,
+    /// Что лежало на диске в прошлый раз и с каких пор.
+    kept: HashMap<Work, u64>,
     /// Работа, которую просили записать: она вправе встать на место той, из которой выросла.
     ///
     /// И когда об этом просили: записали её такой, какой она тогда была.
@@ -234,7 +234,12 @@ impl Ledger {
         }
         let first = offered.iter().find_map(owed_as);
         let is_the_last = |first: &Owed| owed.iter().all(|owed| owed.at <= first.again_at);
-        if first.is_some_and(|first| !is_the_last(first)) {
+        // Пустых проектов бывает и два: по содержимому их не различить, и годится любой.
+        let is_any_last = |first: &Owed| {
+            let mut alike = owed.iter().filter(|owed| owed.work == first.work);
+            alike.any(|own| is_the_last(own))
+        };
+        if first.is_some_and(|first| !is_any_last(first)) {
             return Err(format!("первой предложили {first:?} из {owed:?}"));
         }
         Ok(())
@@ -254,7 +259,7 @@ impl Ledger {
     /// Всё, что лежало на диске, на месте. Или вместо него лежит то, что из него выросло и что просили записать либо отложили копией.
     /// `open` — то, что сейчас открыто в окнах.
     pub fn check_disk(&mut self, disk: &[Found], open: &[&Work]) -> Result<(), String> {
-        for former in &self.kept {
+        for (former, landed_at) in &self.kept {
             let is_here = |found: &Found| found.work == *former;
             let took_its_place = |found: &Found| {
                 let is_agreed = match found.is_copy {
@@ -264,7 +269,11 @@ impl Ledger {
                 // Человек мог и вернуться к ней отменой, уже после просьбы записать следующую: тогда она у него перед глазами.
                 let is_here = open.contains(&former);
                 let has_grown = || self.has_grown_into(former, &found.work);
-                is_agreed && (self.is_newer(former, &found.work) || is_here && has_grown())
+                // А мог вернуться и уйти дальше другой дорогой. Записать следующую просили, когда прежняя уже лежала на диске: тогда она и правда следующая.
+                let asked_at = self.asked_to_save.get(&found.work);
+                let is_next = !found.is_copy && asked_at.is_some_and(|at| at > landed_at);
+                let is_newer = self.is_newer(former, &found.work);
+                is_agreed && (is_newer || (is_here || is_next) && has_grown())
             };
             let is_safe = self.blank.contains(former)
                 || self.given_up.contains(former)
@@ -275,7 +284,11 @@ impl Ledger {
                 return Err(format!("с диска пропала {former:?}"));
             }
         }
-        self.kept = disk.iter().map(|found| found.work.clone()).collect();
+        let now = disk.iter().map(|found| {
+            let landed_at = self.kept.get(&found.work).copied();
+            (found.work.clone(), landed_at.unwrap_or(self.clock))
+        });
+        self.kept = now.collect();
         Ok(())
     }
 

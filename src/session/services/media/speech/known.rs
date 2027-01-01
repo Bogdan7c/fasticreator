@@ -117,7 +117,8 @@ struct Known {
     in_hands: HashSet<RequestNumber>,
     files: u64,
     material: Option<SpeechMaterial>,
-    lost: Arc<HashSet<MediaId>>,
+    /// Каких файлов не было на месте. У каждой ветки свои: в одной файл потеряли, а в другой уже нашли.
+    lost: HashMap<VariantId, Arc<HashSet<MediaId>>>,
     rules: Option<GapRules>,
 }
 
@@ -234,7 +235,7 @@ impl Speech {
             && progress == Some(SpeechProgress::Ready);
         SpeechLook {
             transcripts,
-            lost: Arc::clone(&known.lost),
+            lost: known.lost.get(&variant).cloned().unwrap_or_default(),
             is_whole,
         }
     }
@@ -244,10 +245,10 @@ impl Speech {
         self.known().rules
     }
 
-    /// Файлы, которых не было на месте, когда слушали.
+    /// Не было ли каких-то файлов на месте, когда слушали.
     #[cfg(test)]
-    pub(in crate::session) fn lost(&self) -> Arc<HashSet<MediaId>> {
-        Arc::clone(&self.known().lost)
+    pub(in crate::session) fn has_lost_files(&self) -> bool {
+        self.known().lost.values().any(|lost| !lost.is_empty())
     }
 
     /// Готовый текст кому-то понадобился: на диск за ним сходит служба.
@@ -451,7 +452,7 @@ impl Speech {
                 .want(turn, listener, (order.needs, order.files), asked.reach);
         if is_taken {
             known.material = Some(order.material);
-            known.lost = Arc::new(order.lost);
+            known.lost = order.lost;
         }
         is_taken
     }
@@ -477,7 +478,7 @@ impl Speech {
 /// Речь глазами того, кто читает: всё здесь — одного и того же мига.
 pub struct SpeechLook {
     pub transcripts: Transcripts,
-    /// Файлы, которых не было на месте, когда слушали.
+    /// Файлы этой ветки, которых не было на месте, когда слушали.
     pub(super) lost: Arc<HashSet<MediaId>>,
     /// Расслышано ли всё, что звучит в той версии ветки, о которой спросили.
     pub is_whole: bool,
@@ -490,8 +491,8 @@ pub(super) struct SpeechOrder {
     pub files: Vec<SeenFile>,
     /// Есть ли что слушать в показанной ветке.
     pub material: SpeechMaterial,
-    /// Каких её файлов на месте не было.
-    pub lost: HashSet<MediaId>,
+    /// Каких файлов какой ветки на месте не было.
+    pub lost: HashMap<VariantId, Arc<HashSet<MediaId>>>,
 }
 
 impl Known {
@@ -640,7 +641,7 @@ mod tests {
             needs: Vec::new(),
             files: Vec::new(),
             material: SpeechMaterial::OnlyMusic,
-            lost: HashSet::new(),
+            lost: HashMap::new(),
         };
         assert!(speech.takes_over(talk).is_none());
         assert!(!speech.orders((talk, turn), &former, order));

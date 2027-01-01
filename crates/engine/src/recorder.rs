@@ -91,7 +91,10 @@ pub mod fake {
     //! Микрофон, которым управляет тест.
     use super::*;
     use media_engine::error::EngineError;
-    use std::sync::{Arc, Mutex, MutexGuard};
+    use std::{
+        collections::HashMap,
+        sync::{Arc, Mutex, MutexGuard},
+    };
 
     pub struct FakeMicrophoneState {
         pub phase: RecordingPhase,
@@ -111,6 +114,10 @@ pub mod fake {
         pub is_asked_to_close: bool,
         /// Чем последнюю запись обрывают со стороны.
         pub cutoff: Cutoff,
+        /// Сколько записей начинали.
+        pub runs: usize,
+        /// Чем кончились прежние записи, по номеру с первого. О ком ничего не сказано, те ещё дописываются, и микрофона у них уже нет.
+        pub former: HashMap<usize, RecordingPhase>,
     }
 
     /// Копия указывает на тот же микрофон: одна у приложения, другая у теста.
@@ -130,6 +137,8 @@ pub mod fake {
                 holds_on: false,
                 is_asked_to_close: false,
                 cutoff: Cutoff::never(),
+                runs: 0,
+                former: HashMap::new(),
             })))
         }
     }
@@ -137,6 +146,18 @@ pub mod fake {
     impl FakeMicrophone {
         pub fn state(&self) -> MutexGuard<'_, FakeMicrophoneState> {
             self.0.lock().unwrap()
+        }
+
+        pub fn is_microphone_open(&self) -> bool {
+            // Настоящий спрашивает из своего потока; здесь спрашивают, когда смотрят, и без замка: ответ ходит в ядро.
+            let cutoff = self.state().cutoff.clone();
+            let is_cut = cutoff.is_due();
+            let state = self.state();
+            let is_going = matches!(
+                state.phase,
+                RecordingPhase::Opening | RecordingPhase::Recording
+            );
+            state.holds_on || (is_going && !state.is_asked_to_close && !is_cut)
         }
     }
 
@@ -148,13 +169,14 @@ pub mod fake {
             state.lost = LostSound::default();
             state.left.clear();
             state.is_asked_to_close = false;
+            state.runs += 1;
             let folder = order.folders.usual.clone();
             let path = folder.join(format!("Voice {}.wav", state.started.len() + 1));
             // Настоящая запись сразу занимает имя на диске.
             let created = std::fs::create_dir_all(&folder);
             state.phase = match created.and_then(|()| std::fs::write(&path, b"")) {
                 Ok(()) => {
-                    state.started.push(path);
+                    state.started.push(path.clone());
                     RecordingPhase::Opening
                 }
                 Err(error) => RecordingPhase::Failed(EngineError::Output {
@@ -163,25 +185,41 @@ pub mod fake {
                 }),
             };
             state.order = Some(order);
-            Box::new(self.clone())
+            Box::new(FakeRun {
+                microphone: self.clone(),
+                number: state.runs,
+                file: path,
+            })
         }
     }
 
-    impl VoiceRun for FakeMicrophone {
+    /// Одна запись. Пока не начали следующую, состояние микрофона — это она.
+    struct FakeRun {
+        microphone: FakeMicrophone,
+        number: usize,
+        file: PathBuf,
+    }
+
+    impl FakeRun {
+        fn state(&self) -> MutexGuard<'_, FakeMicrophoneState> {
+            self.microphone.state()
+        }
+    }
+
+    impl VoiceRun for FakeRun {
         fn phase(&self) -> RecordingPhase {
-            self.state().phase.clone()
+            let state = self.state();
+            if state.runs == self.number {
+                return state.phase.clone();
+            }
+            let ended = state.former.get(&self.number);
+            ended.cloned().unwrap_or(RecordingPhase::Recording)
         }
 
         fn is_microphone_open(&self) -> bool {
-            // Настоящий спрашивает из своего потока; здесь спрашивают, когда смотрят, и без замка: ответ ходит в ядро.
-            let cutoff = self.state().cutoff.clone();
-            let is_cut = cutoff.is_due();
-            let state = self.state();
-            let is_going = matches!(
-                state.phase,
-                RecordingPhase::Opening | RecordingPhase::Recording
-            );
-            state.holds_on || (is_going && !state.is_asked_to_close && !is_cut)
+            // Микрофон один, и он у последней записи.
+            let is_latest = self.state().runs == self.number;
+            is_latest && self.microphone.is_microphone_open()
         }
 
         fn lost(&self) -> LostSound {
@@ -208,7 +246,7 @@ pub mod fake {
         fn abandon(&self) {
             let mut state = self.state();
             state.is_asked_to_close = true;
-            std::fs::remove_file(state.started.last().unwrap()).unwrap();
+            std::fs::remove_file(&self.file).unwrap();
         }
     }
 }

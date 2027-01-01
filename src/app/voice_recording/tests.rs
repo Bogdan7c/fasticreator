@@ -7,6 +7,7 @@ use crate::editor::EditorCommand;
 use crate::engine::recorder::fake::FakeMicrophone;
 use crate::library::CardKey;
 use crate::model::project::{Clip, TrackKind, TrackState};
+use crate::model::time::Time;
 use crate::project_file::load_document;
 use crate::session::project::SafePlaces;
 use crate::state::last_choice::LastChoice;
@@ -124,9 +125,22 @@ impl Booth {
             .collect()
     }
 
+    /// Куски дублей, которые звучат, или те, что выключены.
+    fn pieces(&self, enabled: bool) -> Vec<(String, Time, Time)> {
+        let voices = self.voices().into_iter();
+        let chosen = voices.filter(|clip| clip.enabled() == enabled);
+        chosen
+            .map(|clip| (clip.name().to_owned(), clip.start(), clip.end()))
+            .collect()
+    }
+
     fn notice(&mut self) -> String {
         self.window.app().state.last_notice.clone().unwrap()
     }
+}
+
+fn part(name: &str, from: f64, to: f64) -> (String, Time, Time) {
+    (name.to_owned(), seconds(from), seconds(to))
 }
 
 #[test]
@@ -184,14 +198,7 @@ fn a_retake_silences_the_previous_one_until_undone() {
     let mut booth = Booth::new();
     booth.record(1.0, 4.0);
     booth.record(2.0, 2.0);
-    let names = |booth: &Booth, enabled| {
-        let voices = booth.voices().into_iter();
-        let chosen = voices.filter(|clip| clip.enabled() == enabled);
-        chosen
-            .map(|clip| (clip.name().to_owned(), clip.start(), clip.end()))
-            .collect::<Vec<_>>()
-    };
-    let part = |name: &str, from, to| (name.to_owned(), seconds(from), seconds(to));
+    let names = Booth::pieces;
     assert_eq!(names(&booth, false), [part("Voice 1", 2.0, 4.0)]);
     let sounding = names(&booth, true);
     assert!(

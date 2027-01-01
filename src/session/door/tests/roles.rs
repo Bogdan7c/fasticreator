@@ -192,9 +192,15 @@ fn a_program_left_without_folders_has_no_files_at_all() {
     let connector = id.clone();
     let folders = Vec::new();
     done(&program, DoorAction::SetFolders { connector, folders });
+    // Остаться может только запрет: разрешать или спрашивать о файлах больше нечего.
     let grants = program.rights_in_the_core(&id);
-    assert_eq!(of(&grants, Right::ReadFiles), Vec::<&Grant>::new());
-    assert_eq!(of(&grants, Right::WriteFiles), Vec::<&Grant>::new());
+    let open = |right| {
+        of(&grants, right)
+            .into_iter()
+            .find(|own| own.decision != protocol::Decision::Deny)
+    };
+    assert_eq!(open(Right::ReadFiles), None);
+    assert_eq!(open(Right::WriteFiles), None);
 }
 
 /// Список из нескольких строк об одном праве, составленный руками, переключатель не сводит к первой: «No» запрещает всё,
