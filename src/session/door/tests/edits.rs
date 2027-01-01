@@ -152,7 +152,7 @@ fn a_chosen_step_replaces_the_rows_and_keeps_the_time() {
 }
 
 /// Список без папок — тоже ответ: выдача, назвавшая папку сама, без него не открывает ничего, и прочтённый файл этого
-/// не меняет. Достроить список из выдач значило бы прибавить доступ.
+/// не меняет. Таких выдач человек не видит, поэтому их убирают при чтении: иначе следующая правка прав списала бы с них список.
 #[test]
 fn a_list_without_folders_opens_no_files() {
     let folder = TempDir::new("door-no-list");
@@ -172,8 +172,119 @@ fn a_list_without_folders_opens_no_files() {
         assert!(connector.remove("folders").is_some());
     });
     let program = Program::over(&folder);
-    assert!(program.seen(&id).connector.folders.is_empty());
+    let seen = program.seen(&id);
+    assert!(seen.connector.folders.is_empty());
     assert!(!has(&program.rights_in_the_core(&id), Right::WriteFiles));
+    assert!(!has(&seen.connector.grants, Right::ReadFiles));
+    assert!(!has(&seen.connector.grants, Right::WriteFiles));
+
+    // Меняют только срок — так, как это составляет карточка.
+    let until = Some(u64::from(u32::MAX));
+    let access = Access {
+        until,
+        ..seen.access.unwrap()
+    };
+    program.let_do(&id, access);
+    let after = program.rights_in_the_core(&id);
+    assert!(!has(&after, Right::ReadFiles) && !has(&after, Right::WriteFiles));
+    assert!(program.seen(&id).connector.folders.is_empty());
+}
+
+/// Добавленная папка открывает ступени файлы. Убранная не открывает ничего — и там, где файловых строк у программы нет, а список остался от прежней ступени.
+#[test]
+fn only_an_added_folder_opens_files_to_a_step() {
+    let folder = TempDir::new("door-step-folder");
+    let storage = TempDir::new("door-step-storage");
+    let [first, second] = ["first", "second"].map(|name| {
+        let named = folder.path().join(name);
+        std::fs::create_dir(&named).unwrap();
+        named.display().to_string()
+    });
+    let program = Program::over(&storage);
+    let (id, _) = program.add("Helper", Level::Edit);
+    let set = |folders: &[&String]| {
+        let folders = folders.iter().map(|folder| (*folder).clone()).collect();
+        let connector = id.clone();
+        done(&program, DoorAction::SetFolders { connector, folders });
+    };
+    let may_write = || has(&program.rights_in_the_core(&id), Right::WriteFiles);
+
+    set(&[&first]);
+    assert!(may_write());
+    // Ступень, названная программно без папок, файловых строк не оставляет, а список программы не трогает.
+    program.let_do(&id, Access::usual(Level::Edit));
+    assert_eq!(program.seen(&id).connector.folders, [first.clone()]);
+    assert!(!may_write());
+    set(&[]);
+    assert!(!may_write());
+
+    set(&[&first, &second]);
+    assert!(may_write());
+    program.let_do(&id, Access::usual(Level::Edit));
+    set(&[&second]);
+    assert!(!may_write());
+}
+
+/// Удалить роль — то же, что снять её: что под нею выключило удаление папки, не возвращается вместе с новой папкой.
+#[test]
+fn a_removed_role_forgets_what_taking_it_off_forgets() {
+    for is_removed in [false, true] {
+        let folder = TempDir::new("door-role-gone");
+        let program = Program::over(&folder);
+        let (model, _) = program.add("Model", Level::Watch);
+        let (helper, _) = program.add("Helper", Level::Watch);
+        let (name, from) = ("Look".to_owned(), model);
+        done(&program, DoorAction::MakeRole { name, from });
+        let role = program.desk.view().roles[0].role.id.clone();
+        let connector = helper.clone();
+        let worn = Some(role.clone());
+        done(
+            &program,
+            DoorAction::Wear {
+                connector,
+                role: worn,
+            },
+        );
+        let place = |name: &str| {
+            let place = folder.file(name);
+            std::fs::create_dir(&place).unwrap();
+            let connector = helper.clone();
+            let folders = vec![place.display().to_string()];
+            DoorAction::SetFolders { connector, folders }
+        };
+        done(&program, place("shots"));
+        done(
+            &program,
+            DoorAction::SetRight {
+                connector: helper.clone(),
+                right: Right::WriteFiles,
+                choice: RightChoice::Allow,
+            },
+        );
+        assert!(has(&program.rights_in_the_core(&helper), Right::WriteFiles));
+        let connector = helper.clone();
+        let folders = Vec::new();
+        done(&program, DoorAction::SetFolders { connector, folders });
+
+        let connector = helper.clone();
+        if is_removed {
+            done(&program, DoorAction::RemoveRole(role));
+        } else {
+            done(
+                &program,
+                DoorAction::Wear {
+                    connector,
+                    role: None,
+                },
+            );
+        }
+        done(&program, place("other"));
+        let rights = program.rights_in_the_core(&helper);
+        assert!(
+            !has(&rights, Right::WriteFiles),
+            "роль удалена: {is_removed}"
+        );
+    }
 }
 
 /// Правка по снимку, который успел устареть, не проходит: иначе она вернула бы отозванное в другом редакторе.
@@ -257,6 +368,17 @@ fn a_hand_made_list_opens_no_folder_the_program_does_not_have() {
         file["connectors"][0]["role"] = json!(null);
         let grants = file["connectors"][0]["grants"].as_array_mut().unwrap();
         grants.push(json!(allow(Right::ReadFiles, &[])));
+    });
+    let program = Program::over(&folder);
+    assert!(!has(&program.rights_in_the_core(&helper), Right::ReadFiles));
+
+    // Своя выдача на чужую папку поверх роли, дающей чтение: убрав выдачу, слово роли вместо неё не ставят.
+    rewrite(&folder, |file| {
+        let connector = &mut file["connectors"][0];
+        connector["folders"] = json!([own]);
+        connector["role"] = json!("wide");
+        connector["grants"] = json!([allow(Right::ReadFiles, &[&foreign])]);
+        file["roles"][0]["grants"] = json!([allow(Right::ReadFiles, &[])]);
     });
     let program = Program::over(&folder);
     assert!(!has(&program.rights_in_the_core(&helper), Right::ReadFiles));
