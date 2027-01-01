@@ -16,6 +16,27 @@ pub(crate) fn size_text(bytes: u64) -> String {
     }
 }
 
+/// Пока считали, человек сам решил, каким быть тому, что хотели заменить. Чему именно, называет служба.
+fn target_changed_text(refusal: &Refusal) -> &'static str {
+    let changed = refusal.details.get("changed").and_then(Value::as_array);
+    let first = changed.and_then(|own| own.first()).and_then(Value::as_str);
+    match first {
+        Some("correction") => {
+            "The color correction was changed or removed meanwhile, so it was left as you made it. Press Match color to replace it."
+        }
+        Some("output") => {
+            "The output volume was set meanwhile, so it was left as you made it. Press Balance sound to replace it."
+        }
+        Some("path") => {
+            "The path has changed meanwhile, so it was left alone. Press Track again to look for it anew."
+        }
+        Some("follow") => {
+            "It was attached to something else meanwhile, so it was left as you made it."
+        }
+        _ => "This was changed meanwhile, so it was left as you made it. Ask again to replace it.",
+    }
+}
+
 /// `subject` — имя файла или клипа, о котором отказ. В самом отказе только номер, а имя по нему находит тот, у кого открыт проект.
 pub(crate) fn work_refusal_text(refusal: &Refusal, subject: Option<&str>) -> String {
     let number = |name: &str| refusal.details.get(name).and_then(Value::as_u64);
@@ -36,6 +57,7 @@ pub(crate) fn work_refusal_text(refusal: &Refusal, subject: Option<&str>) -> Str
         Some(reasons::EXECUTORS_STUCK) => {
             "The editor is still waiting for a disk that does not answer. Check it and try again."
         }
+        Some(reasons::JOB_TARGET_CHANGED) => target_changed_text(refusal),
         Some(reasons::JOB_SILENT) => {
             let seconds = number("seconds").unwrap_or_default();
             return format!(

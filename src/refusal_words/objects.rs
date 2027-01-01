@@ -16,9 +16,6 @@ pub(super) fn words_for(reason: &str) -> Option<&'static str> {
         reasons::TRACKING_FRAME_GONE => {
             "The new video ends before the frame where this object was outlined. Track the object again with a new box."
         }
-        reasons::TRACKING_PATH_CHANGED => {
-            "The path has changed meanwhile, so it was left alone. Press Track again to look for it anew."
-        }
         reasons::TRACKING_NOT_SEARCHING => "This search is already over.",
         reasons::TRACKING_NOTHING_TO_COVER => {
             "Nothing can pass in front of this clip now: it does not lie on a surface or is not shown."
@@ -68,7 +65,6 @@ mod tests {
             reasons::MEDIA_FILE_CHANGED,
             reasons::TRACKING_REPAIRING,
             reasons::TRACKING_FRAME_GONE,
-            reasons::TRACKING_PATH_CHANGED,
             reasons::TRACKING_NOT_SEARCHING,
             reasons::TRACKING_NOTHING_TO_COVER,
             reasons::MASKS_NOT_SHOWN,

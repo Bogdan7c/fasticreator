@@ -24,7 +24,8 @@ use crate::{
 use operations::Access;
 use protocol::{
     Action, ActsOn, Bytes, Capability, CapabilityKind, Decision, EditMode, EventBody, EventNumber,
-    HistoryEffect, JobId, Lease, Place, Refusal, RefusalCode, Request, ResourceId, Right, Value,
+    HistoryEffect, InputVersions, JobId, Lease, Place, Refusal, RefusalCode, Request, ResourceId,
+    Right, Value,
 };
 use serde_json::json;
 use std::{any::Any, convert::Infallible, sync::Arc};
@@ -352,6 +353,8 @@ pub(super) struct Begun {
     is_about_project: bool,
     /// Без чего вышедшую из неё работу не начинать.
     after: Vec<JobId>,
+    /// Что работа заменила бы при первой просьбе, если эта её повторяет.
+    over: Option<Vec<InputVersions>>,
 }
 
 /// Что вышло из просьбы к службе.
@@ -419,6 +422,15 @@ impl Placing {
     pub fn after(mut self, job: JobId) -> Self {
         if let Rest::Compose { begun, .. } = &mut self.0 {
             begun.after.push(job);
+        }
+        self
+    }
+
+    /// Это повтор, и просит его не человек: право у него — посчитать заново, а не переписать то, что решили позже. Заменить работа вправе только то, что заменила бы первая, `first`, по работам в том же порядке: иначе —
+    /// отказ `job.target_changed`.
+    pub fn only_over(mut self, first: Vec<InputVersions>) -> Self {
+        if let Rest::Compose { begun, .. } = &mut self.0 {
+            begun.over = Some(first);
         }
         self
     }
@@ -577,6 +589,7 @@ impl Session {
             remembered,
             is_about_project: seen.is_some(),
             after: Vec::new(),
+            over: None,
         })
     }
 
@@ -596,6 +609,7 @@ impl Session {
             remembered,
             is_about_project,
             after,
+            over,
         } = begun;
         let id = action.action.as_str();
         let port = &self.0.ports.actions;
@@ -639,6 +653,10 @@ impl Session {
         // Что успело выполниться до падения, не знает никто. Повторять такое само собой нельзя.
         let acted = acted.unwrap_or_else(|_| {
             Err(Refusal::new(RefusalCode::OutcomeUnknown).because(reasons::ACTION_CRASHED))
+        });
+        let acted = acted.and_then(|acted| match &over {
+            Some(first) => acted.only_over(first),
+            None => Ok(acted),
         });
         let acted = acted.map(|acted| acted.starting_after(&after));
         let ended = Ended::of(acted, stop);

@@ -164,7 +164,6 @@ operations::reasons! {
     // Службы: предметы.
     TRACKING_REPAIRING = "tracking.repairing", "Путь этого предмета уже чинит другая работа, она названа в job. Дождитесь её или остановите.";
     TRACKING_FRAME_GONE = "tracking.frame_gone", "Нынешнее видео кончается раньше кадра, на котором предмет обвели: искать в нём не от чего. Обведите его заново, tracking.object.search.";
-    TRACKING_PATH_CHANGED = "tracking.path_changed", "Путь с тех пор поправили, и повтор его не тронет. Искать всё равно — попросите заново, без repeats.";
     TRACKING_MODEL_ABSENT = "tracking.model_absent", "Названной нейросети на этом компьютере нет. Скачать её — models.fetch со входом из fetch, искать без неё — looks: never.";
     TRACKING_NOT_SEARCHING = "tracking.not_searching", "Эта работа сейчас ничего не ищет: стоит в очереди, уже кончилась или занята другим. Готовый путь читают у самого предмета, tracked_object.path.";
     TRACKING_NOTHING_TO_COVER = "tracking.nothing_to_cover", "Этот клип не ждёт, что перед ним пройдут: он не лежит на поверхности, не просит уходить за проходящих или его сейчас не показывают.";
@@ -288,6 +287,7 @@ operations::reasons! {
     JOB_SERIES_TOO_LONG = "job.series_too_long", "Столько работ в одном заказе не бывает. Предел назван в most: закажите несколькими просьбами.";
     JOB_INPUT_RESERVED = "job.input_reserved", "Этим именем среди входов работы ядро зовёт сам проект. Входу службы нужно другое.";
     JOB_WAITS_FOR_LATER = "job.waits_for_later", "Работа заказа ждёт той, что стоит в нём позже или самой себя. Ждать можно только названных раньше.";
+    JOB_TARGET_CHANGED = "job.target_changed", "То, что работа заменила бы своим, после просьбы поправили, убрали или отменили. Сделанное осталось, а что именно — названо в changed. Нужно всё равно — попросите заново.";
     JOB_FORGOTTEN = "job.forgotten", "Работа была, но её итог уже забыт.";
     JOB_NOT_CANCELLABLE = "job.not_cancellable", "Такую работу не отменить.";
     JOB_SILENT = "job.silent", "Работа слишком долго не подавала признаков жизни, и её остановили: чаще всего молчит диск или сеть. Сколько она молчала, говорит seconds.";

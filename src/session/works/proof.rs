@@ -14,7 +14,7 @@
 //!
 //! У той, что берётся за дело сама, сверяют и ключи: вход у дела прежний, а ключ стал другим — после каждой правки его заказывали бы заново, и неудачное тоже.
 use super::{
-    craft::{About, Asking, Craft, End, Goods, Inputs, Made, RequestNumber},
+    craft::{About, Asking, Craft, End, Goods, Inputs, Made, RequestNumber, inputs_of},
     drafts::Ready,
     fake::{self, NoCard},
     helpers::Helpers,
@@ -269,7 +269,7 @@ pub fn prove_keys<Own: Craft>(service: &Own, stage: &Stage) {
         memory: &memory,
     };
     let inputs = |errand: &Own::Errand, document: &Project| {
-        Inputs::versions(service.inputs(errand, document, &known))
+        Inputs::versions(inputs_of(service, errand, (document, &known)))
     };
     let wanted = service.wanted(&now).into_iter();
     let wanted = wanted.map(|own| {
@@ -418,9 +418,9 @@ impl<'a> Lab<'a> {
         };
         // Служба, которая ставит файл сама, сверяется с ядром посреди дела: вход у неё прежний.
         let now = |document: &Project, knowledge: &Knowledge| {
-            Inputs::versions(service.inputs(&parcel.errand, document, knowledge))
+            Inputs::versions(inputs_of(service, &parcel.errand, (document, knowledge)))
         };
-        let inputs = service.inputs(&parcel.errand, document, knowledge);
+        let inputs = inputs_of(service, &parcel.errand, (document, knowledge));
         let is_free = inputs.are_none();
         let order = parcel.order_of(&run);
         let underway = Underway::new((&self.host, &run), &desk, (None, order), &now);
@@ -445,7 +445,11 @@ impl<'a> Lab<'a> {
 impl<Own: Craft> Worked<Own> {
     /// Входы этой работы в другом документе.
     fn inputs_of(&self, service: &Own, document: &Project, knowledge: &Knowledge) -> InputVersions {
-        Inputs::versions(service.inputs(&self.parcel.errand, document, knowledge))
+        Inputs::versions(inputs_of(
+            service,
+            &self.parcel.errand,
+            (document, knowledge),
+        ))
     }
 
     /// Написанные файлы: слова о каждом и что внутри.
