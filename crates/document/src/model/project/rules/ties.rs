@@ -6,7 +6,7 @@ use super::{
 use crate::model::{
     difference::DocumentObject,
     ids::ClipId,
-    project::{Project, SequenceId, place::Place},
+    project::{Project, SequenceId, place::Place, standing::has_let_go},
 };
 use std::collections::HashSet;
 
@@ -40,10 +40,7 @@ impl Project {
                     continue;
                 }
                 let held = clip.holds_on_to();
-                let is_untied = kept.leans_on_others() != clip.leans_on_others()
-                    || kept.belonging != clip.belonging
-                    || kept.beside != clip.beside
-                    || kept.matte != clip.matte;
+                let is_untied = has_let_go(clip, kept);
                 let rule = match is_untied {
                     // Все на месте, а связь всё равно пришлось бы снять: она идёт по кругу.
                     true if held.iter().all(|clip| self.has_clip_in(sequence, *clip)) => {

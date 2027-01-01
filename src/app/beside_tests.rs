@@ -4,14 +4,16 @@ use super::{
     mask_tests::drag,
 };
 use crate::{
-    editor::EditorCommand,
+    editor::{EditorCommand, PhysicsEdit},
     model::{
+        mask::MaskVector,
+        physics::{LinkKind, Physics, PhysicsRole},
         project::{ClipContent, ClipSpec, TrackKind},
-        shape::{Shape, ShapeKind},
+        shape::{LineEnd, Shape, ShapeKind},
         time::{Time, TimeRange},
     },
 };
-use egui::Vec2;
+use egui::{Vec2, accesskit::Role};
 use egui_kittest::kittest::Queryable as _;
 
 fn connect(window: &mut Window, spec: impl FnOnce(TimeRange) -> ClipSpec) {
@@ -54,4 +56,69 @@ fn a_plate_dragged_below_the_titles_gets_its_own_track() {
     assert!(is_title(&tracks[0].clips()[0]));
     assert!(tracks[1].clips()[0].shape().is_some());
     assert_eq!(tracks[1].clips()[0].start(), Time::ZERO);
+}
+
+/// Выбирает в списке соседей строку `row`.
+fn stand_next_to(window: &mut Window, row: &str) {
+    let list = |window: &Window, act: fn(&egui_kittest::Node<'_>)| {
+        let list = (Role::ComboBox, "Next to");
+        act(&window.harness.get_by_role_and_label(list.0, list.1));
+    };
+    list(window, |list| list.scroll_to_me());
+    window.settle();
+    list(window, |list| list.click());
+    window.settle();
+    let rows = window.harness.get_all_by_role_and_label(Role::Button, row);
+    // Строка списка открыта последней, а такое же имя стоит на клипе.
+    rows.last().unwrap().click();
+    window.settle();
+}
+
+/// Верёвка держится за плашку, а плашку ставят рядом с верёвкой: каждая ждёт места другой. Окно живо, обе стоят, где стояли, и сказано почему.
+/// Связь сняли — строки больше нет.
+#[test]
+fn clips_that_wait_for_each_other_say_so() {
+    let mut window = Window::new();
+    let rope = Physics::new(PhysicsRole::Link(LinkKind::Rope));
+    connect(&mut window, |span| {
+        ClipSpec::shape(Shape::new(ShapeKind::Line), span).with_physics(rope)
+    });
+    connect(&mut window, |span| {
+        ClipSpec::shape(Shape::new(ShapeKind::Rectangle), span)
+    });
+    let named = |window: &mut Window, name: &str| {
+        let tracks = window.app().document().tracks().iter();
+        let mut clips = tracks.flat_map(|track| track.clips());
+        clips.find(|clip| clip.name() == name).unwrap().id()
+    };
+    let (rope, plate) = (named(&mut window, "Line"), named(&mut window, "Rectangle"));
+    let grip = PhysicsEdit::Grip {
+        end: LineEnd::Start,
+        held: Some((plate, MaskVector::ZERO)),
+        seen_at: Time::ZERO,
+    };
+    let clip = rope;
+    window
+        .app()
+        .apply_command(EditorCommand::EditPhysics { clip, edit: grip });
+    window.app().state.select_clip(plate);
+    window.settle();
+    let says = |window: &Window| {
+        let line = "wait for each other, so they stay where they were put";
+        window.harness.query_by_label_contains(line).is_some()
+    };
+    assert!(!says(&window));
+    stand_next_to(&mut window, "Line");
+    assert!(
+        window
+            .app()
+            .document()
+            .clip(plate)
+            .unwrap()
+            .beside()
+            .is_some()
+    );
+    assert!(says(&window), "о круге не сказано");
+    stand_next_to(&mut window, "On its own");
+    assert!(!says(&window), "круга уже нет");
 }

@@ -100,6 +100,12 @@ enum Problem {
         /// То же слово, что `why` в `effect.trials`: `broken`, `interrupted`, `not_started`, `stopped`.
         because: &'static str,
     },
+    /// Клип ждёт своего же места: его держат те, кого держит он сам. Он стоит, как его нарисовали, пока одну из связей не снимут.
+    WaitsInCircle {
+        /// Клипы круга по порядку: каждый ждёт следующего, последний — первого. Один клип ждёт сам себя: плашка стоит рядом с текстом, по которому
+        /// себя меряет.
+        circle: Vec<String>,
+    },
     /// Движение ничего не слышит.
     NothingHeard {
         #[serde(flatten)]
@@ -206,6 +212,10 @@ fn problems(
         for problem in of_chart(&document, &chart.spec, content) {
             say(graphic.id().name(), problem);
         }
+    }
+    for (clip, circle) in document.circles_everywhere() {
+        let circle = circle.into_iter().map(|clip| clip.name()).collect();
+        say(clip.name(), Problem::WaitsInCircle { circle });
     }
     let heard = frozen.knowledge.heard();
     for clip in document.clips_everywhere() {
@@ -409,7 +419,7 @@ impl Readings for Findings {
             described::<Nothing, ProblemsTold>(
                 PROBLEMS,
                 "Что в проекте не в порядке: пропавшие файлы и шрифты, диаграммы без чисел, формулы с ошибкой, эффекты, которых нет или которые не прошли пробу, связи, которым нечего \
-                 слушать или не за кем следовать. Пусто — всё в порядке.",
+                 слушать или не за кем следовать, клипы, которые держатся друг за друга по кругу. Пусто — всё в порядке.",
                 Right::ReadProject,
                 &ABOUT_NOTHING,
             ),
