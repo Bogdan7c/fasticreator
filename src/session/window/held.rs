@@ -9,7 +9,7 @@ use protocol::{
 use std::{
     fmt,
     sync::{
-        Arc, Mutex, OnceLock, PoisonError, Weak,
+        Arc, Mutex, PoisonError, Weak,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -36,6 +36,15 @@ impl StopSign {
     }
 }
 
+/// Что известно об устройстве записи.
+enum Device {
+    /// До микрофона дело не дошло. Дойдёт — его поток сперва посмотрит на знак остановки.
+    Untouched,
+    /// Поток микрофона уже запускают, а индикатора у окна ещё нет: открыто ли устройство, сказать нечем.
+    Starting,
+    Lit(MicrophoneLight),
+}
+
 /// Запись одной программы. Держит её окно, вместе с самой записью: отпустило — останавливать больше нечего.
 pub struct HeldVoice {
     /// Просьба, с которой она началась.
@@ -45,8 +54,7 @@ pub struct HeldVoice {
     stop: StopSign,
     /// Срок вышел, и программе отказали: начать запись окно уже не вправе, даже если ещё об этом не знает.
     is_refused: AtomicBool,
-    /// Индикатор её устройства. Пусто — до микрофона дело ещё не дошло.
-    light: OnceLock<MicrophoneLight>,
+    device: Mutex<Device>,
 }
 
 impl fmt::Debug for HeldVoice {
@@ -66,7 +74,7 @@ impl HeldVoice {
             is_own: Box::new(is_own),
             stop: StopSign::default(),
             is_refused: AtomicBool::new(false),
-            light: OnceLock::new(),
+            device: Mutex::new(Device::Untouched),
         })
     }
 
@@ -79,15 +87,33 @@ impl HeldVoice {
         self.stop.is_up()
     }
 
+    /// Говорят до того, как запустить поток микрофона.
+    pub fn is_starting(&self) {
+        self.device_is(Device::Starting);
+    }
+
     pub fn listens(&self, light: MicrophoneLight) {
-        // Устройство у записи одно, и индикатор у неё тоже один на всю жизнь.
-        let _ = self.light.set(light);
+        self.device_is(Device::Lit(light));
+    }
+
+    fn device_is(&self, device: Device) {
+        *self.device.lock().unwrap_or_else(PoisonError::into_inner) = device;
+    }
+
+    /// Точно ли закрыт микрофон. Неизвестно — значит, нет.
+    fn is_shut(&self) -> bool {
+        let device = self.device.lock().unwrap_or_else(PoisonError::into_inner);
+        match &*device {
+            Device::Untouched => true,
+            Device::Starting => false,
+            Device::Lit(is_on) => !is_on(),
+        }
     }
 
     /// Ждёт, пока устройство закроется. `false` — за это время оно так и не отпустило.
     fn falls_silent_within(&self, within: Duration) -> bool {
         let until = Instant::now() + within;
-        while self.light.get().is_some_and(|is_on| is_on()) {
+        while !self.is_shut() {
             if Instant::now() >= until {
                 return false;
             }
@@ -129,12 +155,18 @@ impl VoiceBoard {
         held.upgrade()
     }
 
-    pub fn stop(&self, client: ClientId, within: Duration) -> Stopped {
+    /// Поднимает знак остановки над записью этой программы. `None` — её записи нет.
+    pub fn raise(&self, client: ClientId) -> Option<Arc<HeldVoice>> {
         // Чей это клиент, спрашивают у ядра, и уже без замка.
-        let Some(held) = self.held().filter(|held| (held.is_own)(client)) else {
+        let held = self.held().filter(|held| (held.is_own)(client))?;
+        held.stop.raise();
+        Some(held)
+    }
+
+    pub fn stop(&self, client: ClientId, within: Duration) -> Stopped {
+        let Some(held) = self.raise(client) else {
             return Stopped::NotOwn;
         };
-        held.stop.raise();
         if held.falls_silent_within(within) {
             Stopped::Yes
         } else {
@@ -215,6 +247,9 @@ mod tests {
         board.hold(&held);
         assert_eq!(board.stop(OTHER, SOON), Stopped::NotOwn);
         assert!(!held.is_stopped());
+        // Поток уже запускают, а индикатора ещё нет. «Закрыто» об этом не говорят.
+        held.is_starting();
+        assert_eq!(board.stop(OWN, SOON), Stopped::StillListening);
         let is_on = Arc::new(AtomicBool::new(true));
         held.listens(lit(&is_on));
         assert_eq!(board.stop(OWN, SOON), Stopped::StillListening);

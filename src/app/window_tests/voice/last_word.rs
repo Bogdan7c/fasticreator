@@ -99,6 +99,20 @@ fn a_name_that_does_not_fit_is_a_reason_of_its_own() {
     assert!(studio.microphone.is_microphone_open());
 }
 
+/// Кадры идут и показаны, имя нарисовано, а сверху лежит меню. Такой кадр ничего не доказывает, и причину называют ту, что есть: окно на месте, его заняли.
+#[test]
+fn a_covered_name_does_not_open_the_microphone() {
+    let mut studio = waits_for_sight(1);
+    studio.desk.app().stand_screen.covers_the_name = true;
+    let refusal = studio.desk.refusal("voice.record", json!({}));
+    assert_eq!(refusal.reason.as_deref(), Some(reasons::WINDOW_BUSY));
+    assert_eq!(refusal.details["doing"], json!("question"));
+    studio.was_never_listened_to();
+    studio.desk.app().stand_screen.covers_the_name = false;
+    studio.desk.done("voice.record", json!({}));
+    assert!(studio.was_opened());
+}
+
 /// Драйвер не говорит, что стало с кадром. Это не «окно скрыто»: причина своя, её слышит и человек, а рукой он пишет как обычно.
 #[test]
 fn a_driver_that_confirms_nothing_is_named() {
@@ -132,6 +146,31 @@ fn a_stop_wins_over_the_sign_that_is_on_its_way() {
     assert!(studio.microphone.state().started.is_empty());
     assert_eq!(studio.last(), Some(VoiceRecordingEnd::Cancelled));
     assert_eq!(studio.stage(), VoiceRecordingStage::Idle);
+}
+
+/// Обе просьбы пришли, пока окно кадров не рисовало: сперва записать, потом остановить. Разбирают их подряд, и до микрофона дело не доходит.
+#[test]
+fn a_stop_that_waits_behind_the_wish_wins_too() {
+    let mut studio = waits_for_sight(30);
+    let second = studio.desk.bench.same_helper();
+    let asked = studio.asks_while(|studio| {
+        let errands = studio.desk.app().errands.clone();
+        std::thread::scope(|scope| {
+            let stopping = scope.spawn(|| second.act("voice.stop", Value::Null));
+            let until = Instant::now() + PATIENCE;
+            while errands.waiting() < 2 {
+                assert!(Instant::now() < until, "остановка не дошла");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            for _ in 0..3 {
+                studio.step();
+            }
+            assert_eq!(stopping.join().unwrap().unwrap(), Value::Null);
+        });
+    });
+    assert_eq!(asked.unwrap(), Value::Null);
+    assert!(studio.microphone.state().started.is_empty());
+    assert_eq!(studio.last(), Some(VoiceRecordingEnd::Cancelled));
 }
 
 /// Что случилось, пока диск заводил файл.

@@ -1120,7 +1120,7 @@ impl EditorApp {
     pub(crate) fn compose(&mut self, ui: &mut egui::Ui) {
         let _composing = crate::state::journal::composing();
         #[cfg(test)]
-        self.stand_gives_a_frame();
+        self.stand_gives_a_frame(ui.ctx());
         root::show(ui.ctx(), |root| self.compose_content(root));
         #[cfg(test)]
         self.stand_takes_the_frame(ui.ctx());

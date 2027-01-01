@@ -1,7 +1,7 @@
 //! Что интерфейс показывает, пока идёт запись голоса.
 use crate::model::ids::TrackId;
 use crate::model::time::Time;
-use egui::{Context, LayerId, Pos2, Rect};
+use egui::{Context, LayerId, Rect};
 use media_engine::recording::LostSound;
 use std::sync::Arc;
 
@@ -57,14 +57,20 @@ pub struct DrawnProgram {
 }
 
 impl DrawnProgram {
-    /// Не легло ли сверху что-нибудь: окно, меню, вопрос. Спрашивают, когда кадр собран.
+    /// Не легло ли сверху что-нибудь, хотя бы на край: окно, меню, вопрос, подсказка. Спрашивают, когда кадр собран. Где лежит верхний слой, неизвестно — считается, что он сверху.
     pub fn is_uncovered(&self, context: &Context) -> bool {
-        let Rect { min, max } = self.plate;
-        let corners = [min, max, Pos2::new(min.x, max.y), Pos2::new(max.x, min.y)];
-        let mut looked_at = corners.into_iter().chain([self.plate.center()]);
-        looked_at.all(|at| {
-            let top = context.layer_id_at(at);
-            top.is_none_or(|top| top == self.layer)
+        context.memory(|memory| {
+            // Вопрос затемняет всё окно, а числится за ним только его табличка.
+            let question = memory.top_modal_layer();
+            if question.is_some_and(|question| question != self.layer) {
+                return false;
+            }
+            let mut others = memory.areas().visible_layer_ids().into_iter();
+            !others.any(|other| {
+                let is_above = other != self.layer && other.order >= self.layer.order;
+                let place = memory.area_rect(other.id);
+                is_above && place.is_none_or(|place| place.intersects(self.plate))
+            })
         })
     }
 }

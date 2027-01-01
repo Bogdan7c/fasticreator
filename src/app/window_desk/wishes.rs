@@ -45,7 +45,7 @@ impl EditorApp {
             }
             // Запись начинают с подписи, `announce_recording`: сразу её не начать.
             WindowWish::Record(_) => Err(busy_with(WindowBusy::VoiceRecording)),
-            WindowWish::StopRecording => self.stop_recording_wanted(),
+            WindowWish::StopRecording => self.stop_recording_wanted(by),
         }
     }
 

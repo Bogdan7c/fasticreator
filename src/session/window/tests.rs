@@ -246,11 +246,12 @@ fn a_wish_nobody_took_is_taken_back() {
 #[test]
 fn a_wish_in_sight_is_begun_or_refused_but_never_both() {
     let errands = Errands::for_tests(Duration::from_secs(60));
-    let within = Duration::from_millis(50);
-    let ask = || {
+    let ask_for = |within| {
         let wish = WindowWish::Record(RecordVoice::default());
         errands.ask_window_in_sight(wish, asker(), within)
     };
+    // Столько хватит и занятой машине, чтобы взяться за просьбу раньше, чем её заберут назад.
+    let ask = || ask_for(Duration::from_secs(2));
     let take = || {
         let until = Instant::now() + Duration::from_secs(60);
         loop {
@@ -268,7 +269,7 @@ fn a_wish_in_sight_is_begun_or_refused_but_never_both() {
         );
     };
     // Никто её не взял, или взял и не успел.
-    hidden(ask());
+    hidden(ask_for(Duration::from_millis(50)));
     assert_eq!(errands.waiting(), 0);
     std::thread::scope(|scope| {
         let asking = scope.spawn(ask);

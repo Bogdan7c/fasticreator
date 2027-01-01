@@ -78,6 +78,9 @@ impl EditorApp {
             folders,
             rules: settings.rules(),
         };
+        if let StartedBy::Program { held, .. } = &begun.started_by {
+            held.is_starting();
+        }
         let run = self.microphone.start(order, cutoff);
         let voice = VoiceRecording::new(run, begun);
         self.window_teller.desk().listens(voice.light());

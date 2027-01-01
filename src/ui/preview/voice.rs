@@ -239,15 +239,22 @@ mod tests {
             assert!(shown.is_whole);
             shown.is_uncovered
         };
-        let window_at = |ui: &Ui, at: Pos2| {
-            let area = Area::new("above".into()).order(Order::Foreground);
-            area.fixed_pos(at).show(ui.ctx(), |ui| {
-                ui.allocate_space(vec2(300.0, 60.0));
-            });
+        let area_at = |ui: &Ui, at: Pos2, size: Vec2| {
+            // Подсказку мышью не тронуть, а буквы под ней не видны точно так же.
+            let area = Area::new("above".into()).interactable(false);
+            area.order(Order::Foreground)
+                .fixed_pos(at)
+                .show(ui.ctx(), |ui| {
+                    ui.allocate_space(size);
+                });
         };
+        let window_at = |ui: &Ui, at: Pos2| area_at(ui, at, vec2(300.0, 60.0));
         assert!(seen(&|_| {}));
         assert!(seen(&|ui| window_at(ui, pos2(20.0, 400.0))));
         assert!(!seen(&|ui| window_at(ui, pos2(300.0, 0.0))));
+        // Заслонило одну букву — имя уже не то.
+        let letter = pos2(ROOMY.x / 2.0 - 60.0, BADGE_TOP + 4.0);
+        assert!(!seen(&|ui| area_at(ui, letter, vec2(8.0, 8.0))));
         assert!(!seen(&|ui| {
             egui::Modal::new("question".into()).show(ui.ctx(), |ui| ui.label("?"));
         }));

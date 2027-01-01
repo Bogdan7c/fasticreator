@@ -187,8 +187,9 @@ impl EditorApp {
         self.follow_others();
         self.controller.check_project(asked.by.project)?;
         let (connector, allowed) = self.may_record(&asked.by, context)?;
-        // Показ верен недолго: за это время человек ещё не мог забыть о нём и уйти от окна. Включит ли микрофон после этого срока диск, решает уже не окно.
-        let seen_at = asked.seen_at.unwrap_or_else(Instant::now);
+        // Показ верен недолго: за это время человек ещё не мог забыть о нём и уйти от окна. Дольше ждали диска — включать микрофон уже нельзя, и решает это не окно.
+        let unseen = || Refusal::new(RefusalCode::Unavailable).because(reasons::WINDOW_HIDDEN);
+        let seen_at = asked.seen_at.ok_or_else(unseen)?;
         let fresh_for = self.workspace.settings().voice.seen_within();
         self.start_voice_recording(StartedBy::Program {
             name: connector.name.as_str().into(),
@@ -248,8 +249,12 @@ impl EditorApp {
             .is_some_and(|(gpu, _)| gpu.reports_presents())
     }
 
-    /// Останавливать программе здесь нечего: до своей записи она дотягивается сама, без окна ([`HeldVoice`]). Чужую, человека или другой программы, не трогает.
-    pub(super) fn stop_recording_wanted(&self) -> Result<(), Refusal> {
+    /// До своей записи программа обычно дотягивается сама, без окна ([`HeldVoice`]). Сюда остановка приходит, когда просьба записать и сама ещё стояла в очереди. Чужую запись, человека или
+    /// другой программы, не трогает.
+    pub(super) fn stop_recording_wanted(&self, by: &Asker) -> Result<(), Refusal> {
+        if self.window_teller.desk().raises_stop(by.client) {
+            return Ok(());
+        }
         match self.state.voice {
             None => Ok(()),
             Some(_) => Err(busy_with(WindowBusy::VoiceRecording)),

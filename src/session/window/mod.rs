@@ -22,7 +22,7 @@ use described::{PAUSE, PLAY, POINT, RECORD, SEEK, STATE, STOP_RECORDING, VOICE};
 use held::{MicrophoneLight, Stopped, VoiceBoard};
 use kernel::{Acted, Actions, Asked, Reading, ReadingAsked, Readings, reasons};
 use protocol::{
-    Capability, NoInput, Place, Refusal, RefusalCode, Value,
+    Capability, ClientId, NoInput, Place, Refusal, RefusalCode, Value,
     window::{PlayerPlay, PlayerSeek, PointAt, RecordVoice, VoiceRecordingState, WindowBusy},
 };
 use serde::de::DeserializeOwned;
@@ -127,6 +127,11 @@ impl WindowDesk {
     /// Программа просила записать голос. С этого мига она вправе и остановить запись.
     pub fn holds_voice(&self, held: &Arc<HeldVoice>) {
         self.board.hold(held);
+    }
+
+    /// Просит остановить запись этой программы и конца не ждёт. `false` — её записи нет.
+    pub fn raises_stop(&self, client: ClientId) -> bool {
+        self.board.raise(client).is_some()
     }
 
     /// Началась запись, чьей бы она ни была: индикатор её устройства.
