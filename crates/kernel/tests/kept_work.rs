@@ -135,6 +135,7 @@ fn rescued(main: Project, branch: Project) -> Opened {
     Opened {
         document: main,
         origin: DocumentOrigin::Rescued,
+        untied: Vec::new(),
         variants: Variants {
             shown: 2,
             next: 3,

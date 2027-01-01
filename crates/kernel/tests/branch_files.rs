@@ -84,6 +84,7 @@ fn read(path: &Path) -> Opened {
             identity: loaded.identity,
         },
         variants: loaded.variants,
+        untied: loaded.untied,
     }
 }
 
