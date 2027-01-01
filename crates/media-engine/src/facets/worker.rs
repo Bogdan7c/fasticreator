@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{
     error::{EngineError, Result},
-    looking::{Watching, answered},
+    looking::{Watching, answered, still_wanted},
     render::study::{StudyDirection, StudyFit, StudyReader},
 };
 use gpu::{Gpu, Texture};
@@ -278,6 +278,7 @@ impl Worker<'_> {
 
 impl StudiedFrame {
     fn of(gpu: &Gpu, neural: &Neural, order: &FacetOrder, is_wanted: Watching<'_>) -> Result<Self> {
+        still_wanted(is_wanted)?;
         let opened = StudyReader::open(
             gpu.clone(),
             order.file.clone(),
@@ -290,6 +291,7 @@ impl StudiedFrame {
         let frame = reader.frame(order.at)?.ok_or(EngineError::NothingToTrack)?;
         // Декодер держит свои кадры в видеопамяти, а дальше он не нужен.
         drop(reader);
+        still_wanted(is_wanted)?;
         let picture = frame.picture;
         let things = order.cutout.as_ref().map(|folder| {
             StudiedPicture::study(

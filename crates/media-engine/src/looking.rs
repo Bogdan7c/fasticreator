@@ -9,6 +9,16 @@ use std::time::Duration;
 /// Слышит готовую долю, от нуля до единицы, и отвечает, нужен ли ответ ещё. Спрашивают много раз в секунду, даже пока задание стоит за чужим.
 pub type Watching<'a> = &'a dyn Fn(f32) -> bool;
 
+/// Раскодировать кадр и занять сеть ради ответа, который уже не нужен, незачем. Спрашивают и перед долгим делом: короткая сеть успевает ответить раньше,
+/// чем об этом спросят в ожидании.
+pub(crate) fn still_wanted(is_wanted: Watching<'_>) -> Result<()> {
+    if is_wanted(0.0) {
+        Ok(())
+    } else {
+        Err(EngineError::Cancelled)
+    }
+}
+
 /// Ждёт ответа, пока он нужен. Больше не нужен — [`EngineError::Cancelled`].
 pub(crate) fn answered<T>(
     ticket: &Ticket<T>,

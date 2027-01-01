@@ -50,7 +50,8 @@ impl EffectChecks {
         known.standing(effect)
     }
 
-    fn is_asked(&self, effect: &Effect) -> bool {
+    /// Ждут ли ещё ответа на просьбу проверить его снова.
+    pub(super) fn is_asked(&self, effect: &Effect) -> bool {
         let mut asked = self.asked.iter();
         asked.any(|own| own.effect.fingerprint() == effect.fingerprint())
     }

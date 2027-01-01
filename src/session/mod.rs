@@ -34,7 +34,7 @@ pub use settings::ClientSettings;
 use crate::model::project::Project;
 use crate::{
     editor::HistoryLimits,
-    engine::ports::Findings,
+    engine::ports::{Findings, Rows},
     identity::{SystemIdentities, random_count_start},
     model::identity::IdentitySource,
 };
@@ -135,11 +135,13 @@ pub fn start(
         works.clone(),
     ];
     all_actions.extend(program.actions);
+    let rows = Arc::new(Rows::default());
     let mut all_readings: Vec<Arc<dyn Readings>> = vec![
         engine.diagnostics.clone(),
         engine.resources.clone(),
         engine.exports.clone(),
         Arc::new(Findings::beside(engine.ahead().effects.clone())),
+        rows.clone(),
         works,
     ];
     all_readings.extend(program.readings);
@@ -154,6 +156,7 @@ pub fn start(
     let host = Host::open_session(name, opened, settings, ports).map_err(told)?;
     actions.serve(&host);
     engine.serve(&host);
+    rows.serve(&host);
     Ok(host)
 }
 
