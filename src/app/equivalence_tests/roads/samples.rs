@@ -606,6 +606,8 @@ fn services() -> Vec<Act> {
         },
         Act {
             name: "physics.forget",
+            // Полку физики отдаёт мастерская, а без видеокарты её нет.
+            apart: NO_CARD,
             ..PLAIN
         },
         Act {
