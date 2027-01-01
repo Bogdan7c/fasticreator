@@ -166,6 +166,10 @@ fn run_command(
             .renew_media_source(media, found)
             .map(|outcome| edited(outcome, DocumentChange::MediaSourceRenewed { media }))
             .map_err(CommandError::Media),
+        EditorCommand::RecognizeMediaSource { media, mark } => document
+            .recognize_media_source(media, mark)
+            .map(|outcome| edited(outcome, DocumentChange::MediaSourceRecognized { media }))
+            .map_err(CommandError::Media),
         EditorCommand::SetSourceColor { sources, color } => document
             .set_source_color(&sources, color)
             .map(|outcome| edited(outcome, DocumentChange::SourceColorSet { sources }))

@@ -15,6 +15,7 @@ use crate::{
         works::{fake::spoken_film_from, tools::examine_files},
     },
 };
+use document::file_stamp::ContentMark;
 use std::path::PathBuf;
 
 /// Монтаж из одного файла: клип берёт первые двенадцать секунд.
@@ -79,6 +80,12 @@ impl Stand {
         self.last_told()
     }
 
+    /// Знает ли проект, что за содержимое сейчас лежит в файле.
+    fn knows_the_content(&self) -> bool {
+        let mark = ContentMark::at(&self.file);
+        mark.is_some() && self.source().content_mark() == mark
+    }
+
     fn last_told(&self) -> Renewal {
         let jobs = self.bench.jobs_of(RENEW);
         let last = jobs.iter().max_by_key(|job| job.id).unwrap();
@@ -107,6 +114,7 @@ fn a_rewritten_file_is_known_without_asking() {
         (LengthIs::Shorter, 1)
     );
     assert_eq!((told.lost.len(), told.problem), (0, None));
+    assert!(stand.knows_the_content());
     let quiet = shown_wave(bench, stand.content());
     assert!(loud > 0.5 && quiet < 0.2, "{loud} и {quiet}");
     let clips = |own: &Project| own.clips_everywhere().cloned().collect::<Vec<_>>();
@@ -186,10 +194,12 @@ fn a_spoiled_file_is_told_and_read_again_when_it_is_whole() {
         Some(reasons::MEDIA_FILE_UNREADABLE)
     );
     assert_eq!(stand.source(), described, "о новом ничего не известно");
+    assert_eq!(stand.source().content_mark(), None);
     let spoiled = stand.content();
     stand.writes(&tone(20.0, 0.5));
     let told = stand.renewed_since(spoiled);
     assert_eq!((told.length, told.problem), (Some(20.0), None));
+    assert!(stand.knows_the_content());
     assert_eq!(
         stand.source().duration(),
         Time::from_ticks(20 * TICKS_PER_SECOND)
@@ -281,8 +291,10 @@ fn a_found_file_brings_its_own_length() {
     assert!(matches!(bench.ended(job), JobState::Done { .. }));
     let length = || stand.source().duration();
     assert_eq!(length(), Time::from_ticks(20 * TICKS_PER_SECOND));
+    assert_eq!(stand.source().content_mark(), ContentMark::at(&other));
     bench.undoes();
     assert_eq!(stand.source(), before);
+    assert_eq!(stand.source().content_mark(), before.content_mark());
     assert_eq!(stand.content(), before.content_key());
 }
 

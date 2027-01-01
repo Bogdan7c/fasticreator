@@ -33,7 +33,7 @@ pub const FORMAT_NAME: &str = "fasticreator-project";
 pub const FORMER_FORMAT_NAMES: [&str; 2] = ["fasticut-project", "opencut-project"];
 /// Версия, с которой пишется каждый файл; прочесть можно её и все прежние. Растёт, когда прежний
 /// редактор не прочёл бы новый файл или молча потерял бы его часть.
-pub const FORMAT_VERSION: u32 = 53;
+pub const FORMAT_VERSION: u32 = 54;
 // Расширение файла проекта.
 pub const FILE_EXTENSION: &str = "fcreator";
 // Прежние расширения остаются в фильтре открытия, новые файлы предлагаются только как .fcreator.
@@ -359,6 +359,12 @@ pub struct SourceFile {
     pub corrections: Vec<EffectFile>,
     // Путь к файлу материала. Отсутствие пути — это тоже состояние документа.
     pub path: Option<String>,
+    /// Примета содержимого: по ней видно, что под прежним именем лежит уже другой файл. В старых проектах её нет.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
+    /// Каким содержимое увидели впервые, если с тех пор оно стало другим.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_content: Option<String>,
 }
 
 // Потоки материала в файле.
