@@ -11,7 +11,7 @@ use crate::{
     model::window_view::WindowView,
     project_file::{
         Consent, CounterError, FileTrouble, NotStored, OwnFile, PreparedFile, ProjectRecord,
-        ProjectWriter, WriteError,
+        ProjectWriter, WorkMarks, WriteError,
     },
 };
 use kernel::{Cause, Host, ProjectSave, ProjectTurn};
@@ -48,6 +48,8 @@ pub(super) struct WholeSave {
     /// Все ветки, снятые разом.
     pub(super) begin: ProjectSave,
     pub(super) view: WindowView,
+    /// Какая работа в снимок вошла.
+    marks: WorkMarks,
     physics: PhysicsLeft,
     /// Собирают его один раз.
     ready: OnceLock<Ready>,
@@ -137,10 +139,15 @@ impl Saving {
 }
 
 impl WholeSave {
-    pub(super) const fn new(begin: ProjectSave, view: WindowView, physics: PhysicsLeft) -> Self {
+    pub(super) fn new(
+        begin: ProjectSave,
+        (view, marks): (WindowView, WorkMarks),
+        physics: PhysicsLeft,
+    ) -> Self {
         Self {
             begin,
             view,
+            marks,
             physics,
             ready: OnceLock::new(),
         }
@@ -159,7 +166,7 @@ impl WholeSave {
         self.ready.get_or_init(|| {
             let physics_left_at = self.physics.ask_the_disk();
             let record = ProjectRecord::of_project(&self.begin.snapshot, self.begin.identity);
-            let record = record.seen_as(self.view);
+            let record = record.seen_as(self.view).marked(&self.marks);
             let record = record.with_variants(&self.begin.variants);
             Ready {
                 text: PreparedFile::of(record.with_physics_left_at(&physics_left_at)),

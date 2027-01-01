@@ -22,7 +22,7 @@ use crate::{
     },
     preferences::{
         DetailSettings, DrawingSettings, FrameFormatSettings, FrameSnapSettings, RecordingSettings,
-        VoiceSettings,
+        UnsavedWorkSettings, VoiceSettings,
         described::{Limits, described},
     },
     saving::Autosaving,
@@ -289,6 +289,9 @@ described! {
         /// Запись движения рукой.
         #[setting(section::<RecordingSettings>())]
         pub recording: RecordingSettings,
+        /// Работа, которой нет в файле проекта.
+        #[setting(section::<UnsavedWorkSettings>())]
+        pub unsaved_work: UnsavedWorkSettings,
         /// Запись голоса.
         #[setting(section::<VoiceSettings>())]
         pub voice: VoiceSettings,
@@ -383,6 +386,7 @@ impl Default for WorkspaceSettings {
             templates: TemplateSettings::default(),
             pitch: PitchSettings::default(),
             recording: RecordingSettings::default(),
+            unsaved_work: UnsavedWorkSettings::default(),
             voice: VoiceSettings::default(),
             gaps: GapSettings::default(),
             tracking: TrackingSettings::default(),

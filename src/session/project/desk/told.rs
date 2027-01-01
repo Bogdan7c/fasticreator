@@ -1,5 +1,5 @@
 //! Общий язык стола и окна: о чём спрашивают человека, что он отвечает и чем кончилась работа с файлом. Слов здесь нет: их подбирает окно.
-use super::super::{Leaving, NotKept, ProjectFile};
+use super::super::{Leaving, NotKept, NotSafe, ProjectFile};
 use crate::{
     model::project::Project,
     project_file::{LoadError, WriteError},
@@ -66,6 +66,8 @@ pub enum SaveEvent {
     CopyStays { copy: PathBuf },
     /// Своей версии места в стороне не нашлось, поэтому открыта по-прежнему она.
     VersionNotKept { why: NotKept },
+    /// Работы нет в файле, и страховочную копию её положить некуда.
+    NoSafetyCopy { why: NotSafe },
     /// Файл не прочитан: открыт прежний проект.
     OpenFailed {
         path: PathBuf,

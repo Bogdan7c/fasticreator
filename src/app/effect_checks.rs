@@ -196,6 +196,8 @@ impl EditorApp {
         {
             assert!(std::time::Instant::now() < deadline, "проба не кончается");
             std::thread::sleep(Duration::from_millis(1));
+            // Кадр сначала читает новости: без этого готовую работу окно так и не назовёт готовой.
+            self.follow_others();
             self.follow_effect_trials();
         }
     }

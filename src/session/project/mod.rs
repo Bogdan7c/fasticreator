@@ -31,6 +31,7 @@ mod errands;
 mod file;
 mod home;
 mod in_time;
+mod lineage;
 mod names;
 mod places;
 mod queue;
@@ -42,7 +43,7 @@ pub mod slow_file;
 mod tests;
 mod tidying;
 
-pub use aside::{Leaving, LeftOver, PutAside};
+pub use aside::{Leaving, NotSafe, PutAside};
 pub use beside::Beside;
 pub use copies::{KeptCopy, NotKept, Work};
 pub use desk::{
@@ -54,7 +55,11 @@ pub use file::ProjectFile;
 pub use home::{Look, Next, NotBegun, ProjectHome, Reached};
 pub use in_time::{LOOKS_EVERY, in_time, within};
 pub use names::{ChosenFile, Destination, Spot, Wanted};
-pub use places::{LeftCopy, Lifetime, Lost, PLACE_ANSWERS_WITHIN, SafePlaces};
+#[cfg(test)]
+pub use places::Step;
+pub use places::{
+    LeftCopy, LeftOver, Lifetime, Lost, Offered, PLACE_ANSWERS_WITHIN, SafePlaces, Search,
+};
 pub use saving::{NotWritten, Saving, StoreError, write};
 pub use scribe::{Ended, Scribe, Told};
 

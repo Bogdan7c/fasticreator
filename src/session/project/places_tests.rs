@@ -6,7 +6,7 @@ use crate::{
     test_support::{DirectEdits as _, TempDir},
 };
 use kernel::{Moment, WorkVersion};
-use std::fs::File;
+use std::{fs::File, time::SystemTime};
 
 /// Работа с таким числом меток из проекта `former`.
 fn work(markers: u32, former: Option<&Path>) -> Work {
@@ -39,7 +39,7 @@ fn names(copies: &[PathBuf]) -> Vec<&str> {
 
 fn note_of(copy: &Path) -> PathBuf {
     let name = copy.file_name().unwrap().to_str().unwrap();
-    copy.with_file_name(format!(".{name}{NOTE}"))
+    copy.with_file_name(format!(".{name}.note"))
 }
 
 fn opened(copy: &Path) -> KeptCopy {
@@ -63,7 +63,7 @@ fn copies_do_not_replace_each_other_and_are_told_about_once() {
     assert_eq!(markers_in(second.path()), 2);
     let untold = places.untold(&[]);
     assert_eq!(names(&untold), ["Trip 2.fcreator", "Trip.fcreator"]);
-    KeptCopy::is_told(second.path());
+    KeptCopy::is_told(second.path()).unwrap();
     assert_eq!(names(&places.untold(&[])), ["Trip.fcreator"]);
     assert!(second.path().exists(), "сама копия остаётся");
     assert_eq!(opened(second.path()).former(), Some(film), "и помнит место");
@@ -97,8 +97,11 @@ fn a_copy_in_other_hands_is_left_alone() {
     let own = TempDir::new("copies-in-hands");
     let places = SafePlaces::within(own.path());
     let copy = places.keep_calmly(work(1, None)).unwrap();
+    // Окно, которое её положило, закрыли.
+    copy.let_go();
     let reader = opened(copy.path());
-    assert!(places.untold(&[]).is_empty(), "человек уже смотрит на неё");
+    let seen_beside = places.untold_now(&[]);
+    assert!(seen_beside.is_empty(), "человек уже смотрит на неё");
     copy.remove();
     assert_eq!(markers_in(copy.path()), 1);
     reader.let_go();
@@ -115,6 +118,7 @@ fn a_copy_that_cannot_be_removed_yet_is_not_forgotten() {
     let own = TempDir::new("copies-refused");
     let places = SafePlaces::within(own.path());
     let copy = places.keep_calmly(work(1, None)).unwrap();
+    copy.let_go();
     // На месте замка стоит папка: завести его негде.
     let name = copy.path().file_name().unwrap().to_str().unwrap();
     let lock = copy.path().with_file_name(format!(".{name}.lock"));
@@ -148,7 +152,7 @@ fn a_copy_goes_to_the_first_place_that_takes_it() {
     let beside = places.keep_calmly(work(1, Some(&film))).unwrap();
     assert_eq!(beside.path(), project.file("Trip (unsaved copy).fcreator"));
     assert_eq!(places.untold(&recent), [beside.path()]);
-    KeptCopy::is_told(beside.path());
+    KeptCopy::is_told(beside.path()).unwrap();
     close(&project);
     let last = places.keep_calmly(work(2, Some(&film))).unwrap();
     assert!(last.path().starts_with(shared.path()));
@@ -193,6 +197,7 @@ fn a_note_about_lost_work_is_found_and_read() {
         project: "Trip".to_owned(),
         why: "the disk is full".to_owned(),
         copy: None,
+        marks: WorkMarks::default(),
     };
     let note = places.note_lost(&lost).unwrap();
     assert_eq!(places.lost(), [(note.clone(), lost)]);
@@ -232,6 +237,7 @@ fn a_copy_that_outlived_the_restart_is_not_lost() {
         project: "Untitled".to_owned(),
         why: "the disk is full".to_owned(),
         copy: Some(copy.path().to_owned()),
+        marks: WorkMarks::default(),
     };
     let note = places.note_lost(&lost).unwrap();
     assert!(places.lost().is_empty() && !note.exists());

@@ -161,6 +161,8 @@ impl Prepare {
     /// Рассказывает планам то, что изменилось не в монтаже: окно могли и свернуть, а кадра от него не дождаться.
     fn keep_plans_fresh(&self, now: &Situation<'_>) -> Option<FilmStyle> {
         let known = &now.memory.ahead;
+        // Раньше просьб: отложенный отрезок прежнего проекта иначе заказали бы для нового.
+        known.opens(now.open.project);
         known.preparing.limits_cache(now.settings.media.cache.limit);
         let style = known.writes_with(&now.settings.ahead);
         let grown = now.memory.objects.masks().grown();
