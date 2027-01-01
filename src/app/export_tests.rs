@@ -338,7 +338,12 @@ fn a_consent_of_the_dialog_is_about_what_lay_there() {
         stage.press("Export video");
         assert_eq!(stage.started(), usize::from(!is_changed));
         if is_changed {
-            assert!(stage.sees("already exists"));
+            // О прежнем файле системное окно уже спросило, и под тем же именем теперь другой. А о появившемся не спрашивал никто.
+            assert!(stage.sees(if was_there {
+                "has changed since you were asked"
+            } else {
+                "already exists"
+            }));
             // Теперь человек о нём знает и соглашается явно.
             stage.press("Export video");
         }
@@ -685,7 +690,7 @@ fn follows(stage: &mut Stage, way: [Step; 3], changes: &mut usize) {
         } else {
             "listed.mp4"
         };
-        assert!(stage.sees(&format!("{name} already exists")), "{way:?}");
+        assert!(stage.sees(name), "{way:?}");
     }
 }
 
@@ -737,4 +742,41 @@ fn an_outcome_in_a_hidden_window_is_not_seen() {
         stage.input.frame(&mut stage.app, Vec::new());
     }
     assert_eq!(told(&stage), "", "строка видео была перед глазами");
+}
+
+/// Спросили о файле, а его тем временем переписали. Второй вопрос говорит об этом прямо: тот же самый текст выглядел бы так, будто кнопка не сработала.
+#[test]
+fn a_file_changed_after_the_question_is_named_as_changed() {
+    let mut stage = Stage::new();
+    std::fs::write(stage.file(), "первое").unwrap();
+    stage.press("Export video");
+    assert!(stage.sees("film.mp4 already exists. Export again to replace it."));
+    std::fs::write(stage.file(), "совсем другое").unwrap();
+    stage.press("Export video");
+    assert_eq!(stage.started(), 0);
+    assert!(stage.sees(
+        "film.mp4 has changed since you were asked about it. Export again to replace the new file."
+    ));
+    stage.press("Export video");
+    assert_eq!(stage.started(), 1);
+}
+
+/// Закрыли окно и открыли снова: предлагают выбранное, а не прежнее имя проекта. А другой проект начинает со своего.
+#[test]
+fn a_reopened_dialog_offers_what_was_chosen() {
+    let mut stage = Stage::new();
+    let reopen = |stage: &mut Stage| {
+        stage.press("Close");
+        stage.input.label(&mut stage.app, "Export");
+        stage.app.export_ui.told().unwrap().path.unwrap()
+    };
+    let chosen = stage.app.export_ui.told().unwrap().path.unwrap();
+    assert_eq!(reopen(&mut stage), chosen);
+    let twin = stage.app.document().clone();
+    stage.app.replace_document(twin, DocumentOrigin::New);
+    let offered = reopen(&mut stage);
+    assert!(
+        !offered.contains(stage.folder.path().to_str().unwrap()),
+        "{offered}"
+    );
 }

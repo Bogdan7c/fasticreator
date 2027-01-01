@@ -1,7 +1,7 @@
 //! Как делают то, что готовят впрок: одно дело и всё, чего не хватает монтажу, одно за другим.
 use super::{
     KnownAhead,
-    helper::{self, Done, Pace, Watch},
+    helper::{self, Done, Helper, MadeFrom, Pace, Watch},
     pieces::{Materials, Piece},
     told::totals_of,
     tries::not_written,
@@ -16,6 +16,7 @@ use crate::{
             timeline_of,
         },
         cache_gate::Writing,
+        cache_kind::CacheKind,
         helper_channel::{HelperFailure, Skipped},
         refusal::EngineRefusal,
         shelves::Shelves,
@@ -87,9 +88,9 @@ pub(super) enum Ended {
 
 /// Делает одно дело и рассказывает памяти, что вышло. Отказ — работу остановили.
 pub(super) fn do_one(
-    piece: &Arc<Piece>,
-    document: &Project,
+    (piece, document): (&Arc<Piece>, &Project),
     pace: Pace,
+    helper: &mut Helper,
     underway: &Underway<'_>,
     say: &mut dyn FnMut(f32),
 ) -> Result<Ended, Refusal> {
@@ -121,7 +122,12 @@ pub(super) fn do_one(
             known.preparing.did(share);
             say(share);
         };
-        let made = match helper::make(underway, &task, pace, &seen, &mut tell) {
+        let made_from = MadeFrom {
+            shelves: eras(piece.made_from().iter().copied(), underway),
+            masks: tools.objects.memory().masks().grown(),
+        };
+        helper.works_from(made_from, underway);
+        let made = match helper::make(underway, helper, &task, pace, &seen, &mut tell) {
             // Помощник не завёлся. Больше этого дела не просят, иначе за ним стояло бы всё остальное.
             Err(refusal) if refusal.reason.as_deref() == Some(reasons::HELPER_NOT_STARTED) => {
                 let failure = HelperFailure::from("The helper did not start".to_owned());
@@ -169,8 +175,12 @@ pub(super) fn do_one(
 
 /// Номера всех полок, до которых есть дело. Стали другими — их чистили.
 fn eras_of(piece: &Piece, underway: &Underway<'_>) -> Vec<u64> {
-    let gates = &underway.tools().ahead.gates;
     let shelves = piece.made_from().iter().copied().chain(piece.shelf());
+    eras(shelves, underway)
+}
+
+fn eras(shelves: impl Iterator<Item = CacheKind>, underway: &Underway<'_>) -> Vec<u64> {
+    let gates = &underway.tools().ahead.gates;
     shelves.map(|shelf| gates.era(shelf)).collect()
 }
 
@@ -386,7 +396,14 @@ impl<'a> Work<'a> {
             tried.insert(piece.key());
             let piece = Arc::new(piece);
             // О неудаче помнит план, а остальным делам она не мешает.
-            let _ = do_one(&piece, self.document, Pace::ASKED, self.underway, &mut say)?;
+            let mut helper = Helper::default();
+            let _ = do_one(
+                (&piece, self.document),
+                Pace::ASKED,
+                &mut helper,
+                self.underway,
+                &mut say,
+            )?;
         }
     }
 

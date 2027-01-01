@@ -43,6 +43,12 @@ fn words_of(
             "Prepared the montage for playback",
             "prepare the montage for playback",
         ),
+        "physics.keep" => ("Kept the calculated physics", "keep the calculated physics"),
+        "physics.forget" => ("Removed the kept physics", "remove the kept physics"),
+        "physics.move" => (
+            "Brought the kept physics to the project file",
+            "bring the kept physics to the project file",
+        ),
         "sound.hear" => ("Listened to a sound", "listen to a sound"),
         "cache.forget" => (
             "Called off a part waiting to be prepared",

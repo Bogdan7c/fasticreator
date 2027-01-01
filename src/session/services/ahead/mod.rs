@@ -13,6 +13,7 @@
 //! | [`pace`], [`stopwatch`] | Сколько ждать прибавления деталей |
 //! | [`turns`] | Чья очередь к помощнику кеша и что мешает готовить впрок |
 //! | [`films`] | Что известно о записи плёнок кеша |
+//! | [`physics`] | Физика файлом: `physics.keep`, `physics.forget`, `physics.move` и чтение `physics.kept` |
 //! | [`helper`] | Помощник кеша: когда ему начинать, когда замереть и когда уйти |
 //! | [`nurse`] | Помощник движка под присмотром ряда |
 //!
@@ -25,6 +26,7 @@ pub mod making;
 pub mod measure;
 mod nurse;
 pub mod pace;
+pub mod physics;
 pub mod pieces;
 pub mod postponed;
 pub mod prepare;
@@ -42,11 +44,13 @@ use crate::{
         cache_gate::CacheGates,
         cache_kind::CacheKind,
     },
+    model::{knowledge::Knowledge, project::Project},
     session::works::{Served, attention::Attention, underway::Underway},
 };
 use kernel::ProjectTurn;
 use media_engine::playback::Wake;
-use protocol::Refusal;
+use physics::{place::Homestead, recorder::Recorder};
+use protocol::{Place, Refusal};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -55,7 +59,7 @@ use std::{
 
 pub(super) fn all() -> Vec<Served> {
     let urgent = turns::Urgent::default();
-    vec![
+    let mut all = vec![
         Served::by(effects::Check::default()),
         Served::by(measure::Measure {
             urgent: urgent.clone(),
@@ -65,15 +69,32 @@ pub(super) fn all() -> Vec<Served> {
         }),
         Served::by(prepare::Prepare::beside(urgent)),
         Served::by(postponed::Forget),
-    ]
+    ];
+    all.extend(physics::all());
+    all
+}
+
+/// Монтаж, каким его видно из этого места.
+fn seen_from(document: &Project, knowledge: &Knowledge, from: &Place) -> Result<Project, Refusal> {
+    let place = operations::place_of(from).map_err(Refusal::from)?;
+    let seen = document.seen_from(place, knowledge);
+    seen.map_err(|gone| operations::fault_of_place(gone).into())
 }
 
 /// Кто пробует эффекты. Судью заводят на работу: итог зависит от видеокарты, а она бывает и своя, и окна.
 pub type Judging = Arc<dyn Fn(&Underway<'_>) -> Result<Box<dyn Judge>, Refusal> + Send + Sync>;
 
-/// Кто пишет плёнки кеша. Настоящий исполнитель — отдельный процесс, и живёт он не дольше одного дела.
-pub type Making =
-    Arc<dyn Fn(&CacheTask, &dyn Minder, &mut dyn FnMut(f32)) -> Result<(), Stop> + Send + Sync>;
+/// Кто пишет плёнки кеша. Настоящий исполнитель — отдельный процесс.
+pub type Making = Arc<
+    dyn Fn(
+            &CacheTask,
+            &mut cache_making::Helper,
+            &dyn Minder,
+            &mut dyn FnMut(f32),
+        ) -> Result<(), Stop>
+        + Send
+        + Sync,
+>;
 
 /// Память служб этой папки: ни диска, ни видеокарты в ней нет. Копия — о том же самом.
 #[derive(Clone)]
@@ -92,6 +113,8 @@ pub struct KnownAhead {
     pub detail_pace: pace::KnownDetailPace,
     /// За что помощник уже взялся и что ему мешает.
     pub preparing: turns::Preparing,
+    /// Какая физика уже лежит файлом и что с ней делают.
+    pub physics: physics::known::KnownPhysics,
     /// Просьбы, которым сейчас не хватает места в кеше или чужой работы.
     pub postponed: postponed::Postponed,
     /// О каком проекте всё это.
@@ -110,6 +133,7 @@ impl KnownAhead {
             frames,
             detail_pace: pace::KnownDetailPace::default(),
             preparing: turns::Preparing::default(),
+            physics: physics::known::KnownPhysics::default(),
             postponed: postponed::Postponed::default(),
             opened: Arc::default(),
             replaced: Arc::default(),
@@ -131,6 +155,7 @@ impl KnownAhead {
             self.footage.forget_project();
             self.frames.forget_project();
             self.postponed.forget();
+            self.physics.forget_problem();
         }
     }
 
@@ -168,6 +193,7 @@ impl KnownAhead {
         self.proxies.calls(Arc::clone(wake));
         self.footage.calls(Arc::clone(wake));
         self.frames.calls(Arc::clone(wake));
+        self.physics.calls(Arc::clone(wake));
     }
 
     /// Файл переписали под прежним именем: что посчитали и что не вышло по прежнему, к нему не относится. Планы составят заново.
@@ -218,8 +244,7 @@ impl KnownAhead {
             | CacheKind::Covers
             | CacheKind::CameraMotion
             | CacheKind::Edges
-            | CacheKind::Transcripts
-            | CacheKind::Physics => {}
+            | CacheKind::Transcripts => {}
         }
     }
 }
@@ -229,6 +254,7 @@ impl KnownAhead {
 pub struct Makers {
     pub judging: Judging,
     pub making: Making,
+    pub recorder: Recorder,
 }
 
 impl Makers {
@@ -236,7 +262,8 @@ impl Makers {
     pub fn of_helpers() -> Self {
         Self {
             judging: judging_by_helpers(),
-            making: Arc::new(cache_making::make),
+            making: Arc::new(|task, helper, minder, say| helper.make(task, minder, say)),
+            recorder: physics::recorder::by_the_works(),
         }
     }
 }
@@ -246,16 +273,21 @@ impl Makers {
 pub struct Ahead {
     pub(super) judging: Judging,
     pub(super) making: Making,
+    /// Кто считает физику и пишет её в файл.
+    pub(super) recorder: Recorder,
+    /// Чья папка рядом с проектом и на что он ссылается.
+    pub(super) place: Arc<dyn Homestead>,
     /// Как запись в кеш расходится с его очисткой.
     pub gates: CacheGates,
     pub known: KnownAhead,
 }
 
 impl Ahead {
-    /// `gates` — те же полки кеша, что у остальных служб: очищают их у всех сразу. `attention` будит того, кто решает, чего службам не хватает: по документу всего не узнать.
+    /// `place` — папка рядом с проектом: чья она, знает тот, кто держит его файл. `gates` — те же полки кеша, что у остальных служб: очищают их у всех сразу. `attention` будит того, кто решает, чего службам не хватает: по документу всего не узнать.
     pub fn new(
         makers: Makers,
         (proxies, frames): (KnownProxies, KnownFrames),
+        place: Arc<dyn Homestead>,
         gates: &CacheGates,
         attention: &Attention,
     ) -> Self {
@@ -263,22 +295,25 @@ impl Ahead {
         let attention = attention.clone();
         let stir: Wake = Arc::new(move || attention.stir());
         known.calls(&stir);
-        let Makers { judging, making } = makers;
+        let Makers {
+            judging,
+            making,
+            recorder,
+        } = makers;
         Self {
             judging,
             making,
+            recorder,
+            place,
             gates: gates.clone(),
             known,
         }
     }
 
-    /// С настоящими помощниками.
-    pub fn of_helpers(
-        known: (KnownProxies, KnownFrames),
-        gates: &CacheGates,
-        attention: &Attention,
-    ) -> Self {
-        Self::new(Makers::of_helpers(), known, gates, attention)
+    /// Те же службы, но рядом с проектом хозяйничает этот.
+    #[cfg(test)]
+    pub fn living_at(self, place: Arc<dyn Homestead>) -> Self {
+        Self { place, ..self }
     }
 }
 

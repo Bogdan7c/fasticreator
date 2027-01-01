@@ -42,6 +42,21 @@ impl FileLock {
         at_sibling(path, |beside| Self::take_at(&beside, path))
     }
 
+    /// Держит ли файл кто-нибудь прямо сейчас. Сам его не занимает и ничего рядом не заводит: нет соседнего файла — нет и хозяина. Не узнать — считают, что держит.
+    pub fn is_taken(path: &Path) -> bool {
+        let asked = at_sibling(path, |beside| match File::open(beside) {
+            // После падения файл остаётся, но никого не держит.
+            Ok(file) => Ok(matches!(
+                file.try_lock_shared(),
+                Err(TryLockError::WouldBlock)
+            )),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+            Err(error) if error.kind() == ErrorKind::PermissionDenied => Ok(true),
+            Err(error) => Err(NoLock::Unavailable(error)),
+        });
+        asked.unwrap_or(false)
+    }
+
     /// То же под названным именем соседнего файла.
     fn take_at(beside: &Path, path: &Path) -> Result<Self, NoLock> {
         let mut refused = None;
@@ -223,7 +238,10 @@ mod tests {
     use crate::test_support::TempDir;
 
     fn is_taken(path: &Path) -> bool {
-        matches!(FileLock::take(path), Err(NoLock::Taken))
+        let is_told = FileLock::is_taken(path);
+        let is_refused = matches!(FileLock::take(path), Err(NoLock::Taken));
+        assert_eq!(is_told, is_refused, "ответ и отказ говорят одно");
+        is_refused
     }
 
     /// Где лежит замок файла с обычным именем.

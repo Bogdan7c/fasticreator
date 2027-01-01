@@ -10,6 +10,7 @@ use crate::{
         services::ahead::{
             Ahead, Makers,
             effects::{CHECK, CheckInput, TRIALS},
+            physics::place::NoHome,
         },
         works::fake::{judging, titled_film},
     },
@@ -36,6 +37,7 @@ impl Bench {
             tools.ahead = Ahead::new(
                 makers,
                 (KnownProxies::absent(), KnownFrames::absent()),
+                Arc::new(NoHome),
                 &tools.ahead.gates,
                 &tools.attention,
             );

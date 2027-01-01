@@ -70,6 +70,7 @@ pub fn blank(document: &Project) -> Result<Blanked, WriteError> {
         view: None,
         project: project_file(document, None),
         variants: None,
+        physics_left_at: Vec::new(),
     };
     let blanked = envelope
         .serialize(Blanking::of(&RefCell::default(), ""))

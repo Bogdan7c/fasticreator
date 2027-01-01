@@ -150,6 +150,7 @@ path.shift	ещё не сделано
 pattern.edit_notes	ещё не сделано
 physics.fasten	ещё не сделано
 physics.grip	ещё не сделано
+physics.move	нет пути в окне
 physics.remove	ещё не сделано
 physics.return_from_keys	ещё не сделано
 physics.set	ещё не сделано
@@ -171,7 +172,6 @@ project.open	ещё не сделано
 project.save	ещё не сделано
 project.save_as	ещё не сделано
 project.set	ещё не сделано
-proxy.try	ещё не сделано
 settings.reset	ещё не сделано
 shape.become	ещё не сделано
 shape.reset	ещё не сделано

@@ -73,7 +73,7 @@ pub struct Shelves {
     pub clean: CleanShelf,
     /// Файлы с прибавленными деталями. Размер и качество каждый клип выбирает сам.
     pub detail: DetailShelf,
-    /// Физика, посчитанная впрок или закреплённая за проектом.
+    /// Физика, закреплённая за проектом.
     pub physics: KeptShelf,
     /// Собранные графы звука. На диске они не лежат.
     pub sounds: SoundGraphs,
@@ -91,7 +91,7 @@ impl Shelves {
             smooth: looks.smooth.shelf(),
             clean: clean_shelf(looks.noise),
             detail: detail_shelf(looks.detail),
-            physics: KeptShelf::of_system(),
+            physics: KeptShelf::default(),
             sounds: SoundGraphs::on_processor(SoundChoices::default()),
         }
     }
@@ -135,10 +135,7 @@ impl Shelves {
     ) -> Self {
         Self {
             recipe: Arc::new(recipe),
-            physics: KeptShelf {
-                beside_project: kept_physics,
-                ..KeptShelf::of_system()
-            },
+            physics: KeptShelf::beside(kept_physics),
             ..Self::of_system(looks)
         }
     }
@@ -165,10 +162,7 @@ impl Shelves {
             cutouts: CutoutShelf::new(folder.join(CUTOUTS_FOLDER)),
             recipe: Arc::default(),
             steadied: ReadyPaths::default(),
-            physics: KeptShelf {
-                beside_project: None,
-                cache: Some(folder.join(CacheKind::Physics.folder())),
-            },
+            physics: KeptShelf::default(),
             sounds: SoundGraphs::on_processor(SoundChoices::default()),
             clean: CleanShelf::open(folder.join(CLEAN_FOLDER), looks.noise),
             detail: DetailShelf::open(folder.join(DETAIL_FOLDER), looks.detail),

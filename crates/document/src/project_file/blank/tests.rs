@@ -103,8 +103,11 @@ fn a_new_field_does_not_pass_until_it_is_allowed() {
 
 /// Поля, которых в строении нет нарочно. Новому полю проекта место либо здесь, либо в белом списке.
 const LEFT_OUT: &[(&str, &[&str])] = &[
-    // Личность проекта, вид окна и соседние ветки к одному монтажу не относятся.
-    ("FileEnvelope", &["identity", "view", "variants"]),
+    // Личность проекта, вид окна, соседние ветки и место прежнего файла к одному монтажу не относятся.
+    (
+        "FileEnvelope",
+        &["identity", "view", "variants", "physics_left_at"],
+    ),
     ("IdentityFile", &["id", "copied_from"]),
     ("ViewFile", &["preview_quality"]),
     // Поправки кистью — это готовый силуэт.

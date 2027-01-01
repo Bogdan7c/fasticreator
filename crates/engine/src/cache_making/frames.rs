@@ -4,7 +4,7 @@ use super::{
     task::{FramesTask, OpenMontage, WeighTask},
 };
 use crate::{
-    broken_physics::PhysicsGuard,
+    broken_physics::{PhysicsGuard, PhysicsWatch},
     frame_costs::{Footage, FrameCosts, SeenAs},
     frame_look::FrameLook,
     helper_channel::Skipped,
@@ -17,18 +17,88 @@ use crate::{
 };
 use media_engine::{
     Gpu,
-    stacks::{ShownAs, StackGrid, StackShelf, Survey, SurveyedPart, make_stack, weigh_parts},
+    stacks::{ShownAs, StackGrid, StackMaker, StackShelf, Survey, SurveyedPart, weigh_parts},
+    time::{MediaTime, TICKS_PER_SECOND},
     timeline::{PixelSize, Timeline},
 };
-use std::sync::{Arc, atomic::AtomicBool};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
-pub fn make(
+/// Всё, что помощник держит, пока рисует отрезок: монтаж вместе с падениями, которые для него посчитаны, и один кодер на все куски. Состояние тел живёт в видеопамяти, и пока оно цело,
+/// следующий кусок рисуют без нового счёта.
+pub(super) struct Studio {
+    // Порядок важен: сперва кодер, потом читатели файлов, потом сам монтаж.
+    maker: StackMaker,
+    montage: WholeMontage,
+    /// Первый кусок. Остальные обязаны лечь на ту же катушку.
+    first: FramesTask,
+}
+
+impl Studio {
+    pub(super) fn of<'a>(
+        gpu: &Gpu,
+        task: &FramesTask,
+        kept: &'a mut Option<Self>,
+        orders: &Orders,
+    ) -> Result<&'a mut Self, Failure> {
+        let studio = match kept {
+            Some(studio) => studio,
+            None => kept.insert(Self {
+                // Кодер — прежде всего: монтаж собирают вместе с физикой, а она открывает видео сама, чтобы снять силуэты.
+                maker: StackMaker::open(gpu, task.size(), task.style)?,
+                montage: assembled(gpu, &task.montage, orders)?,
+                first: task.clone(),
+            }),
+        };
+        if studio.first.shares_a_coder_with(task) {
+            Ok(studio)
+        } else {
+            // Второй кодер здесь не открывают никогда: просить об этом должны были другого помощника.
+            Err("This helper is busy with another film.".to_owned().into())
+        }
+    }
+
+    /// Закрывает кодер раньше, чем закроются читатели файлов.
+    pub(super) fn finish(self) -> Result<(), Failure> {
+        let Self { maker, montage, .. } = self;
+        let finished = maker.finish();
+        drop(montage);
+        Ok(finished?)
+    }
+
+    /// То же, но пишет процессор.
+    #[cfg(test)]
+    pub(super) fn plain(gpu: &Gpu, task: &FramesTask, orders: &Orders) -> Result<Self, Failure> {
+        Ok(Self {
+            maker: StackMaker::plain(gpu, task.size(), task.style, "ffv1")?,
+            montage: assembled(gpu, &task.montage, orders)?,
+            first: task.clone(),
+        })
+    }
+
+    /// Посчитана ли физика этого куска.
+    #[cfg(test)]
+    pub(super) fn is_counted(&self, part: i64) -> bool {
+        let timeline = &self.montage.timeline;
+        let part = StackGrid::of(timeline).range(part, timeline.duration);
+        self.montage.physics_over(part).is_counted()
+    }
+}
+
+/// `kept` — чем рисовали прошлый кусок.
+pub(super) fn make(
     gpu: &Gpu,
     task: &FramesTask,
+    kept: &mut Option<Studio>,
     orders: &Orders,
     report: &mut dyn FnMut(f32),
 ) -> Result<(), Failure> {
-    let montage = montage_of(gpu, &task.montage, &orders.is_cancelled)?;
+    let Studio { maker, montage, .. } = Studio::of(gpu, task, kept, orders)?;
     let timeline = &montage.timeline;
     let print = match task.print() {
         Some(print) => print,
@@ -50,9 +120,10 @@ pub fn make(
     let part = StackGrid::of(timeline).range(order.part, timeline.duration);
     let physics = montage.physics_over(part);
     let cancel = &orders.is_cancelled;
+    wait_for_fall(&physics, cancel, report);
     // Кадр, где предметы повисли, лежал бы на полке и после того, как причина исчезла.
     let mut guard = PhysicsGuard::new(&physics, cancel);
-    let made = make_stack(gpu, &shelf, timeline, &order, cancel, &mut |done| {
+    let made = maker.make(&shelf, timeline, &order, cancel, &mut |done| {
         if guard.may_go_on() {
             report(done);
         }
@@ -63,6 +134,26 @@ pub fn make(
     Ok(made?)
 }
 
+/// Столько секунд падения — уже признак, что расчёт идёт.
+const COUNTED_STEP: MediaTime = MediaTime::from_ticks(TICKS_PER_SECOND);
+/// Как часто на него смотрят.
+const LOOKS_EVERY: Duration = Duration::from_millis(20);
+
+/// Ждёт падения, на котором стоит кусок. Первый же кадр ждал бы его и сам, но молча: в конце долгого падения это минуты, и помощника сочли бы зависшим. Здесь он подаёт голос, пока
+/// расчёт продвигается.
+fn wait_for_fall(physics: &PhysicsWatch, cancel: &AtomicBool, report: &mut dyn FnMut(f32)) {
+    let mut reached = MediaTime::ZERO;
+    while !physics.is_counted() && !cancel.load(Ordering::Relaxed) {
+        let next = reached.saturating_add(COUNTED_STEP);
+        if physics.is_counted_until(next) {
+            reached = next;
+            report(0.0);
+        } else {
+            std::thread::sleep(LOOKS_EVERY);
+        }
+    }
+}
+
 /// Кладёт цены туда, где их ждёт окно.
 pub(super) fn weigh(
     gpu: &Gpu,
@@ -70,7 +161,7 @@ pub(super) fn weigh(
     orders: &Orders,
     report: &mut dyn FnMut(f32),
 ) -> Result<(), Failure> {
-    let timeline = timeline_of(gpu, &task.montage, &orders.is_cancelled)?;
+    let timeline = timeline_of(gpu, &task.montage, orders)?;
     let survey = Survey::of(&timeline);
     let mut costs = FrameCosts::of_card(&gpu.card());
     let shown = ShownAs {
@@ -108,22 +199,23 @@ pub(super) fn weigh(
 pub(super) fn timeline_of(
     gpu: &Gpu,
     montage: &OpenMontage,
-    cancel: &AtomicBool,
+    orders: &Orders,
 ) -> Result<Timeline, Failure> {
-    montage_of(gpu, montage, cancel).map(|whole| whole.timeline)
+    assembled(gpu, montage, orders).map(|whole| whole.timeline)
 }
 
 /// Тот же монтаж, что собрало окно. Чего на диске ещё нет, того нет и в кадре: тогда отпечаток не
 /// сойдётся, и работа не начнётся.
-fn montage_of(
+pub(super) fn assembled(
     gpu: &Gpu,
     montage: &OpenMontage,
-    cancel: &AtomicBool,
+    orders: &Orders,
 ) -> Result<WholeMontage, Failure> {
     let solids = SolidsWorks::new(gpu.clone(), Arc::new(|| {})).map_err(|error| {
         eprintln!("cache: физика не завелась: {error}");
         Failure::Broken(EngineRefusal::Physics.into())
     })?;
+    orders.rule(solids.valve());
     let whole = WholeMontage::assemble(Assembly {
         gpu,
         project: montage.project()?,
@@ -133,11 +225,15 @@ fn montage_of(
         purpose: Purpose::Final,
         // Звука в этих роликах нет.
         show: Show::Picture(FrameLook::Finished),
-        cancel,
+        cancel: &orders.is_cancelled,
         because: trace::Causes::UNKNOWN,
     });
     Ok(whole.map_err(|error| error.to_string())?)
 }
+
+#[cfg(test)]
+#[path = "studio_tests.rs"]
+mod studio_tests;
 
 #[cfg(test)]
 mod tests {
@@ -156,11 +252,8 @@ mod tests {
         shelves::{FootageLooks, Shelves},
         timeline::build_timeline,
     };
-    use media_engine::{
-        render::{FrameRenderer, RenderPace},
-        time::MediaTime,
-    };
-    use std::time::{Duration, Instant};
+    use media_engine::render::{FrameRenderer, RenderPace};
+    use std::time::Instant;
 
     fn survey(project: &Project) -> Survey {
         let plan = PlaybackPlan::snapshot(project).unwrap();
@@ -184,7 +277,7 @@ mod tests {
             let handed = OpenMontage::of(project, window).unwrap();
             let text = serde_json::to_string(&handed).unwrap();
             let heard: OpenMontage = serde_json::from_str(&text).unwrap();
-            let timeline = timeline_of(&gpu, &heard, &AtomicBool::new(false)).unwrap();
+            let timeline = timeline_of(&gpu, &heard, &Orders::default()).unwrap();
             (timeline, heard.shelves())
         });
     }
@@ -281,7 +374,7 @@ mod tests {
         let montage =
             OpenMontage::of(&project, &Shelves::of_system(FootageLooks::usual())).unwrap();
         let gpu = media_engine::test_support::gpu();
-        let timeline = timeline_of(&gpu, &montage, &AtomicBool::new(false));
+        let timeline = timeline_of(&gpu, &montage, &Orders::default());
         let Ok(timeline) = timeline else {
             panic!("монтаж не собрался");
         };
@@ -320,7 +413,7 @@ mod tests {
         let montage =
             OpenMontage::of(&project, &Shelves::of_system(FootageLooks::usual())).unwrap();
         let gpu = media_engine::test_support::gpu();
-        let Ok(timeline) = timeline_of(&gpu, &montage, &AtomicBool::new(false)) else {
+        let Ok(timeline) = timeline_of(&gpu, &montage, &Orders::default()) else {
             panic!("монтаж не собрался");
         };
         let timeline = Arc::new(timeline);

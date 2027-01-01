@@ -633,7 +633,7 @@ impl Craft for Beats {
 | `edit_directly` | расчёт для проекта и его правка | `masks.cut_out`, `tracking.surface.cover`, `tracking.object.search`, `tracking.object.repair`, `stabilize.study`, `voice.clean`, `sound.balance`, `project.new` |
 | `edit_directly`, `read_content` | расчёт, чей итог — содержимое | `speech.transcribe` |
 | `edit_directly`, `read_frames` | расчёт по кадрам, чей итог — правка | `color.match` |
-| `edit_directly`, `read_files` | берут файл в проект | `media.import`, `drawing.import`, `drawing.refresh`, `table.import`, `table.refresh`, `media.source.relink`, `project.open` |
+| `edit_directly`, `read_files` | берут файл в проект | `media.import`, `drawing.import`, `drawing.refresh`, `table.import`, `table.refresh`, `media.source.relink`, `media.source.renew`, `project.open` |
 | — | остановка своего | `job.cancel`, `speech.stop`, `voice.stop`, `cache.forget` |
 | `read_content` | услышать самому | `sound.hear` |
 | `engineering` | копии, пробы и кеш | `cache.prepare`, `cache.measure`, `cache.clear`, `cache.tidy`, `proxy.try` |
@@ -644,6 +644,7 @@ impl Craft for Beats {
 | `merge`, `read_project` | принять ветку | `variant.accept` |
 | `save_project` | сохранить | `project.save` |
 | `save_project`, `write_files` | сохранить как | `project.save_as` |
+| `save_project`, `write_files` | физика файлом рядом с проектом | `physics.keep`, `physics.forget`, `physics.move` |
 | `export`, `write_files` | вывести видео | `export.video`, `export.retry` |
 | `read_content`, `write_files` | вывести субтитры | `captions.export` |
 | `read_deep`, `engineering` | снять эпизод | `diagnostics.capture` |
@@ -654,7 +655,7 @@ impl Craft for Beats {
 | `change_shelves` | личные полки | `shelf.put`, `shelf.rename`, `shelf.remove`, `shelf.import`, `shelf.export` |
 | `microphone`, `edit_directly` | записать голос: дубль встаёт на монтаж | `voice.record` |
 | `microphone`, `read_files` | найти недописанные записи голоса | `voice.find_unfinished` |
-| `microphone`, `write_files` | дописать недописанную | `voice.restore` |
+| `microphone`, `write_files` | дописать недописанную или убрать в корзину | `voice.restore`, `voice.discard` |
 | `control_playback` | плеер и указка | `window.point_at`, `player.play`, `player.pause`, `player.seek` |
 
 **Роль, подключение, сессия.** Откуда берутся слова, которые складывает таблица.
