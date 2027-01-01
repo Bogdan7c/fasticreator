@@ -170,7 +170,7 @@ impl EditorApp {
         })
     }
 
-    fn search_under_hand(&mut self, context: &egui::Context) {
+    pub(super) fn search_under_hand(&mut self, context: &egui::Context) {
         if self.is_aiming() {
             return;
         }

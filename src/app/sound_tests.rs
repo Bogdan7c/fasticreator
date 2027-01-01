@@ -4,7 +4,7 @@ use super::EditorApp;
 use super::compound_tests::double_click;
 use super::editing_tests::{PRIMARY, Window, seconds};
 use super::random_edits_tests::drag;
-use crate::editor::{CompoundEdit, EditorCommand};
+use crate::editor::{CompoundEdit, EditorAction, EditorCommand};
 use crate::model::ids::TrackId;
 use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
 use crate::model::project::{
@@ -695,6 +695,30 @@ fn a_minimized_window_still_gets_its_balance() {
     wait_for_balance(&mut window);
     let said = window.app().state.last_notice.clone().unwrap();
     assert!(said.starts_with("Sound balanced at -1"), "{said}");
+}
+
+/// Окно потеряло фокус посреди перетаскивания, и кадров у него больше нет: отпускания кнопки никто не увидит. Перетаскивание кончают без кадра, и посчитанное ложится.
+#[test]
+fn a_drag_the_window_lost_does_not_hold_the_balance_back() {
+    let mut window = window();
+    let voice = add_real_voice(&mut window);
+    let master = |app: &mut EditorApp| app.controller.stored_document().settings().audio().master();
+    let before = master(window.app());
+    let host = window.app().controller.host().clone();
+    // Посчитанное ждёт, пока разрешат править: рука возьмётся за громкость раньше, чем оно ляжет.
+    host.refuse_edits(kernel::NoEdits::Ending);
+    window.app().balance_sound(LoudnessTarget::Podcast);
+    let state = TrackState::Volume(Volume::from_db(-9.0));
+    let command = EditorCommand::SetTrackState {
+        track: voice,
+        state,
+    };
+    let drag = vec![EditorAction::BeginGesture, EditorAction::Preview(command)];
+    window.app().apply_actions(drag);
+    host.accept_edits(kernel::NoEdits::Ending);
+    window.app().finish_abandoned_drag();
+    assert!(!window.app().controller.gesture_active());
+    window.wait_while_minimized("баланса", |app| master(app) != before);
 }
 
 /// Во время расчёта заглянули в составной клип: баланс ложится на весь монтаж, а человек остаётся там, где был.

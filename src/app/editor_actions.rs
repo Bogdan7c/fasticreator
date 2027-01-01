@@ -8,6 +8,7 @@ use crate::editor::{EditorAction, EditorCommand};
 use crate::model::ids::ClipId;
 use crate::model::project::{Clip, ClipClipboard, GapPolicy};
 use crate::model::time::TimeSpan;
+use crate::state::canvas::CanvasMode;
 use crate::state::player::TransportAction;
 pub(crate) use crate::ui::editor_request::EditorActionRequest;
 use crate::ui::editor_request::{KeyboardOwner, collect_shortcuts};
@@ -117,6 +118,15 @@ impl EditorApp {
     /// Принимает открытую обрезку, как кнопка Apply.
     pub(super) fn finish_open_crop(&mut self) {
         if self.state.canvas.crop_subject().is_some() {
+            self.apply_actions(vec![EditorAction::CommitGesture]);
+        }
+    }
+
+    /// Подтверждает перетаскивание, которое больше некому закончить: кнопку отпустили мимо панели, окно потеряло фокус или пропало с экрана. Итоги работ, которые ждут руку,
+    /// после этого ложатся. Открытый Crop не трогают: это правка в несколько кадров, и кончают её только Apply, Cancel и Escape.
+    pub(crate) fn finish_abandoned_drag(&mut self) {
+        let is_cropping = self.state.canvas.mode() == CanvasMode::Crop;
+        if self.controller.gesture_active() && !is_cropping {
             self.apply_actions(vec![EditorAction::CommitGesture]);
         }
     }

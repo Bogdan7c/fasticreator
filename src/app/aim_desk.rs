@@ -105,16 +105,20 @@ impl EditorApp {
         self.state.aim.hand().is_some()
     }
 
-    /// Раз в кадр: ищет цели под рукой, ставит брошенное и следит, как его устраивают.
-    pub(super) fn follow_aim(&mut self) {
-        let settings = &self.workspace.settings().tracking;
-        self.state.aim.prefers_surfaces = settings.prefers_surfaces;
+    /// Ставит то, что отпустили над картинкой: цели под рукой найдены к этому же кадру.
+    pub(super) fn place_released_cargo(&mut self) {
         if let Some(hand) = self.state.aim.take_released() {
             match hand.cargo {
                 Cargo::Effect(entry) => self.drop_effect(entry, hand),
                 Cargo::Text(_) | Cargo::Picture(_) => self.drop_clip(hand),
             }
         }
+    }
+
+    /// Раз в кадр: ищет цели под рукой и следит, как устраивают брошенное.
+    pub(super) fn follow_aim(&mut self) {
+        let settings = &self.workspace.settings().tracking;
+        self.state.aim.prefers_surfaces = settings.prefers_surfaces;
         self.follow_drops();
         // Под едущим плеером картинка всё время новая.
         let hand = self.state.aim.hand();

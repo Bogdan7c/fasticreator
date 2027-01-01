@@ -9,6 +9,8 @@ use protocol::VariantId;
 const CALM: Duration = Duration::from_millis(250);
 /// За это время повтор обязан был бы начаться.
 const LONG_ENOUGH: Duration = Duration::from_millis(700);
+/// Названный срок повтора — три секунды. Столько ждут с запасом на занятую машину.
+const WELL_PAST_PATIENCE: Duration = Duration::from_secs(30);
 
 const IN_MAIN: Pursuit = Pursuit {
     variant: VariantId::MAIN,
@@ -32,6 +34,12 @@ impl Customer<'_> {
     }
 }
 
+/// Номер работы, которая стоит за билетом: служба берётся за дело раньше, чем он его узнаёт.
+fn placed_job(ticket: &Ticket) -> JobId {
+    until("номера работы", || ticket.job().is_some());
+    ticket.job().unwrap()
+}
+
 fn louder(bench: &Bench, db: f64) {
     bench.person(EditorCommand::SetTrackState {
         track: bench.track,
@@ -47,7 +55,7 @@ fn the_same_is_asked_again_about_the_present_montage() {
     let customer = Customer::of(&bench);
     let pursued = customer.stands_on(DRAW, json!({}));
     bench.draws.wait_for_work();
-    let first = pursued.job().unwrap();
+    let first = placed_job(&pursued);
     louder(&bench, -3.0);
     bench.draws.open();
     until("конца первой", || {
@@ -122,6 +130,35 @@ fn drags_without_a_stop() -> bool {
     is_steady
 }
 
+/// Постороннее правят без перерыва, чаще, чем длится покой: другая программа ставит метки. Устаревшую работу всё равно делают заново — её откладывают не дольше названного
+/// срока, — и итог ложится, не дожидаясь, пока метки перестанут ставить.
+#[test]
+fn edits_without_a_pause_do_not_put_the_repeat_off_forever() {
+    let bench = Bench::new();
+    let customer = Customer::of(&bench);
+    let pursued = customer.stands_on(DRAW, json!({}));
+    bench.draws.wait_for_work();
+    let first = placed_job(&pursued);
+    louder(&bench, -3.0);
+    let mut milliseconds = 0;
+    let mut marks = || {
+        milliseconds += 40;
+        let at = Time::try_from_secs_f64(f64::from(milliseconds) / 1_000.0).unwrap();
+        bench.person(EditorCommand::AddMarker { at });
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    marks();
+    bench.draws.open();
+    let until_then = Instant::now() + WELL_PAST_PATIENCE;
+    while !customer.state(&pursued).is_over() {
+        assert!(Instant::now() < until_then, "повтора так и не было");
+        marks();
+    }
+    let end = customer.state(&pursued);
+    assert!(matches!(end, JobState::Done { .. }), "{end:?}");
+    assert_ne!(pursued.job(), Some(first));
+}
+
 /// Передумали между попытками или открыли другой проект: повтора не будет, и просьба говорит почему.
 #[test]
 fn nothing_is_repeated_when_there_is_no_more_need() {
@@ -130,7 +167,7 @@ fn nothing_is_repeated_when_there_is_no_more_need() {
         let customer = Customer::of(&bench);
         let pursued = customer.stands_on(DRAW, json!({}));
         bench.draws.wait_for_work();
-        let first = pursued.job().unwrap();
+        let first = placed_job(&pursued);
         louder(&bench, -3.0);
         bench.draws.open();
         until("конца первой", || {
@@ -169,7 +206,7 @@ fn it_is_repeated_about_its_own_variant_and_ends_with_it() {
         let pursued = Pursuit { variant, ..IN_MAIN };
         let pursued = customer.clerk.pursue(action, pursued);
         until("работы", || pursued.is_placed());
-        let first = pursued.job().unwrap();
+        let first = placed_job(&pursued);
         bench.goes_to(variant);
         louder(&bench, -12.0);
         bench.goes_to(VariantId::MAIN);

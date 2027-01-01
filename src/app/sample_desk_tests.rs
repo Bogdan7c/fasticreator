@@ -14,7 +14,6 @@ use crate::{
         creative::{EffectInstance, EffectKind, EffectPlacement},
         effects::BuiltInEffect,
     },
-    session::services::objects::matching::MATCH,
     state::{compare::CompareView, effect_choice::ChosenEffect, last_choice::LastChoice},
 };
 use egui::{Key, Modifiers, vec2};
@@ -233,6 +232,20 @@ fn a_minimized_window_still_gets_its_match() {
     assert_eq!(effects(&window, clip).len(), 2);
 }
 
+/// «Match color» нажали и тут же свернули окно: просьба уходит в том же кадре, и коррекция ложится без единого кадра.
+#[test]
+fn a_match_asked_by_the_last_frame_is_made() {
+    let (mut window, clip) = comparing();
+    take_sample(&mut window);
+    measures(&mut window, COLD);
+    window.click_and_minimize("Match color");
+    window.wait_while_minimized("подгонки", |app| {
+        let clip = app.controller.stored_document().clip(clip);
+        let effects = clip.unwrap().effects().instances();
+        effects.iter().any(|own| own.title() == MATCH_NAME)
+    });
+}
+
 /// То же, что делают и рука, и программа в проверке равенства дорог.
 pub(in crate::app) fn matches_to_warm(window: &mut Window) {
     // Образец берут с кадра, а кадры в таком окне даёт только проверка.
@@ -271,13 +284,15 @@ fn a_closed_comparison_drops_unfinished_work_but_keeps_the_sample() {
     window.wait_until("подгонки", |window| {
         !window.app().fake_shots.state().asked.is_empty()
     });
-    window.click("Compare");
+    // Закрыли и тут же свернули: подгонку останавливает тот же кадр.
+    window.click_and_minimize("Compare");
     measures(&mut window, COLD);
-    window.wait_until("брошенной подгонки", |window| {
-        !window.app().engine_ports.works().is_making(MATCH)
+    window.wait_while_minimized("брошенной подгонки", |app| {
+        app.controller.unfinished_works().is_empty()
     });
-    assert_eq!(effects(&window, clip), []);
+    // Смотрят уже развернув: свой документ окно перечитывает кадром, и дописанная подгонка была бы видна только теперь.
     window.click("Compare");
+    assert_eq!(effects(&window, clip), []);
     assert!(window.app().state.compare.is_against_sample());
 }
 

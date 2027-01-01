@@ -76,6 +76,14 @@ impl WantedWorks {
         (tickets.collect(), self.last.get())
     }
 
+    /// О чём просили после просьбы с таким номером.
+    #[cfg(test)]
+    pub fn asked_after(&self, number: u64) -> Vec<String> {
+        let all = self.all.borrow();
+        let later = all.iter().filter(|own| own.number > number);
+        later.map(|own| own.action.clone()).collect()
+    }
+
     /// Что показать человеку. Кончившееся забывают: чем кончилось, говорит тот, кто просил.
     pub fn awaited(
         &self,

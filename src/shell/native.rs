@@ -457,6 +457,14 @@ impl NativeHost {
     }
 }
 
+/// После этого события рука до окна не дотянется: его ушли в другое или убрали с экрана. Сворачивание на Wayland видно только по потере фокуса.
+const fn takes_hand_away(event: &WindowEvent) -> bool {
+    matches!(
+        event,
+        WindowEvent::Focused(false) | WindowEvent::Occluded(true)
+    )
+}
+
 impl ApplicationHandler<Call> for NativeHost {
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
         // Обычный выход: всё, что живёт на соединении окна, закрываем здесь. Выход по ошибке
@@ -518,6 +526,12 @@ impl ApplicationHandler<Call> for NativeHost {
             return;
         }
         let response = runtime.input.on_window_event(&runtime.window, &event);
+        // У свёрнутого окна кадров нет, и панель отпускания кнопки уже не увидит: перетаскивание кончают по самому событию.
+        if takes_hand_away(&event)
+            && let Some(editor) = &mut self.editor
+        {
+            editor.finish_abandoned_drag();
+        }
         if let WindowEvent::MouseWheel { phase, .. } = &event {
             runtime.wheel.on_wheel(*phase, Instant::now());
         }
@@ -577,5 +591,19 @@ impl ApplicationHandler<Call> for NativeHost {
                 .next_wake()
                 .map_or(ControlFlow::Wait, ControlFlow::WaitUntil),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{WindowEvent, takes_hand_away};
+
+    #[test]
+    fn losing_the_window_ends_a_drag_and_coming_back_does_not() {
+        assert!(takes_hand_away(&WindowEvent::Focused(false)));
+        assert!(takes_hand_away(&WindowEvent::Occluded(true)));
+        assert!(!takes_hand_away(&WindowEvent::Focused(true)));
+        assert!(!takes_hand_away(&WindowEvent::Occluded(false)));
+        assert!(!takes_hand_away(&WindowEvent::CloseRequested));
     }
 }
