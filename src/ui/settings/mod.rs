@@ -11,6 +11,7 @@ mod object_masks;
 mod playback;
 mod proxies;
 mod render_cache;
+pub(crate) mod returns;
 pub(in crate::ui) mod rows;
 mod smooth_motion;
 pub(crate) mod storage;
@@ -35,8 +36,8 @@ use crate::{
     widgets::dialog::dialog,
     workspace::{
         DetailSettings, NoiseSettings, ObjectMaskSettings, OccupiedSettings, OriginalsSettings,
-        ProxySettings, RenderCacheSettings, SmoothSettings, StorageSettings, TrackingSettings,
-        UnsavedWorkSettings, VoiceSettings, WorkspaceAction, WorkspaceSettings,
+        ProxySettings, RenderCacheSettings, Setting, SmoothSettings, StorageSettings,
+        TrackingSettings, UnsavedWorkSettings, VoiceSettings, WorkspaceAction, WorkspaceSettings,
     },
 };
 use egui::{
@@ -92,6 +93,8 @@ pub enum SettingsAction {
     TryProxyFormat,
     Diagnostics(diagnostics::DiagnosticsAction),
     Connections(ConnectionsAction),
+    /// Вернуть этим настройкам обычные значения.
+    Return(Vec<&'static Setting>),
 }
 
 /// Что окно читает в одном кадре.
@@ -154,9 +157,15 @@ pub fn show(
             .id_salt(window.page.label())
             .show(&mut content, |list| {
                 let top = list.cursor().top();
-                deed::leading(list, &["settings.set"], |list| {
-                    show_current_page(list, window, config, view, &mut actions)
+                let (page, settings) = (window.page, view.settings);
+                let returned = returns::on_page(list, page, settings, |list| {
+                    deed::leading(list, &["settings.set"], |list| {
+                        show_current_page(list, window, config, view, &mut actions)
+                    });
                 });
+                if !returned.is_empty() {
+                    actions.push(SettingsAction::Return(returned));
+                }
                 if rows_come_by_themselves {
                     anchor::leave_room(list, room);
                 }

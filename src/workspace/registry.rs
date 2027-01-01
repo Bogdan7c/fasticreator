@@ -99,6 +99,13 @@ pub fn usual() -> &'static Value {
     &USUAL
 }
 
+/// Двух настроек с одним именем не бывает.
+impl PartialEq for Setting {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name
+    }
+}
+
 impl Setting {
     pub fn is_closed(&self) -> bool {
         matches!(self.field.how.audience, Audience::OwnerOnly(_))
@@ -110,6 +117,11 @@ impl Setting {
 
     pub fn usual(&self) -> &'static Value {
         self.value_in(usual())
+    }
+
+    /// Стоит ли в настройках `tree` обычное значение.
+    pub fn is_usual_in(&self, tree: &Value) -> bool {
+        self.value_in(tree) == self.usual()
     }
 
     /// Прижимает число к пределам. Остальное возвращает как есть.
@@ -164,6 +176,41 @@ fn narrow(schema: &mut Value, kind: &str, how: &dyn Fn(&mut Value)) {
         choices
             .iter_mut()
             .for_each(|choice| narrow(choice, kind, how));
+    }
+}
+
+#[cfg(test)]
+impl Setting {
+    /// Другое годное значение той же настройки. `None` — придумать не из чего.
+    pub(crate) fn another(&self, now: &Value) -> Option<Value> {
+        use crate::preferences::kind::Kind;
+        fn of(kind: &Kind, now: &Value) -> Option<Value> {
+            match kind {
+                Kind::Flag => Some((now != &Value::Bool(true)).into()),
+                Kind::Whole { .. } | Kind::Number => {
+                    Some(now.as_f64().map_or(7.0.into(), |now| (now + 1.0).into()))
+                }
+                Kind::Text => Some("other".into()),
+                Kind::OneOf(words) => {
+                    let plain = words.iter().filter(|(_, carried)| carried.is_none());
+                    let mut plain = plain.map(|(word, _)| Value::from(*word));
+                    plain.find(|word| word != now)
+                }
+                Kind::Maybe(of_what) => of(of_what, now),
+                _ => None,
+            }
+        }
+        let whole = |value: Value| match value.as_f64() {
+            Some(number) if !self.field.accepts(&value) => Value::from(number as i64),
+            _ => value,
+        };
+        let other = self.held(whole(of(&self.field.kind(), now)?));
+        // Число стояло на верхнем краю: берут нижний.
+        let other = match &self.field.how.limits {
+            Some(limits) if other == *now => whole(limits.least.into()),
+            _ => other,
+        };
+        self.field.accepts(&other).then_some(other)
     }
 }
 

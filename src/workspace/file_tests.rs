@@ -305,7 +305,8 @@ fn every_setting_survives_the_file() {
     let mut expected = WorkspaceSettings::default();
     for setting in registry::settings() {
         let mut tree = tree_of(&expected);
-        let Some(other) = another(setting, setting.value_in(&tree)) else {
+        let other = setting.another(setting.value_in(&tree));
+        let Some(other) = other.filter(|_| !setting.is_closed()) else {
             continue;
         };
         crate::preferences::tree::put(&mut tree, &setting.key.0, other);
@@ -322,35 +323,6 @@ fn every_setting_survives_the_file() {
     assert_eq!(contents(&text).skipped, None, "{text}");
     assert_eq!(contents(&text).settings, expected);
     assert_eq!(*home_at(WorkspaceStore::at(path)).now(), expected);
-}
-
-/// Другое годное значение той же настройки. `None` — придумать не из чего.
-fn another(setting: &registry::Setting, now: &serde_json::Value) -> Option<serde_json::Value> {
-    use crate::preferences::kind::Kind;
-    use serde_json::Value;
-    fn of(kind: &Kind, now: &Value) -> Option<Value> {
-        match kind {
-            Kind::Flag => Some((now != &Value::Bool(true)).into()),
-            Kind::Whole { .. } | Kind::Number => {
-                Some(now.as_f64().map_or(7.0.into(), |now| (now + 1.0).into()))
-            }
-            Kind::Text => Some("other".into()),
-            Kind::OneOf(words) => {
-                let plain = words.iter().filter(|(_, carried)| carried.is_none());
-                let mut plain = plain.map(|(word, _)| Value::from(*word));
-                plain.find(|word| word != now)
-            }
-            Kind::Maybe(of_what) => of(of_what, now),
-            _ => None,
-        }
-    }
-    let whole = |value: Value| match value.as_f64() {
-        Some(number) if !setting.field.accepts(&value) => Value::from(number as i64),
-        _ => value,
-    };
-    let other = whole(of(&setting.field.kind(), now)?);
-    let other = setting.held(other);
-    (setting.field.accepts(&other) && !setting.is_closed()).then_some(other)
 }
 
 /// Одна опечатка не отменяет остального файла.

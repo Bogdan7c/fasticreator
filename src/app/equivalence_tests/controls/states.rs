@@ -14,11 +14,15 @@ use crate::{
         ids::ClipId,
         project::{ClipContent, Project, SequenceId, TrackKind},
     },
-    preferences::SettingsPage,
+    preferences::{
+        SettingsPage,
+        tree::{put, settings_of, tree_of},
+    },
     state::{
         key_desk::KeyView, row_maker::TableHalf, timeline::TimelineTool, title_tool::TextSelection,
     },
     test_support::TempDir,
+    workspace::{Setting, every_setting},
 };
 use crate::{
     model::{ids::EffectId, keyframe::EasingPreset},
@@ -236,6 +240,7 @@ pub(super) fn all(demo: &Demo, files: &TempDir) -> Vec<State> {
     states.push(exporting());
     states.extend(tables(demo, files));
     states.extend(pages);
+    states.extend([SettingsPage::Noise, SettingsPage::Detail].map(of_changed_page));
     states.extend(tabs);
     states.extend(around_cuts(project));
     states.extend(empty());
@@ -259,6 +264,28 @@ fn of_page(page: SettingsPage) -> State {
         app.open_settings();
         app.state.settings.page = page;
     })
+}
+
+/// Та же страница, но всё на ней поменяли: у строк появились стрелки возврата.
+fn of_changed_page(page: SettingsPage) -> State {
+    State::new(
+        format!("настройки {page:?}, изменены"),
+        move |window| {
+            let app = window.app();
+            app.open_settings();
+            app.state.settings.page = page;
+            let on_page = |own: &&Setting| own.field.how.page == Some(page) && !own.is_closed();
+            app.change_settings(|own| {
+                for setting in every_setting().iter().filter(on_page) {
+                    let mut tree = tree_of(own);
+                    if let Some(other) = setting.another(setting.value_in(&tree)) {
+                        put(&mut tree, &setting.key.0, other);
+                        *own = settings_of(&tree).unwrap();
+                    }
+                }
+            });
+        },
+    )
 }
 
 fn exporting() -> State {

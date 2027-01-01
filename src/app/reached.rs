@@ -48,13 +48,13 @@ pub(super) fn note_command(command: &EditorCommand) {
 /// Так в журнале названа настройка, которую меняет только человек за окном: программе до неё не достучаться, и имени у неё нет.
 pub(super) const OWNER_ONLY: &str = "(решает только владелец)";
 
-/// Окно сменило настройки: какие именно, видно по ним самим.
-pub(super) fn note_settings(before: &WorkspaceSettings, now: &WorkspaceSettings) {
+/// Окно сменило настройки: какие именно, видно по ним самим. `action` — чем: поставило значение или вернуло обычное.
+pub(super) fn note_settings(before: &WorkspaceSettings, now: &WorkspaceSettings, action: &str) {
     for setting in changed_settings(before, now) {
         note(if setting.is_closed() {
             OWNER_ONLY
         } else {
-            "settings.set"
+            action
         });
     }
 }
