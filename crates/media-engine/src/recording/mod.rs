@@ -58,6 +58,27 @@ pub struct RecordingRules {
     pub confirm_every: Duration,
 }
 
+/// Чем запись обрывают со стороны: «слушать больше нельзя». Спрашивает поток микрофона сам, много раз в секунду, поэтому закрывается он и тогда, когда хозяину записи не до него:
+/// свёрнутому окну кадров не дают. Сказанное до этого мига дописывается в файл, как после [`Recorder::finish`].
+#[derive(Clone)]
+pub struct Cutoff(Arc<dyn Fn() -> bool + Send + Sync>);
+
+impl Cutoff {
+    /// Обрывать некому: пишут, пока не велят закончить.
+    pub fn never() -> Self {
+        Self::when(|| false)
+    }
+
+    /// `is_due` зовут из потока микрофона: ждать ни окна, ни диска ей нельзя.
+    pub fn when(is_due: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        Self(Arc::new(is_due))
+    }
+
+    pub fn is_due(&self) -> bool {
+        (self.0)()
+    }
+}
+
 /// Файл готового дубля. Обычно он один. Несколько их, когда диск отказал посреди записи: соседние немного заходят друг на друга.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TakePart {
@@ -168,11 +189,17 @@ struct Shared {
     stock: KnownStock,
     sample_rate: OnceLock<u32>,
     wake: Wake,
+    cutoff: Cutoff,
 }
 
 impl Shared {
     fn lock(&self) -> MutexGuard<'_, Progress> {
         self.progress.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Пора ли закрывать микрофон: велели закончить или слушать стало нельзя.
+    fn must_close(&self) -> bool {
+        self.stop.load(Ordering::Acquire) || self.cutoff.is_due()
     }
 
     fn is_cancelled(&self) -> bool {
@@ -193,15 +220,16 @@ pub struct Recorder {
 
 impl Recorder {
     /// Пишет системный микрофон в новый файл. Папку заводит и имя выбирает поток записи: диск бывает и медленным.
-    pub fn start(folders: TakeFolders, rules: RecordingRules, wake: Wake) -> Self {
-        Self::start_with((folders, Arc::new(RealDisk)), rules, wake, microphone::open)
+    pub fn start(folders: TakeFolders, rules: RecordingRules, cutoff: Cutoff, wake: Wake) -> Self {
+        let place = (folders, Arc::new(RealDisk) as Arc<dyn Disk>);
+        Self::start_with(place, rules, (cutoff, wake), microphone::open)
     }
 
     /// `open` включает источник звука и отдаёт то, что держит его включённым.
     fn start_with<Source>(
         (folders, disk): (TakeFolders, Arc<dyn Disk>),
         rules: RecordingRules,
-        wake: Wake,
+        (cutoff, wake): (Cutoff, Wake),
         open: impl FnOnce(FeedMaker) -> Result<(Source, u32)> + Send + 'static,
     ) -> Self {
         let shared = Arc::new(Shared {
@@ -217,6 +245,7 @@ impl Recorder {
             stock: KnownStock::new(),
             sample_rate: OnceLock::new(),
             wake,
+            cutoff,
         });
         let working = shared.clone();
         let work = move || {
