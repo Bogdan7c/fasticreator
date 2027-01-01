@@ -409,6 +409,56 @@ fn a_file_replaced_while_it_is_being_checked_survives() {
     );
 }
 
+/// Ждёт, пока прочтут начало файла. Спрашивает о нём систему: к этому мигу его уже открыли, приметы его сняты, а дочитывать ещё много.
+#[cfg(target_os = "linux")]
+fn wait_until_its_start_is_read(path: &Path) {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let is_read = || {
+        let files = fs::read_dir("/proc/self/fd").unwrap().flatten();
+        let mut own =
+            files.filter(|file| fs::read_link(file.path()).is_ok_and(|lead| lead == path));
+        own.any(|file| {
+            let about = Path::new("/proc/self/fdinfo").join(file.file_name());
+            let about = fs::read_to_string(about).unwrap_or_default();
+            let read = about.lines().find_map(|line| line.strip_prefix("pos:"));
+            read.and_then(|read| read.trim().parse::<u64>().ok()) > Some(1 << 20)
+        })
+    };
+    while !is_read() {
+        assert!(std::time::Instant::now() < until, "файл так и не читали");
+    }
+}
+
+/// То же о копии, которая больше не нужна: её сверили и убирают, а под её именем тем временем лежит уже чужая работа.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_replaced_while_its_removal_is_being_checked_survives() {
+    use crate::model::{
+        project::{ClipSpec, TrackKind},
+        time::TimeRange,
+    };
+    let folder = TempDir::new("own-file-removed");
+    let path = folder.path().canonicalize().unwrap().join("film.fcreator");
+    let theirs = folder.file("theirs");
+    fs::write(&theirs, "someone's work").unwrap();
+    // Длинный титр — большой файл: сверка длится, и подмена успевает посреди неё.
+    let mut long = film(0);
+    let track = long.add_track(TrackKind::Text, "Long");
+    let range = TimeRange::new(Time::ZERO, Time::try_from_secs_f64(1.0).unwrap()).unwrap();
+    let title = ClipSpec::text("title", &"a".repeat(48 << 20), range);
+    long.add_clip(track, title).unwrap();
+    let file = place(&path);
+    save(&file, &long).unwrap();
+    let removed = std::thread::scope(|scope| {
+        let removing = scope.spawn(|| file.remove());
+        wait_until_its_start_is_read(&path);
+        fs::rename(&theirs, &path).unwrap();
+        removing.join().unwrap()
+    });
+    assert_eq!(fs::read(&path).unwrap(), b"someone's work");
+    assert_eq!(removed, Removal::NotOurs);
+}
+
 /// В общей папке замок оставил другой пользователь, и прочесть его нам не дают. Держит ли он кого-нибудь, не узнать — значит, писать
 /// нельзя, и сказано об этом честно.
 #[cfg(unix)]

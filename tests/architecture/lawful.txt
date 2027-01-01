@@ -26,7 +26,7 @@ channel | src/shell/wayland_drop.rs | try_iter | 1 | — | отправител�
 irreversible | crates/channel/src/local/unix.rs | места | 2 | своё | сокет, который заводит сам редактор; живой чужой не трогают
 irreversible | crates/document/src/atomic_file.rs | места | 3 | crates/document/src/atomic_file/claim_tests.rs::a_file_that_appeared_before_the_move_is_not_replaced | один на всех способ записать файл целиком: условие замены спрашивает вплотную к ней
 irreversible | crates/document/src/file_lock.rs | места | 1 | своё | замок `.имя.lock`, пока он за нами
-irreversible | crates/document/src/project_file/own_file.rs | места | 1 | crates/document/src/project_file/tests/own_file.rs::a_file_replaced_while_it_is_being_checked_survives | лишняя копия проекта: уходит, только если под именем всё ещё она
+irreversible | crates/document/src/project_file/own_file.rs | места | 1 | crates/document/src/project_file/tests/own_file.rs::a_file_replaced_while_its_removal_is_being_checked_survives | лишняя копия проекта: уходит, только если под именем всё ещё она
 irreversible | crates/engine/src/cache_care.rs | места | 3 | своё | кеш: всё в нём можно посчитать снова
 irreversible | crates/engine/src/detail_pace.rs | места | 2 | своё | замер скорости видеокарты
 irreversible | crates/engine/src/effect_trial/records.rs | места | 3 | своё | итоги проб эффектов
@@ -34,7 +34,7 @@ irreversible | crates/engine/src/file_paces.rs | места | 2 | своё | з�
 irreversible | crates/engine/src/format_trials.rs | места | 2 | своё | итоги проб форматов
 irreversible | crates/engine/src/frame_costs.rs | места | 2 | своё | замер цены кадров
 irreversible | crates/engine/src/recipe_check.rs | места | 2 | своё | итог пробы лёгких копий
-irreversible | crates/engine/src/solids/abandoned.rs | места | 3 | src/session/works/tests/physics.rs::a_file_that_cannot_be_read_now_is_not_replaced | физика рядом с проектом: испорченный файл отставляют и возвращают, если новый не встал
+irreversible | crates/engine/src/solids/abandoned.rs | места | 3 | crates/engine/src/solids/abandoned.rs::a_file_set_aside_is_not_lost | физика рядом с проектом: испорченный файл отставляют и возвращают, если новый не встал
 irreversible | crates/engine/src/solids/kept.rs | места | 1 | своё | черновик записи падения
 irreversible | crates/engine/src/solids/luggage.rs | места | 3 | src/session/works/tests/physics.rs::what_became_needed_meanwhile_is_not_removed | физика рядом с проектом: убирают ту, что не нужна ни одной ветке в этот миг
 irreversible | crates/free-place/src/lib.rs | места | 8 | crates/free-place/src/lib.rs::what_came_at_the_last_moment_stays | один на всех способ занять свободное место: решает сама система, одним движением
@@ -45,7 +45,7 @@ irreversible | crates/media-engine/src/cutouts/film.rs | места | 1 | сво
 irreversible | crates/media-engine/src/export/folder.rs | места | 2 | crates/media-engine/src/export/place.rs::a_file_that_appeared_meanwhile_is_not_replaced | готовое видео встаёт на место; свой черновик убирают
 irreversible | crates/media-engine/src/export/folder_elsewhere.rs | места | 2 | crates/media-engine/src/export/place.rs::a_file_that_appeared_meanwhile_is_not_replaced | то же там, где папку не держат открытой
 irreversible | crates/media-engine/src/films/trial.rs | места | 1 | своё | пробная плёнка
-irreversible | crates/media-engine/src/recording/draft.rs | места | 2 | crates/media-engine/src/recording/tests/losses.rs::a_file_taken_over_by_someone_else_is_left_to_them | запись голоса: уходит, только если под именем всё ещё она
+irreversible | crates/media-engine/src/recording/draft.rs | места | 2 | crates/media-engine/src/recording/tests/mod.rs::cancelling_removes_only_the_file_that_was_recorded | запись голоса: уходит, только если под именем всё ещё она
 irreversible | crates/media-engine/src/smooth/shelf.rs | места | 3 | своё | полка плавного замедления
 irreversible | crates/media-engine/src/stacks/make.rs | места | 1 | своё | полка готовых кадров
 irreversible | crates/media-engine/src/stacks/shelf.rs | места | 6 | своё | полка готовых кадров
@@ -67,8 +67,8 @@ irreversible | src/session/door/private_file.rs | места | 3 | src/session/d
 irreversible | src/session/project/copies.rs | места | 2 | своё | записка о спасённой копии
 irreversible | src/session/project/places.rs | места | 4 | src/session/project/places_tests.rs::a_copy_goes_only_with_all_it_holds | записки о спасённых копиях и о пропавшей работе
 irreversible | src/session/project/places/leftovers.rs | места | 3 | src/session/project/places_tests.rs::a_copy_in_other_hands_is_left_alone | отслужившая копия: уходит запертой и только если это она
-irreversible | src/session/works/draft_book.rs | места | 6 | src/session/works/tests/own_drafts.rs::a_file_put_in_the_place_of_a_draft_stays | черновики служб и пометки о них: убирают только тот файл, который завели
+irreversible | src/session/works/draft_book.rs | места | 6 | src/session/works/tests/own_drafts.rs::a_sweep_removes_only_the_very_draft | черновики служб и пометки о них: убирают только тот файл, который завели
 irreversible | src/session/works/drafts.rs | места | 1 | src/session/works/tests/replacing.rs::only_the_file_agreed_on_is_replaced | замена файла по согласию человека: сверяют, что лежит всё ещё он
 irreversible | src/shelves/home/folders.rs | места | 1 | своё | черновик копии шрифта или таблицы цвета
 irreversible | src/template_shelf/folder.rs | места | 1 | src/template_shelf/tests.rs::an_undone_move_never_loses_the_only_copy | второе имя шаблона, который не переехал
-irreversible | src/template_shelf/store.rs | места | 2 | src/template_shelf/tests.rs::a_template_changed_since_the_last_look_is_not_moved | новое издание шаблона встаёт поверх прежнего, только если там всё ещё оно
+irreversible | src/template_shelf/store.rs | места | 2 | src/template_shelf/tests.rs::a_template_replaced_while_the_new_edition_was_written_stays | новое издание шаблона встаёт поверх прежнего, только если там всё ещё оно
