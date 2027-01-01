@@ -2,6 +2,7 @@
 //! просьбе человека, а сделанное рядом не пропадает ни при закрытии, ни при открытии другого проекта.
 mod meanwhile;
 mod never_stops;
+mod rights_lives;
 mod rights_matrix;
 mod rights_table;
 mod rights_window;
