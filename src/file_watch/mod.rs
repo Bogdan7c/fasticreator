@@ -266,6 +266,8 @@ impl FileWatch {
         for path in paths {
             if !state.files.contains_key(path) {
                 state.files.insert(path.clone(), fresh());
+                // Верят не с первого взгляда, а подписка на папку могла остаться прежней: без этого второго взгляда ждали бы, как редкого.
+                state.listening.hear_news();
             }
         }
         drop(state);
@@ -326,12 +328,14 @@ fn start_looker(shared: &Arc<Shared>, number: u64) -> io::Result<()> {
 fn look_around(shared: &Shared, mut number: u64) {
     let mut looks = Looks::new(pace_of(shared.state().every));
     loop {
-        let round: Vec<PathBuf> = {
+        // Какие файлы были в начале обхода: появится другой посреди него — обойдут ещё раз сразу.
+        let (known, round): (Vec<PathBuf>, Vec<PathBuf>) = {
             let state = shared.state();
             let files = state.files.iter();
             // О молчащем спрашивает тот, кто на нём завис.
             let files = files.filter(|(_, known)| !known.is_silent);
-            files.map(|(path, _)| path.clone()).collect()
+            let round = files.map(|(path, _)| path.clone()).collect();
+            (state.files.keys().cloned().collect(), round)
         };
         for path in round {
             {
@@ -374,7 +378,6 @@ fn look_around(shared: &Shared, mut number: u64) {
         if state.is_over || state.looker != number {
             return;
         }
-        let known: Vec<PathBuf> = state.files.keys().cloned().collect();
         let looked = Instant::now();
         looks.set_pace(pace_of(state.every));
         looks.looked(looked);
@@ -585,6 +588,42 @@ mod tests {
             rung.recv_timeout(left)
                 .expect("о перемене узнали бы только редким взглядом");
         }
+    }
+
+    /// Файл отпустили и тут же взяли снова: подписка на его папку осталась прежней, и новости о нём не будет. Второй взгляд всё равно скорый.
+    #[test]
+    fn a_file_followed_again_is_soon_believed() {
+        const EVERY: Duration = Duration::from_millis(300);
+        let folder = TempDir::new("watch-again");
+        let file = folder.file("cities.csv");
+        fs::write(&file, "one").unwrap();
+        let (ring, rung) = channel();
+        let watch = FileWatch::start(move || {
+            let _ = ring.send(());
+        })
+        .unwrap();
+        let files = BTreeSet::from([file.clone()]);
+        let is_believed = |within: Duration| {
+            let until = Instant::now() + within;
+            while watch.settled(&file) != here(&file) {
+                let left = until.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return false;
+                }
+                let _ = rung.recv_timeout(left);
+            }
+            true
+        };
+        watch.keep_restless(&files, EVERY);
+        assert!(is_believed(PATIENCE));
+        // Частые взгляды кончились: дальше файл обходят редко.
+        std::thread::sleep(EVERY * 5);
+        watch.keep(&BTreeSet::new(), EVERY);
+        watch.keep_restless(&files, EVERY);
+        assert!(
+            is_believed(EVERY * TIMES_RARER / 2),
+            "ждали редкого взгляда"
+        );
     }
 
     #[test]

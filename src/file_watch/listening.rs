@@ -27,6 +27,11 @@ impl Listening {
         files.iter().all(|file| self.heard.contains(file))
     }
 
+    /// Посмотреть пора, даже если система молчит.
+    pub const fn hear_news(&mut self) {
+        self.has_news = true;
+    }
+
     pub const fn has_news(&self) -> bool {
         self.has_news
     }
