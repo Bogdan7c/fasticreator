@@ -4,13 +4,15 @@
 //! вопросы «что именно выбрано», «какие свойства допустимы» и строит готовые editor-команды.
 //! Благодаря этому UI не читает внутренние поля модели и не может адресовать клип по позиции.
 
+mod narrowed;
+
 use crate::curve_shelf::CurveShelf;
 use crate::editor::EditorCommand;
 use crate::editor::style_edit::{EditMoment, commands_for_look, commands_for_reset};
 use crate::engine::{drawn_points, visible_area};
 use crate::model::clip_style::{ClipStyle, ObjectAlignment};
 use crate::model::effects::EffectTarget;
-use crate::model::ids::{ClipId, MediaId};
+use crate::model::ids::{ClipId, EffectId, MediaId};
 use crate::model::keyframe::{Bend, StyleParameter};
 use crate::model::knowledge::Knowledge;
 use crate::model::knowledge::KnownProject;
@@ -115,6 +117,9 @@ pub(crate) struct InspectorSelection<'project> {
     /// Какой звук предложить ручке, которую поведёт он.
     sound: MotionSound,
     recording: Option<&'project RecordingDesk>,
+    /// Клип и эффект, которым сужен разговор об эффектах: эффект только что положен на несколько клипов, а ручки открыты у
+    /// одного из них.
+    narrowed: Option<(ClipId, EffectId)>,
 }
 
 impl<'project> InspectorSelection<'project> {
@@ -221,6 +226,7 @@ impl<'project> InspectorSelection<'project> {
             curves: None,
             sound: MotionSound::default(),
             recording: None,
+            narrowed: None,
         }
     }
 
@@ -236,13 +242,7 @@ impl<'project> InspectorSelection<'project> {
                 clip.accepts_effects_on(target)
                     || target == EffectTarget::Picture && clip.is_group()
             });
-        let mut part = Self::from_items(self.document, items.copied().collect(), self.moment);
-        part.pivot_subject = self.pivot_subject;
-        part.curves = self.curves;
-        part.sound = self.sound.clone();
-        part.recording = self.recording;
-        part.with_document_before_drag(self.before_drag)
-            .with_policies(self.gap, self.links)
+        self.only(items.copied().collect())
     }
 
     /// Есть ли хотя бы один существующий выбранный клип.

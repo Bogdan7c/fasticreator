@@ -541,6 +541,11 @@ impl UiState {
         self.added_effect = Some(effect);
     }
 
+    /// Эффект положен сразу на несколько выделенных, а ручки показывают у клипа `clip`. Выделение остаётся.
+    pub fn narrow_to_effect(&mut self, clip: ClipId, effect: EffectId) {
+        self.effect_choice.narrow(clip, effect, &self.selection);
+    }
+
     pub fn choose_zone(&mut self, clip: ClipId, zone: ZoneNumber) {
         self.zones.choose(clip, zone);
         self.record(LastChoice::Zone { clip, zone });

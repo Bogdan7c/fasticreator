@@ -95,6 +95,7 @@ pub mod described;
 mod drawing_desk;
 mod effect_actions;
 mod effect_checks;
+mod effect_placing;
 mod effect_preview;
 mod effect_tiles;
 mod export_desk;
