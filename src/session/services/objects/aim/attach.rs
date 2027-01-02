@@ -35,6 +35,7 @@ use crate::{
             About, Asking, Craft, Described, Edit, Inputs, Made, Occupation, Ordered, PriorEdit,
             SignsOfLife,
         },
+        tools::Memory,
         underway::{Underway, left},
     },
 };
@@ -481,6 +482,9 @@ impl Craft for AttachDropped {
         };
         Ok(Ordered::about(frozen, errand))
     }
+
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &Memory, _: &Refusal) {}
 
     /// Картинка под точкой и то, что поставили. Из вида самого клипа вход — только место, и то если его меняют: переставили рукой — решили позже броска.
     fn inputs(&self, errand: &AttachErrand, document: &Project, knowledge: &Knowledge) -> Inputs {

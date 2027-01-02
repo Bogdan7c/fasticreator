@@ -106,7 +106,7 @@ fn a_rescued_copy_left_as_it_was_is_not_doubled() {
 }
 
 /// Программа закрылась по просьбе системы, и её запустили снова: открыли последнюю копию и поправили ещё раз.
-fn next_launch_after(desk: &Desk, seconds: f64) -> PathBuf {
+pub(super) fn next_launch_after(desk: &Desk, seconds: f64) -> PathBuf {
     desk.mark(seconds);
     let own_file = crate::ending::AtTheEnd::AskAutosaving;
     let mut last = crate::ending::LastSave::new(desk.host.clone(), desk.home.clone(), own_file);
@@ -147,7 +147,9 @@ fn the_first_save_takes_the_whole_chain_of_copies() {
             assert_eq!(fs::read(&chain[1]).unwrap(), foreign);
         } else {
             assert!(left.is_empty(), "{left:?}");
-            assert_eq!(fs::read_dir(folder).unwrap().count(), 0, "и записок нет");
+            // Ответы о них отслужили тоже: их убирает следующий запуск.
+            assert!(desk.home.safe_places().untold(&[]).is_empty());
+            assert_eq!(fs::read_dir(folder).unwrap().count(), 0);
         }
     }
 }
@@ -203,8 +205,11 @@ fn a_copy_in_memory_does_not_replace_one_on_the_disk() {
     let on_disk = places.untold(&[]).remove(0);
     let memory = desk.folder.file("memory");
     fs::create_dir(&memory).unwrap();
-    let is_memory = |place: &Path| place.components().any(|part| part.as_os_str() == "memory");
-    let both = SafePlaces::of(Some(desk.folder.path().to_owned()), [memory]).that_answer(is_memory);
+    let lives = |place: &Path| match place.components().any(|part| part.as_os_str() == "memory") {
+        true => Lifetime::UntilRestart,
+        false => Lifetime::Lasting,
+    };
+    let both = SafePlaces::of(Some(desk.folder.path().to_owned()), [memory]).that_answer(lives);
     desk.home.keep_copies_in(both);
     let allow = |mode| {
         let folder = on_disk.parent().unwrap();

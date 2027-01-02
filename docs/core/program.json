@@ -236,6 +236,12 @@
             "type": ["string","null"]
           },
           "project": {"$ref":"#/$defs/ProjectId"},
+          "silent_places": {
+            "description": "Просили самую свежую копию, а столько папок, где она могла бы лежать, не ответили или не прочлись: там может найтись и новее. Прочли все — поля нет.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": ["integer","null"]
+          },
           "untied": {
             "description": "Клипы главной ветки, которые в файле держались друг за друга по кругу: родитель, сосед или маска. Такую связь не удержать, и её сняли: клипы стоят,\nгде их нарисовали. До конца работы с проектом о них помнит и `project.problems`.",
             "items": {"type":"string"},
@@ -316,6 +322,12 @@
             "type": ["string","null"]
           },
           "project": {"$ref":"#/$defs/ProjectId"},
+          "silent_places": {
+            "description": "Просили самую свежую копию, а столько папок, где она могла бы лежать, не ответили или не прочлись: там может найтись и новее. Прочли все — поля нет.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": ["integer","null"]
+          },
           "untied": {
             "description": "Клипы главной ветки, которые в файле держались друг за друга по кругу: родитель, сосед или маска. Такую связь не удержать, и её сняли: клипы стоят,\nгде их нарисовали. До конца работы с проектом о них помнит и `project.problems`.",
             "items": {"type":"string"},
@@ -8185,6 +8197,29 @@
         "items": {
           "properties": {
             "clip": {"description":"Номер клипа.","type":"string"},
+            "montage": {
+              "description": "О каком монтаже эти числа. Окно свёрнуто, а проект поправили — новый монтаж служба собирает сама, и до тех пор числа о прежнем.",
+              "properties": {
+                "is_current": {
+                  "description": "Нет — «готово» здесь о прежнем монтаже: нынешний ещё собирают, считают или собрать не вышло.",
+                  "type": "boolean"
+                },
+                "not_assembled": {
+                  "description": "Почему нынешний монтаж собрать не вышло: отказ, как у работы. Для него ничего не готовят, пока его не поправят. Пусто — он собран или его ещё собирают.",
+                  "type": ["object","null"]
+                },
+                "revision": {
+                  "description": "Какой правке ветки он отвечает: сравните с той, которую вернула ваша.",
+                  "type": ["integer","null"]
+                },
+                "variant": {
+                  "description": "Ветка. Пусто — готовить ещё не просили, и окно монтажа не показывало.",
+                  "type": ["integer","null"]
+                }
+              },
+              "required": ["variant","revision","is_current","not_assembled"],
+              "type": "object"
+            },
             "ready": {"description":"Готовая доля, от нуля до единицы.","type":"number"},
             "state": {
               "description": "failed — с этим файлом не вышло, и показывают его как есть. waiting — очередь ещё не дошла.",
@@ -8195,7 +8230,7 @@
               "enum": ["clean-footage","detailed-footage","smooth-frames"]
             }
           },
-          "required": ["clip","what","ready","state"],
+          "required": ["clip","what","ready","state","montage"],
           "type": "object"
         },
         "type": "array"
@@ -8246,6 +8281,29 @@
       "output": {
         "items": {
           "properties": {
+            "montage": {
+              "description": "О каком монтаже эти числа. Окно свёрнуто, а проект поправили — новый монтаж служба собирает сама, и до тех пор числа о прежнем.",
+              "properties": {
+                "is_current": {
+                  "description": "Нет — «готово» здесь о прежнем монтаже: нынешний ещё собирают, считают или собрать не вышло.",
+                  "type": "boolean"
+                },
+                "not_assembled": {
+                  "description": "Почему нынешний монтаж собрать не вышло: отказ, как у работы. Для него ничего не готовят, пока его не поправят. Пусто — он собран или его ещё собирают.",
+                  "type": ["object","null"]
+                },
+                "revision": {
+                  "description": "Какой правке ветки он отвечает: сравните с той, которую вернула ваша.",
+                  "type": ["integer","null"]
+                },
+                "variant": {
+                  "description": "Ветка. Пусто — готовить ещё не просили, и окно монтажа не показывало.",
+                  "type": ["integer","null"]
+                }
+              },
+              "required": ["variant","revision","is_current","not_assembled"],
+              "type": "object"
+            },
             "range": {
               "additionalProperties": false,
               "description": "Отрезок времени: начало входит, конец — нет.",
@@ -8279,7 +8337,7 @@
               "enum": ["frames","originals"]
             }
           },
-          "required": ["what","range","state","ready"],
+          "required": ["what","range","state","ready","montage"],
           "type": "object"
         },
         "type": "array"
@@ -8306,6 +8364,29 @@
               "type": "integer"
             },
             "missing": {"description":"Сколько ещё не сделано. То, что не вышло, сюда не входит.","type":"integer"},
+            "montage": {
+              "description": "О каком монтаже эти числа. Окно свёрнуто, а проект поправили — новый монтаж служба собирает сама, и до тех пор числа о прежнем.",
+              "properties": {
+                "is_current": {
+                  "description": "Нет — «готово» здесь о прежнем монтаже: нынешний ещё собирают, считают или собрать не вышло.",
+                  "type": "boolean"
+                },
+                "not_assembled": {
+                  "description": "Почему нынешний монтаж собрать не вышло: отказ, как у работы. Для него ничего не готовят, пока его не поправят. Пусто — он собран или его ещё собирают.",
+                  "type": ["object","null"]
+                },
+                "revision": {
+                  "description": "Какой правке ветки он отвечает: сравните с той, которую вернула ваша.",
+                  "type": ["integer","null"]
+                },
+                "variant": {
+                  "description": "Ветка. Пусто — готовить ещё не просили, и окно монтажа не показывало.",
+                  "type": ["integer","null"]
+                }
+              },
+              "required": ["variant","revision","is_current","not_assembled"],
+              "type": "object"
+            },
             "ready": {
               "description": "Сколько нужно монтажу и уже лежит в кеше: кадров у smooth-frames, кусков монтажа у frames, у остальных — кусков файлов.",
               "type": "integer"
@@ -8319,13 +8400,13 @@
               "enum": ["edges","clean-footage","detailed-footage","smooth-frames","proxies","frames"]
             }
           },
-          "required": ["what","ready","missing"],
+          "required": ["what","ready","missing","montage"],
           "type": "object"
         },
         "type": "array"
       },
       "rights": ["read_project"],
-      "summary": "Что готово впрок для монтажа, который показывает окно, а без окна — для того, о котором просили последним. Не просили ни о чём или готовить нечего — числа нули."
+      "summary": "Что готово впрок для монтажа, который показывает окно, а без окна — для того, о котором просили последним. Не просили ни о чём или готовить нечего — числа нули. К какой правке они относятся и нынешняя ли она, говорит montage."
     },
     {
       "acts_on": "whole",
@@ -11475,8 +11556,8 @@
               "type": "boolean"
             },
             "trouble": {
-              "description": "Почему файла с этим падением всё равно что нет. damaged — он испорчен; damaged_from_elsewhere — испорчен, а считали его на другом компьютере, и новый расчёт выйдет немного иначе; unreadable — диск его сейчас не отдаёт.",
-              "enum": [null,"damaged","damaged_from_elsewhere","unreadable"]
+              "description": "Почему файла с этим падением всё равно что нет. damaged — он испорчен; damaged_from_elsewhere — испорчен, а считали его на другом компьютере, и новый расчёт выйдет немного иначе; unreadable — диск его сейчас не отдаёт; folder_unreadable — не прочиталась сама папка рядом с проектом, и есть ли в ней что-нибудь, неизвестно.",
+              "enum": [null,"damaged","damaged_from_elsewhere","unreadable","folder_unreadable"]
             },
             "waits_for": {
               "description": "Чего ждёт запись: без этого падение вышло бы другим. what — силуэта (object_mask), накидки (cover) или пути камеры (steady_path), clip — на каком клипе, share — какая доля готова.",

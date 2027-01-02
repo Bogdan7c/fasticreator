@@ -557,6 +557,41 @@ fn a_late_first_answer_does_not_shift_the_take() {
     assert_eq!(gauge.started(), Some(true_start));
 }
 
+/// Карта отдаёт звук не в тот миг, когда он прозвучал. Свою задержку она называет сама, и дубль начинается на столько раньше
+/// вызова: устройство здесь подставное, а вызов — тот самый, что получает настоящее.
+#[test]
+fn the_delay_of_the_microphone_is_taken_off_the_start_of_the_take() {
+    const DELAY: Duration = Duration::from_millis(250);
+    let home = scratch("delayed");
+    let (called, calls) = mpsc::channel();
+    let recorder = started(&home, move |maker| {
+        let mut callback = microphone::heard::<f32>(maker.feed(RATE, 1));
+        let sounded = cpal::StreamInstant::new(1_000, 0);
+        let info = cpal::InputCallbackInfo::new(cpal::InputStreamTimestamp {
+            callback: sounded + DELAY,
+            capture: sounded,
+        });
+        let before = Instant::now();
+        callback(&[0.5; RATE as usize / 10], &info);
+        called.send((before, Instant::now())).unwrap();
+        Ok((callback, RATE))
+    });
+    let (before, after) = calls.recv_timeout(Duration::from_secs(10)).unwrap();
+    wait_for(&recorder, |phase| *phase == RecordingPhase::Recording);
+    recorder.finish();
+    let take = take_of(&recorder);
+    assert!(
+        take.captured_at + DELAY >= before && take.captured_at + DELAY <= after,
+        "начало дубля раньше вызова на {:?}, а задержка {DELAY:?}",
+        before.saturating_duration_since(take.captured_at)
+    );
+    assert_eq!(
+        take.length,
+        MediaTime::from_samples(i64::from(RATE) / 10, RATE)
+    );
+    std::fs::remove_dir_all(home).unwrap();
+}
+
 /// О потерянном картой и не поместившемся в очередь сказано точно: где и сколько. Дальнейшее не съезжает.
 #[test]
 fn a_gap_is_told_with_its_exact_place_and_length() {

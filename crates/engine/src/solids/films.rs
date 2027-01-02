@@ -61,6 +61,33 @@ impl std::fmt::Debug for Look {
     }
 }
 
+impl Look {
+    /// Размер картинки, на которой снимают силуэт.
+    fn output(&self) -> PixelSize {
+        let PixelSize { width, height } = self.timeline.canvas;
+        let share = f64::from(LONG_SIDE) / f64::from(width.max(height));
+        let small = |side: u32| ((f64::from(side) * share).round() as u32).max(2);
+        PixelSize {
+            width: small(width),
+            height: small(height),
+        }
+    }
+
+    /// Сколько точек кадра в одной точке силуэта, вширь и ввысь.
+    fn scale(&self) -> [f32; 2] {
+        let (canvas, output) = (self.timeline.canvas, self.output());
+        [
+            canvas.width as f32 / output.width as f32,
+            canvas.height as f32 / output.height as f32,
+        ]
+    }
+
+    fn dot(&self) -> f32 {
+        let [wide, high] = self.scale();
+        wide.max(high) / self.zoom
+    }
+}
+
 impl PartialEq for Look {
     fn eq(&self, other: &Self) -> bool {
         self.prints == other.prints && self.zoom == other.zoom && self.middle == other.middle
@@ -155,6 +182,8 @@ pub(super) struct Shots {
 /// Готовая плёнка.
 pub(super) struct Film {
     pub(super) shots: Shots,
+    /// Сколько точек самого клипа в одной точке силуэта: мельче край не виден.
+    pub(super) dot: f32,
     /// `None` — на этом кадре предмета не видно.
     pub(super) frames: Vec<Option<Rings>>,
 }
@@ -223,6 +252,7 @@ impl Studio {
         }
         let film = Arc::new(Film {
             shots: work.shots,
+            dot: work.look.dot(),
             frames: std::mem::take(&mut work.frames),
         });
         if self.known.len() >= REMEMBERED {
@@ -256,13 +286,7 @@ fn rings_at(
     look: &Look,
     at: Time,
 ) -> Result<Option<Rings>, String> {
-    let PixelSize { width, height } = look.timeline.canvas;
-    let share = f64::from(LONG_SIDE) / f64::from(width.max(height));
-    let small = |side: u32| ((f64::from(side) * share).round() as u32).max(2);
-    let output = PixelSize {
-        width: small(width),
-        height: small(height),
-    };
+    let (PixelSize { width, height }, output) = (look.timeline.canvas, look.output());
     let frame = renderer
         .render(&look.timeline, to_media_time(at), output)
         .map_err(|error| error.to_string())?;
@@ -275,10 +299,7 @@ fn rings_at(
         return Err(format!("{lack:?}"));
     }
     let coverage = reader.read(&frame).map_err(|error| error.to_string())?;
-    let scale = [
-        width as f32 / output.width as f32,
-        height as f32 / output.height as f32,
-    ];
+    let scale = look.scale();
     let own = |[x, y]: [f32; 2]| {
         [
             (x * scale[0] - width as f32 / 2.0) / look.zoom + look.middle.x,

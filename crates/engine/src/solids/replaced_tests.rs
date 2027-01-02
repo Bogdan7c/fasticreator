@@ -16,7 +16,6 @@ use crate::{
     test_support::{DirectEdits as _, TempDir},
 };
 use media_engine::test_support::media;
-use physics::Profile;
 use std::path::{Path, PathBuf};
 
 /// Размер картинки. Силуэт с неё снимают уменьшенным ровно в 3,125 раза, и двадцать пять её точек — это восемь точек силуэта.
@@ -37,11 +36,22 @@ const SECOND: [f32; 2] = [600.0, -200.0];
 
 /// Рисует картинку, на которой квадрат начинается от `left`.
 fn draw(file: &Path, left: u32) {
-    let ([width, height], top) = (SIZE, TOP);
-    let (right, bottom) = (left + SQUARE, top + SQUARE);
-    let alpha = format!("255*gte(X,{left})*lt(X,{right})*gte(Y,{top})*lt(Y,{bottom})");
+    let seen = block([left, TOP], [SQUARE, SQUARE]);
+    picture(&format!("square-{left}"), &seen, file);
+}
+
+/// Единица внутри прямоугольника и ноль снаружи: выражение FFmpeg.
+fn block([left, top]: [u32; 2], [width, height]: [u32; 2]) -> String {
+    let (right, bottom) = (left + width, top + height);
+    format!("gte(X,{left})*lt(X,{right})*gte(Y,{top})*lt(Y,{bottom})")
+}
+
+/// Картинка, на которой видно только это.
+fn picture(name: &str, seen: &str, file: &Path) {
+    let [width, height] = SIZE;
+    let alpha = format!("255*({seen})");
     let picture = media(
-        &format!("replaced-{left}.png"),
+        &format!("replaced-{name}.png"),
         &format!(
             "-f lavfi -i color=white:s={width}x{height},format=rgba,geq=r=200:g=40:b=40:a='{alpha}' -frames:v 1"
         ),
@@ -54,6 +64,23 @@ fn aside(stage: &Stage, left: u32) -> f32 {
     let frame = stage.project.settings().frame_size();
     let point = frame.height() as f32 / SIZE[1] as f32 * SCALE / 100.0;
     ((left + SQUARE / 2) as f32 - SIZE[0] as f32 / 2.0) * point
+}
+
+/// Ширина выреза и зубца между вырезами. Края, как и у квадрата, попадают ровно между точками силуэта.
+const NOTCH: u32 = 25;
+
+/// Площадка с четырьмя вырезами сверху. Место выреза — в его ширинах от середины площадки.
+fn draw_platform(notches: [i32; 4], file: &Path) {
+    const MIDDLE: i32 = 15;
+    let column = |place: i32| (MIDDLE + place) as u32 * NOTCH;
+    let name = notches.map(|place| column(place).to_string()).join("-");
+    let notches = notches.map(|place| block([column(place), TOP], [NOTCH, 150]));
+    let whole = block([column(-9), TOP], [19 * NOTCH, 225]);
+    picture(
+        &format!("platform-{name}"),
+        &format!("{whole}*not({})", notches.join("+")),
+        file,
+    );
 }
 
 /// Две одинаковые картинки падают рядом. Полка стоит точно под прежним местом квадрата второй: её половина вдвое шире половины квадрата, а новое место от неё в полутора её ширинах.
@@ -106,19 +133,15 @@ fn the_same_square_in_another_place_falls_its_own_way() {
     let pair = Pair::new(&folder);
     let beside = Folder::new("replaced-picture");
     let kept = Desk::open(&pair.stage.project, &beside);
-    let former = shapes_of(&kept.plan()).profiles;
+    let former = shapes_of(&kept.plan()).faces;
     kept.keep();
     let (former_place, _) = kept.look(pair.second, 3.0);
     draw(&pair.file, PLACES[1]);
     let alone = Folder::new("replaced-alone");
     let fresh = Desk::open(&pair.stage.project, &alone);
     // Форма у обеих картинок обязана быть одной: иначе прежнее отвергли бы из-за неё, и о месте эта проверка не сказала бы ничего.
-    let present = shapes_of(&fresh.plan()).profiles;
-    let forms = |own: &[Profile]| -> Vec<Profile> {
-        let nowhere = own.iter().map(|own| own.standing_at([0.0; 2]));
-        nowhere.collect()
-    };
-    assert_eq!(forms(&former), forms(&present), "форма другая");
+    let present = shapes_of(&fresh.plan()).faces;
+    assert_eq!(former, present, "форма другая");
     // Как упадёт новая картинка, говорит расчёт, который о прежней ничего не знает.
     let (present_place, _) = fresh.look(pair.second, 3.0);
     let apart = (present_place.x - former_place.x).hypot(present_place.y - former_place.y);
@@ -129,4 +152,61 @@ fn the_same_square_in_another_place_falls_its_own_way() {
     let (shown, _) = Desk::open(&pair.stage.project, &beside).look(pair.second, 3.0);
     near(shown.x, present_place.x, 0.5);
     near(shown.y, present_place.y, 0.5);
+}
+
+/// Вырезы площадки переставили так, что размах, площадь, длина края, середина и вытянутость у неё прежние: облик числами один и тот же. Маленький квадрат падал в вырез, а теперь под ним сплошной
+/// верх, и прежнее падение прошло бы сквозь видимое.
+#[test]
+fn a_platform_with_its_notches_elsewhere_is_another_platform() {
+    let folder = TempDir::new("replaced-platform");
+    let file = folder.file("platform.png");
+    draw_platform([-8, -1, 1, 8], &file);
+    let mut stage = Stage::new();
+    let streams = MediaStreams::only(MediaKind::Video);
+    let source = MediaSourceSpec::new("platform", streams, seconds(60.0));
+    let source = source.with_path(file.to_str().unwrap()).into_still_image();
+    let source = stage.project.add_source(source).unwrap();
+    let platform = ClipSpec::media(
+        "Platform",
+        source,
+        range(0.0, 4.0),
+        Time::ZERO,
+        Speed::NORMAL,
+    );
+    let platform = platform.with_physics(Physics::new(PhysicsRole::Obstacle));
+    let place = MediaPlace::NewTrack(NewTrackPlace::Bottom);
+    stage.project.insert_media(platform, place).unwrap();
+    // Картинка занимает весь кадр, и вырез на ней шире квадрата вдвое.
+    let point = stage.project.settings().frame_size().height() as f32 / SIZE[1] as f32;
+    let over_the_notch = (16.5 * NOTCH as f32 - SIZE[0] as f32 / 2.0) * point;
+    let load = stage.square(PhysicsRole::Solid, [over_the_notch, -300.0]);
+    stage.restyle(load, |style| style.set_scale_axes(30.0, 30.0));
+
+    let beside = Folder::new("replaced-platform");
+    let kept = Desk::open(&stage.project, &beside);
+    let former = shapes_of(&kept.plan());
+    let path = kept.keep();
+    let (fell, _) = kept.look(load, 3.0);
+    draw_platform([-7, -4, 4, 7], &file);
+    let fresh = Desk::open(&stage.project, &Folder::new("replaced-platform-alone"));
+    let present = shapes_of(&fresh.plan());
+    let pairs = former.faces.iter().zip(&present.faces);
+    let apart = pairs.map(|(one, other)| one.profile.distance(&other.profile));
+    assert!(
+        apart.fold(0.0, f32::max) < 1e-5,
+        "облик другой, и о крае эта проверка ничего не сказала бы"
+    );
+    let (lies, _) = fresh.look(load, 3.0);
+    assert!(
+        fell.y > lies.y + 100.0,
+        "{fell:?} и {lies:?}: в вырез не попасть"
+    );
+    let desk = Desk::open(&stage.project, &beside);
+    let (shown, _) = desk.look(load, 3.0);
+    near(shown.x, lies.x, 0.5);
+    near(shown.y, lies.y, 0.5);
+    // Файл не годится, и человек слышит именно это, а не «здесь ничего нет».
+    let standing = desk.standing();
+    assert_eq!((standing.kept, standing.trouble), (None, None));
+    assert_eq!(standing.outdated, [path]);
 }

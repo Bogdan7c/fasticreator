@@ -62,12 +62,12 @@ fn melody() -> NewPlay {
 }
 
 /// Проект с одним колоколом на четыре секунды, то есть на восемь четвертей.
-struct Band1 {
-    editor: Viewer,
-    clip: ClipId,
+pub(super) struct Band1 {
+    pub(super) editor: Viewer,
+    pub(super) clip: ClipId,
 }
 
-fn bell() -> Band1 {
+pub(super) fn bell() -> Band1 {
     let mut editor = Viewer::new(Project::new(ProjectSettings::default()));
     apply_ok(&mut editor, place("bell", range(0.0, 4.0), melody()));
     let clip = players(editor.document())[0];
@@ -138,7 +138,7 @@ fn split(clip: ClipId, at: f64) -> EditorCommand {
 }
 
 /// Документ, который пережил файл. Равен ли он прежнему, проверяет сам.
-fn reopened(document: &Project) -> Project {
+pub(super) fn reopened(document: &Project) -> Project {
     assert_eq!(document.breaches(), []);
     let decoded = decode(&encode(document).unwrap()).unwrap();
     assert_eq!(decoded, *document);

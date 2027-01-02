@@ -124,7 +124,7 @@ fn a_program_prepares_the_montage_to_the_end() {
     let proxies = told.last().unwrap();
     let numbers = ["ready", "missing", "unmeasured"].map(|name| proxies[name].as_u64().unwrap());
     assert_eq!(numbers, [2, 0, 0]);
-    assert_eq!(lab.reads(PROGRESS)[..told.len()], told);
+    assert_eq!(lab.counts_of_now()[..told.len()], told);
     let trial = CacheTask::Trial {
         format: FilmFormat::Hevc,
     };

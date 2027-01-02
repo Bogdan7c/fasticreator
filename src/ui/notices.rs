@@ -574,10 +574,18 @@ pub fn save_event_text(
             // Причина отказа словами.
             write_error_text(error)
         )),
-        // Вторая запись того же документа не начинается.
-        SaveEvent::AlreadySaving => Some("Saving is already in progress.".to_string()),
         // Писать нечего: документ совпадает с файлом.
         SaveEvent::NothingToSave => Some("No changes to save.".to_string()),
+        SaveEvent::SavingStopped => Some(
+            "This window can no longer save: the editor itself failed. Your work is still open \
+             here."
+                .to_string(),
+        ),
+        SaveEvent::StillWriting => Some(
+            "The disk is still busy with the previous save. Your latest changes will be saved \
+             right after it."
+                .to_string(),
+        ),
         // Записать прямо сейчас нельзя.
         SaveEvent::SaveUnavailable => {
             Some("The project file cannot be written right now.".to_string())

@@ -37,7 +37,7 @@ struct Table {
 
 impl Table {
     fn new(name: &str) -> Self {
-        let machine = Machine::new(name);
+        let machine = Machine::on_disk(name);
         // Пишут только по просьбе: всё, что окажется в чужом файле, записано действием.
         machine.write_settings("autosave = false\n");
         let film = machine.film();

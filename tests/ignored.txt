@@ -99,6 +99,7 @@ tests/export_helper.rs::effect_layers_are_in_the_finished_file | нужен ко
 tests/export_helper.rs::h264_mp4_is_written_by_a_separate_process | нужен кодер видеокарты; запускать отдельно от остальных
 tests/export_helper.rs::hevc_mkv_is_written_by_a_separate_process | нужен кодер видеокарты; запускать отдельно от остальных
 tests/export_helper.rs::hevc_mov_is_written_by_a_separate_process | нужен кодер видеокарты; запускать отдельно от остальных
+tests/same_picture/main.rs::the_finished_file_shows_what_the_preview_showed | нужен кодер видеокарты; запускать отдельно от остальных
 tests/serve_engine.rs::a_program_exports_a_video_without_a_window | нужен кодер видеокарты; запускать отдельно от остальных
 tests/serve_sdk.rs::an_outside_program_exports_a_range | нужен кодер видеокарты; запускать отдельно от остальных
 crates/engine/src/cache_making/fall_cost_tests.rs::fall_cost_of_films | замер: нужен кодер видеокарты, и процесс свой

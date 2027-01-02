@@ -10,6 +10,7 @@ use std::{
     fs::File,
     io::{self, BufRead as _, BufReader},
     path::{Path, PathBuf},
+    process::Command,
     sync::OnceLock,
     time::SystemTime,
 };
@@ -23,6 +24,34 @@ pub fn editor(program: PathBuf, tree: &Path) -> PathBuf {
         panic!("пересоберите программу: cargo build -p fasticreator --all-targets ({why})");
     }
     program
+}
+
+/// Личные места программы: чья переменная и какая папка внутри её дома. Здесь всё, что человек считает своим, и запасные папки, общие для всей машины.
+const PLACES: [(&str, &str); 6] = [
+    ("XDG_CONFIG_HOME", "config"),
+    ("XDG_DATA_HOME", "data"),
+    ("XDG_CACHE_HOME", "cache"),
+    ("XDG_STATE_HOME", "state"),
+    ("XDG_RUNTIME_DIR", "run"),
+    ("FASTICREATOR_SPARE_FOLDERS", "spare"),
+];
+
+/// Селит программу, которую запускает проверка, в папке `home`: настроек, моделей, полок и копий человека она не видит и своего ему не оставляет. Других способов запустить её
+/// отдельным процессом нет, за этим следит проверка архитектуры.
+pub fn lives_in<'a>(command: &'a mut Command, home: &Path) -> &'a mut Command {
+    command.env("HOME", home).env_remove("TMPDIR");
+    for (variable, folder) in PLACES {
+        let place = home.join(folder);
+        // Не завелась — программа скажет об этом сама.
+        let _ = std::fs::create_dir_all(&place);
+        command.env(variable, place);
+    }
+    command
+}
+
+/// Настоящие запасные папки этой машины: в них проверкам делать нечего.
+pub fn real_spare_folders() -> [PathBuf; 2] {
+    [PathBuf::from("/var/tmp"), PathBuf::from("/tmp")]
 }
 
 /// Собрана ли `program` из того, что сейчас лежит в дереве рядом с `own_source`. Сверяют то же, по чему решает сам cargo: рядом с

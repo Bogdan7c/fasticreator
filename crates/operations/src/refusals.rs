@@ -377,8 +377,10 @@ pub(crate) fn fault_of_load(error: &LoadError) -> Fault {
         LoadError::BrokenFollow { object } => {
             broken("follow").about(ObjectId::TrackedObject(*object))
         }
-        // Оба — о файле на диске, а запись приходит готовым текстом.
-        LoadError::Read { .. } | LoadError::NotTheChosen { .. } => {
+        // Они о файле на диске, а запись приходит готовым текстом.
+        LoadError::Read { .. }
+        | LoadError::NotTheChosen { .. }
+        | LoadError::ChosenIsGone { .. } => {
             Fault::with_code(RefusalCode::Failed, reasons::RECORD_BROKEN)
         }
         LoadError::Value(error) => because(broken("value"), &fault_of_model(*error)),

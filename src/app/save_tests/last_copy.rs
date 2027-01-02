@@ -12,7 +12,10 @@ use crate::{
     session::project::{SafePlaces, slow_file::SlowFile},
     ui::confirm::CopyAnswer,
 };
-use std::{path::Path, sync::mpsc};
+use std::{
+    path::Path,
+    sync::{Mutex, mpsc},
+};
 
 /// Дольше этого окно на одном деле не стоит: иначе оно ждёт диска.
 const AT_ONCE: Duration = Duration::from_secs(10);
@@ -201,8 +204,19 @@ fn a_hung_copy_does_not_hold_the_window_that_leaves_it() {
     for is_closing in [false, true] {
         let own = TempDir::new("hung-leaving");
         let (mut app, copy) = with_the_rescued_copy(&own);
-        let note = [hung_note(&copy)];
-        without_waiting(&note, || {
+        // Папка зависла: ни ответа человека не записать, ни копии не тронуть.
+        let (let_go, hung) = mpsc::channel::<()>();
+        let hung = Mutex::new(hung);
+        let places = SafePlaces::within(own.path());
+        let places = places.on_disk(
+            || AT_ONCE,
+            move |_, _| {
+                let _ = hung.lock().unwrap().recv();
+                Ok(())
+            },
+        );
+        app.controller.home().keep_copies_in(places);
+        without_waiting(&[], || {
             if is_closing {
                 app.request_close();
             } else {
@@ -217,7 +231,7 @@ fn a_hung_copy_does_not_hold_the_window_that_leaves_it() {
             }
         });
         assert_eq!(markers_in(&copy), 1, "копия осталась человеку");
-        wake_readers(&note[0]);
+        drop(let_go);
     }
 }
 
@@ -282,6 +296,7 @@ fn both_the_failure_and_the_kept_copy_are_told() {
     assert_eq!(markers_in(&copy), 2);
     // Сказанное сбывается: работа легла в файл — копии больше нет.
     neighbour_saves_as(&mut app, &folder.file("mine.fcreator"));
+    app.controller.home().wait_until_tidy();
     assert!(!copy.exists());
 }
 

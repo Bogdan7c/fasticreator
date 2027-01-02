@@ -95,6 +95,7 @@ pub mod described;
 mod drawing_desk;
 mod effect_actions;
 mod effect_checks;
+mod effect_placing;
 mod effect_preview;
 mod effect_tiles;
 mod export_desk;
@@ -716,15 +717,17 @@ impl EditorApp {
         // Список коннекторов лежит рядом с настройками. До первого кадра дверь закрыта.
         let nobody = OwnerIs::AtTheWindow(Arc::new(|| ()));
         let door = DoorDesk::closed(&host, connectors_folder.as_deref(), nobody);
+        let controller = WindowController::new(host.clone(), home.clone())?;
+        let waker = controller.waker();
         // Файл проекта пишется настоящей атомарной записью, а путь выбирает системный диалог.
         let save = SaveFlow::new(
             &host,
             &home,
             Box::new(AtomicProjectWriter::new()),
             Box::new(SystemFilePicker::default()),
+            move || waker.wake(),
         )?;
         save.save_itself(workspace.settings().autosaving());
-        let controller = WindowController::new(host, home)?;
         engine_ports.known_models().tells(controller.waker());
         let window = controller.waker();
         engine_ports
@@ -1052,7 +1055,8 @@ impl EditorApp {
     ) {
         // Заменяем поток целиком: выбор файла и исполнитель записи приходят из теста. Сам он не сохраняет, пока не попросят.
         let (host, home) = (self.controller.host(), self.controller.home());
-        self.save = SaveFlow::new(host, home, writer, picker).unwrap();
+        let waker = self.controller.waker();
+        self.save = SaveFlow::new(host, home, writer, picker, move || waker.wake()).unwrap();
         self.change_settings(|own| own.autosave = false);
     }
 
@@ -1559,6 +1563,9 @@ impl EditorApp {
     fn carry_out_save_event(&mut self, event: SaveEvent) -> Result<(), Refusal> {
         // Текст готовим до переноса полей: он зависит от пути и числа недоступных источников.
         let text = notices::save_event_text(&event);
+        if let SaveEvent::OpenFailed { path, .. } = &event {
+            self.is_not_opened(path);
+        }
         // Часть событий меняет документ целиком.
         match event {
             // Прочитанный файл заменяет документ: он уже проверен целиком.

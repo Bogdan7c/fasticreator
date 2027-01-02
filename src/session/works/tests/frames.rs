@@ -22,12 +22,7 @@ use crate::{
         time::TimeRange,
     },
     session::services::{
-        ahead::{
-            prepare::PREPARE,
-            told::{FRAMES, PROGRESS},
-            tries::TRY,
-            turns::Obstacles,
-        },
+        ahead::{prepare::PREPARE, told::FRAMES, tries::TRY, turns::Obstacles},
         media::cache::CLEAR,
     },
     test_support::DirectEdits as _,
@@ -263,6 +258,23 @@ fn a_range_waits_for_room_without_holding_the_helper() {
     lab.stays_with(3);
     let again = lab.bench.orders(lab.bench.owner, "cache.forget", forget);
     assert!(matches!(lab.bench.ended(again), JobState::Failed { .. }));
+}
+
+/// Место появилось, за отложенную просьбу взялись, и помощник на ней упал. Ждать больше нечего: просьбы в списке нет, а не «идёт» навсегда.
+#[test]
+fn a_waiting_request_ends_with_the_crash_of_its_work() {
+    let lab = Lab::with_making(Arc::new(|_, _, _, _| panic!("так падает помощник")));
+    lab.holds_three_clips();
+    lab.wants(WhichFrames::OnlyAsked);
+    lab.fills_cache(true);
+    let order = range("1s", "5s");
+    let job = lab.bench.orders(lab.bench.owner, PREPARE, order);
+    assert!(matches!(lab.bench.ended(job), JobState::Done { .. }));
+    assert_eq!(lab.reads("cache.waiting")[0]["state"], json!("waiting"));
+    lab.fills_cache(false);
+    until("конца просьбы", || {
+        lab.reads("cache.waiting").is_empty()
+    });
 }
 
 /// Ждущая просьба программы держится на её праве: отобрали — за неё не берутся и тогда, когда место появилось, а вернувшееся право прежней
@@ -504,7 +516,7 @@ fn slow_parts_are_weighed_first() {
     assert_eq!(slow.part, 1);
     lab.renders(&slow, lab.print_of(1));
     lab.stays_with(3);
-    let told = lab.reads(PROGRESS);
+    let told = lab.counts_of_now();
     let row = told.last().unwrap();
     assert_eq!(
         row,

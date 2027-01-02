@@ -1,9 +1,10 @@
 //! Файлы посчитанной физики в руках: убрать лишние и забрать с собой, когда проект переехал. Чьи они и пора ли, решает служба, а полка здесь своя.
 use super::{
     abandoned::{aside_of, settle_aside, sweep},
-    health::{Health, is_spoiling},
+    health::{Health, is_replaced, is_spoiling},
     kept::KeptTape,
     shelf::{KeptShelf, files_in, folder_beside},
+    standing::TRIES,
 };
 use std::{
     fs::{self, File, OpenOptions},
@@ -182,14 +183,21 @@ pub enum There {
 impl KeptShelf {
     /// Читает файл на этом месте до конца. Не прочёлся по другой причине, чем порча, — это беда, и говорить «его нет» нельзя.
     pub fn looks_through(&self, place: &Path, should_stop: &dyn Fn() -> bool) -> io::Result<There> {
-        let whole = self.open(place).and_then(|tape| tape.is_whole(should_stop));
+        let look = || self.open(place).and_then(|tape| tape.is_whole(should_stop));
+        // Заменили, пока читали, — смотрят на новый.
+        let mut whole = look();
+        for _ in 1..TRIES {
+            if !whole.as_ref().is_err_and(is_replaced) {
+                break;
+            }
+            whole = look();
+        }
         match whole {
             Ok(true) => Ok(There::Whole),
             Ok(false) => Ok(There::Stopped),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(There::Nothing),
             Err(error) if is_spoiling(&error) => {
                 eprintln!("{} испорчен: {error}", place.display());
-                self.health.is_spoiled_now(place);
                 Ok(There::Spoiled)
             }
             Err(error) => Err(error),

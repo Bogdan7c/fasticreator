@@ -115,7 +115,8 @@ fn a_gesture_tried_elsewhere_reaches_its_name() {
     let written = folder.file("reached");
     let elsewhere = elsewhere();
     let checks: BTreeSet<&String> = elsewhere.rows().map(|(_, check)| check).collect();
-    let told = Command::new(std::env::current_exe().unwrap())
+    let mut process = Command::new(std::env::current_exe().unwrap());
+    let told = engine::test_program::lives_in(&mut process, folder.path())
         .arg("--exact")
         .args(&checks)
         .env(reached::WRITTEN_TO, &written)

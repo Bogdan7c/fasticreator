@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 
 /// Машина, где в файл пишут только по просьбе и в самом конце, и программа с правом сохранять куда угодно в её папке.
 fn machine(name: &str) -> (Machine, (String, String)) {
-    let machine = Machine::new(name);
+    let machine = Machine::on_disk(name);
     machine.write_settings("autosave = false\n");
     let folder = machine.0.path().to_str().unwrap().to_owned();
     let helper = machine.connector(&["--level", "edit", "--folder", &folder]);

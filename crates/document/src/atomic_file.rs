@@ -127,6 +127,27 @@ pub fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<SystemTime> {
     })
 }
 
+/// То же, но файл видит один хозяин: в нём названы его папки.
+pub fn replace_private(path: &Path, bytes: &[u8]) -> io::Result<SystemTime> {
+    let (temporary, mut file) = new_draft(path.parent().unwrap_or(Path::new(".")))?;
+    #[cfg(unix)]
+    let closed = file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600));
+    #[cfg(not(unix))]
+    let closed = Ok(());
+    let written = closed
+        .and_then(|()| file.write_all(bytes))
+        .and_then(|()| file.sync_all());
+    drop(file);
+    let moved = written.and_then(|()| fs::rename(&temporary, path));
+    if moved.is_err() {
+        discard_temporary(&temporary);
+    }
+    moved.map(|()| {
+        folder_remembers(path);
+        SystemTime::now()
+    })
+}
+
 /// То же, но права файлу даёт сосед `like`, каким бы ни был прежний: рассказ о закрытом файле закрыт так же, как и он сам.
 pub fn replace_like(path: &Path, bytes: &[u8], like: &Path) -> std::io::Result<SystemTime> {
     let look = fs::metadata(like)?;
@@ -179,7 +200,10 @@ pub fn put_new(path: &Path, bytes: &[u8]) -> std::io::Result<SystemTime> {
     let settled = written.and_then(|()| settle(&temporary, path));
     // После переезда убирать нечего. А не легло или черновик остался рядом с готовым — лишний файл там не нужен.
     discard_temporary(&temporary);
-    settled.map(|_| SystemTime::now())
+    settled.map(|_| {
+        folder_remembers(path);
+        SystemTime::now()
+    })
 }
 
 /// Кладёт файл, только если место свободно: чужого не заменяют, занято — `AlreadyExists`.
@@ -229,7 +253,10 @@ fn fill_the_claim(
     if moved.is_err() && is_still_claimed(path, &ours) {
         discard_temporary(path);
     }
-    moved.map(|()| SystemTime::now())
+    moved.map(|()| {
+        folder_remembers(path);
+        SystemTime::now()
+    })
 }
 
 /// Лежит ли там всё тот же пустой файл, которым заняли имя.
@@ -297,8 +324,30 @@ fn put<Why>(
         // Сообщаем причину отказа вызывающему коду.
         return Err(ReplaceError::Disk(error));
     }
+    folder_remembers(path);
     // Время записи берётся здесь: это момент, когда файл действительно заменён.
     Ok(SystemTime::now())
+}
+
+/// Сбрасывает на диск и саму папку: без этого после обрыва питания в ней под тем же именем может оказаться прежний файл, хотя новый уже дописан.
+///
+/// Отказ здесь не ошибка: файл уже на месте, а папок не сбрасывают многие сетевые и съёмные диски. Windows не даёт этого вовсе: там за переезд отвечает сама
+/// файловая система.
+fn folder_remembers(path: &Path) {
+    #[cfg(unix)]
+    {
+        let folder = path
+            .parent()
+            .filter(|folder| !folder.as_os_str().is_empty());
+        let folder = folder.unwrap_or(Path::new("."));
+        let synced = fs::File::open(folder).and_then(|folder| folder.sync_all());
+        #[cfg(test)]
+        tests::SYNCED.with_borrow_mut(|all| all.push((folder.to_owned(), synced.is_ok())));
+        #[cfg(not(test))]
+        drop(synced);
+    }
+    #[cfg(not(unix))]
+    let _ = path;
 }
 
 // Заводим новый временный файл, пишем в него и дожидаемся, пока байты окажутся на диске. Занятое имя — `AlreadyExists`, и
@@ -375,6 +424,48 @@ mod tests {
     use super::*;
     // Импортируем временный каталог тестов.
     use crate::test_support::TempDir;
+
+    thread_local! {
+        /// Папки, которые этот поток сбросил на диск, и вышло ли.
+        pub(super) static SYNCED: std::cell::RefCell<Vec<(PathBuf, bool)>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    /// Как бы файл ни положили, вслед за ним на диск уходит и его папка: иначе обрыв питания вернул бы прежний.
+    #[cfg(unix)]
+    #[test]
+    fn the_folder_goes_to_the_disk_with_the_file() {
+        let folder = TempDir::new("atomic-folder");
+        let (path, other) = (folder.file("one"), folder.file("two"));
+        let puts: [&dyn Fn() -> std::io::Result<SystemTime>; 5] = [
+            &|| replace(&path, b"1"),
+            &|| replace_private(&path, b"2"),
+            &|| replace_like(&path, b"3", &path),
+            &|| put_new(&other, b"4"),
+            &|| {
+                fs::remove_file(&other)?;
+                claim_and_fill(&other, || write_draft(&other, b"5", None))
+            },
+        ];
+        for put in puts {
+            SYNCED.take();
+            put().unwrap();
+            assert_eq!(SYNCED.take(), [(folder.path().to_owned(), true)]);
+        }
+    }
+
+    /// Личное видит один хозяин, даже если файл на этом месте был открыт всем.
+    #[cfg(unix)]
+    #[test]
+    fn a_private_file_is_closed_to_others() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let folder = TempDir::new("atomic-private");
+        let path = folder.file("answers");
+        fs::write(&path, "open").unwrap();
+        replace_private(&path, b"closed").unwrap();
+        let mode = fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
+    }
 
     // Проверяем, что замена меняет содержимое и не оставляет временных файлов рядом.
     #[test]
