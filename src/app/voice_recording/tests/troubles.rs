@@ -533,37 +533,29 @@ fn a_recording_that_was_cut_off_is_offered_and_restored() {
     }
 }
 
-/// Дубль дописали, когда окно давно уснуло. О готовом файле говорит запись, и о руке, которая держала проект и отпустила, окно вспоминает само: по часам никто ни на что
-/// не смотрит.
+/// Дубль дописали, когда окно давно уснуло. По часам оно на диск не смотрит: о готовом файле говорит сама запись.
 #[test]
-fn a_take_saved_at_last_wakes_the_window_and_waits_for_the_hand() {
-    for is_hand_busy in [false, true] {
-        let mut booth = Booth::new();
-        let (opened, started) = booth.roll();
-        booth.speak(1.0, 0.5);
-        booth.microphone.state().holds_on = true;
-        let take = booth.take(opened, started - opened + 1.0);
-        let app = booth.window.app();
-        app.last_work.ends_within(Duration::ZERO);
-        app.keep_voice_take_now();
-        assert_eq!(app.leaving_voices.len(), 1);
+fn a_take_saved_at_last_wakes_the_window() {
+    let mut booth = Booth::new();
+    let (opened, started) = booth.roll();
+    booth.speak(1.0, 0.5);
+    booth.microphone.state().holds_on = true;
+    let take = booth.take(opened, started - opened + 1.0);
+    let app = booth.window.app();
+    app.last_work.ends_within(Duration::ZERO);
+    app.keep_voice_take_now();
+    assert_eq!(app.leaving_voices.len(), 1);
 
-        let (context, lived) = (booth.window.harness.ctx.clone(), booth.now());
-        let mut frames = OnDemand::of(&context, booth.window.app(), lived);
-        frames.rest(booth.window.app());
-        if is_hand_busy {
-            // Кнопку мыши никто не держит, и этот жест кончит тот же кадр, который застанет готовый файл.
-            let hand = vec![EditorAction::BeginGesture];
-            booth.window.app().apply_actions(hand);
-        }
-        booth.microphone.state().holds_on = false;
-        booth.microphone.state().phase = RecordingPhase::Finished(take);
-        // Так о готовом файле говорит настоящая запись.
-        context.request_repaint();
-        while !booth.window.app().leaving_voices.is_empty() {
-            frames.next(booth.window.app(), "дубля, который дописан");
-        }
-        assert_eq!(booth.voices().len(), 1, "рука занята: {is_hand_busy}");
-        frames.rest(booth.window.app());
+    let (context, lived) = (booth.window.harness.ctx.clone(), booth.now());
+    let mut frames = OnDemand::of(&context, booth.window.app(), lived);
+    frames.rest(booth.window.app());
+    booth.microphone.state().holds_on = false;
+    booth.microphone.state().phase = RecordingPhase::Finished(take);
+    // Так о готовом файле говорит настоящая запись.
+    context.request_repaint();
+    while !booth.window.app().leaving_voices.is_empty() {
+        frames.next(booth.window.app(), "дубля, который дописан");
     }
+    assert_eq!(booth.voices().len(), 1);
+    frames.rest(booth.window.app());
 }

@@ -1138,7 +1138,6 @@ impl EditorApp {
         self.workspace.apply_scale(ui.ctx(), &self.config.layout);
         // Прокачиваем медиасервис до панелей: свежий кадр этого кадра смогут нарисовать (шаг 13).
         self.follow_others();
-        let was_hand_busy = self.controller.gesture_active();
         self.follow_ended_works();
         self.follow_door(ui.ctx());
         self.follow_variants(ui.ctx());
@@ -1212,14 +1211,14 @@ impl EditorApp {
         // Порядок обязателен именно такой: запросы подаются по той видимой части, которую панель
         // нарисовала в этом же кадре. Поэтому прокрутка библиотеки сразу меняет набор работы,
         // а не ждёт следующего кадра; бюджет кадра и снятие ушедших из вида запросов живут там же.
-        let has_more_to_ask = self.sync_library_media();
+        self.sync_library_media();
         self.seek_sounds();
         self.sync_filmstrips();
         // Ответов не ждут по часам: о готовой миниатюре и о кадре под плейхедом окну скажет тот, кто их нарисовал.
         //
         // Панели могут запустить transport после pump_playback: следующий кадр
         // нужен уже здесь, иначе native окно останется ждать внешнего ввода.
-        if self.playback.is_running() || has_more_to_ask {
+        if self.playback.is_running() {
             // Плейхед и кадр меняются вместе с обновлением экрана.
             ui.ctx().request_repaint();
         }
@@ -1258,10 +1257,6 @@ impl EditorApp {
         self.flush_save_events();
         if let Some(left) = self.state.fade_notice(frame_time) {
             ui.ctx().request_repaint_after(left);
-        }
-        // Ответы полок и дописанные дубли ждали, пока рука отпустит проект, а разбирают их в начале кадра.
-        if was_hand_busy && !self.controller.gesture_active() {
-            ui.ctx().request_repaint();
         }
         // Конца записи и чтения кадр не ждёт: о нём скажет тот, кто пишет и читает. А отказ заменить проект сам начинает новое дело, и его разбирают следующим кадром.
         if !self.save_events.is_empty() {

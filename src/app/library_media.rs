@@ -437,13 +437,12 @@ impl EditorApp {
     ///
     /// Ушедшее из вида сначала отменяется. Возвращает `true`, если работа ещё будет:
     /// по этому признаку окно просит следующий кадр.
-    pub(super) fn sync_library_media(&mut self) -> bool {
+    pub(super) fn sync_library_media(&mut self) {
         let wanted = self.wanted_library_media();
         self.retire_library_requests(&wanted.iter().copied().collect());
         let mut missing = wanted;
         missing.retain(|wanted| self.library_media.needs_thumbnail(*wanted));
-        let has_more_to_ask = missing.len() > LIBRARY_MEDIA_REQUESTS_PER_FRAME;
-        missing.truncate(LIBRARY_MEDIA_REQUESTS_PER_FRAME);
+        let mut asked = 0;
         for wanted in missing {
             let Some(intent) = self.library_intent(wanted) else {
                 continue;
@@ -451,14 +450,18 @@ impl EditorApp {
             match self.media.submit(intent, self.media_clock) {
                 Ok(request) => {
                     self.library_media.pending.insert(request, wanted);
+                    asked += 1;
                 }
-                // Место освободит ответ на одну из прежних просьб, и он же разбудит окно: просить каждый кадр незачем.
-                Err(SubmitError::QueueFull { .. }) => return false,
-                // Повторять бесполезно: карточка честно скажет, что картинки нет.
+                // Место освободит ответ на одну из прежних просьб, и он же разбудит окно.
+                Err(SubmitError::QueueFull { .. }) => return,
+                // Повторять бесполезно: карточка честно скажет, что картинки нет. Просьбой это не считается: ответа, который позвал бы к остальным карточкам, не будет.
                 Err(SubmitError::Unsupported(_)) => self.library_media.mark_unavailable(wanted),
             }
+            // Остальные попросят, когда придёт первый из этих ответов.
+            if asked == LIBRARY_MEDIA_REQUESTS_PER_FRAME {
+                return;
+            }
         }
-        has_more_to_ask
     }
 
     /// Миниатюры, нужные этому кадру, в порядке показа карточек.

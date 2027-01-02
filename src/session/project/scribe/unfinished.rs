@@ -58,15 +58,43 @@ mod tests {
     /// Вопрос и конец дела сталкиваются как угодно. Услышал «занят» — о конце скажут.
     #[test]
     fn a_question_that_meets_the_end_is_never_left_without_an_answer() {
-        for _ in 0..2000 {
-            let own = Unfinished::default();
-            own.begins();
-            std::thread::scope(|scope| {
-                let is_told = scope.spawn(|| own.ends());
-                let is_waiting = own.is_busy();
-                let is_told = is_told.join().unwrap();
-                assert!(!is_waiting || is_told, "ждут, а сказать некому");
+        const MEETINGS: usize = 20_000;
+        let deeds: Vec<_> = (0..MEETINGS).map(|_| Unfinished::default()).collect();
+        deeds.iter().for_each(Unfinished::begins);
+        // К каждому делу оба подходят вместе: иначе один успел бы раньше, и столкновения не было бы.
+        let arrived = [AtomicUsize::new(0), AtomicUsize::new(0)];
+        let meet = |own: usize, at: usize| {
+            arrived[own].store(at + 1, SeqCst);
+            let mut spins = 0_u32;
+            while arrived[1 - own].load(SeqCst) <= at {
+                spins += 1;
+                // Ждут вплотную, чтобы сойтись точнее, но на занятой машине второму нужен и этот процессор.
+                match spins % 1024 {
+                    0 => std::thread::yield_now(),
+                    _ => std::hint::spin_loop(),
+                }
+            }
+        };
+        let (waits, told) = std::thread::scope(|scope| {
+            let scribe = scope.spawn(|| {
+                let ends = deeds.iter().enumerate();
+                let ends = ends.map(|(at, own)| {
+                    meet(0, at);
+                    own.ends()
+                });
+                ends.collect::<Vec<_>>()
             });
-        }
+            let asks = deeds.iter().enumerate();
+            let asks = asks.map(|(at, own)| {
+                meet(1, at);
+                own.is_busy()
+            });
+            (asks.collect::<Vec<_>>(), scribe.join().unwrap())
+        });
+        let mut both = waits.iter().zip(&told);
+        assert!(
+            both.all(|(waits, told)| !waits || *told),
+            "ждут, а сказать некому"
+        );
     }
 }

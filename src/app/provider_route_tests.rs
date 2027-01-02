@@ -137,10 +137,11 @@ impl MediaProvider for NoThumbnails {
     fn cancel(&mut self, _request: RequestId, _reason: CancelReason, _now: MediaClock) {}
 }
 
-/// За кадр окно просит не больше четырёх миниатюр. Что не поместилось, оно помнит само: до остальных карточек очередь доходит без движения руки, и потом оно спит.
+/// За кадр окно просит не больше четырёх миниатюр, и к остальным карточкам его зовёт первый же ответ. Отказ сразу ответом не будет: он не занимает места, и каждая карточка
+/// узнаёт о нём без движения руки.
 #[test]
 fn every_visible_card_gets_its_turn_without_a_hand() {
-    const CARDS: usize = 3 * LIBRARY_MEDIA_REQUESTS_PER_FRAME / 2;
+    const CARDS: usize = 8 * LIBRARY_MEDIA_REQUESTS_PER_FRAME;
     let mut project = Fixture::load(FixtureId::EmptyProject).into_project();
     for number in 0..CARDS {
         let name = format!("scene {number}.mp4");
@@ -155,7 +156,11 @@ fn every_visible_card_gets_its_turn_without_a_hand() {
     window.falls_asleep();
     let app = &window.app;
     let cards: Vec<_> = app.visible_library_media.iter().collect();
-    assert_eq!(cards.len(), CARDS, "на экране не все карточки");
+    assert!(
+        cards.len() > LIBRARY_MEDIA_REQUESTS_PER_FRAME,
+        "на экране их слишком мало: {}",
+        cards.len()
+    );
     for card in cards {
         assert!(app.library_media.is_unavailable(*card), "{card:?} ждёт");
     }

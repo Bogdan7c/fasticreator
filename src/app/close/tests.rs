@@ -153,6 +153,10 @@ fn a_long_work_is_named_and_the_person_decides() {
         app.controller.holds_works(true);
         app.import_files(&[sound_in(&folder)]);
         assert_eq!(app.close_is_asked(), Closing::Underway);
+        // О том, что дело затянулось, никто не позовёт: этот срок окно называет само.
+        let silence = app.config.layout.works.appears_after;
+        let sleeps = app.looks_at_closing_in(Closing::Underway);
+        assert!(sleeps.is_some_and(|own| own <= silence), "{sleeps:?}");
         calls.close_up_to(app, Closing::PersonDecides);
         window.settle();
         window.harness.get_by_label_contains("Adding files.");
