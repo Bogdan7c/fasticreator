@@ -306,17 +306,15 @@ fn edit(dice: &mut Dice, world: &World, connector: &Connector) -> Edit {
         16 => Edit::TakeOff,
         17 => Edit::RoleRight(dice.of(&ASKED), dice.of(&choice)),
         18 => Edit::RoleLimit(dice.of(&ASKED)),
-        19 => dice
-            .of(&[0, 1, 1, 1])
-            .eq(&0)
-            .then_some(Edit::RemoveRole)
-            .unwrap_or(Edit::MakeRole),
+        19 => match dice.of(&[0, 1, 1, 1]) {
+            0 => Edit::RemoveRole,
+            _ => Edit::MakeRole,
+        },
         20 => Edit::Engineering(dice.of(&[EngineeringAnswer::Allow, EngineeringAnswer::KeepAsIs])),
-        21 => dice
-            .of(&[0, 1])
-            .eq(&0)
-            .then_some(Edit::Rename)
-            .unwrap_or(Edit::Pages),
+        21 => match dice.of(&[0, 1]) {
+            0 => Edit::Rename,
+            _ => Edit::Pages,
+        },
         22 => Edit::Power(dice.once_in(2)),
         _ => Edit::Reload,
     }
