@@ -24,6 +24,7 @@ use draft::{ExportDraft, refusal_text};
 pub use draft::{OpenedFrom, RowFile};
 use egui::{CornerRadius, Frame, Id, Margin, ProgressBar, Stroke, Ui};
 pub(crate) use outcome::ExportsReport;
+use outcome::late_cancel_of;
 use std::path::{Path, PathBuf};
 use unimproved::{former_note, unimproved_text};
 
@@ -400,10 +401,14 @@ fn show_export_tasks(
             request.quality.label(),
         );
         let (mut phase, progress) = export_phase(job.phase());
-        if *job.phase() == ExportPhase::Succeeded
-            && let Some(left) = unimproved_text(&job.unimproved())
-        {
-            phase = format!("{phase}. {left}");
+        if *job.phase() == ExportPhase::Succeeded {
+            // Список на виду, и строка говорит сама: отмена опоздала, файл уже на месте.
+            if let Some(late) = late_cancel_of(&title.to_string_lossy(), job.late_cancel()) {
+                phase = format!("{phase}. The cancel came too late: {late}.");
+            }
+            if let Some(left) = unimproved_text(&job.unimproved()) {
+                phase = format!("{phase}. {left}");
+            }
         }
         let is_in_sight = task_row(
             ui,

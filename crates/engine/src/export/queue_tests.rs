@@ -56,7 +56,8 @@ fn exports_run_one_by_one_with_the_montage_of_their_own_moment() {
         queue.poll(),
         [ExportNews::Finished {
             file,
-            unimproved: Vec::new()
+            unimproved: Vec::new(),
+            late_cancel: LateCancel::NotAsked
         }]
     );
     let started = &runner.script().started;
@@ -84,10 +85,12 @@ fn a_file_written_before_the_cancel_arrived_is_a_success() {
         queue.poll(),
         [ExportNews::Finished {
             file,
-            unimproved: Vec::new()
+            unimproved: Vec::new(),
+            late_cancel: LateCancel::Written
         }]
     );
     assert_eq!(attempt.phase(), ExportPhase::Succeeded);
+    assert_eq!(queue.jobs()[0].late_cancel(), LateCancel::Written);
     queue.cancel(id);
     queue.cancel_attempt(&attempt);
     assert_eq!(*queue.jobs()[0].phase(), ExportPhase::Succeeded);

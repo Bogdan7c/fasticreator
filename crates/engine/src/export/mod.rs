@@ -31,7 +31,7 @@ pub use queue::RunEvent;
 #[cfg(any(test, feature = "test-support"))]
 pub use queue::fake;
 pub(crate) use queue::{Attempt, ExportSnapshot, NotEnlisted};
-pub use queue::{ExportJobId, ExportNews, ExportPhase, ExportQueue, ExportRunner};
+pub use queue::{ExportJobId, ExportNews, ExportPhase, ExportQueue, ExportRunner, LateCancel};
 pub(crate) use request::stands_on;
 pub use request::{ExportAudio, ExportFormat, ExportQuality, ExportRequest, ExportValidationError};
 
