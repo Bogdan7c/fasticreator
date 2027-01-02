@@ -6,8 +6,8 @@ use crate::{
     owner::Answer,
     reasons, record,
     rights::{
-        Basis, Because, Closed, Effective, Found, Need, Permit, Personal, Rights, Ruling, Spending,
-        Verdict, Warrant, forbidden,
+        Basis, Because, Closed, Effective, Found, Need, Permit, Personal, RealPath, Rights, Ruling,
+        Spending, Verdict, Warrant, forbidden,
     },
     time::Now,
 };
@@ -255,6 +255,21 @@ impl Hub {
             personal: &Personal::default(),
         };
         rulings_of(effective, self.now.unix_seconds, &account.spending)
+    }
+
+    /// Есть ли в каждой из папок хоть что-то, что можно читать или писать. Спрашивают о самой папке: право, открытое в другой, об этой ничего не говорит.
+    pub fn open_folders(&self, mut rights: Rights, folders: &[RealPath]) -> Vec<bool> {
+        rights.act_in(self.accounts.here());
+        let effective = Effective {
+            rights: &rights,
+            personal: &Personal::default(),
+        };
+        let now = self.now.unix_seconds;
+        let is_open = |folder| {
+            let mut files = [Right::ReadFiles, Right::WriteFiles].into_iter();
+            files.any(|right| effective.opens_in(right, folder, now))
+        };
+        folders.iter().map(is_open).collect()
     }
 
     /// То же о подключённой программе: с решениями о ней самой.

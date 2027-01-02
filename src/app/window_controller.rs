@@ -100,6 +100,9 @@ pub struct WindowController {
     clerk: Clerk,
     /// Что из них ещё не кончилось.
     wanted: WantedWorks,
+    /// Сколько раз окно просило остановить работу: по этому стенд видит отмену, отложенную до следующего кадра.
+    #[cfg(test)]
+    stops: std::cell::Cell<u64>,
     /// Последняя правка самого окна и версия, которой она кончилась.
     last_edit: Option<(DocumentRevision, PriorEdit)>,
 }
@@ -139,6 +142,8 @@ impl WindowController {
             ended_works: Vec::new(),
             clerk,
             wanted: WantedWorks::default(),
+            #[cfg(test)]
+            stops: std::cell::Cell::default(),
             last_edit: None,
         };
         controller.look_at_variants();

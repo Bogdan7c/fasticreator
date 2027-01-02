@@ -61,7 +61,9 @@ pub(in crate::app) fn is_shown(window: &Window, text: &str) -> bool {
 }
 
 pub(in crate::app) fn start_picking(window: &mut Window) {
+    window.catch_up();
     window.click("Add mask");
+    window.catch_up();
     // Такое же слово есть у стабилизации: нужна строка меню, она рядом с прямоугольником.
     let neighbours: Vec<Pos2> = window
         .harness
@@ -112,7 +114,7 @@ pub(in crate::app) fn click(window: &mut Window, at: Pos2, modifiers: Modifiers)
     window
         .harness
         .event(Event::ModifiersChanged(Modifiers::NONE));
-    wait(window);
+    window.after_release(wait);
 }
 
 pub(in crate::app) fn objects(window: &Window, clip: ClipId) -> Vec<MaskObject> {

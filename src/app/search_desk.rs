@@ -463,7 +463,7 @@ impl EditorApp {
     }
 
     /// Брошенное отменили или убрали: искать для него больше нечего.
-    fn stop_undone_drops(&mut self) {
+    pub(super) fn stop_undone_drops(&mut self) {
         let seat = self.controller.seat();
         // Состав монтажа у всех видов и форматов один.
         let document = self.controller.document();
