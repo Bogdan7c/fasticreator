@@ -39,7 +39,9 @@ pub(super) fn show(
         icon: IconKind::Plus,
         label: "Add pins",
     };
-    let button = section_header_with(ui, config, "Pins", Some(button), availability);
+    let button = deed::leading(ui, deed::STAYS_HERE, |ui| {
+        section_header_with(ui, config, "Pins", Some(button), availability)
+    });
     let is_open = tool.clip() == Some(clip.id());
     if button.is_some_and(|button| button.clicked()) {
         edits.pins = Some(PinRequest::Open(clip.id()));
@@ -53,7 +55,13 @@ pub(super) fn show(
         let shown = (pin, pins.pin_name(pin));
         let owner = clip.id();
         edits.in_sight.push(LastChoice::Pin { clip: owner, pin });
-        pin_header(ui, config, clip, shown, availability, edits);
+        let whom = protocol::ObjectId::Pin {
+            clip: owner.value(),
+            pin: pin.value(),
+        };
+        deed::about(ui, [whom], |ui| {
+            pin_header(ui, config, clip, shown, availability, edits)
+        });
         let knobs = PinKnob::of(pin).map(|knob| named(knob, knob.knob().name()));
         rows(ui, config, selection, clip, &knobs, availability, edits);
         ui.add_space(6.0);

@@ -111,7 +111,7 @@ fn a_style_under_the_pointer_is_shown_before_the_click() {
     // Плитка левее, кнопка выбора вида — в инспекторе.
     let styles = window
         .harness
-        .get_all_by_role_and_label(Role::Button, "Cross dissolve")
+        .get_all_by_role_and_label(Role::Button, "Style: Cross dissolve")
         .max_by(|a, b| a.rect().left().total_cmp(&b.rect().left()))
         .unwrap();
     styles.click();

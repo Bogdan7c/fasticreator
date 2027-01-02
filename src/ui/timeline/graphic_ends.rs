@@ -1,6 +1,7 @@
 //! Полоса над линейкой открытой графики: какие её части идут с одной скоростью у копий любой длины, а
 //! какая ждёт.
 use super::{TimelineAction, end_marks::EndMarks};
+use crate::widgets::deed::Onward;
 use crate::{
     config::AppConfig,
     editor::{CompoundEdit, EditorCommand},
@@ -87,5 +88,7 @@ pub(super) fn show(
         }
     }
     let command = |ends| EditorCommand::Compound(CompoundEdit::SetEnds { compound, ends });
+    let onward = Onward::from_here(ui);
     marks.show(ui, area, area.center().y, command, actions);
+    onward.is_about(ui, [protocol::ObjectId::Compound(compound.value())]);
 }

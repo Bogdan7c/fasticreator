@@ -24,6 +24,7 @@ use crate::state::speech_selection::WordSpan;
 use crate::template_shelf::TemplateKey;
 use crate::title_styles::StylePlace;
 use crate::ui::source_color::ColorChoice;
+use crate::widgets::deed;
 use crate::workspace::ProxyWish;
 use property::Id;
 
@@ -216,6 +217,14 @@ pub enum LibraryAction {
 }
 
 impl LibraryAction {
+    /// Ставит новое под курсор времени: что выделено, ему не важно. Тогда это сказано и на плитке.
+    pub const fn at_playhead(&self) -> Option<&'static str> {
+        match self {
+            Self::AddEffectLayer { .. } | Self::CreateChart { .. } => Some(deed::UNDER_PLAYHEAD),
+            _ => None,
+        }
+    }
+
     /// Имена языка, до которых доводит нажатие. Пусто — оно открывает что-то в самом окне и проекта не трогает.
     pub fn leads_to(&self) -> &'static [&'static str] {
         match self {
@@ -227,22 +236,24 @@ impl LibraryAction {
             Self::RemoveTemplate(_) => &["shelf.remove"],
             Self::DeleteSource { .. } => &["media.remove"],
             Self::DeleteCompound { .. } => &["graphic.remove"],
-            Self::RelinkTable(_) => &["table.refresh", "table.set_file"],
+            Self::RelinkTable(_) => &["table.refresh"],
             Self::DeleteTable(_) => &["table.remove"],
             Self::SetSourceColor(_) => &["media.set_color"],
             Self::RelinkSource { .. } => &["media.source.relink"],
             Self::CreateTitle
             | Self::CreateSubtitle
             | Self::CreateStyledTitle(_)
-            | Self::CreateShape(_)
             | Self::CreateCounter
             | Self::PlaceDrawing(_)
             | Self::CreateParticles(_)
             | Self::CreateWorldPiece(_) => &["clip.connect"],
+            // Пером сперва рисуют: линия ляжет на монтаж, когда её закончат.
+            Self::CreateShape(ShapeKind::Path) => &[],
+            Self::CreateShape(_) => &["clip.connect"],
             Self::PlaceInstrument(_) => &["instrument.place"],
             Self::CreateChart { .. } => &["chart.add", "clip.connect"],
             Self::PickLutFile | Self::AddLut { .. } | Self::AddClipEffect { .. } => {
-                &["effect.add", "effect.add_layer", "motion.add"]
+                &["effect.add", "effect.add_layer"]
             }
             Self::AddEffectLayer { .. } => &["effect.add_layer"],
             Self::UseEffect { action, .. } => action.leads_to(),

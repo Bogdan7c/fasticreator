@@ -10,7 +10,7 @@ mod transport;
 mod transport_fit;
 mod voice;
 // Подмодуль overlay: painter и pointer-жесты остаются вне preview transport и media pipeline.
-mod aim_canvas;
+pub(crate) mod aim_canvas;
 mod canvas;
 mod chips_bar;
 /// Правка цвета рукой на кадре.
@@ -57,8 +57,10 @@ mod track_fix_canvas;
 mod zones_canvas;
 
 // Импортируем базовую раскладку, геометрию, ввод и текстуру egui.
+use crate::model::effects::EffectTarget;
 use crate::model::knowledge::KnownProject;
-use crate::widgets::deed::LeadsTo as _;
+use crate::ui::inspector::subjects_of;
+use crate::widgets::deed::{self, LeadsTo as _};
 use egui::{
     Align, Align2, FontId, Layout, Popup, PopupCloseBehavior, Pos2, Rect, Sense, Ui, Vec2,
     load::SizedTexture,
@@ -74,7 +76,7 @@ use crate::editor::EditorAction;
 use crate::model::settings::{FrameAspectPreset, FrameSize, ProjectSettings};
 use crate::model::window_view::PreviewQuality;
 // Импортируем документ только для read-only проверки selection, active frame и locked track.
-use crate::model::project::Project;
+use crate::model::{ids::ClipId, project::Project};
 // Импортируем точное время документа.
 use crate::model::time::Time;
 // Импортируем статус картинки и намерения единственного транспорта.
@@ -411,20 +413,30 @@ pub fn show(
         state.title_tool.finish_writing();
         Vec::new()
     } else {
-        canvas::show(
-            ui,
-            canvas::CanvasPlacement {
-                stage: frame_area_rect,
-                controls: header
-                    .with_min_x(controls_left.min(controls_right))
-                    .with_max_x(controls_right)
-                    .shrink2(Vec2::new(0.0, 4.0)),
-            },
-            canvas::ViewportTransform::new(frame_rect, settings.frame_size()),
-            state,
-            document,
-            config,
-        )
+        let placement = canvas::CanvasPlacement {
+            stage: frame_area_rect,
+            controls: header
+                .with_min_x(controls_left.min(controls_right))
+                .with_max_x(controls_right)
+                .shrink2(Vec2::new(0.0, 4.0)),
+        };
+        let viewport = canvas::ViewportTransform::new(frame_rect, settings.frame_size());
+        // Звук, выделенный вместе с картинкой, в кадре не трогают. У ветра картинки нет, а стрелка на кадре есть.
+        let is_in_frame = |whom: &protocol::ObjectId| match whom {
+            protocol::ObjectId::Clip(clip) => document
+                .clip(ClipId::from_value(*clip))
+                .is_some_and(|clip| !clip.accepts_effects_on(EffectTarget::Sound)),
+            _ => true,
+        };
+        // Выделены бывают тысячи клипов, и ради пустого места искать каждый незачем.
+        let chosen = match deed::is_heard(ui) {
+            true => subjects_of(state),
+            false => Vec::new(),
+        };
+        let whom = chosen.into_iter().filter(is_in_frame);
+        deed::about(ui, whom, |ui| {
+            canvas::show(ui, placement, viewport, state, document, config)
+        })
     };
     compare::controls(ui, compare_stage, &mut state.compare, config);
     if let Some(check) = &state.originals {

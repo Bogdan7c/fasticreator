@@ -144,7 +144,9 @@ fn show_tools(
         let tooltip =
             hint_of(request).map_or_else(|| label.to_owned(), |keys| format!("{label} ({keys})"));
         let is_pressed = deed::leading(row, request.leads_to(), |row| {
-            toolbar_button(row, icon, &tooltip, selection, availability, config)
+            deed::about(row, request.at_playhead(), |row| {
+                toolbar_button(row, icon, &tooltip, selection, availability, config)
+            })
         });
         if is_pressed {
             actions.push(TimelineAction::Editor(request));
@@ -373,14 +375,16 @@ fn show_modes(
     }
     // Пауза при скраббинге: тянет ли плейхед воспроизведение за собой или останавливает его.
     let is_pressed = deed::leading(right, &["settings.set"], |right| {
-        mode_button(
-            right,
-            TimelineIconKind::PauseOnScrub,
-            "Pause on scrubbing",
-            Selection::of(frame.pause_on_scrub),
-            Availability::enabled(),
-            config,
-        )
+        deed::about(right, ["playback.pause_on_scrub"], |right| {
+            mode_button(
+                right,
+                TimelineIconKind::PauseOnScrub,
+                "Pause on scrubbing",
+                Selection::of(frame.pause_on_scrub),
+                Availability::enabled(),
+                config,
+            )
+        })
     });
     if is_pressed {
         // Настройка принадлежит рабочему пространству, а не документу.

@@ -3,6 +3,7 @@
 //! Что открыто, помнится до закрытия программы и общее для всех таких эффектов: перешёл на другую
 //! правку — остался на том же инструменте.
 use super::{knob_owner::KnobOwner, knobs::KnobPanel};
+use crate::widgets::deed;
 use crate::widgets::segmented::{Mark, segmented_with_marks};
 use egui::{Context, Ui, Vec2};
 use property::{Id, Knob};
@@ -34,7 +35,9 @@ pub(super) fn open_page<'a>(
         .iter()
         .map(|(name, mark)| (*name, *name, *mark))
         .collect();
-    segmented_with_marks(ui, &choices, &mut open, panel.config);
+    deed::leading(ui, deed::STAYS_HERE, |ui| {
+        segmented_with_marks(ui, &choices, &mut open, panel.config)
+    });
     ui.add_space(4.0);
     if open != before {
         let kept = page_memory(panel.owner);
@@ -110,7 +113,9 @@ pub(super) fn switch<'a>(
         .collect();
     let mut id = open.id();
     ui.allocate_ui(Vec2::new(width, 0.0), |line| {
-        segmented_with_marks(line, &choices, &mut id, panel.config);
+        deed::leading(line, deed::STAYS_HERE, |line| {
+            segmented_with_marks(line, &choices, &mut id, panel.config)
+        });
     });
     if id != open.id() {
         choose(ui.ctx(), knobs, id);

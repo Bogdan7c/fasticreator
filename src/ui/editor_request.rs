@@ -281,6 +281,12 @@ impl Shortcut {
         self.chords().collect::<Vec<_>>().join(" / ")
     }
 
+    /// Сочетания, какими их нажимают.
+    #[cfg(test)]
+    pub(crate) const fn keys(&self) -> &'static [(Modifiers, Key)] {
+        self.keys
+    }
+
     fn chords(&self) -> impl Iterator<Item = String> {
         self.keys.iter().map(|(modifiers, key)| {
             let mut chord = String::new();

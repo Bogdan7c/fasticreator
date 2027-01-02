@@ -66,6 +66,7 @@ pub(super) fn show(
         select_all(context, field_id(), &draft.text);
     }
     let response = field(ui, memory, at, &mut draft.text, config);
+    let response = response.about([protocol::ObjectId::Media(words.media.value())]);
     if is_new {
         response.request_focus();
     }

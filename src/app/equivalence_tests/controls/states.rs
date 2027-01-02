@@ -6,10 +6,13 @@ use super::{
 use crate::{
     app::{
         editing_tests::Window,
+        equivalence_tests::intents::choose_beside,
+        sample_desk,
         speech_edit_tests::{FIRST, click_word, heard},
+        tracking_desk,
     },
     editor::DocumentOrigin,
-    library::LibraryTab,
+    library::{CardKey, LibraryTab},
     model::{
         ids::ClipId,
         project::{ClipContent, Project, SequenceId, TrackKind},
@@ -234,6 +237,7 @@ pub(super) fn all(demo: &Demo, files: &TempDir) -> Vec<State> {
     states.extend(clips(project));
     states.extend(several(project));
     states.extend(speech());
+    states.extend(midway());
     states.extend(variants(project));
     states.extend(inside_graphics(project));
     states.extend(shelves(project));
@@ -381,6 +385,26 @@ fn speech() -> Vec<State> {
         .collect()
 }
 
+/// Управления, которые появляются посреди дела: подгонка под взятый образец и рамка вокруг предмета.
+fn midway() -> Vec<State> {
+    fn choose_first(window: &mut Window, kind: TrackKind) {
+        let clip = window.clips(kind)[0].id();
+        window.app().state.select_clip(clip);
+        window.settle();
+    }
+    let sampled = State::new("сравнивают с образцом", |window| {
+        choose_first(window, TrackKind::Video);
+    });
+    let searching = State::new("предмет обводят", |window| {
+        choose_first(window, TrackKind::Text);
+        choose_beside(window, "Follows", "Track an object…");
+    });
+    vec![
+        sampled.of(Base::Window(sample_desk::tests::sampled)),
+        searching.of(Base::Window(|| tracking_desk::tests::titled().0)),
+    ]
+}
+
 /// Проект, у которого уже есть файл.
 fn saved() -> State {
     let save = |window: &mut Window| {
@@ -451,10 +475,17 @@ fn several(project: &Project) -> Vec<State> {
     let clips = project.tracks().iter().flat_map(|track| track.clips());
     let drawn = clips.filter(|clip| clip.has_drawn_size() && clip.shape().is_some());
     let drawn: Vec<ClipId> = drawn.map(|clip| clip.id()).take(2).collect();
+    // Субтитры держатся иначе: в ряд собирают титры.
+    let clips = project.tracks().iter().flat_map(|own| own.clips());
+    let titles = clips.filter(|clip| clip.text_presentation().is_some() && !clip.is_caption());
+    let titles: Vec<ClipId> = titles.take(2).map(|clip| clip.id()).collect();
     vec![
         State::new("два клипа", move |window| choose(window, &pair)),
         State::new("две нарисованные вещи", move |window| {
             choose(window, &drawn);
+        }),
+        State::new("две надписи", move |window| {
+            choose(window, &titles)
         }),
         State::new("пять клипов", move |window| choose(window, &many)),
     ]
@@ -478,6 +509,51 @@ fn with_clips_in_hand(project: &Project) -> Vec<State> {
     let shared = shared.next().unwrap().id();
     let format = project.formats().iter().next().map(|format| format.id());
     let mut states = Vec::new();
+    // Сначала то, что бывает нужно одному управлению: до обычного состояния оно успело бы потратить все попытки.
+    // Меню клипа, когда скопирован другой.
+    states.push(State::new("скопирован клип", move |window| {
+        choose(window, &[one]);
+        window.press(Modifiers::CTRL | Modifiers::COMMAND, Key::C);
+        click_on(
+            window,
+            PointerButton::Secondary,
+            "другой клип",
+            |own| own.label == "photo.png" && own.deeds.iter().any(|name| name == "clip.move"),
+        );
+    }));
+    // Скопирован клип с эффектом, выделен другой: эффекты есть кому отдать.
+    states.push(State::new(
+        "скопирован эффект",
+        move |window| {
+            choose(window, &[shared]);
+            window.press(Modifiers::CTRL | Modifiers::COMMAND, Key::C);
+            window.app().state.select_clip(one);
+        },
+    ));
+    // Отрезок вокруг клипа: его готовят, играют и вырезают.
+    states.push(State::new("выбран отрезок", move |window| {
+        choose(window, &[one]);
+        window.press(Modifiers::NONE, Key::X);
+    }));
+    // Карточка в библиотеке: её ставят в монтаж клавишами.
+    let file = project.media_sources().iter().next().unwrap().id();
+    states.push(State::new(
+        "выбрана карточка файла",
+        move |window| {
+            window.app().state.choose_card(CardKey::Source(file));
+        },
+    ));
+    // Звук раньше картинки: обработкам звука картинка ни к чему, и на ней они заняли бы все попытки.
+    let tracks = project.tracks().iter();
+    let tracks = tracks.filter(|own| own.kind() == TrackKind::Audio);
+    let sound = tracks.flat_map(|own| own.clips()).next().unwrap().id();
+    states.push(State::new(
+        "библиотека Effects, выделен звук",
+        move |window| {
+            choose(window, &[sound]);
+            window.app().state.library.select_tab(LibraryTab::Effects);
+        },
+    ));
     for tab in [
         LibraryTab::Effects,
         LibraryTab::Color,
@@ -492,18 +568,6 @@ fn with_clips_in_hand(project: &Project) -> Vec<State> {
             }));
         }
     }
-    let sound = project
-        .tracks()
-        .iter()
-        .filter(|own| own.kind() == TrackKind::Audio);
-    let sound = sound.flat_map(|own| own.clips()).next().unwrap().id();
-    states.push(State::new(
-        "библиотека Effects, выделен звук",
-        move |window| {
-            choose(window, &[sound]);
-            window.app().state.library.select_tab(LibraryTab::Effects);
-        },
-    ));
     for tool in [TimelineTool::Split, TimelineTool::Trim] {
         states.push(State::new(format!("в руке {tool:?}"), move |window| {
             choose(window, &[one]);
@@ -526,17 +590,28 @@ fn with_clips_in_hand(project: &Project) -> Vec<State> {
         let chosen = TextSelection { clip, range };
         window.app().state.title_tool.select(chosen);
     }));
-    // Меню клипа, когда скопирован другой.
-    states.push(State::new("скопирован клип", move |window| {
-        choose(window, &[one]);
-        window.press(Modifiers::CTRL | Modifiers::COMMAND, Key::C);
-        click_on(
-            window,
-            PointerButton::Secondary,
-            "другой клип",
-            |own| own.label == "photo.png" && own.deeds.iter().any(|name| name == "clip.move"),
-        );
-    }));
+    // Картинка и чужой ей звук: их можно связать.
+    let stranger = project
+        .tracks()
+        .iter()
+        .filter(|own| own.kind() == TrackKind::Audio && !own.locked())
+        .flat_map(|own| own.clips())
+        .find(|clip| project.linked_partners(clip.id()).is_empty());
+    let stranger = stranger.expect("звук без пары").id();
+    states.push(State::new(
+        "картинка и чужой звук",
+        move |window| {
+            choose(window, &[one, stranger]);
+            let clip = ObjectId::Clip(one.value()).to_string();
+            let is_it = |own: &Control| own.about.iter().flatten().any(|whom| *whom == clip);
+            click_on(
+                window,
+                PointerButton::Secondary,
+                "клип картинки",
+                |own| own.deeds.iter().any(|name| name == "clip.move") && is_it(own),
+            );
+        },
+    ));
     // Правка, которая у двух клипов одна на двоих.
     states.push(State::new(
         "выбран общий эффект",

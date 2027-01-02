@@ -103,7 +103,9 @@ pub(super) fn show(
     let touched = Touched::between(storage.clone(), wanted);
     actions.extend(touched.map(SettingsAction::SetStorage));
     row(ui, config, "Folder", |knob| {
-        folder_buttons(knob, config, storage, actions);
+        deed::about(knob, ["storage.folder"], |knob| {
+            folder_buttons(knob, config, storage, actions)
+        });
     });
     let is_waiting = view.cache_home != view.next_cache_home;
     let shown = view.next_cache_home.display();
@@ -215,7 +217,8 @@ fn kind_row(
             };
             let look = ButtonLook::Raised;
             let clear = labelled_button(end, None, "Clear", look, availability, config);
-            if clear.leads_to(&["cache.clear"]).clicked() {
+            let clear = clear.leads_to(&["cache.clear"]).about([kind.label()]);
+            if clear.clicked() {
                 actions.push(SettingsAction::ClearCache(kind));
             }
             end.colored_label(theme.text_secondary, size_text(bytes));

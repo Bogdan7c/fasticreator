@@ -40,6 +40,11 @@ pub enum VariantWish {
 }
 
 /// Имя ветки, каким его видит человек.
+/// Как ветку называют управления окна: о какой из них кнопка.
+pub fn address_of(variant: VariantId) -> String {
+    format!("variant:{}", variant.0)
+}
+
 pub fn name_of(variant: &Variant) -> &str {
     variant.name.as_deref().unwrap_or(MAIN)
 }

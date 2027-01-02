@@ -153,6 +153,7 @@ fn proxy_menu(
         for (wish, label) in choices {
             if menu_marked_row(list, label, wish == current, config)
                 .leads_to(&["settings.set"])
+                .about(["proxies.always", "proxies.never"])
                 .clicked()
             {
                 chosen = Some(wish);

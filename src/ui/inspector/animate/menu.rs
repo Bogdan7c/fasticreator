@@ -1,7 +1,7 @@
 //! Меню под «+»: плитки готовых движений. Пока мышь стоит на плитке, движение играет на ней и на
 //! самом клипе в просмотре; воспроизведение при этом не включается, и звука нет.
 use super::{MotionRows, audition, physics, tile_art};
-use crate::widgets::deed::LeadsTo as _;
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::{
     config::AppConfig,
     editor::EditorCommand,
@@ -145,7 +145,9 @@ pub(super) fn show(button: &Response, rows: &mut MotionRows<'_, '_>, subject: Su
                 .data(|kept| kept.get_temp(id))
                 .filter(|tab| tabs.iter().any(|(known, _)| known == tab))
                 .unwrap_or(Tab::Motion(MotionPlace::In));
-            segmented(menu, tabs, &mut tab, rows.config);
+            deed::leading(menu, deed::STAYS_HERE, |menu| {
+                segmented(menu, tabs, &mut tab, rows.config)
+            });
             menu.data_mut(|kept| kept.insert_temp(id, tab));
             menu.add_space(4.0);
             // Вкладки одной высоты — по самой полной: иначе меню перескочило бы из-под мыши на другую

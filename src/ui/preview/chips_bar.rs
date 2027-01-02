@@ -3,7 +3,7 @@
 //! Выбранный подсвечен, правый щелчок переименовывает и удаляет. Когда места мало, ряд сворачивается в одну
 //! кнопку со списком. Что делать с нажатым, решает хозяин ряда: он получает номер и намерение.
 use super::header_plan::{BarNeeds, BarUse};
-use crate::widgets::deed::{self, LeadsTo as _};
+use crate::widgets::deed::{self, LeadsTo as _, Onward};
 use crate::{
     config::AppConfig,
     widgets::{
@@ -34,6 +34,8 @@ pub(super) struct Chip<K> {
     pub(super) name: String,
     /// Можно ли переименовать и удалить.
     pub(super) is_own: bool,
+    /// Как эту вещь зовёт язык. Пусто — её в проекте нет.
+    pub(super) address: Option<String>,
 }
 
 /// Слова ряда.
@@ -84,6 +86,8 @@ pub(super) struct ChipsBar<'a, K> {
     pub(super) words: Words,
     pub(super) chips: Vec<Chip<K>>,
     pub(super) current: K,
+    /// Чей это ряд, как зовёт его язык. Пусто — всего проекта.
+    pub(super) whose: Option<String>,
 }
 
 impl<K: Copy + PartialEq + Hash + Debug> ChipsBar<'_, K> {
@@ -128,10 +132,13 @@ impl<K: Copy + PartialEq + Hash + Debug> ChipsBar<'_, K> {
         place: BarPlace,
         add: impl FnMut(&mut Ui, NewPress<'_>),
     ) -> Vec<ChipEvent<K>> {
-        match place {
+        let onward = Onward::from_here(ui);
+        let events = match place {
             BarPlace::Header { room } => self.show_in_header(ui, room, add),
             BarPlace::Menu => self.show_in_menu(ui, add),
-        }
+        };
+        onward.is_about(ui, &self.whose);
+        events
     }
 
     fn show_in_header(
@@ -239,6 +246,7 @@ impl<K: Copy + PartialEq + Hash + Debug> ChipsBar<'_, K> {
             .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
             .show(|menu| {
                 menu.set_width(MENU_WIDTH);
+                let onward = Onward::from_here(menu);
                 deed::leading(menu, &[self.words.deeds.rename], |menu| {
                     name_field(menu, chip, events);
                 });
@@ -259,6 +267,7 @@ impl<K: Copy + PartialEq + Hash + Debug> ChipsBar<'_, K> {
                 } else {
                     None
                 };
+                onward.is_about(menu, &chip.address);
                 if let Some(event) = event {
                     events.push(event);
                     menu.close();

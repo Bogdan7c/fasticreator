@@ -3,6 +3,7 @@
 //! Читают файлы, следят за ними и правят документ службы `table.import` и `table.refresh`: [`pages`](crate::session::services::media::pages). Здесь — что они нашли
 //! странного, и слова.
 use super::{EditorApp, file_dialogs::FilePurpose, window_controller::DoneWork};
+use crate::widgets::deed;
 use crate::{
     editor::{EditorAction, EditorCommand},
     library::CardKey,
@@ -195,7 +196,10 @@ impl EditorApp {
             oddities: oddities.map_or(&[], Vec::as_slice),
         };
         let plan = self.rows.plan();
-        let answer = tables::show(ui, &mut self.state, &self.config, table, health, plan);
+        let whom = [protocol::ObjectId::Table(table.id().value())];
+        let answer = deed::about(ui, whom, |ui| {
+            tables::show(ui, &mut self.state, &self.config, table, health, plan)
+        });
         self.apply_table_actions(answer.table);
         self.apply_row_actions(answer.rows);
         true

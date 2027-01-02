@@ -152,7 +152,10 @@ pub(super) fn show(
                     Vec2::new(STRIP_WIDTH, strips.height()),
                 );
                 if strip.intersects(row.clip_rect()) {
-                    show_track(row, strip, state, config, documents, track, actions);
+                    let whom = [protocol::ObjectId::Track(track.id().value())];
+                    deed::about(row, whom, |row| {
+                        show_track(row, strip, state, config, documents, track, actions);
+                    });
                 }
             }
         });

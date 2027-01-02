@@ -3,6 +3,7 @@
 //! Заказывает окно тем же действием `export.video`, что и чужая программа, а пишет и двигает очередь поток экспорта
 //! ([`crate::engine::ports::exports`]). Кадр окна здесь только смотрит: свёрнутое видео не держит.
 use super::{EditorApp, file_dialogs::FilePurpose};
+use crate::widgets::deed;
 use crate::{
     engine::ports::exports::{EXPORT, ExportInput, FileView, RETRY, RetryInput, why_not_started},
     export::{ExportJobId, ExportRequest, ExportValidationError},
@@ -273,16 +274,14 @@ impl EditorApp {
                 imports,
                 ..
             } = self;
-            export_ui::show(
-                ui,
-                export_ui,
-                config,
-                export_ui::ExportUiView {
-                    project: controller.document(),
-                    exports: &exports.queue(),
-                    imports,
-                },
-            )
+            let view = export_ui::ExportUiView {
+                project: controller.document(),
+                exports: &exports.queue(),
+                imports,
+            };
+            deed::in_panel(ui, ("export", None), |ui| {
+                export_ui::show(ui, export_ui, config, view)
+            })
         };
         self.apply_export_actions(actions);
     }

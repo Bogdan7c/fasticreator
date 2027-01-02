@@ -11,6 +11,7 @@
 
 // Импортируем прямоугольник, границы, прокрутку и контекст панели.
 use crate::model::knowledge::KnownProject;
+use crate::widgets::deed;
 use crate::widgets::hand::hand_modifiers;
 use egui::style::ScrollAnimation;
 use egui::{Id, Pos2, Rangef, Rect, ScrollArea, Sense, Ui, Vec2};
@@ -184,7 +185,10 @@ pub fn show(
                         continue;
                     };
                     // Рисуем одну дорожку: заголовок слева и клипы по своим временам.
-                    show_track(content, ctx, state, track, span, &mut actions, &mut input);
+                    let whom = [protocol::ObjectId::Track(track.id().value())];
+                    deed::about(content, whom, |content| {
+                        show_track(content, ctx, state, track, span, &mut actions, &mut input);
+                    });
                 }
                 if let Some(lanes) = &lanes {
                     let open = state.track_tool.open_object();

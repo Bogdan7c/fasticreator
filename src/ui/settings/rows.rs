@@ -1,5 +1,6 @@
 //! Строки окна настроек: слева подпись, справа ручка, под ней короткое пояснение.
 use super::returns;
+use crate::widgets::deed;
 use crate::widgets::spoken;
 use crate::{
     config::AppConfig,
@@ -38,8 +39,11 @@ pub(in crate::ui) fn row(ui: &mut Ui, config: &AppConfig, label: &str, knob: imp
             row.max_rect().center().y,
         );
         returns::beside(row, config, label, arrow);
+        let whom = returns::named_by(row, label);
         // Без своего места одинаковые переключатели соседних строк egui принял бы за один.
-        row.push_id(label, |row| spoken::called(row, label, knob));
+        row.push_id(label, |row| {
+            deed::about(row, whom, |row| spoken::called(row, label, knob))
+        });
     });
 }
 

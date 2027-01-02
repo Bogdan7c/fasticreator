@@ -128,6 +128,7 @@ const fn rows_of(page: SettingsPage) -> &'static [Row] {
 /// Что на открытой странице стоит не как обычно и что из этого попросили вернуть.
 #[derive(Clone, Default)]
 struct Page {
+    rows: &'static [Row],
     changed: Arc<[(&'static str, Vec<&'static Setting>)]>,
     asked: Vec<&'static Setting>,
 }
@@ -150,6 +151,7 @@ pub(super) fn on_page(
         (!changed.is_empty()).then_some((*label, changed))
     });
     let shown = Page {
+        rows: rows_of(page),
         changed: changed.collect(),
         asked: Vec::new(),
     };
@@ -157,6 +159,14 @@ pub(super) fn on_page(
     draw(ui);
     let shown = ui.data_mut(|memory| memory.remove_temp::<Page>(page_id()));
     shown.unwrap_or_default().asked
+}
+
+/// Настройки строки `label`, как их зовёт язык: у ручки о них и спрашивают.
+pub(super) fn named_by(ui: &Ui, label: &str) -> &'static [&'static str] {
+    let page = ui.data(|memory| memory.get_temp::<Page>(page_id()));
+    let rows = page.map_or::<&[Row], _>(&[], |page| page.rows);
+    let own = rows.iter().find(|(known, _)| *known == label);
+    own.map_or(&[], |(_, names)| names)
 }
 
 /// Стрелка строки `label` с серединой в `center`. Нечего возвращать — не рисует ничего.
@@ -185,6 +195,7 @@ pub(super) fn beside(ui: &mut Ui, config: &AppConfig, label: &str, center: Pos2)
     } else {
         arrow.leads_to(&["settings.reset"])
     };
+    let arrow = arrow.about(changed.iter().map(|own| &own.name));
     if arrow.clicked() {
         let asked = Page {
             asked: changed.clone(),

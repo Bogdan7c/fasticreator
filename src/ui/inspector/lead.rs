@@ -177,7 +177,7 @@ pub(super) fn show(
     };
     let place = Rect::from_center_size(slot.center(), Vec2::splat(CHAIN_SIZE));
     draw_icon(ui.painter(), place, IconKind::Link, color);
-    if chain.on_hover_text(hint).clicked() {
+    if chain.stays_here().on_hover_text(hint).clicked() {
         let next = shown.is_none().then_some(Opened {
             reader,
             browsing: None,
@@ -250,7 +250,8 @@ pub(super) fn offers(
         open(menu);
         menu.close();
     }
-    if menu_row(menu, "Follow another control\u{2026}", config).clicked() {
+    let another = menu_row(menu, "Follow another control\u{2026}", config);
+    if another.stays_here().clicked() {
         open(menu);
         menu.close();
     }

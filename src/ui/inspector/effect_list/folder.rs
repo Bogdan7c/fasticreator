@@ -6,7 +6,7 @@ use super::{
     row::{DOT_WIDTH, FOLDER_INDENT, MARK_SIZE, Switch},
 };
 use crate::widgets::clicks::Clicks as _;
-use crate::widgets::deed::LeadsTo as _;
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::{
     editor::EditorCommand,
     model::{
@@ -31,7 +31,8 @@ impl EffectList<'_> {
         edits: &mut Edits,
     ) {
         let is_open = !is_collapsed(ui, folder.id);
-        let row = self.folder_row(ui, folder, is_open, edits);
+        let whom = [protocol::ObjectId::EffectFolder(folder.id.value())];
+        let row = deed::about(ui, whom, |ui| self.folder_row(ui, folder, is_open, edits));
         if self.availability.is_enabled() {
             // Под открытым заголовком начинается содержимое, под свёрнутым оно спрятано.
             let below = match members.first().filter(|_| is_open) {

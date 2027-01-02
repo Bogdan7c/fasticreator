@@ -18,6 +18,7 @@ mod rows;
 
 use super::TimelineAction;
 use crate::widgets::clicks::Clicks as _;
+use crate::widgets::deed;
 use crate::{
     config::AppConfig,
     editor::{EditorAction, EditorCommand},
@@ -132,7 +133,10 @@ pub(super) fn show(
     ui.painter().rect_filled(header, 0.0, theme.panel_bg);
     let edge = Stroke::new(1.0, theme.border_control);
     ui.painter().hline(area.x_range(), header.top(), edge);
-    header::show(ui, header, state, &score, actions);
+    let whom = protocol::ObjectId::Pattern(pattern.value());
+    deed::about(ui, [&whom], |ui| {
+        header::show(ui, header, state, &score, actions)
+    });
     let body = Rect::from_min_max(Pos2::new(area.min.x, header.max.y), area.max);
     // Свёрнутую сетку и ту, которой не хватило высоты, не рисуют.
     if !state.timeline.notes.choices.open || body.height() < config.layout.notes.row {
@@ -169,7 +173,9 @@ pub(super) fn show(
     paint::rows(ui, body, &plot, &score);
     paint::beats(ui, &plot, &score);
     paint::events(ui, &plot, &score);
-    hand::show(ui, state, &score, &plot, &taken, actions);
+    deed::about(ui, [whom], |ui| {
+        hand::show(ui, state, &score, &plot, &taken, actions)
+    });
     paint::playhead(ui, &plot, state.player.playhead(), theme);
     grip(ui, area, state, config);
 }

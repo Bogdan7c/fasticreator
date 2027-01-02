@@ -250,7 +250,7 @@ fn file_words(
             let words = format!("The file cannot be read: {problem}");
             row.colored_label(theme.accent, words);
             if toggle_button(row, "Locate…", Selection::Normal, config)
-                .leads_to(&["table.refresh", "table.set_file"])
+                .leads_to(&["table.refresh"])
                 .clicked()
             {
                 actions.push(TableAction::ChooseFile);

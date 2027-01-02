@@ -70,7 +70,13 @@ pub(super) fn show(
         }
     }
     let named = (open, copies.zone_name(open));
-    zone_header(ui, config, clip, named, availability, edits);
+    let whom = protocol::ObjectId::Zone {
+        clip: clip.id().value(),
+        zone: open.value(),
+    };
+    deed::about(ui, [whom], |ui| {
+        zone_header(ui, config, clip, named, availability, edits)
+    });
     let knobs = knobs_of(selection, clip, copies, open);
     let frame = selection.document().settings().frame_size();
     let panel = KnobPanel {

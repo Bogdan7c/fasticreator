@@ -8,7 +8,7 @@ use super::{
     selection_view::InspectorSelection,
 };
 use crate::model::knowledge::KnownProject;
-use crate::widgets::deed;
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::widgets::spoken;
 use crate::{
     config::AppConfig,
@@ -60,7 +60,10 @@ pub(super) fn show(
         edits.track = Some(TrackRequest::Draw(TrackFor::Clip(clip.id())));
     }
     let offer = notices::tracking_model_offer;
-    match network_rows(ui, config, &panel.tool.network, offer) {
+    let asked = deed::about(ui, ["tracking"], |ui| {
+        network_rows(ui, config, &panel.tool.network, offer)
+    });
+    match asked {
         Some(NetworkAnswer::Fetch) => edits.track = Some(TrackRequest::FetchNetwork),
         Some(NetworkAnswer::Stop) => edits.track = Some(TrackRequest::StopFetching),
         None => {}
@@ -73,8 +76,11 @@ pub(super) fn show(
         .into_iter()
         .flat_map(|source| panel.document.tracked_objects().of(source))
     {
-        ui.push_id(("object", object.id().value()), |ui| {
-            object_row(ui, config, panel, object, availability, edits);
+        let number = object.id().value();
+        ui.push_id(("object", number), |ui| {
+            deed::about(ui, [protocol::ObjectId::TrackedObject(number)], |ui| {
+                object_row(ui, config, panel, object, availability, edits);
+            });
         });
     }
 }
@@ -124,7 +130,7 @@ fn object_row(
         } else {
             "Show the path on the picture"
         };
-        let title = row.selectable_label(is_open, object.name());
+        let title = row.selectable_label(is_open, object.name()).stays_here();
         if title.on_hover_text(hint).clicked() {
             edits.track = Some(if is_open {
                 TrackRequest::Close

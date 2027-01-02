@@ -464,13 +464,15 @@ impl WindowController {
         seat: Seat,
         command: EditorCommand,
     ) -> Result<CommandOutcome, Refused> {
-        #[cfg(test)]
-        super::reached::note_command(&command);
         if seat.variant != self.sight.variant {
             // Руки в другой ветке нет, и правка там сама по себе.
             return self.apply_beside_gesture(seat, command);
         }
+        #[cfg(test)]
+        let written = super::reached::written(&command);
         let outcome = self.session.apply(self.link, seat.place, command);
+        #[cfg(test)]
+        super::reached::note_edit(written, &outcome);
         self.follow();
         self.remember_edit(&outcome);
         outcome
@@ -502,12 +504,12 @@ impl WindowController {
         package: &Package,
         command: &EditorCommand,
     ) -> Result<CommandOutcome, Refused> {
-        #[cfg(test)]
-        super::reached::note_command(command);
         let taking = |batch: &mut Batch| batch.take(command.clone()).map(drop);
         let done = self.session.run(self.link, package, taking);
         self.follow();
         let outcome = done.map(|(outcome, ())| outcome);
+        #[cfg(test)]
+        super::reached::note_edit(super::reached::written(command), &outcome);
         self.remember_edit(&outcome);
         outcome
     }
@@ -532,10 +534,10 @@ impl WindowController {
         if !self.gesture_active() {
             return self.apply_at(self.seat(), command);
         }
-        #[cfg(test)]
-        super::reached::note_command(&command);
         let taking = |batch: &mut Batch| batch.take(command.clone()).map(drop);
         let frame = self.session.preview(self.link, taking);
+        #[cfg(test)]
+        super::reached::note_frame(super::reached::written(&command), &frame);
         self.follow();
         frame.map(|frame| frame.outcome)
     }
@@ -610,11 +612,14 @@ impl WindowController {
             Next::New(_) => WindowView::USUAL,
         };
         #[cfg(test)]
-        super::reached::note(match &next {
+        let name = match &next {
             Next::File(_) => "project.open",
             Next::New(_) => "project.new",
-        });
-        self.home.replace(&self.host, next, leaving)?;
+        };
+        let replaced = self.home.replace(&self.host, next, leaving);
+        #[cfg(test)]
+        super::reached::note_about(name, [], super::reached::End::of(&replaced));
+        replaced?;
         self.view = ClientView::default();
         self.view.draw_in(view.preview_quality);
         self.look_at_variants();
@@ -640,15 +645,18 @@ impl WindowController {
     pub(super) fn begin_save(&mut self, to: Destination) -> Result<Saving, NotBegun> {
         let (view, cause) = (self.view.kept(), Cause::client(self.link.client()));
         #[cfg(test)]
-        super::reached::note(match &to {
+        let name = match &to {
             Destination::OwnFile => "project.save",
             _ => "project.save_as",
-        });
+        };
         // Человек просит о том проекте, который видит.
         let about = self.sight.project;
         let saving = self
             .home
-            .begin_save(&self.host, to, about, Some(view), cause)?;
+            .begin_save(&self.host, to, about, Some(view), cause);
+        #[cfg(test)]
+        super::reached::note_about(name, [], super::reached::End::of(&saving));
+        let saving = saving?;
         self.look();
         Ok(saving)
     }

@@ -27,6 +27,7 @@ use crate::state::title_tool::CaptionScope;
 use crate::widgets::deed::{self, LeadsTo as _};
 use egui::{Align, Button, Layout, Ui, Vec2};
 use std::collections::HashMap;
+use std::iter;
 use std::path::PathBuf;
 
 use crate::config::AppConfig;
@@ -183,18 +184,23 @@ pub(crate) fn show(
                 },
                 revealed: reveal.map(|(_, effect)| effect),
             };
-            let speed = match tab {
-                InspectorTab::Video => shown.video(ui, &mut edits),
+            // Вместе с картинкой выделен и её звук, а вкладка правит что-то одно.
+            let clips_with = |target| iter::once_with(move || selection.part(target).named());
+            let picture = clips_with(EffectTarget::Picture).flatten();
+            let sound = clips_with(EffectTarget::Sound).flatten();
+            let place = ("inspector", Some(tab.label()));
+            let speed = deed::in_panel(ui, place, |ui| match tab {
+                InspectorTab::Video => deed::about(ui, picture, |ui| shown.video(ui, &mut edits)),
                 InspectorTab::Color => {
-                    shown.color(ui, &mut edits);
+                    deed::about(ui, picture, |ui| shown.color(ui, &mut edits));
                     None
                 }
-                InspectorTab::Audio => shown.audio(ui, &mut edits),
+                InspectorTab::Audio => deed::about(ui, sound, |ui| shown.audio(ui, &mut edits)),
                 InspectorTab::Info => {
                     info::show(ui, config, selection);
                     None
                 }
-            };
+            });
             outcome(edits, speed)
         })
         .inner
@@ -339,8 +345,12 @@ impl ShownTab<'_> {
     fn color(&self, ui: &mut Ui, edits: &mut Edits) {
         let part = self.selection.part(EffectTarget::Picture);
         ui.add_space(4.0);
+        let files = iter::once_with(|| part.source_files()).flatten();
+        let files = files.map(|own| protocol::ObjectId::Media(own.value()));
         deed::leading(ui, &["media.set_color"], |ui| {
-            source_color::show(ui, self.config, &part, self.availability, edits)
+            deed::about(ui, files, |ui| {
+                source_color::show(ui, self.config, &part, self.availability, edits)
+            })
         });
         self.effects(ui, &part, edits);
     }
@@ -366,15 +376,19 @@ impl ShownTab<'_> {
             compound::show(ui, config, selection, document, self.availability, edits)
         });
         let templates = self.panels.templates;
-        template::show(
-            ui,
-            config,
-            selection,
-            document,
-            templates,
-            self.availability,
-            edits,
-        );
+        let graphic = compound::shown(selection);
+        let whom = graphic.map(|own| protocol::ObjectId::Compound(own.value()));
+        deed::about(ui, whom, |ui| {
+            template::show(
+                ui,
+                config,
+                selection,
+                document,
+                templates,
+                self.availability,
+                edits,
+            )
+        });
     }
 
     fn effects(&self, ui: &mut Ui, part: &InspectorSelection<'_>, edits: &mut Edits) {
@@ -546,6 +560,19 @@ fn show_picture(
     let (place, look): (&[&str], &[&str]) = if for_captions {
         let place = &["captions.edit", "key.set", "path.set_point", "knob.stop"];
         (place, &["captions.edit", "key.set", "knob.stop"])
+    } else if scope == CaptionScope::All && part.clips().any(Clip::is_caption) {
+        // Выделены и субтитр, и обычный клип: одна ручка правит каждого его именем.
+        let place = &[
+            "clip.set_look",
+            "captions.edit",
+            "key.set",
+            "path.set_point",
+            "knob.stop",
+        ];
+        (
+            place,
+            &["clip.set_look", "captions.edit", "key.set", "knob.stop"],
+        )
     } else {
         let place = &["clip.set_look", "key.set", "path.set_point", "knob.stop"];
         (place, &["clip.set_look", "key.set", "knob.stop"])

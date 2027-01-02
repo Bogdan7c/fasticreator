@@ -8,7 +8,7 @@
 //! а не часть модели приложения.
 
 // Импортируем область, поле ввода и прямоугольник: поле рисуется у линии маркера.
-use crate::widgets::deed::{self, LeadsTo as _};
+use crate::widgets::deed::{self, LeadsTo as _, Onward};
 use crate::widgets::spoken;
 use egui::{Area, Key, Order, TextEdit, Ui, Vec2};
 
@@ -100,6 +100,7 @@ pub fn show(
     // Итог ввода за кадр: подтверждено, отменено или продолжается.
     let mut committed = false;
     // Область поля: она висит поверх панели и не занимает места в раскладке.
+    let onward = Onward::from_here(ui);
     Area::new(ui.make_persistent_id(("timeline_marker_editor", marker_id)))
         // Порядок выше панели: поле рисуется поверх линейки и дорожек.
         .order(Order::Foreground)
@@ -155,6 +156,7 @@ pub fn show(
                 });
             });
         });
+    onward.is_about(ui, [protocol::ObjectId::Marker(marker_id.value())]);
     // Подтверждение ввода отправляет команду переименования.
     if committed {
         // Команда несёт новое имя: пустая строка стирает подпись.

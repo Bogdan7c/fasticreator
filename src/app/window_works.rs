@@ -108,8 +108,6 @@ impl WindowController {
         input: &impl Serialize,
         ask: impl FnOnce(&Clerk, Action) -> Ticket,
     ) -> Ticket {
-        #[cfg(test)]
-        crate::app::reached::note(action);
         let failed = |why: String| {
             eprintln!("Окно не заказало {action}: {why}");
             Ticket::refused(Refusal::new(RefusalCode::Failed))
@@ -120,6 +118,8 @@ impl WindowController {
         };
         match new_operation() {
             Ok(operation) => {
+                #[cfg(test)]
+                let told = input.clone();
                 let ticket = ask(
                     &self.clerk,
                     Action {
@@ -129,6 +129,8 @@ impl WindowController {
                         input,
                     },
                 );
+                #[cfg(test)]
+                crate::app::reached::note_work(action, &told, &ticket);
                 self.wanted.add(action, &ticket);
                 ticket
             }

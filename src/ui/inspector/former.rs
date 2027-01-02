@@ -19,7 +19,7 @@ use crate::{
     widgets::{
         button::{ButtonLook, labelled_button},
         control::Availability,
-        deed::LeadsTo as _,
+        deed::{self, LeadsTo as _},
     },
 };
 use egui::{Align, Layout, Ui, Vec2};
@@ -63,7 +63,10 @@ pub(super) fn former_path(
         track_again: Some("tracking.object.track_again"),
         looks_right: "tracking.looks_right",
     };
-    let taken = warning(ui, config, (PATH_HINT, deeds), availability);
+    let whom = [protocol::ObjectId::TrackedObject(object.value())];
+    let taken = deed::about(ui, whom, |ui| {
+        warning(ui, config, (PATH_HINT, deeds), availability)
+    });
     match taken {
         Some(Answer::TrackAgain) => edits.track = Some(TrackRequest::TrackAgain(object)),
         Some(Answer::LooksRight) => {

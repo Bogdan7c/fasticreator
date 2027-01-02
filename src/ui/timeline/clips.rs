@@ -15,7 +15,7 @@ use crate::model::time::Time;
 use crate::state::drag::TimelineDrag;
 use crate::ui::timeline::ClipChoice;
 use crate::widgets::clicks::Clicks as _;
-use crate::widgets::deed::LeadsTo as _;
+use crate::widgets::deed::{LeadsTo as _, Onward};
 use crate::widgets::hand::hand_modifiers;
 // Импортируем прямоугольник, границы, живописец и отклик: плашка рисуется по готовому месту.
 use egui::{Color32, Painter, PointerButton, Pos2, Rangef, Rect, Response, Sense, Stroke, Ui};
@@ -174,6 +174,7 @@ pub fn show_clips(
         // Клип может сменить дорожку в середине жеста. ID не зависит от row_ui,
         // иначе egui потеряет dragged/drag_stopped после первой команды переезда.
         let widget = egui::Id::new(("timeline_clip", clip.id()));
+        let onward = Onward::from_here(ui);
         volume_line::pass_sideways_drag(ui, state, clip, widget);
         // Отклик клипа: клик, перетаскивание, наведение и фокус приходят от egui.
         let response = ui.interact(
@@ -369,6 +370,7 @@ pub fn show_clips(
         }
         fine_trim::show_cursor(&ctx, state, clip, hit, &response);
         open_menu(&ctx, state, clip, &response, actions);
+        onward.is_about(ui, [protocol::ObjectId::Clip(clip.id().value())]);
     }
 }
 
@@ -553,7 +555,7 @@ fn handle_clip_click(
     let response = &response.clone().leads_to(match state.timeline.tool {
         TimelineTool::Select => &["clip.move", "clip.trim", "clip.move_to_new_track"],
         TimelineTool::Split => &["clip.split"],
-        TimelineTool::Trim => &["timeline.fine_trim", "timeline.restore_cuts"],
+        TimelineTool::Trim => &["timeline.fine_trim"],
     });
     // Дальше нас интересует только настоящий клик.
     if !response.clicked() {

@@ -18,7 +18,7 @@ use crate::{
         dialog::dialog,
     },
 };
-use egui::{Align, ComboBox, Id, Key, Layout, Ui};
+use egui::{Align, ComboBox, Id, Key, Layout, Ui, WidgetInfo, WidgetType};
 
 const WIDTH: f32 = 470.0;
 const SIDE_WIDTH: f32 = 56.0;
@@ -164,6 +164,9 @@ pub fn show(
     None
 }
 
+/// Enter в поле применяет всё окно, как и его главная кнопка.
+const BY_ENTER: &[&str] = &["project.set"];
+
 #[derive(Clone, Copy)]
 enum Answer {
     Cancel,
@@ -189,12 +192,18 @@ fn buttons(ui: &mut Ui, config: &AppConfig) -> Option<Answer> {
     answer
 }
 
+/// Поле с числом. Вслух у каждого своё имя: в одной строке их бывает и два.
+fn number_field(row: &mut Ui, name: &str, text: &mut String, width: f32) {
+    let field = form::text_field(row, text, width).leads_to(BY_ENTER);
+    field.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, true, name));
+}
+
 fn picture(ui: &mut Ui, draft: &mut Draft, config: &AppConfig) {
     let secondary = config.theme.text_secondary;
     form::row(ui, "Frame", config, |row| {
-        form::text_field(row, &mut draft.width, SIDE_WIDTH);
+        number_field(row, "Frame width", &mut draft.width, SIDE_WIDTH);
         row.colored_label(secondary, "×");
-        form::text_field(row, &mut draft.height, SIDE_WIDTH);
+        number_field(row, "Frame height", &mut draft.height, SIDE_WIDTH);
         row.colored_label(secondary, "px");
         let is_current = |(_, width, height): &&(&str, u32, u32)| {
             draft.width.trim() == width.to_string() && draft.height.trim() == height.to_string()
@@ -222,7 +231,7 @@ fn picture(ui: &mut Ui, draft: &mut Draft, config: &AppConfig) {
 
 fn sound(ui: &mut Ui, draft: &mut Draft, config: &AppConfig) {
     form::row(ui, "Audio", config, |row| {
-        form::text_field(row, &mut draft.sample_rate, RATE_WIDTH);
+        number_field(row, "Sample rate", &mut draft.sample_rate, RATE_WIDTH);
         row.colored_label(config.theme.text_secondary, "Hz");
         let current = SOUNDS.iter().find(|(count, _)| *count == draft.channels);
         ComboBox::from_id_salt("project_channels")
@@ -261,7 +270,7 @@ fn motion_blur(ui: &mut Ui, draft: &mut Draft, config: &AppConfig) {
             row.colored_label(secondary, "Moving clips stay sharp");
             return;
         }
-        form::text_field(row, &mut draft.shutter, ANGLE_WIDTH);
+        number_field(row, "Shutter angle", &mut draft.shutter, ANGLE_WIDTH);
         let about = "° shutter. 180° is the film look, more is stronger";
         row.colored_label(secondary, about);
     });

@@ -287,9 +287,7 @@ pub(super) fn show(
     // Список действий сразу пригоден владельцу `EditorApp::apply_actions`.
     let mut actions = Vec::new();
     // Плитку несут над картинкой: ручки и рамки под ней только мешали бы.
-    if deed::leading(ui, &["tracking.object.search", "tracking.follow"], |ui| {
-        aim_canvas::show(ui, &placement, viewport, state, document, config)
-    }) {
+    if aim_canvas::show(ui, &placement, viewport, state, document, config) {
         return actions;
     }
     // Открытая маска забирает просмотр себе: её ручки и рамка клипа мешали бы друг другу.
@@ -492,7 +490,7 @@ pub(super) fn show(
         if wall.is_none() {
             actions.extend(deed::leading(
                 ui,
-                &["shape.set_frame", "shape.set", "key.set"],
+                &["shape.set_frame", "shape.set", "key.set", "physics.grip"],
                 |ui| shape_canvas::show(ui, &stage, state),
             ));
             actions.extend(deed::leading(
@@ -640,10 +638,7 @@ fn show_crop_controls(
             let Some(clip) = croppable else {
                 return;
             };
-            if overlay_button(ui, last, "Crop", "Enter crop mode", false, config)
-                .leads_to(&["clip.set_look"])
-                .clicked()
-            {
+            if overlay_button(ui, last, "Crop", "Enter crop mode", false, config).clicked() {
                 // Режим UI меняется сразу, transaction начнёт action owner после текущего frame.
                 state.canvas.enter_crop_mode(clip);
                 actions.push(EditorAction::BeginGesture);
@@ -694,7 +689,8 @@ pub(super) fn overlay_button(
         ink,
     );
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, accessible_name));
-    response
+    // Обычно это «Готово» и «Отмена»: они закрывают инструмент, а сделанное уже в документе. Кнопка, которая правит, называет имя сама.
+    response.stays_here()
 }
 
 /// Имя того, что нарисовано поверх кадра: по нему его находят программа чтения с экрана и тесты.

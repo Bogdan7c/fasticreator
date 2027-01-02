@@ -5,7 +5,7 @@ use super::{
     selection_view::InspectorSelection,
 };
 use crate::model::knowledge::KnownProject;
-use crate::widgets::deed;
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::{
     config::AppConfig,
     editor::{EditorCommand, PhysicsEdit},
@@ -100,9 +100,9 @@ pub(super) fn show_ends(
                     // Клипы с одинаковыми именами не должны нажиматься вместе.
                     menu.push_id(("holds", holder.id()), |menu| {
                         let is_own = !is_loose && is_held_by(grip, holder.id());
-                        if menu_marked_row(menu, holder.title(), is_own, config).clicked()
-                            && !is_own
-                        {
+                        let row = menu_marked_row(menu, holder.title(), is_own, config);
+                        let row = row.about([protocol::ObjectId::Clip(holder.id().value())]);
+                        if row.clicked() && !is_own {
                             push(false, Some(holder));
                         }
                     });
@@ -189,7 +189,9 @@ pub(super) fn show_joint(
             for holder in &holders {
                 menu.push_id(("holds", holder.id()), |menu| {
                     let is_own = held[0] == Some(holder.id());
-                    if menu_marked_row(menu, holder.title(), is_own, config).clicked() && !is_own {
+                    let row = menu_marked_row(menu, holder.title(), is_own, config);
+                    let row = row.about([protocol::ObjectId::Clip(holder.id().value())]);
+                    if row.clicked() && !is_own {
                         let other = held[1].filter(|other| *other != holder.id());
                         fasten([Some(holder.id()), other]);
                     }
@@ -210,7 +212,9 @@ pub(super) fn show_joint(
             for holder in holders.iter().filter(|holder| held[0] != Some(holder.id())) {
                 menu.push_id(("fixed", holder.id()), |menu| {
                     let is_own = held[1] == Some(holder.id());
-                    if menu_marked_row(menu, holder.title(), is_own, config).clicked() && !is_own {
+                    let row = menu_marked_row(menu, holder.title(), is_own, config);
+                    let row = row.about([protocol::ObjectId::Clip(holder.id().value())]);
+                    if row.clicked() && !is_own {
                         fasten([held[0], Some(holder.id())]);
                     }
                 });

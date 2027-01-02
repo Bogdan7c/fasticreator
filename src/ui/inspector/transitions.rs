@@ -27,7 +27,7 @@ use crate::{
     },
     widgets::{chrome::SliderScale, control::Availability, icons::IconKind, menu::menu_marked_row},
 };
-use egui::{Popup, Ui};
+use egui::{Popup, Ui, WidgetInfo, WidgetType};
 
 /// Самый длинный переход, который предлагает ползунок.
 const MAX_TRANSITION_SECONDS: f64 = 5.0;
@@ -106,8 +106,11 @@ pub(super) fn show_on_cuts(
             continue;
         };
         let _ = section_header(ui, config, title, None, availability);
-        ui.push_id(("transition", transition.id().value()), |ui| {
-            show_rows(ui, config, context, tools, transition, availability, edits);
+        let number = transition.id().value();
+        ui.push_id(("transition", number), |ui| {
+            deed::about(ui, [protocol::ObjectId::Transition(number)], |ui| {
+                show_rows(ui, config, context, tools, transition, availability, edits);
+            });
         });
     }
 }
@@ -181,6 +184,8 @@ fn style_button(
     let current = transition.kind();
     let button = egui::Button::new(current.label());
     let button = ui.add_enabled(availability.is_enabled(), button);
+    let told = format!("Style: {}", current.label());
+    button.widget_info(|| WidgetInfo::labeled(WidgetType::Button, button.enabled(), &told));
     Popup::menu(&button).show(|menu| {
         for effect in library.transitions() {
             let is_current = current.catalog_id() == Some(effect.id());

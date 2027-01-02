@@ -94,10 +94,13 @@ pub(super) fn show(
         icon: IconKind::Plus,
         label: "Add animation",
     };
-    if let Some(button) = section_header_with(ui, config, "Animate", Some(button), availability) {
-        let names = rows.led(&["motion.add"]);
-        deed::leading(ui, names, |_| menu::show(&button, &mut rows, subject));
-    }
+    let names = rows.led(&["motion.add"]);
+    deed::leading(ui, names, |ui| {
+        let button = section_header_with(ui, config, "Animate", Some(button), availability);
+        if let Some(button) = button {
+            menu::show(&button, &mut rows, subject);
+        }
+    });
     let Some(motions) = rows.common() else {
         ui.colored_label(config.theme.text_secondary, "These clips move differently.");
         return;
@@ -113,7 +116,11 @@ pub(super) fn show(
         ui.colored_label(config.theme.text_secondary, place.label());
         for (index, motion) in there {
             ui.push_id(("motion", index), |ui| {
-                rows.motion(ui, subject, &motions, index, motion);
+                // У каждого выделенного клипа движение своё, а строка правит их все.
+                let whom: Vec<_> = rows.same_at(index).collect();
+                deed::about(ui, whom, |ui| {
+                    rows.motion(ui, subject, &motions, index, motion)
+                });
             });
         }
     }
@@ -152,6 +159,13 @@ impl MotionRows<'_, '_> {
         clips
             .all(|clip| clip.motions().same_as(first))
             .then_some(first)
+    }
+
+    /// Движения на месте `index`, какими их зовёт язык.
+    fn same_at(&self, index: Index) -> impl Iterator<Item = protocol::ObjectId> {
+        let motions = self.selection.clips();
+        let motions = motions.filter_map(move |clip| clip.motions().as_slice().get(index));
+        motions.map(|own| protocol::ObjectId::Motion(own.id().value()))
     }
 
     /// Правит движение на месте `index` у каждого клипа.

@@ -23,7 +23,10 @@ use crate::{
         segmented::segmented,
     },
 };
-use egui::{Align, Align2, Color32, FontId, Layout, Pos2, Rect, Sense, Stroke, Ui, Vec2};
+use egui::{
+    Align, Align2, Color32, FontId, Layout, Pos2, Rect, Sense, Stroke, Ui, Vec2, WidgetInfo,
+    WidgetType,
+};
 
 const SWITCH_WIDTH: f32 = 116.0;
 const FIELD_WIDTH: f32 = 52.0;
@@ -282,6 +285,9 @@ pub(super) fn draw_navigation(
     let seek = |key: ShownKey| {
         TimelineAction::Transport(TransportAction::Seek(clip.key_on_timeline(key.at)))
     };
+    for (step, label) in [(&previous, "Previous keyframe"), (&next, "Next keyframe")] {
+        step.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label));
+    }
     if previous
         .leads_to(&["player.seek"])
         .on_hover_text("Previous keyframe")

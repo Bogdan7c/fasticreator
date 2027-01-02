@@ -31,11 +31,13 @@ pub(super) fn bar<'a>(
             key: None,
             name: document.settings().material_frame().aspect_label(),
             is_own: false,
+            address: None,
         });
         chips.extend(formats.iter().map(|format| Chip {
             key: Some(format.id()),
             name: format.name().to_owned(),
             is_own: true,
+            address: Some(format!("format:{}", format.id())),
         }));
     }
     Some(ChipsBar {
@@ -56,6 +58,7 @@ pub(super) fn bar<'a>(
         },
         chips,
         current: document.worn_format().map(|format| format.id()),
+        whose: None,
     })
 }
 

@@ -3,6 +3,7 @@ use super::{
     EditorApp, asked_works::AskedFor, black_box_desk::recorder_settings, file_dialogs::FilePurpose,
 };
 use crate::preferences::touched::Touched;
+use crate::widgets::deed;
 use crate::{
     engine::cache_folder::cache_home,
     model::{
@@ -73,7 +74,10 @@ impl EditorApp {
                 past: past.as_ref(),
             }),
         };
-        let actions = settings::show(ui, &mut self.state.settings, &self.config, &view);
+        let page = self.state.settings.page.label();
+        let actions = deed::in_panel(ui, ("settings", Some(page)), |ui| {
+            settings::show(ui, &mut self.state.settings, &self.config, &view)
+        });
         for action in actions {
             self.apply_setting(action, ui.ctx());
         }

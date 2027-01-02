@@ -26,6 +26,7 @@ mod variant_desk;
 mod variant_reading;
 
 use crate::library::CreativeEntry;
+use crate::widgets::deed;
 use egui::{Key, Modifiers, ViewportCommand};
 
 use crate::black_box::BlackBox;
@@ -1369,7 +1370,10 @@ impl EditorApp {
 
     fn show_project_settings(&mut self, ui: &mut egui::Ui) {
         let window = &mut self.project_settings;
-        if let Some(edits) = project_settings::show(ui, window, &self.config) {
+        let edits = deed::in_panel(ui, ("project_settings", None), |ui| {
+            project_settings::show(ui, window, &self.config)
+        });
+        if let Some(edits) = edits {
             self.apply_command(EditorCommand::EditProjectSettings { edits });
         }
     }
@@ -2413,11 +2417,11 @@ mod media_identity_tests;
 mod track_drag_tests;
 // Нагрузочные сценарии шага 20: работа кадра следует за видимой частью, а не за размером проекта.
 #[cfg(test)]
+mod chain_tests;
+#[cfg(test)]
 mod load_tests;
 #[cfg(test)]
 mod still_frame_tests;
-#[cfg(test)]
-mod chain_tests;
 #[cfg(test)]
 mod window_cost_tests;
 // Сквозная provider boundary проверка: UI sync передаёт source metadata сервису без Project.

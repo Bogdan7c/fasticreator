@@ -12,8 +12,11 @@
 //! Тексты для пользователя живут в `ui::notices`.
 
 // Импортируем геометрию и прокрутку содержимого панели.
+use crate::ui::timeline::chosen_or_shown;
 use crate::widgets::clicks::Clicks as _;
+use crate::widgets::deed::{self, Onward};
 use egui::{Align, Layout, ScrollArea, Ui, Vec2};
+use std::iter;
 
 // Импортируем конфиг темы и размеров.
 use crate::config::AppConfig;
@@ -301,7 +304,12 @@ fn library_body(
         }
         return;
     }
-    if let Some(catalogue) = creative::show(ui, state, config, actions) {
+    // Эффект ложится на один из выделенных клипов, а когда не выделено ничего — слоем на то, что под курсором времени.
+    let onward = Onward::from_here(ui);
+    let catalogue = creative::show(ui, state, config, actions);
+    let one = iter::once_with(|| deed::ONE_OF_THEM.to_owned());
+    onward.is_about(ui, one.chain(chosen_or_shown(state)));
+    if let Some(catalogue) = catalogue {
         if let Some(chosen) = catalogue.chosen {
             state.see(LastChoice::Card(chosen));
         }
@@ -439,6 +447,7 @@ fn library_body(
                             // Повтор разбора доступен по возможностям исполнителя.
                             retry_available: inputs.analysis,
                         };
+                        let onward = Onward::from_here(row);
                         // Разбираем вид списка: сетка и список рисуются по-разному.
                         let card = match state.library.view() {
                             // Сетка: миниатюра с подписью под ней.
@@ -449,6 +458,7 @@ fn library_body(
                         // Клик по карточке выбирает её: адрес устойчив к смене фильтра.
                         let wishes = &state.library.proxy_wishes;
                         source_menu::show(&card, *key, file, document, wishes, config, actions);
+                        onward.is_about(row, key.named());
                         if card.was_double_clicked()
                             && let Some(compound) = entry.compound()
                         {

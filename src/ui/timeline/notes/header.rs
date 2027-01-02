@@ -237,6 +237,8 @@ fn key(row: &mut Ui, score: &Score<'_>, actions: &mut Vec<TimelineAction>) {
     let mut chosen = None;
     let tonic = quiet_list_button(row, NAMES[usize::from(key.tonic())], score.config)
         .on_hover_text("The note the scale starts from");
+    let told = format!("Key note: {}", NAMES[usize::from(key.tonic())]);
+    tonic.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &told));
     Popup::menu(&tonic).show(|menu| {
         for step in 0..SEMITONES {
             let is_own = step == key.tonic();
@@ -249,6 +251,8 @@ fn key(row: &mut Ui, score: &Score<'_>, actions: &mut Vec<TimelineAction>) {
     let label = key.scale.ready().map_or("Own scale", |ready| ready.label);
     let scale = quiet_list_button(row, label, score.config)
         .on_hover_text("Which notes the grid offers. Notes already placed stay");
+    let told = format!("Scale: {label}");
+    scale.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &told));
     Popup::menu(&scale).show(|menu| {
         for ready in Scale::READY {
             let is_own = ready.scale == key.scale;

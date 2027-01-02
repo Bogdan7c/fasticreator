@@ -222,7 +222,8 @@ impl FollowSubject<'_> {
     const fn led(&self) -> &'static [&'static str] {
         match self.follower {
             Follower::Clip(_) => &["tracking.follow"],
-            Follower::Mask { .. } => &["mask.follow"],
+            // Отпускают маску настройкой: ехать ей больше не за кем.
+            Follower::Mask { .. } => &["mask.follow", "mask.set"],
             Follower::LineEnd { .. } => &["tracking.hold_line_end"],
             Follower::Frame(_) => &["clip.set_steadiness"],
         }
@@ -372,7 +373,8 @@ fn corners_row(
         };
         let look = ButtonLook::Raised;
         let button = labelled_button(row, None, label, look, availability, config);
-        if button.on_hover_text(CORNERS_HINT).clicked() && !is_fitting {
+        let button = button.stays_here().on_hover_text(CORNERS_HINT);
+        if button.clicked() && !is_fitting {
             edits.track = Some(TrackRequest::Fit(object));
         }
     });

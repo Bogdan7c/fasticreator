@@ -13,7 +13,7 @@ use super::{
     rows::{Edits, is_low},
 };
 use crate::widgets::clicks::Clicks as _;
-use crate::widgets::deed::LeadsTo as _;
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::{
     config::AppConfig,
     editor::EditorCommand,
@@ -61,6 +61,11 @@ pub(super) struct EffectList<'a> {
     /// Показывать ли строку коррекции, которой ещё нет.
     pub(super) offers_correction: bool,
     pub(super) availability: Availability,
+}
+
+/// Как правку зовёт язык.
+pub(super) fn named(instance: &EffectInstance) -> protocol::ObjectId {
+    protocol::ObjectId::Effect(instance.id().value())
 }
 
 impl EffectList<'_> {
@@ -134,6 +139,12 @@ impl EffectList<'_> {
 
     /// Правка, которая есть только у первого из выделенных клипов. Щелчок раздаёт её остальным.
     fn lonely_row(&self, ui: &mut Ui, instance: &EffectInstance, edits: &mut Edits) {
+        deed::about(ui, [named(instance)], |ui| {
+            self.lonely_row_of(ui, instance, edits)
+        });
+    }
+
+    fn lonely_row_of(&self, ui: &mut Ui, instance: &EffectInstance, edits: &mut Edits) {
         let id = Id::new(("lonely-effect-row", instance.id().value()));
         let row = self.background(ui, id, false);
         let theme = &self.config.theme;
@@ -163,7 +174,9 @@ impl EffectList<'_> {
             line.spacing_mut().item_spacing.x = 0.0;
             line.add_space(indent);
             let is_working = self.clips.clip.effects().is_working(instance);
-            self.effect_row(line, instance, is_working, edits);
+            deed::about(line, [named(instance)], |line| {
+                self.effect_row(line, instance, is_working, edits)
+            });
         });
     }
 

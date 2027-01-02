@@ -256,6 +256,8 @@ impl EditorApp {
         let done = match answer {
             Ok(done) => done,
             Err(why) => {
+                #[cfg(test)]
+                super::reached::note_refused_by_shelf(&why);
                 let text = match awaited {
                     Awaited::Template(_) => notices::template_not_saved(&why),
                     Awaited::RenamedTemplate => notices::template_not_changed(&why),

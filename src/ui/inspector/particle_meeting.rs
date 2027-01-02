@@ -7,7 +7,7 @@ use super::{
     rows::{Edits, TALL_ROW_HEIGHT, combo_row, section_header},
     selection_view::InspectorSelection,
 };
-use crate::widgets::deed;
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::{
     config::AppConfig,
     editor::{EditorCommand, ParticlesEdit},
@@ -66,7 +66,9 @@ pub(super) fn show(
                     // Клипы с одинаковыми именами не должны нажиматься вместе.
                     menu.push_id(other.id(), |menu| {
                         let is_own = met.contains(&other.id());
-                        if menu_marked_row(menu, other.title(), is_own, config).clicked() {
+                        let row = menu_marked_row(menu, other.title(), is_own, config);
+                        let row = row.about([protocol::ObjectId::Clip(other.id().value())]);
+                        if row.clicked() {
                             chosen = Some(Some(*other));
                         }
                     });
