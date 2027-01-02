@@ -6,6 +6,7 @@ use super::{
     EXPORT, VideoErrand, is_in_use,
     listed::Origins,
     refusals::{as_failure, failed, not_startable, not_written},
+    source_paths,
 };
 use crate::{
     export::{Attempt, ExportDesk, ExportPhase, ExportValidationError, Unimproved},
@@ -176,10 +177,11 @@ impl Carrier {
             self.begin(&host, run);
             return Some(Duration::ZERO);
         };
-        Self::guard_sources(&self.desk, &host, carried);
+        // Отмена и отзыв права — раньше сверки с диском: молчащая сетевая папка не должна держать помощника, которого уже остановили.
         if carried.run.should_stop() {
             self.desk.queue().cancel_attempt(&carried.attempt);
         }
+        Self::guard_sources(&self.desk, &host, carried);
         // Помощник кеша, у которого кодер, об экспорте уже слышал и выходит. Не выйдет — кончится терпение и здесь.
         if !self.desk.is_coder_lent() {
             self.desk.advance();
@@ -276,9 +278,18 @@ impl Carrier {
         Duration::ZERO
     }
 
-    /// Помощник дописал и ждёт слова. Право сверяют в этот самый миг: отозванное раньше в файл не ляжет.
+    /// Помощник дописал и ждёт слова. Всё, от чего слово зависит, сверяют в этот самый миг: не стал ли заменяемый файл
+    /// исходником (ссылку исходника могли перевести, и проект от этого не меняется), право и отмену.
     fn answer_the_helper(desk: &ExportDesk, host: &Host, carried: &Carried) {
-        // Ядро спрашивают без замка очереди.
+        let read = source_paths(host);
+        if Self::refuse_over_a_source(desk, host, carried) {
+            return;
+        }
+        // Пока читали диск, в монтаж могли добавить этот самый файл: прочтённое устарело, помощника спросят на следующем шаге.
+        if source_paths(host) != read {
+            return;
+        }
+        // Право и отмену — последними: чтение диска тянется сколько угодно. Ядро спрашивают без замка очереди.
         let is_wanted = host.is_still_wanted(&carried.run);
         let mut queue = desk.queue();
         if is_wanted {
@@ -291,14 +302,20 @@ impl Carrier {
     /// Пока видео пишется, могли открыть проект, который стоит на заменяемом файле, или добавить этот файл в монтаж. Тогда видео останавливают: своё место оно займёт в самом конце.
     fn guard_sources(desk: &ExportDesk, host: &Host, carried: &mut Carried) {
         let now = (host.project_turn(), host.revision());
-        if carried.guarded.replace(now) == Some(now) {
-            return;
+        if carried.guarded.replace(now) != Some(now) {
+            Self::refuse_over_a_source(desk, host, carried);
         }
-        if is_in_use(host, &carried.output) {
-            let error = ExportValidationError::WouldReplaceSource;
-            let why = as_failure(error, &carried.output);
-            desk.queue().abandon(&carried.attempt, why);
+    }
+
+    /// Стоит ли открытый проект на файле, который видео заменит. Стоит — видео останавливают с этой причиной. Ходит на диск.
+    fn refuse_over_a_source(desk: &ExportDesk, host: &Host, carried: &Carried) -> bool {
+        if !is_in_use(host, &carried.output) {
+            return false;
         }
+        let error = ExportValidationError::WouldReplaceSource;
+        let why = as_failure(error, &carried.output);
+        desk.queue().abandon(&carried.attempt, why);
+        true
     }
 
     /// Подробности провала — владельцу, а не заказчику: в них бывают пути и имена чужих файлов. В чёрный ящик провал заносят отсюда: журнал

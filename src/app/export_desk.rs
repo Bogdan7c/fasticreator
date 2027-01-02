@@ -76,14 +76,17 @@ impl EditorApp {
     }
 
     /// Каждый запрос — свой файл. Начинаются либо все, либо ни один.
-    pub(super) fn start_export(&mut self, mut requests: Vec<ExportRequest>) {
+    pub(super) fn start_export(&mut self, requests: Vec<ExportRequest>) {
         if self.asked_export.is_some() {
             return;
         }
-        let formats = self.controller.confirmed_document().formats();
-        for request in &mut requests {
-            // Формат могли удалить, пока окно открыто: тогда выводится основной кадр.
-            request.frame = request.frame.filter(|frame| formats.get(*frame).is_some());
+        let document = self.controller.confirmed_document();
+        let formats = document.formats();
+        let mut frames = requests.iter().filter_map(|request| request.frame);
+        if frames.any(|frame| formats.get(frame).is_none()) {
+            // Формат удалили, пока окно открыто. Молча вывести вместо него основной кадр — сделать не то, что просили.
+            self.export_ui.refuse_gone_frame(document);
+            return;
         }
         // Заменить можно только то, что человек видел и на что согласился. Появится файл позже — его не тронут.
         let answer = self.export_ui.answer(Asker::Form);

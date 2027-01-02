@@ -4,7 +4,7 @@
 //! всех сразу, пока человек не увидит строку каждого в списке видео.
 use super::unimproved_text;
 use crate::{
-    export::{ExportJobId, ExportNews},
+    export::{ExportJobId, ExportNews, LateCancel},
     ui::notices,
 };
 
@@ -44,8 +44,13 @@ impl ExportsReport {
 
     /// Ждать ли человека. Об одном готовом видео хватит и мелькнувшей строки, а о срыве и об итоге серии он должен узнать, когда бы ни вернулся.
     pub fn waits_for_person(&self) -> bool {
-        let has_failed = |(_, news): &(_, ExportNews)| matches!(news, ExportNews::Failed { .. });
-        self.forgotten > 0 || self.news.len() > 1 || self.news.iter().any(has_failed)
+        // Срыв и опоздавшую отмену человек должен увидеть: во втором случае прежний файл мог уже пропасть.
+        let is_grave = |(_, news): &(_, ExportNews)| match news {
+            ExportNews::Failed { .. } => true,
+            ExportNews::Finished { late_cancel, .. } => *late_cancel != LateCancel::NotAsked,
+            ExportNews::Forgotten => false,
+        };
+        self.forgotten > 0 || self.news.len() > 1 || self.news.iter().any(is_grave)
     }
 
     /// `None` — рассказывать не о чем.
@@ -72,12 +77,15 @@ impl ExportsReport {
     /// О видео, у которых есть имя.
     fn told_of_rows(&self) -> Option<Told> {
         let (mut ready, mut failed, mut unimproved) = (Vec::new(), Vec::new(), Vec::new());
+        let mut late = Vec::new();
         for (_, news) in &self.news {
             match news {
                 ExportNews::Finished {
                     file,
                     unimproved: left,
+                    late_cancel,
                 } => {
+                    late.extend(late_cancel_of(file, *late_cancel));
                     ready.push(file.as_str());
                     unimproved.extend_from_slice(left);
                 }
@@ -88,6 +96,8 @@ impl ExportsReport {
                 ExportNews::Forgotten => {}
             }
         }
+        let late =
+            (!late.is_empty()).then(|| format!("The cancel came too late: {}.", late.join(", ")));
         let left = unimproved_text(&unimproved);
         let with_left = |text: String| match &left {
             Some(left) => format!("{text}. {left}"),
@@ -96,7 +106,10 @@ impl ExportsReport {
         let short = |line| Told { line, detail: None };
         match (ready.as_slice(), failed.as_slice()) {
             ([], []) => None,
-            ([file], []) => Some(short(with_left(format!("Exported {file}")))),
+            ([file], []) => {
+                let text = late.unwrap_or_else(|| format!("Exported {file}"));
+                Some(short(with_left(text.trim_end_matches('.').to_owned())))
+            }
             ([], [(file, reason)]) => Some(short(format!("Export of {file} failed. {reason}"))),
             (ready, failed) => {
                 let all = ready.len() + failed.len();
@@ -124,12 +137,25 @@ impl ExportsReport {
                 if !ready.is_empty() {
                     detail.push(format!("Exported: {}", ready.join(", ")));
                 }
+                if let Some(late) = late {
+                    line = format!("{}. {late}", line.trim_end_matches('.'));
+                    detail.push(late);
+                }
                 Some(Told {
                     line,
                     detail: Some(detail.join("\n")),
                 })
             }
         }
+    }
+}
+
+/// Чем обернулась опоздавшая отмена одного файла. `None` — отмены не было.
+pub(super) fn late_cancel_of(file: &str, late_cancel: LateCancel) -> Option<String> {
+    match late_cancel {
+        LateCancel::NotAsked => None,
+        LateCancel::Written => Some(format!("{file} was already saved")),
+        LateCancel::Replaced => Some(format!("{file} was already replaced")),
     }
 }
 
@@ -149,6 +175,7 @@ mod tests {
         ExportNews::Finished {
             file: file.to_owned(),
             unimproved: Vec::new(),
+            late_cancel: LateCancel::NotAsked,
         }
     }
 
@@ -185,6 +212,27 @@ mod tests {
             "a.mp4: The disk is full.\nc.mp4: The disk is full.\nExported: b.mp4"
         );
     }
+    /// Отменили, а файл уже на месте: это говорят словами и ждут, пока человек увидит.
+    #[test]
+    fn a_cancel_that_came_too_late_is_told_and_waits() {
+        let late = |file: &str, late_cancel| ExportNews::Finished {
+            file: file.to_owned(),
+            unimproved: Vec::new(),
+            late_cancel,
+        };
+        let one = report([late("a.mp4", LateCancel::Replaced)]);
+        assert_eq!(
+            one.told().unwrap().line,
+            "The cancel came too late: a.mp4 was already replaced"
+        );
+        assert!(one.waits_for_person());
+        let two = report([late("a.mp4", LateCancel::Written), ready("b.mp4")]);
+        assert_eq!(
+            two.told().unwrap().line,
+            "Exported 2 videos. The cancel came too late: a.mp4 was already saved."
+        );
+    }
+
     /// Увиденное из отчёта уходит, а остальное ждёт дальше.
     #[test]
     fn only_what_was_seen_is_forgotten() {

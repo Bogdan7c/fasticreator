@@ -1,17 +1,18 @@
 //! Всё о двери, что показывает окно настроек. Слов для человека здесь почти нет: их подбирает окно.
 use super::{
     Access, Connector, Deed, DoorDesk,
+    admission::CardRights,
     gates::Gate,
     roles::{self, Role},
     seconds_since_1970,
 };
 use channel::{TurnedAway, Way};
-use kernel::{DiskFiles, FolderProblem, RealPath, Rights, Ruling};
+use kernel::{FolderProblem, RealPath, Rights, Ruling};
 use protocol::{
     ClientId, ClientName, ConnectorId, Participant, Question, RefusalNote, Request, RequestId,
     RuledRight, ServerMessage,
 };
-use std::{collections::BTreeMap, path::Path, time::SystemTime};
+use std::{collections::BTreeMap, time::SystemTime};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct DoorView {
@@ -118,7 +119,7 @@ impl DoorDesk {
         let role_views = role_views.collect();
         let connectors = list.into_iter().map(|connector| {
             let id = &connector.id;
-            let rights = self.admission.rights(id);
+            let CardRights { rights, folders } = self.admission.rights(id);
             let newcomers = self.watch.as_ref().and_then(|watch| {
                 let told = self.session.newcomer_rules(watch.owner, id);
                 told.ok()
@@ -128,7 +129,7 @@ impl DoorDesk {
                 access: Access::read(&roles::own(&connector)),
                 role: roles::worn(&connector, &roles).map(|role| role.name.clone()),
                 problems: rights.problems().to_vec(),
-                closed_folders: self.closed_folders(&rights, &connector.folders),
+                closed_folders: self.closed_folders(&rights, &folders),
                 rulings: self.host.rulings(id, rights),
                 newcomers: newcomers.unwrap_or_default(),
                 clients: clients.remove(id).unwrap_or_default(),
@@ -210,24 +211,22 @@ impl DoorDesk {
         }
     }
 
-    /// Какие из папок программы закрыты целиком. Пути читают с диска здесь, до замка ядра; непрочитанная папка тоже закрыта.
-    fn closed_folders(&self, rights: &Rights, folders: &[String]) -> Vec<String> {
-        let found: Vec<(&String, RealPath)> = folders
+    /// Какие из папок программы закрыты целиком. Настоящие пути прочитаны вместе с правами; непрочитанная папка тоже закрыта.
+    fn closed_folders(
+        &self,
+        rights: &Rights,
+        folders: &[(String, Option<RealPath>)],
+    ) -> Vec<String> {
+        let paths: Vec<RealPath> = folders
             .iter()
-            .filter_map(|folder| {
-                let real = RealPath::find(&DiskFiles, Path::new(folder));
-                real.ok().map(|real| (folder, real))
-            })
+            .filter_map(|(_, real)| real.clone())
             .collect();
-        let paths: Vec<RealPath> = found.iter().map(|(_, real)| real.clone()).collect();
-        let is_open = self.host.open_folders(rights.clone(), &paths);
-        let opened: Vec<&String> = found
-            .iter()
-            .zip(is_open)
-            .filter_map(|((folder, _), is_open)| is_open.then_some(*folder))
-            .collect();
-        let closed = folders.iter().filter(|folder| !opened.contains(folder));
-        closed.cloned().collect()
+        let mut is_open = self.host.open_folders(rights.clone(), &paths).into_iter();
+        let closed = folders.iter().filter(|(_, real)| {
+            // Ответы идут по порядку прочитанных путей.
+            real.is_none() || is_open.next() != Some(true)
+        });
+        closed.map(|(folder, _)| folder.clone()).collect()
     }
 
     fn client_rulings(&self, client: ClientId) -> Vec<Ruling> {
