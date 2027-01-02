@@ -28,6 +28,9 @@ impl Craft for Marking {
         }
     }
 
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &tools::Memory, _: &Refusal) {}
+
     fn order(&self, _: Self::Input, asking: &Asking<'_>) -> Result<Ordered<()>, Refusal> {
         Ok(Ordered::about(asking.frozen()?, ()))
     }
