@@ -22,7 +22,7 @@ use std::{
     path::Path,
     sync::{
         Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak,
-        mpsc::{self, Receiver, Sender},
+        mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
     time::{Duration, Instant},
 };
@@ -203,7 +203,13 @@ impl Admission {
             // Не дождались — слушать уже некому.
             let _heard = done.send(());
         });
-        let _in_time = reached.recv_timeout(within);
+        match reached.recv_timeout(within) {
+            // Дошли, или диск молчит дольше, чем ждут: тогда решает то, что уже в памяти.
+            Ok(()) | Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => {
+                eprintln!("Поток списка коннекторов кончился раньше ответа");
+            }
+        }
     }
 
     /// Просьба о списке. Отнятое ею действует сразу, здесь же и без диска; файл пишет поток хозяина, и добавленное встаёт

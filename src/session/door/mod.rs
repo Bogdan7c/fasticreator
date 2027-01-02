@@ -48,7 +48,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc,
-        mpsc::{Receiver, TryRecvError},
+        mpsc::{Receiver, RecvTimeoutError, TryRecvError},
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -198,7 +198,9 @@ impl Pending {
     fn wait(&self, within: Duration) -> Result<DoorAnswer, DoorError> {
         match self.0.recv_timeout(within) {
             Ok(answer) => Ok(answer?),
-            Err(_) => Err(DoorError::Silent),
+            Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {
+                Err(DoorError::Silent)
+            }
         }
     }
 }
