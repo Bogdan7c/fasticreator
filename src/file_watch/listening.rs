@@ -141,7 +141,7 @@ mod tests {
         );
         let patience = Instant::now() + Duration::from_secs(10);
         // Слушатель подписался, а значит, скоро уснёт до следующей проверки.
-        while !crew.0.state().listening.hears_all_of(&[file.clone()]) {
+        while !crew.0.state().listening.hears_all_of(std::slice::from_ref(&file)) {
             assert!(Instant::now() < patience, "подписки нет");
             thread::sleep(Duration::from_millis(5));
         }
