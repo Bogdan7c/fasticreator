@@ -43,6 +43,8 @@ enum Asking {
 #[derive(Debug, Default)]
 pub(super) struct UnfinishedVoices {
     found: Vec<FoundVoice>,
+    /// Найденные, пока вопрос о прежних уже на экране: о них спросят следом. Вопрос под рукой не растёт, и отвечают только о прочитанном.
+    found_since: Vec<FoundVoice>,
     asking: Asking,
     /// Где уже искали: вопрос о папке задают один раз за запуск.
     looked_in: Vec<PathBuf>,
@@ -115,6 +117,8 @@ impl EditorApp {
         let wait = look_again_in(result.as_ref());
         let UnfinishedVoices {
             found,
+            found_since,
+            asking,
             put_off,
             look_again_at,
             ..
@@ -123,8 +127,14 @@ impl EditorApp {
         let new = found_in(result.as_ref()).into_iter();
         let new = new.filter(|own| !put_off.contains(&own.file));
         for own in new {
-            if found.iter().all(|known| known.file != own.file) {
+            let mut known = found.iter().chain(&*found_since);
+            if known.any(|known| known.file == own.file) {
+                continue;
+            }
+            if *asking == Asking::Nothing {
                 found.push(own);
+            } else {
+                found_since.push(own);
             }
         }
     }
@@ -200,8 +210,10 @@ impl EditorApp {
 
     /// Вопрос решён.
     fn take_unfinished_voices(&mut self) -> Vec<FoundVoice> {
-        self.unfinished_voices.asking = Asking::Nothing;
-        std::mem::take(&mut self.unfinished_voices.found)
+        let own = &mut self.unfinished_voices;
+        own.asking = Asking::Nothing;
+        let next = std::mem::take(&mut own.found_since);
+        std::mem::replace(&mut own.found, next)
     }
 
     /// Запись снова обычная: она ложится в библиотеку открытого проекта, а на монтаж её ставит человек.

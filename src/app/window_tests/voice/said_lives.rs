@@ -35,6 +35,9 @@ const MOST_ASKING: usize = 3;
 const NEIGHBOUR_SECONDS: u32 = 1;
 const FOREIGN_SECONDS: u32 = 2;
 
+/// Столько кадров ждут вопроса о незаконченных, прежде чем решить, что его не будет.
+const SEARCH_FRAMES: usize = 20;
+
 /// Столько окну дают на закрытие, прежде чем человек передумает. Диск в этой проверке терпят меньше.
 const CLOSES_WITHIN: Duration = Duration::from_millis(600);
 
@@ -112,9 +115,11 @@ const NOT_RESTORED: &str = "показанную запись просили в�
 struct Lived {
     /// Сколько раз сказали то, что обязано остаться.
     spoken: usize,
-    /// Сколько раз возвращали незаконченное и сколько из них — подменённое.
+    /// Сколько раз отвечали «вернуть» о тех, кого показали, и сколько — о подменённых.
     restored: usize,
     swapped: usize,
+    /// Сколько файлов подменили.
+    moved: usize,
     /// Сколько недописанных записей оставили соседи.
     neighbours: usize,
     /// Закрылось ли окно само.
@@ -218,8 +223,8 @@ impl Room {
     fn swaps_the_shown(&mut self) {
         let shown = self.app().unfinished_voices.shown_files();
         for own in shown.into_iter().filter(|own| own.exists()) {
-            self.lived.swapped += 1;
-            let moved = own.with_file_name(format!("moved {}.wav", self.lived.swapped));
+            self.lived.moved += 1;
+            let moved = own.with_file_name(format!("moved {}.wav", self.lived.moved));
             std::fs::rename(&own, moved).unwrap();
             let foreign = leave_unfinished(&own.with_file_name("foreign"), FOREIGN_SECONDS);
             std::fs::rename(foreign, &own).unwrap();
@@ -250,6 +255,15 @@ impl Room {
     }
 
     fn restores(&mut self, is_swapped: bool) {
+        // Ищет их служба, и вопрос появляется не сразу. Говорящего не спрашивают вовсе.
+        for _ in 0..SEARCH_FRAMES {
+            let app = self.app();
+            if app.voice.is_some() || app.unfinished_voices.is_asked() {
+                break;
+            }
+            self.frame();
+            std::thread::sleep(Duration::from_millis(5));
+        }
         // Вопрос задан, но экран у человека могла забрать другая беда.
         if !self.is_asked_about_unfinished(notices::RESTORE_VOICES) {
             return;
@@ -259,7 +273,11 @@ impl Room {
         if is_swapped {
             self.swaps_the_shown();
         }
-        self.lived.restored += 1;
+        if is_swapped {
+            self.lived.swapped += 1;
+        } else {
+            self.lived.restored += 1;
+        }
         self.bench.window.click(notices::RESTORE_VOICES);
         let until = Instant::now() + PATIENCE;
         while !self.app().asked_works.is_empty() {
@@ -277,8 +295,14 @@ impl Room {
         // Своя с замолчавшего диска ещё заперта, и вернуть её нельзя, а соседскую не держит никто.
         let is_neighbour = |own: &&PathBuf| own.to_string_lossy().contains("Voice 9");
         let stays = shown.iter().filter(is_neighbour).find(|own| own.exists());
-        if let Some(stays) = stays.filter(|_| !is_swapped) {
-            self.report(NOT_RESTORED, stays.display().to_string());
+        if let Some(stays) = stays.filter(|_| !is_swapped).cloned() {
+            let app = self.app();
+            let (is_asked, notice) = (app.unfinished_voices.is_asked(), &app.state.last_notice);
+            let told = format!(
+                "{} (спрашивают ли ещё: {is_asked}, сказано: {notice:?})",
+                stays.display()
+            );
+            self.report(NOT_RESTORED, told);
         }
     }
 
@@ -471,7 +495,7 @@ fn what_was_said_is_always_in_a_file() {
     let told: Vec<String> = told.into_iter().map(|(_, told)| told).collect();
     assert!(told.is_empty(), "{}", told.join("\n"));
     // Зелёный ответ чего-то стоит, только если в жизнях говорили. Одной повторяемой это не должно.
-    let is_full = all.spoken > 0 && all.restored > all.swapped && all.swapped > 0;
+    let is_full = all.spoken > 0 && all.restored > 0 && all.swapped > 0 && all.closed > 0;
     assert!(lives < LIVES || is_full, "проверять было нечего: {all:?}");
     eprintln!("{all:?}");
 }
