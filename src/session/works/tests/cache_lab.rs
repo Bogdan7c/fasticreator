@@ -337,15 +337,17 @@ impl Lab {
         }
     }
 
-    /// Числа чтения `cache.progress` о нынешнем монтаже: каждая строка так о себе и говорит.
+    /// Числа чтения `cache.progress` о нынешнем монтаже: каждая строка так о себе и говорит. План считают в своём потоке, и пока он о прежнем, чтение честно это признаёт: тогда ждут.
     pub fn counts_of_now(&self) -> Vec<Value> {
-        let rows = self.reads(PROGRESS).into_iter();
-        let rows = rows.map(|mut row| {
-            let montage = row.as_object_mut().unwrap().remove("montage").unwrap();
-            assert_eq!(montage["is_current"], json!(true), "{montage}");
-            row
+        let mut rows = Vec::new();
+        until("планов нынешнего монтажа", || {
+            rows = self.reads(PROGRESS);
+            rows.iter().all(|row| row["montage"]["is_current"] == true)
         });
-        rows.collect()
+        rows.iter_mut().for_each(|row| {
+            row.as_object_mut().unwrap().remove("montage").unwrap();
+        });
+        rows
     }
 
     /// Файл переписывают мимо программы. Ждут, пока об этом узнает документ.
@@ -370,7 +372,7 @@ impl Lab {
     }
 }
 
-pub(super) fn until(what: &str, is_so: impl Fn() -> bool) {
+pub(super) fn until(what: &str, mut is_so: impl FnMut() -> bool) {
     let deadline = Instant::now() + PATIENCE;
     while !is_so() {
         assert!(Instant::now() < deadline, "не дождались: {what}");
