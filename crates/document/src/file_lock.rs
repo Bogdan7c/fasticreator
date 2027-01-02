@@ -12,7 +12,7 @@ use crate::{
     file_look,
 };
 use std::{
-    fs::{self, OpenOptions},
+    fs::OpenOptions,
     io::{self, ErrorKind},
     path::{Path, PathBuf},
 };
@@ -228,7 +228,7 @@ fn may_pass(why: &NoLock) -> bool {
 fn is_same_file(file: &File, path: &Path) -> bool {
     use std::os::unix::fs::MetadataExt as _;
     let place =
-        |known: io::Result<fs::Metadata>| known.ok().map(|known| (known.dev(), known.ino()));
+        |known: io::Result<std::fs::Metadata>| known.ok().map(|known| (known.dev(), known.ino()));
     let own = place(file.metadata());
     own.is_some() && own == place(disk::metadata(path))
 }
@@ -243,6 +243,7 @@ fn is_same_file(_: &File, path: &Path) -> bool {
 mod tests {
     use super::*;
     use crate::test_support::TempDir;
+    use std::fs;
 
     fn is_taken(path: &Path) -> bool {
         let is_told = FileLock::is_taken(path);

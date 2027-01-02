@@ -57,6 +57,9 @@ pub(super) fn disk_goes_silent(life: &mut Life) {
         return;
     }
     life.settle();
+    // Копию редактор положил сам, и узнать о ней надо раньше, чем решать, что стало с файлом.
+    let disk = life.found();
+    life.ledger.sees_copies(life.line, &disk);
     life.follow_the_file();
     life.follow_the_copy();
     life.wakes_the_disk();

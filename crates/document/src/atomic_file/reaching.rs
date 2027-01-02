@@ -38,7 +38,11 @@ pub fn reaches_the_disk(path: &Path) -> io::Result<()> {
     let file = disk::File::open(path)?;
     // Без права писать Windows содержимого не сбросит.
     #[cfg(windows)]
-    let file = File::options().write(true).open(path)?;
+    let file = {
+        let mut for_writing = std::fs::OpenOptions::new();
+        for_writing.write(true);
+        disk::File::open_as(&for_writing, disk::Op::Read, path)?
+    };
     file.sync_all()?;
     folder_remembers(path)
 }
