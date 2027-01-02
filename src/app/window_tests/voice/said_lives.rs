@@ -11,7 +11,7 @@ use super::{
 use crate::{
     app::{
         Closing,
-        close::tests::opened,
+        close::{CloseState, tests::opened},
         random_edits_tests::{Dice, side_by_side},
         voice_recording::tests::said::Talker,
     },
@@ -38,8 +38,8 @@ const FOREIGN_SECONDS: u32 = 2;
 /// Столько кадров ждут вопроса о незаконченных, прежде чем решить, что его не будет.
 const SEARCH_FRAMES: usize = 20;
 
-/// Столько окну дают на закрытие, прежде чем человек передумает. Диск в этой проверке терпят меньше.
-const CLOSES_WITHIN: Duration = Duration::from_millis(600);
+/// Дольше микрофона не ждут: значит, поверх окна вопрос, и записи не будет.
+const OPENS_WITHIN: Duration = Duration::from_millis(600);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Act {
@@ -109,6 +109,7 @@ fn next(dice: &mut Dice) -> Act {
 }
 
 const LOST: &str = "сказанное пропало";
+const NEVER_ENDS: &str = "беды кончились, а запись нет";
 const FOREIGN: &str = "вернули запись, которой не показывали";
 const NOT_RESTORED: &str = "показанную запись просили вернуть, а она осталась под рабочим именем";
 
@@ -222,8 +223,7 @@ impl Room {
         if self.app().voice.is_none() {
             self.press(Key::R);
         }
-        let until = Instant::now() + CLOSES_WITHIN;
-        // Не дождались — поверх окна вопрос, и записи не будет.
+        let until = Instant::now() + OPENS_WITHIN;
         while !self.talker.stand.is_open() && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(1));
         }
@@ -338,20 +338,22 @@ impl Room {
         harness.query_all_by_label(label).next().is_some()
     }
 
-    /// Закрывают окно. Зовут человека — он остаётся.
+    /// Закрывают окно. Зовут человека — он остаётся, а не позвали — окно уходит само.
     fn closes(&mut self) {
         let mut closing = self.app().close_is_asked();
-        let until = Instant::now() + CLOSES_WITHIN;
-        while closing == Closing::Underway && Instant::now() < until {
+        let until = Instant::now() + PATIENCE;
+        while closing == Closing::Underway {
+            assert!(
+                Instant::now() < until,
+                "окно не закрылось и никого не позвало"
+            );
             std::thread::sleep(Duration::from_millis(5));
             closing = self.app().follow_closing();
         }
         if closing == Closing::Done {
-            self.lived.closed += 1;
-            // Программы больше нет: чего нет на диске, того нет нигде.
-            return self.all_is_kept();
+            return;
         }
-        // Передумали. Вопроса может и не быть: пока его рисуют, ждать становится нечего.
+        // Вопроса может и не быть: пока его рисуют, ждать становится нечего.
         self.bench.window.settle();
         let stays = match self.app().save.question() {
             Some(PendingIntent::CloseWindow) => "Cancel",
@@ -414,8 +416,27 @@ impl Room {
         }
     }
 
-    fn is_over(&self) -> bool {
+    /// Кончилась ли жизнь. Закрылось окно — программы больше нет: чего нет на диске, того нет нигде.
+    fn is_over(&mut self) -> bool {
+        if self.app().close == CloseState::Complete && self.lived.closed == 0 {
+            self.lived.closed = 1;
+            self.all_is_kept();
+        }
         self.finding.is_some() || self.lived.closed > 0
+    }
+
+    /// Что ещё не кончилось, словами для разбора.
+    fn told_of_voices(&mut self) -> String {
+        let app = self.app();
+        let voices = app.voice.iter().chain(&app.leaving_voices);
+        let voices: Vec<_> = voices
+            .map(|own| (own.phase(), own.unsaved(), own.is_microphone_open()))
+            .collect();
+        let (asked, waiting) = (app.asked_voice.is_some(), app.errands.waiting());
+        format!(
+            "{voices:?}, просьба {asked}, в очереди {waiting}, закрытие {:?}",
+            app.close
+        )
     }
 
     /// Беды кончились, запись заканчивают: всё начатое доходит до конца.
@@ -433,7 +454,13 @@ impl Room {
             if is_quiet && app.asked_voice.is_none() && app.errands.waiting() == 0 {
                 break;
             }
-            assert!(Instant::now() < until, "записи так и не кончились");
+            if self.is_over() {
+                return;
+            }
+            if Instant::now() > until {
+                let told = self.told_of_voices();
+                return self.report(NEVER_ENDS, told);
+            }
             std::thread::sleep(Duration::from_millis(5));
         }
         self.all_is_kept();
