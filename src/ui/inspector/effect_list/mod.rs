@@ -43,6 +43,8 @@ pub enum EffectListRequest {
         effect: ChosenEffect,
     },
     /// Ещё одна коррекция. Она сразу открывается.
+    /// Ручки открыты у одного клипа из выделенных: вернуться ко всем.
+    ShowAllSelected,
     AddCorrection {
         clip: ClipId,
         add: EditorCommand,

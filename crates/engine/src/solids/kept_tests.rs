@@ -133,17 +133,22 @@ impl Desk {
         assert!(!path.exists(), "под своим именем файл один и навсегда");
         fs::rename(&draft, &path).unwrap();
         bodies.stands_at(&path, shelf).unwrap();
-        assert_eq!(bodies.kept_on(shelf).unwrap().path(), path);
+        assert_eq!(bodies.kept_on(shelf).unwrap().unwrap().path(), path);
         path
     }
 
-    fn standing(&self) -> KeptStanding {
+    pub(super) fn standing(&self) -> KeptStanding {
+        self.standing_while(&|| false)
+    }
+
+    /// `should_stop` зовут, пока файлы читают.
+    pub(super) fn standing_while(&self, should_stop: &dyn Fn() -> bool) -> KeptStanding {
         let bodies = self.plan().bodies().unwrap();
         let shelf = &self.stock.shelves.physics;
         let started = Instant::now();
         loop {
             let shown = ShownWorld::of(&bodies).unwrap();
-            if let Some(standing) = shown.standing((shelf, &[]), &|| false) {
+            if let Some(standing) = shown.standing((shelf, &[]), should_stop) {
                 return standing;
             }
             assert!(
@@ -155,7 +160,7 @@ impl Desk {
     }
 
     /// Взята ли физика из файла, а не посчитана.
-    fn is_read(&self, at: f64) -> bool {
+    pub(super) fn is_read(&self, at: f64) -> bool {
         self.frame(at);
         let bodies = self.plan().bodies().unwrap();
         let stage = stage_of(&bodies).unwrap();
@@ -376,7 +381,10 @@ fn a_file_is_never_made_of_two_calculations() {
         assert!(desk.frame(0.5) != counted, "места в файле другие");
         let bodies = desk.bodies();
         if is_checked_first {
-            let kept = bodies.kept_on(&desk.stock.shelves.physics).unwrap();
+            let kept = bodies
+                .kept_on(&desk.stock.shelves.physics)
+                .unwrap()
+                .unwrap();
             assert!(kept.is_whole(&|| false).is_err());
         }
         let draft = folder.0.join("draft");
@@ -413,7 +421,7 @@ fn a_repainted_fall_is_written_down_for_the_new_look() {
 
     let shelf = &pale.stock.shelves.physics;
     let bodies = pale.bodies();
-    let kept = bodies.kept_on(shelf).unwrap();
+    let kept = bodies.kept_on(shelf).unwrap().unwrap();
     assert!(!kept.is_named_right() && kept.path() == former);
     let path = bodies.place_on(shelf).unwrap();
     let mut shares = Vec::new();
@@ -434,27 +442,40 @@ fn a_repainted_fall_is_written_down_for_the_new_look() {
     assert!(!Desk::open(&stage.project, &folder).is_read(2.0));
 }
 
-/// Файл испортился уже после проверки, и переписать его не вышло. Больше ему не верят: следующая попытка физику посчитает.
+/// Файл испортился уже после проверки, и переписать его не вышло. Больше ему не верят: следующая попытка физику посчитает. Приметы файла при этом остались прежними, или по ним видно, что под этим
+/// именем уже не то, — тогда его выбирают заново, и порчу находит новая проверка.
 #[test]
 fn a_file_that_fails_while_it_is_rewritten_is_rejected() {
-    let folder = Folder::new("rewritten-spoiled");
-    let mut stage = Stage::new();
-    let load = stage.square(PhysicsRole::Solid, [0.0, -300.0]);
-    let former = Desk::open(&stage.project, &folder).keep();
-    stage.restyle(load, |style| style.opacity = 50.0);
-    let pale = Desk::open(&stage.project, &folder);
-    assert!(pale.is_read(2.0));
-    let (shelf, bodies) = (&pale.stock.shelves.physics, pale.bodies());
-    let kept = bodies.kept_on(shelf).unwrap();
-    assert!(kept.is_whole(&|| false).unwrap());
-    super::kept::spoil(&former, 1);
-    let draft = folder.0.join("draft");
-    let why = bodies.rewrite(&kept, &draft, &|| false, &mut |_| ());
-    assert!(crate::solids::is_spoiling(&why.unwrap_err()));
-    assert!(kept.is_rejected());
-    let again = bodies.kept_on(shelf);
-    assert!(again.is_none_or(|again| again.is_whole(&|| false).is_err()));
-    assert!(bodies.kept_on(shelf).is_none());
+    for is_seen in [false, true] {
+        let folder = Folder::new("rewritten-spoiled");
+        let mut stage = Stage::new();
+        let load = stage.square(PhysicsRole::Solid, [0.0, -300.0]);
+        let former = Desk::open(&stage.project, &folder).keep();
+        stage.restyle(load, |style| style.opacity = 50.0);
+        let pale = Desk::open(&stage.project, &folder);
+        assert!(pale.is_read(2.0));
+        let (shelf, bodies) = (&pale.stock.shelves.physics, pale.bodies());
+        let kept = bodies.kept_on(shelf).unwrap().unwrap();
+        assert!(kept.is_whole(&|| false).unwrap());
+        let written_at = fs::metadata(&former).unwrap().modified().unwrap();
+        super::kept::spoil(&former, 1);
+        let changed_at = if is_seen {
+            written_at + Duration::from_secs(1)
+        } else {
+            written_at
+        };
+        let file = fs::File::options().write(true).open(&former).unwrap();
+        file.set_modified(changed_at).unwrap();
+        let draft = folder.0.join("draft");
+        let why = bodies.rewrite(&kept, &draft, &|| false, &mut |_| ());
+        let why = why.unwrap_err();
+        assert_eq!(crate::solids::is_replaced(&why), is_seen, "{why}");
+        assert_eq!(crate::solids::is_spoiling(&why), !is_seen, "{why}");
+        assert!(kept.is_rejected());
+        let again = bodies.kept_on(shelf).unwrap();
+        assert!(again.is_none_or(|again| again.is_whole(&|| false).is_err()));
+        assert!(bodies.kept_on(shelf).unwrap().is_none());
+    }
 }
 
 /// Другая версия решателя ответила бы на то же самое иначе. Её файл не выдают за нынешний ответ, а говорят, что он устарел.
@@ -472,7 +493,12 @@ fn a_fall_of_another_solver_is_counted_anew() {
     let standing = desk.standing();
     assert_eq!((standing.kept, standing.trouble), (None, None));
     assert_eq!(standing.outdated, [path]);
-    assert!(desk.bodies().kept_on(&desk.stock.shelves.physics).is_none());
+    assert!(
+        desk.bodies()
+            .kept_on(&desk.stock.shelves.physics)
+            .unwrap()
+            .is_none()
+    );
 }
 
 /// Испорченное, не прочитанное и устаревшее — три разные беды, а чей расчёт испорчен, сказано отдельно.
@@ -491,7 +517,7 @@ fn every_trouble_with_a_file_has_its_name() {
     let here = KeptTrouble::Damaged(CountedOn::ThisComputer);
     assert_eq!(told(), nothing_but(here));
     // Не прочесть и описания — о том, чей расчёт, говорит имя.
-    fs::write(&path, "FASTICUT-FL2").unwrap();
+    fs::write(&path, super::head::MARK).unwrap();
     assert_eq!(told(), nothing_but(here));
     let foreign = path.with_file_name(format!(
         "{}-00000000000000aa.physics",
@@ -771,7 +797,12 @@ fn a_spoiled_piece_is_never_chosen_again() {
         "испорченное не выдают за сохранённое"
     );
     let bodies = desk.bodies();
-    assert!(bodies.kept_on(&desk.stock.shelves.physics).is_none());
+    assert!(
+        bodies
+            .kept_on(&desk.stock.shelves.physics)
+            .unwrap()
+            .is_none()
+    );
     KeptShelf::remove(&[file]).unwrap();
     desk.keep();
     assert!(desk.standing().kept.is_some());

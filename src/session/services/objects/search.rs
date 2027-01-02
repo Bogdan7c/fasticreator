@@ -417,6 +417,9 @@ impl Craft for Search {
         Ok(Ordered::about(frozen, errand))
     }
 
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &Memory, _: &Refusal) {}
+
     /// Клип с предметом можно двигать и красить: ищут в файле. А ведомый — вход, только когда путь нужен ему одному. Где он стоит, не вход вовсе: искать из-за этого минуты заново незачем, место
     /// сверяют, когда найденное ложится.
     fn inputs(&self, errand: &SearchErrand, document: &Project, _: &Knowledge) -> Inputs {

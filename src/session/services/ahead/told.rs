@@ -1,5 +1,8 @@
 //! Что служба `cache.prepare` рассказывает клиентам о готовом: чтения `cache.progress`, `cache.clips` и `cache.frames`.
-use super::{edges::EdgesTally, turns::Preparing};
+use super::{
+    edges::EdgesTally,
+    turns::{Preparing, Version},
+};
 use crate::{
     engine::{
         ahead::{
@@ -19,7 +22,7 @@ use media_engine::{
     time::MediaRange,
 };
 use operations::wire::{Wire as _, time::Span};
-use protocol::{ActsOn, Right, Value};
+use protocol::{ActsOn, Refusal, Right, Value};
 use serde_json::json;
 
 pub const PROGRESS: &str = "cache.progress";
@@ -27,6 +30,42 @@ pub const CLIPS: &str = "cache.clips";
 pub const FRAMES: &str = "cache.frames";
 
 const KINDS: [FootageKind; 3] = [FootageKind::Clean, FootageKind::Detail, FootageKind::Smooth];
+
+/// О каком монтаже говорят числа. Окно свернули, а проект поправили — они ещё о прежнем, и за нынешний его не выдают.
+pub(super) struct MontageTold {
+    /// Ветка и её правка. `None` — планы ещё не видели никакого, и числа пусты.
+    pub version: Option<Version>,
+    pub is_current: bool,
+    /// Почему нынешний не собрать. `None` — он собран или его ещё собирают.
+    pub not_assembled: Option<Refusal>,
+}
+
+impl MontageTold {
+    /// Дописывает это в строку ответа: выхваченная из него, она говорит о себе сама.
+    pub fn is_told_in(&self, row: &mut Value) {
+        let (variant, revision) = self.version.unzip();
+        row["montage"] = json!({
+            "variant": variant,
+            "revision": revision,
+            "is_current": self.is_current,
+            "not_assembled": self.not_assembled,
+        });
+    }
+}
+
+fn montage_schema() -> Value {
+    json!({
+        "type": "object",
+        "description": "О каком монтаже эти числа. Окно свёрнуто, а проект поправили — новый монтаж служба собирает сама, и до тех пор числа о прежнем.",
+        "properties": {
+            "variant": { "type": ["integer", "null"], "description": "Ветка. Пусто — готовить ещё не просили, и окно монтажа не показывало." },
+            "revision": { "type": ["integer", "null"], "description": "Какой правке ветки он отвечает: сравните с той, которую вернула ваша." },
+            "is_current": { "type": "boolean", "description": "Нет — «готово» здесь о прежнем монтаже: нынешний ещё собирают, считают или собрать не вышло." },
+            "not_assembled": { "type": ["object", "null"], "description": "Почему нынешний монтаж собрать не вышло: отказ, как у работы. Для него ничего не готовят, пока его не поправят. Пусто — он собран или его ещё собирают." },
+        },
+        "required": ["variant", "revision", "is_current", "not_assembled"],
+    })
+}
 
 /// По строке на каждый вид, по порядку работы.
 pub(super) fn totals_of(
@@ -182,12 +221,13 @@ pub(super) fn progress() -> Telling {
                 "type": "integer",
                 "description": "У edges — у скольких мест монтажа ещё ищут путь камеры: чего не хватает им, станет известно потом. У proxies — о скольких файлах ещё не решили, нужна ли им копия, у frames — о скольких кусках ещё не известно, успевает ли компьютер показать их вживую.",
             },
+            "montage": montage_schema(),
         },
-        "required": ["what", "ready", "missing"],
+        "required": ["what", "ready", "missing", "montage"],
     });
     Telling {
         id: PROGRESS,
-        summary: "Что готово впрок для монтажа, который показывает окно, а без окна — для того, о котором просили последним. Не просили ни о чём или готовить нечего — числа нули.",
+        summary: "Что готово впрок для монтажа, который показывает окно, а без окна — для того, о котором просили последним. Не просили ни о чём или готовить нечего — числа нули. К какой правке они относятся и нынешняя ли она, говорит montage.",
         input: json!({ "type": "object", "properties": {}, "additionalProperties": false }),
         output: json!({ "type": "array", "items": kind }),
         rights: &[Right::ReadProject],
@@ -208,8 +248,9 @@ pub(super) fn clips() -> Telling {
                 "enum": ["ready", "working", "waiting", "failed"],
                 "description": "failed — с этим файлом не вышло, и показывают его как есть. waiting — очередь ещё не дошла.",
             },
+            "montage": montage_schema(),
         },
-        "required": ["clip", "what", "ready", "state"],
+        "required": ["clip", "what", "ready", "state", "montage"],
     });
     Telling {
         id: CLIPS,
@@ -234,8 +275,9 @@ pub(super) fn frames() -> Telling {
                 "description": "cache_full — очередь стоит: кеш полон, и убирать из него больше нечего.",
             },
             "ready": { "type": "number", "description": "Готовая доля, от нуля до единицы." },
+            "montage": montage_schema(),
         },
-        "required": ["what", "range", "state", "ready"],
+        "required": ["what", "range", "state", "ready", "montage"],
     });
     Telling {
         id: FRAMES,

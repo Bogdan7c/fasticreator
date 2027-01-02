@@ -205,6 +205,9 @@ impl Craft for Cover {
         wanted
     }
 
+    /// О плёнке, на которой упали, говорит она сама: её счёт кончается и тогда, когда рушится его поток.
+    fn will_not_retry(&self, _: &str, _: &Memory, _: &Refusal) {}
+
     /// Вход — сама накидка: где поверхность на каждом кадре и в каком файле.
     fn inputs(&self, errand: &CoverErrand, document: &Project, _: &Knowledge) -> Inputs {
         let survey = self.surveys.of(errand.variant, document, &errand.recipe);

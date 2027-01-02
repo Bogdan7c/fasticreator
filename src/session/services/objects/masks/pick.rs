@@ -24,6 +24,7 @@ use crate::{
             About, Asking, Craft, Described, Edit, Inputs, Made, Occupation, Ordered, Replaced,
             SignsOfLife,
         },
+        tools::Memory,
         underway::{Underway, left},
     },
 };
@@ -197,6 +198,9 @@ impl Craft for Pick {
         };
         Ok(Ordered::about(frozen, errand))
     }
+
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &Memory, _: &Refusal) {}
 
     /// Картинка под точками и место для маски. Кадр, на котором показывают, закрасили кистью — точки его уже не меняют.
     fn inputs(&self, errand: &PickErrand, document: &Project, knowledge: &Knowledge) -> Inputs {

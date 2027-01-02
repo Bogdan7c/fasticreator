@@ -1,5 +1,6 @@
-//! Слова о пробе незнакомых эффектов.
+//! Слова об эффектах: кто их получил, проба незнакомых и версии из библиотеки.
 use crate::effect_trial::Refusal;
+use crate::model::{effects::EffectTarget, project::EffectSkip};
 use effect_catalog::Effect;
 use std::time::Duration;
 
@@ -114,4 +115,57 @@ pub(crate) fn version_changes_text(now: &Effect, next: &Effect) -> String {
         lines.push("Only its description has changed.".to_owned());
     }
     lines.join("\n")
+}
+
+/// Почему эффект не получил никто. `skipped` пуст, когда речь об одном клипе или о пустом выделении.
+pub(crate) fn no_receiver_text(
+    is_nothing_chosen: bool,
+    target: EffectTarget,
+    skipped: &[EffectSkip],
+) -> String {
+    if let Some(text) = skipped_effect_text(0, skipped, target) {
+        return text;
+    }
+    match (is_nothing_chosen, target) {
+        (true, _) => "Select a clip first.",
+        (false, EffectTarget::Picture) => "This clip has no picture.",
+        (false, EffectTarget::Sound) => "This clip has no sound.",
+    }
+    .to_owned()
+}
+
+/// Что сказать, когда эффект получили не все выделенные: сколько получило, сколько нет и почему. `None` — получили все.
+pub(crate) fn skipped_effect_text(
+    added: usize,
+    skipped: &[EffectSkip],
+    target: EffectTarget,
+) -> Option<String> {
+    if skipped.is_empty() {
+        return None;
+    }
+    let mut told = vec![match added {
+        0 => "Nothing was added.".to_owned(),
+        1 => "Added to 1 clip.".to_owned(),
+        _ => format!("Added to {added} clips."),
+    }];
+    let reasons = [
+        EffectSkip::LockedTrack,
+        EffectSkip::MissingFile,
+        EffectSkip::NoTarget,
+    ];
+    for reason in reasons {
+        let count = skipped.iter().filter(|skip| **skip == reason).count();
+        let (one, many) = match (reason, target) {
+            (EffectSkip::LockedTrack, _) => ("is on a locked track", "are on locked tracks"),
+            (EffectSkip::MissingFile, _) => ("has a missing file", "have missing files"),
+            (EffectSkip::NoTarget, EffectTarget::Picture) => ("has no picture", "have no picture"),
+            (EffectSkip::NoTarget, EffectTarget::Sound) => ("has no sound", "have no sound"),
+        };
+        match count {
+            0 => {}
+            1 => told.push(format!("1 {one}.")),
+            _ => told.push(format!("{count} {many}.")),
+        }
+    }
+    Some(told.join(" "))
 }

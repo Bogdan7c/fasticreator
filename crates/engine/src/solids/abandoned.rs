@@ -2,10 +2,7 @@
 //!
 //! Папка рядом с проектом принадлежит человеку, и в ней бывает что угодно. Поэтому убирают только то, в чём уверены: имя, какое давала прежняя версия, начало нашего файла, давно не
 //! тронуто, и того, кто писал, уже нет. Не сошлось хоть одно — файл остаётся.
-use super::{
-    head::Edition,
-    shelf::{EXTENSION, is_first_name, is_name},
-};
+use super::shelf::{EXTENSION, is_first_name, is_name};
 use std::{
     fs::{self, DirEntry, File},
     io::{self, Read as _},
@@ -105,21 +102,21 @@ fn is_alive(process: u32) -> bool {
     Path::new("/proc").join(process.to_string()).exists()
 }
 
+/// Так начинались файлы тех версий, которые писали сразу в папку проекта.
+const MARK: &[u8] = b"FASTICUT-FL1";
+
 /// Записи хватило хотя бы на начало метки, и это наша метка. Пустой файл — тоже начатый.
 fn begins_as_ours(path: &Path) -> io::Result<bool> {
-    let mark = Edition::First.mark();
-    let mut start = Vec::with_capacity(mark.len());
-    let most = mark.len() as u64;
+    let mut start = Vec::with_capacity(MARK.len());
+    let most = MARK.len() as u64;
     File::open(path)?.take(most).read_to_end(&mut start)?;
-    Ok(mark.starts_with(&start))
+    Ok(MARK.starts_with(&start))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_support::TempDir;
-
-    const MARK: &[u8] = Edition::First.mark();
 
     use std::{path::PathBuf, time::SystemTime};
 

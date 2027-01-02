@@ -223,6 +223,9 @@ impl Craft for Import {
         Some(errand.track.over())
     }
 
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &Memory, _: &Refusal) {}
+
     /// Сам файл ни до чего в документе не касается: есть ли он уже в проекте, смотрят, когда он ложится. А частицы, которым нужна картинка, обязаны дожить.
     fn inputs(&self, errand: &ImportErrand, document: &Project, _: &Knowledge) -> Inputs {
         let Some(Wish { clip, sequence, .. }) = errand.particles else {

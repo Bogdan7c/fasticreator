@@ -7,6 +7,7 @@ use crate::session::works::{
         About, Asking, Craft, Described, Edit, Inputs, Made, Occupation, Ordered, Replaced,
         SignsOfLife,
     },
+    tools::Memory,
     underway::Underway,
 };
 use crate::{
@@ -122,6 +123,9 @@ impl Craft for Balance {
             },
         ))
     }
+
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &Memory, _: &Refusal) {}
 
     /// Титр, метка и картинка звуку не мешают, а всё, что слышно, — вход. И замок дорожки с голосом: закрытую ровнее не делают, и мерили её такой.
     fn inputs(&self, _: &BalanceErrand, document: &Project, knowledge: &Knowledge) -> Inputs {

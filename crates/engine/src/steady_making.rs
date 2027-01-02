@@ -380,6 +380,8 @@ pub mod fake {
         pub asked: Vec<SteadyNeed>,
         /// Один ответ на все просьбы. `None` — работа только началась.
         pub progress: Option<SteadyProgress>,
+        /// Падает ли счёт, ничего не сказав.
+        pub crashes: bool,
         /// Каких кусков краёв ещё нет на диске. Кладёт их туда проверка: она отсюда и убирает.
         pub lacking: Vec<EdgePart>,
     }

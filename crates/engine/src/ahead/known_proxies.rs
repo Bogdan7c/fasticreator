@@ -119,6 +119,11 @@ impl KnownProxies {
         self.planned.settled_of_shown()
     }
 
+    /// О том ли монтаже последний план, который на экране: новый могли ещё не досчитать.
+    pub fn is_of_shown(&self) -> bool {
+        self.planned.is_of_shown()
+    }
+
     /// Последний составленный план, о каком бы монтаже ни спрашивали.
     pub fn plan(&self) -> Arc<ProxyPlan> {
         self.planned.plan()
