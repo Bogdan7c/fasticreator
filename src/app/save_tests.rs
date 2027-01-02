@@ -179,6 +179,7 @@ fn settles(app: &mut EditorApp) -> bool {
         app.pump_save();
         // Записи больше нет: ответ получен. Сам кадр мог начать следующую.
         let is_writing = app.save.is_writing()
+            || app.save.is_checking()
             || app.save.opening().is_some()
             || app.controller.save_in_progress();
         if !was_writing && !is_writing && !app.controller.is_counting() {

@@ -337,9 +337,13 @@ impl Ledger {
         let owed = self.owed.iter().filter(|owed| Some(owed.line) != held);
         let owed: Vec<_> = owed.filter(|owed| !is_hidden(owed)).collect();
         let is_saved = |work: &Work| {
-            // Предложили то, что из неё выросло, — она там вся.
+            // Предложили то, что из неё выросло, — она там вся. Пустой проект каждый запуск открывает заново, и по часам он всегда последний.
+            let is_grown = |into: &Work| match self.is_nothing(work) {
+                true => self.has_grown_into(work, into),
+                false => self.is_newer(work, into),
+            };
             let mut saved = saved.iter().chain(offered);
-            saved.any(|saved| saved == work || self.is_newer(work, saved))
+            saved.any(|saved| saved == work || is_grown(saved))
         };
         let mut missing = owed.iter().filter(|owed| !offered.contains(&owed.work));
         let missing = missing.find(|owed| !is_saved(&owed.work));

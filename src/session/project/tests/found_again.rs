@@ -160,13 +160,15 @@ fn an_answer_that_cannot_be_read_is_named() {
 fn one_damaged_sign_in_an_answer_or_a_copy_is_a_doubt() {
     for ending in [".answer", ".fcreator"] {
         let desk = Desk::of_service();
-        desk.home
-            .keep_copies_in(SafePlaces::within(desk.folder.path()));
+        let places = SafePlaces::within(desk.folder.path());
+        desk.home.keep_copies_in(places.clone());
         desk.mark(1.0);
         let copy = desk.copy_is_due().unwrap();
         desk.act(NEW, json!({ "unsaved": "discard", "work": desk.work() }))
             .unwrap();
         assert_eq!(offered(&desk), (Vec::new(), 0));
+        // Прибирает поиск уже после ответа, и испорченное забыл бы раньше, чем о нём спросят.
+        places.wait_until_tidied();
         let inside = fs::read_dir(copy.parent().unwrap()).unwrap();
         let mut inside = inside.map(|entry| entry.unwrap().path());
         let spoilt = inside.find(|path| path.to_str().unwrap().ends_with(ending));
