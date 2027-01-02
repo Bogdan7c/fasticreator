@@ -25,6 +25,7 @@ use crate::{
         ahead::{
             Ahead, KnownAhead, Makers, Making,
             physics::place::NoHome,
+            told::PROGRESS,
             turns::{Answers, Obstacles},
             unseen::Assembling,
         },
@@ -334,6 +335,17 @@ impl Lab {
             },
             other => panic!("ждали страницу: {other:?}"),
         }
+    }
+
+    /// Числа чтения `cache.progress` о нынешнем монтаже: каждая строка так о себе и говорит.
+    pub fn counts_of_now(&self) -> Vec<Value> {
+        let rows = self.reads(PROGRESS).into_iter();
+        let rows = rows.map(|mut row| {
+            let montage = row.as_object_mut().unwrap().remove("montage").unwrap();
+            assert_eq!(montage["is_current"], json!(true), "{montage}");
+            row
+        });
+        rows.collect()
     }
 
     /// Файл переписывают мимо программы. Ждут, пока об этом узнает документ.

@@ -319,6 +319,35 @@ fn files_like(folder: &std::path::Path, kind: &str) -> Vec<std::path::PathBuf> {
     found
 }
 
+/// Судья, который падает на каждой пробе.
+#[derive(Clone)]
+struct Falling;
+
+impl Judge for Falling {
+    fn judge(
+        &self,
+        effect: &Effect,
+        _: &dyn crate::engine::helpers::Nurse,
+    ) -> Result<Outcome, crate::effect_trial::Stopped> {
+        panic!("так падает проба: {}", effect.name())
+    }
+
+    fn forget(&self, _: &Effect) {}
+}
+
+/// Проба упала, ничего не сказав: и своя, и та, о которой попросили. Об эффекте не отвечают «проверяется» — проверять его больше некому.
+#[test]
+fn a_crashed_check_is_not_said_to_go_on() {
+    let bench = Bench::judged_by(ClientSettings::default(), &Falling);
+    bench.wears_flare();
+    let is_refused =
+        |own: &EffectStanding| matches!(own, EffectStanding::Refused(Trouble::NotStarted(_)));
+    bench.until_standing("отказа", is_refused);
+    let asked = bench.orders(bench.owner, CHECK, again());
+    assert_eq!(why(&bench.ended(asked)), reasons::CRASHED);
+    assert!(bench.standing().as_ref().is_some_and(is_refused));
+}
+
 /// Помощника нет вовсе: эффект не виноват, работа называет причину, а рисовать его всё равно нельзя.
 #[test]
 #[cfg(unix)]

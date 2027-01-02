@@ -44,6 +44,11 @@ impl KnownFootage {
         self.0.settled_of_shown()
     }
 
+    /// О том ли монтаже последний план, который на экране: новый могли ещё не досчитать.
+    pub fn is_of_shown(&self) -> bool {
+        self.0.is_of_shown()
+    }
+
     /// Последний составленный план, о каком бы монтаже ни спрашивали.
     pub fn plan(&self) -> Arc<FootagePlan> {
         self.0.plan()

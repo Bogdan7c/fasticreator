@@ -1,12 +1,16 @@
 //! Что из физики монтажа лежит файлом рядом с проектом и можно ли на это положиться: слова, которые услышат человек и программа.
 use super::{
-    health::is_spoiling,
+    head::Key,
+    health::{is_replaced, is_spoiling},
     kept::KeptTape,
     rig::Layout,
     shelf::{KeptShelf, begins_with, clips_of, key_of, name_of, short},
 };
 use crate::plan::World;
-use std::{path::PathBuf, sync::Arc};
+use std::{io, path::PathBuf, sync::Arc};
+
+/// Столько раз выбирают файл заново, если под рукой его заменили. Не настройка: три замены подряд за одну проверку — это уже диск, на ответы которого не положиться.
+pub const TRIES: usize = 3;
 
 /// Что известно о закреплённой физике одного монтажа.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -31,6 +35,8 @@ pub enum KeptTrouble {
     Damaged(CountedOn),
     /// Диск его сейчас не отдаёт. Цел ли он, неизвестно.
     Unreadable,
+    /// Не прочиталась сама папка, и есть ли в ней что-нибудь, неизвестно.
+    FolderUnreadable,
 }
 
 /// Где посчитали то, что лежит в файле.
@@ -41,6 +47,29 @@ pub enum CountedOn {
     AnotherComputer,
 }
 
+impl KeptStanding {
+    /// Кроме беды, сказать нечего.
+    fn only(trouble: KeptTrouble) -> Self {
+        Self {
+            trouble: Some(trouble),
+            ..Self::default()
+        }
+    }
+}
+
+/// Чем кончился просмотр файлов.
+enum Seen {
+    /// Целый файл с этим падением.
+    Whole(Arc<KeptTape>),
+    /// Такого нет.
+    Nothing,
+    /// Кого-то из похожих прочесть не дали, и ручаться нельзя.
+    Unread,
+    /// Пока читали, файл под рукой заменили или унесли.
+    Replaced,
+    Stopped,
+}
+
 impl KeptShelf {
     /// Что закреплено за этим миром. `current` — файл, из которого он играет сейчас, `layout` — его тела. Верный файл читают до конца: «сохранено» обещает, что он цел. `None` — велели остановиться.
     pub(super) fn standing(
@@ -49,56 +78,98 @@ impl KeptShelf {
         (layout, current): (&Layout, Option<&Arc<KeptTape>>),
         should_stop: &dyn Fn() -> bool,
     ) -> Option<KeptStanding> {
-        let files = self.files();
-        if files.is_empty() {
-            return Some(KeptStanding::default());
-        }
-        let (mut own, mut is_unread) = (None, false);
-        for tape in self.candidates(world, (layout, current), &files) {
-            match tape.is_whole(should_stop) {
-                Ok(true) => {
-                    own = Some(tape);
-                    break;
-                }
-                Ok(false) => return None,
+        for _ in 0..TRIES {
+            let files = match self.files() {
+                Ok(files) => files,
                 Err(error) => {
-                    eprintln!(
-                        "Физика из {} не прочиталась: {error}",
-                        tape.path().display()
-                    );
+                    eprintln!("Папка с физикой не прочиталась: {error}");
+                    return Some(KeptStanding::only(KeptTrouble::FolderUnreadable));
+                }
+            };
+            let played = (layout, current);
+            let (own, trouble) = match self.look_through(world, played, &files, should_stop) {
+                Seen::Whole(own) => (Some(own), None),
+                Seen::Nothing => {
+                    let damage = self.damage(world, played, &files);
+                    (None, damage.map(KeptTrouble::Damaged))
+                }
+                Seen::Unread => (None, Some(KeptTrouble::Unreadable)),
+                Seen::Replaced => continue,
+                Seen::Stopped => return None,
+            };
+            return Some(KeptStanding {
+                trouble,
+                ..self.about(world, layout, own, &files)
+            });
+        }
+        Some(KeptStanding::only(KeptTrouble::Unreadable))
+    }
+
+    /// Читает до конца всё, что похоже на это падение, пока не найдётся целое.
+    fn look_through(
+        &self,
+        world: &World,
+        played: (&Layout, Option<&Arc<KeptTape>>),
+        files: &[PathBuf],
+        should_stop: &dyn Fn() -> bool,
+    ) -> Seen {
+        let mut is_unread = false;
+        for tape in self.candidates(world, played, files) {
+            match tape.is_whole(should_stop) {
+                Ok(true) => return Seen::Whole(tape),
+                Ok(false) => return Seen::Stopped,
+                // Пока читали, его унесли или положили другой: он, возможно, и есть нужный.
+                Err(error) if is_replaced(&error) || error.kind() == io::ErrorKind::NotFound => {
+                    return Seen::Replaced;
+                }
+                Err(error) => {
+                    let place = tape.path().display();
+                    eprintln!("Физика из {place} не прочиталась: {error}");
                     is_unread |= !is_spoiling(&error);
                 }
             }
         }
-        let trouble = match &own {
-            Some(_) => None,
-            None if is_unread => Some(KeptTrouble::Unreadable),
-            None => self
-                .damage(world, (layout, current))
-                .map(KeptTrouble::Damaged),
-        };
-        let clips = clips_of(world);
+        // И тот, которого даже не открыть: есть ли в нём нужное, неизвестно.
+        is_unread |= self.unread_for(&key_of(world), files).is_some();
+        if is_unread {
+            Seen::Unread
+        } else {
+            Seen::Nothing
+        }
+    }
+
+    /// Почему не открыть файл, имя которого обещает это падение. Испорченные и пропавшие не в счёт: о них известно всё.
+    pub(super) fn unread_for(&self, key: &Key, files: &[PathBuf]) -> Option<io::Error> {
+        let own = files.iter().filter(|path| Self::is_named_for(path, key));
+        let mut troubles = own.filter_map(|path| self.open(path).err());
+        troubles.find(|error| {
+            !is_spoiling(error) && !is_replaced(error) && error.kind() != io::ErrorKind::NotFound
+        })
+    }
+
+    /// Что сказать о целом файле и об остальных.
+    fn about(
+        &self,
+        world: &World,
+        layout: &Layout,
+        own: Option<Arc<KeptTape>>,
+        files: &[PathBuf],
+    ) -> KeptStanding {
+        let (key, clips) = (key_of(world), clips_of(world));
         let own_path = own.as_ref().map(|tape| tape.path().to_owned());
         let others = files.iter().filter(|path| Some(*path) != own_path.as_ref());
         let outdated = others.filter(|path| {
-            let tape = self
-                .open(path)
-                .ok()
-                .filter(|_| !self.health.is_spoiled(path));
-            let is_former =
-                |tape: &KeptTape| !tape.is_named_for(world) || !tape.is_solved_as_here();
-            tape.is_some_and(|tape| is_former(&tape) && tape.is_about_any(&clips))
+            let tape = self.open(path).ok().filter(|tape| !tape.is_rejected());
+            // «Устарел» — это ответ «не годится» на тот же самый вопрос: спроси об этом иначе, и непригодный файл не назовут никак.
+            tape.is_some_and(|tape| !tape.is_of(&key, layout) && tape.is_about_any(&clips))
         });
-        Some(KeptStanding {
+        KeptStanding {
             outdated: outdated.cloned().collect(),
-            kept: own_path
-                .as_ref()
-                .and_then(|path| Some(path.metadata().ok()?.len())),
+            kept: own.as_ref().map(|tape| tape.look().bytes()),
             is_for_former_look: own.is_some_and(|tape| !tape.is_named_for(world)),
             own: own_path,
-            trouble,
-            left_at: None,
-        })
+            ..KeptStanding::default()
+        }
     }
 
     /// Файлы, где это самое падение, похоже, лежит. Записанный по нынешнему документу — первым, а за ним тот, из которого играют: правка цвета меняет отпечаток, но не падение.
@@ -124,9 +195,9 @@ impl KeptShelf {
         &self,
         world: &World,
         (layout, current): (&Layout, Option<&Arc<KeptTape>>),
+        files: &[PathBuf],
     ) -> Option<CountedOn> {
         let key = key_of(world);
-        let files = self.files();
         let damaged = files.iter().find(|path| {
             let is_played = current.is_some_and(|tape| tape.path() == *path);
             (is_played || begins_with(path, &short(&key))) && self.is_spoiled(path)

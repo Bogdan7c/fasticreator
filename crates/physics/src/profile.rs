@@ -87,8 +87,13 @@ impl Profile {
         own
     }
 
+    /// Где середина стоит на самом предмете.
+    pub const fn middle(&self) -> [f32; 2] {
+        self.middle
+    }
+
     /// Самое дальнее, докуда форма достаёт.
-    fn size(&self) -> f32 {
+    pub fn size(&self) -> f32 {
         self.reach.iter().copied().fold(0.0, f32::max)
     }
 

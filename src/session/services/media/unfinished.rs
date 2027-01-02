@@ -9,6 +9,7 @@ use crate::{
     model::{knowledge::Knowledge, project::Project},
     session::works::{
         craft::{About, Asking, Craft, Described, Inputs, Made, Occupation, Ordered, SignsOfLife},
+        tools::Memory,
         underway::Underway,
     },
 };
@@ -172,6 +173,9 @@ impl Craft for FindUnfinished {
         }))
     }
 
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &Memory, _: &Refusal) {}
+
     fn inputs(&self, _: &FindErrand, _: &Project, _: &Knowledge) -> Inputs {
         Inputs::none("записи лежат на диске, и до проекта им дела нет")
     }
@@ -253,6 +257,9 @@ impl Craft for Restore {
     fn order(&self, input: VoiceFile, asking: &Asking<'_>) -> Result<Ordered<FileErrand>, Refusal> {
         Ok(beside(input.errand(asking)))
     }
+
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &Memory, _: &Refusal) {}
 
     fn inputs(&self, _: &FileErrand, _: &Project, _: &Knowledge) -> Inputs {
         Inputs::none("запись лежит на диске, и до проекта ей дела нет")
@@ -340,6 +347,9 @@ impl Craft for Discard {
         }))
     }
 
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &Memory, _: &Refusal) {}
+
     fn inputs(&self, _: &DiscardErrand, _: &Project, _: &Knowledge) -> Inputs {
         Inputs::none("запись лежит на диске, и до проекта ей дела нет")
     }
@@ -420,6 +430,9 @@ impl Craft for SetAside {
             in_use: InUse::any(asking),
         }))
     }
+
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &Memory, _: &Refusal) {}
 
     fn inputs(&self, _: &FileErrand, _: &Project, _: &Knowledge) -> Inputs {
         Inputs::none("запись лежит на диске, и до проекта ей дела нет")

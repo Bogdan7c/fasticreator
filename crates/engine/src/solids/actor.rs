@@ -341,6 +341,15 @@ impl Actor {
             .collect()
     }
 
+    /// Величина точки силуэта, по которому его обвели, в точках самого предмета. `None` — силуэта не снимали.
+    pub(super) fn dot(&self, films: &Films) -> Option<f32> {
+        let filmed = self.pieces.iter();
+        let filmed = filmed.filter_map(|piece| films.get(&piece.clip.id()));
+        let dot = filmed.map(|film| film.dot).reduce(f32::max)?;
+        // Растягивают предмет только вширь.
+        Some(dot * self.stretch().max(1.0))
+    }
+
     fn own_outlines(&self, films: &Films) -> Vec<Option<Rings>> {
         let piece = &self.pieces[0];
         let at = self.posing_moment();

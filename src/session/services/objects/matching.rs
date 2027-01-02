@@ -26,6 +26,7 @@ use crate::{
             About, Asking, Craft, Described, Edit, Inputs, Made, Occupation, Ordered, Replaced,
             SignsOfLife,
         },
+        tools::Memory,
         underway::{Underway, left},
     },
 };
@@ -294,6 +295,9 @@ impl Craft for Match {
         };
         Ok(Ordered::about(frozen, errand))
     }
+
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &Memory, _: &Refusal) {}
 
     /// Всё, что видно в этом монтаже: план стоит на том, что под ним, и отличить чужую правку от своей, не собирая кадра, нельзя. Громкость и речь ему не мешают.
     fn inputs(&self, errand: &MatchErrand, document: &Project, knowledge: &Knowledge) -> Inputs {

@@ -210,19 +210,26 @@ impl FinalBodies {
         shelf.path(&key_of(&self.course.world), &layout)
     }
 
-    /// Файл с этим самым падением, если на полке он есть.
-    pub fn kept_on(&self, shelf: &KeptShelf) -> Option<KeptFile> {
+    /// Файл с этим самым падением, если на полке он есть. Отказ — папка не прочиталась или не открылся тот, чьё имя это падение обещает: есть ли оно, неизвестно.
+    pub fn kept_on(&self, shelf: &KeptShelf) -> io::Result<Option<KeptFile>> {
         let (layout, kept) = {
             let progress = self.course.progress();
-            (progress.layout().cloned()?, progress.kept().cloned())
+            let Some(layout) = progress.layout().cloned() else {
+                return Ok(None);
+            };
+            (layout, progress.kept().cloned())
         };
-        let world = &self.course.world;
-        let found = shelf.candidates(world, (&layout, kept.as_ref()), &shelf.files());
-        found.into_iter().next().map(|tape| KeptFile {
+        let (world, files) = (&self.course.world, shelf.files()?);
+        let found = shelf.candidates(world, (&layout, kept.as_ref()), &files);
+        let Some(tape) = found.into_iter().next() else {
+            let unread = shelf.unread_for(&key_of(world), &files);
+            return unread.map_or(Ok(None), Err);
+        };
+        Ok(Some(KeptFile {
             is_named_right: tape.is_named_for(world),
             tape,
             wakes_works: Some(self.office.wakes()),
-        })
+        }))
     }
 
     /// Лежит ли на этой полке испорченный файл с этим самым падением и где его считали.
@@ -231,7 +238,8 @@ impl FinalBodies {
             let progress = self.course.progress();
             (progress.layout().cloned()?, progress.kept().cloned())
         };
-        shelf.damage(&self.course.world, (&layout, kept.as_ref()))
+        let files = shelf.files_for_show();
+        shelf.damage(&self.course.world, (&layout, kept.as_ref()), &files)
     }
 
     /// Переписывает это самое падение для нынешнего вида предметов. Ничего не считают. `false` — велели остановиться.

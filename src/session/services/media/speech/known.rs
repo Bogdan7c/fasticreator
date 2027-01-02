@@ -17,7 +17,7 @@ use media_engine::{
         HeardSpeech, Listener, ListeningTurn, Reach, SpeechNeed, SpeechProgress, Transcripts,
     },
 };
-use protocol::{ClientId, Refusal, VariantId};
+use protocol::{ClientId, Refusal, RefusalCode, VariantId};
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
@@ -413,6 +413,20 @@ impl Speech {
             } else {
                 known.listeners.clear();
             }
+        }
+    }
+
+    /// За такой заход служба больше не возьмётся. Что сказала о нём сама работа, остаётся: после её слов захода здесь уже нет.
+    pub(super) fn is_given_up(&self, is_own: impl Fn(Talk) -> bool, why: &Refusal) {
+        let ahead = {
+            let mut known = self.known();
+            // Чьё право отозвали, за того и не слушают, а заход остальных — уже другой.
+            known.withdraw(|own| !own.asker.stands());
+            known.ahead.filter(|talk| is_own(*talk))
+        };
+        let why = (why.code != RefusalCode::Cancelled).then_some(why);
+        if let Some(talk) = ahead {
+            self.gives_up(talk, None, why);
         }
     }
 

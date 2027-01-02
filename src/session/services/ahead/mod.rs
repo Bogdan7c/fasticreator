@@ -141,7 +141,15 @@ pub struct KnownAhead {
     replaced: Arc<Mutex<HashMap<PathBuf, u64>>>,
     /// Сколько раз на полку приходило то, из чего рисуют кадры файлов.
     arrivals: Arc<AtomicU64>,
+    /// Кто показывает монтаж планам прямо сейчас.
+    showing: Arc<Mutex<()>>,
 }
+
+/// Право показать планам монтаж: [`KnownAhead::showing`].
+#[must_use]
+pub struct Showing<'a>(
+    #[expect(dead_code, reason = "нужно не значение, а то, что оно живо")] MutexGuard<'a, ()>,
+);
 
 impl KnownAhead {
     fn new(proxies: KnownProxies, frames: KnownFrames) -> Self {
@@ -159,7 +167,13 @@ impl KnownAhead {
             opened: Arc::default(),
             replaced: Arc::default(),
             arrivals: Arc::default(),
+            showing: Arc::default(),
         }
+    }
+
+    /// Показать планам монтаж вправе один за раз: окно или служба вместо него. Держат ответ, пока не показали всем планам: иначе у одних остался бы монтаж одного, а у других — другого.
+    pub fn showing(&self) -> Showing<'_> {
+        Showing(self.showing.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     /// Открыт этот проект. Планы и неудачи прежнего забывают: его монтаж ничего больше не просит, а причину неудачи могли и устранить. Говорят об этом и окно, раньше чем показать
@@ -174,6 +188,7 @@ impl KnownAhead {
             self.frames.forget_project();
             self.postponed.forget();
             self.physics.forget_project();
+            self.preparing.forget_project();
         }
     }
 

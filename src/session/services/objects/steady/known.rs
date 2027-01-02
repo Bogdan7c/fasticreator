@@ -111,6 +111,15 @@ struct Answer {
     is_outdated: bool,
 }
 
+/// О чём не успели сказать.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Lost {
+    /// Как движется камера в ролике.
+    Motion(Print),
+    /// Каким путём её вести.
+    Answer(Print),
+}
+
 /// Как идёт одна просьба.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SteadyState {
@@ -288,6 +297,32 @@ impl KnownSteady {
             era: self.era(),
             told_at: Instant::now(),
             known: self.clone(),
+        }
+    }
+
+    /// За такое дело сами больше не возьмутся, а сказать, чем оно кончилось, оно не успело: упало или зависло. Клип ждал бы его вечно, поэтому ответ есть и здесь: не вышло. Ответили
+    /// тем временем по просьбе — верят тому.
+    pub(super) fn is_given_up(&self, lost: Lost, why: EngineError) {
+        let era = self.era();
+        match lost {
+            Lost::Motion(motion) if !self.is_measured(motion) => {
+                let known = Known {
+                    era,
+                    outcome: Some(why),
+                };
+                self.state().motions.insert(motion, known);
+            }
+            Lost::Answer(ask) if self.fresh(ask).is_none() => {
+                let turn = self.turn_of(ask);
+                let outcome = Answer {
+                    outcome: Err(why),
+                    lacks: Vec::new(),
+                    turn,
+                    is_outdated: false,
+                };
+                self.state().answers.insert(ask, Known { era, outcome });
+            }
+            Lost::Motion(_) | Lost::Answer(_) => {}
         }
     }
 
