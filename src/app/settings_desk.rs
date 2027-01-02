@@ -3,6 +3,7 @@ use super::{
     EditorApp, asked_works::AskedFor, black_box_desk::recorder_settings, file_dialogs::FilePurpose,
 };
 use crate::preferences::touched::Touched;
+use crate::widgets::deadline::wake_after;
 use crate::widgets::deed;
 use crate::{
     engine::cache_folder::cache_home,
@@ -47,7 +48,7 @@ impl EditorApp {
             self.state.settings.connections.seen = Some(door.revision);
             // Сроки и последние дела идут и без движения мыши.
             let every = self.config.background.diagnostics_interval;
-            ui.ctx().request_repaint_after(every);
+            wake_after(ui.ctx(), every);
         }
         let past = match &door {
             Some(door) => self.connector_past(door),
@@ -401,7 +402,7 @@ impl EditorApp {
         cache.is_on_screen(is_shown, every);
         if is_shown {
             // Пока страница видна, числа на ней идут за диском, даже если руку от мыши убрали.
-            context.request_repaint_after(every);
+            wake_after(context, every);
         }
         self.state.settings.cache = cache.usage();
         // Кто бы об этом ни просил и чем бы работа ни кончилась: окно забывает, что у него было готового. Службам об этом говорит сама очистка.

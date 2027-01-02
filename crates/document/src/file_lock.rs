@@ -56,6 +56,8 @@ impl FileLock {
             )),
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
             Err(error) if error.kind() == ErrorKind::PermissionDenied => Ok(true),
+            // Windows: файл замка кто-то открыл, никого к нему не пуская. `take` в таком случае отвечает «занято», и ответ тут тот же.
+            Err(error) if is_being_removed(&error) => Ok(true),
             Err(error) => Err(NoLock::Unavailable(error)),
         });
         asked.unwrap_or(false)
@@ -352,6 +354,21 @@ mod tests {
         assert!(lock.is_held() && is_taken(&film));
         drop(lock);
         assert!(folder.entries().is_empty(), "{:?}", folder.entries());
+    }
+
+    /// Файл замка открыл чужой и никого к нему не пускает, как делают антивирус и копировщик. Не узнать, держат ли его, — не значит,
+    /// что проект свободен.
+    #[cfg(windows)]
+    #[test]
+    fn a_lock_file_shut_by_a_stranger_is_not_a_free_file() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let folder = TempDir::new("file-lock-shut");
+        let film = folder.file("film.fcreator");
+        fs::write(beside(&film), "").unwrap();
+        let mut shut = OpenOptions::new();
+        // Не делится ни чтением, ни записью, ни удалением.
+        let _stranger = shut.read(true).share_mode(0).open(beside(&film)).unwrap();
+        assert!(is_taken(&film));
     }
 
     /// Толпа берёт и отпускает один замок: двоих сразу у него не бывает.

@@ -2,6 +2,7 @@
 //! отчётах. Самим рекордером владеет [`crate::black_box`].
 
 use super::{EditorApp, file_dialogs::FilePurpose};
+use crate::widgets::deadline::wake_after;
 use crate::{
     black_box::{BlackBox, CaptureWish, FragmentId, ReportDraft, ReportNews, Settings},
     state::settings_window::SettingsPage,
@@ -99,7 +100,7 @@ impl EditorApp {
     /// Всё, что показывает страница. Рассказы разбираются в фоне: здесь только то, что уже готово.
     pub(super) fn diagnostics_view(&mut self, context: &egui::Context) -> DiagnosticsView {
         // Страница показывает, как идёт запись прямо сейчас.
-        context.request_repaint_after(self.config.background.diagnostics_interval);
+        wake_after(context, self.config.background.diagnostics_interval);
         let status = self.black_box.status();
         let incidents = status
             .as_ref()

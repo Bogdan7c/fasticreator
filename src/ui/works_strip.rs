@@ -2,6 +2,7 @@
 //!
 //! Место у них одно на все службы: слово служба называет в своём описании, а долю и остановку даёт ядро, и новой службе рисовать здесь нечего.
 use super::strip_button::strip_button;
+use crate::widgets::deadline::wake_after;
 use crate::widgets::deed::LeadsTo as _;
 use crate::{
     config::AppConfig,
@@ -19,7 +20,7 @@ pub fn show(row: &mut Ui, works: &[AwaitedWork], config: &AppConfig) -> Option<A
     let soonest = young.iter().map(|own| layout.appears_after - own.age).min();
     if let Some(soonest) = soonest {
         // Само окно к этому мигу не проснётся: новостей о такой работе может и не быть.
-        row.request_repaint_after(soonest);
+        wake_after(row.ctx(), soonest);
     }
     let (first, others) = shown.split_first()?;
     // Имя у каждой своё: соседние надписи приходят и гаснут, и начатый на кнопке щелчок не должен достаться другой работе.

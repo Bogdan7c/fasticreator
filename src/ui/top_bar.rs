@@ -15,6 +15,7 @@
 
 // Импортируем путь файла проекта: подсказка показывает, где лежит проект.
 use crate::widgets::clicks::Clicks as _;
+use crate::widgets::deadline::wake_after;
 use crate::widgets::deed::LeadsTo as _;
 use std::path::Path;
 // Импортируем системное время: подсказка показывает, когда проект был записан.
@@ -161,8 +162,7 @@ pub fn show(
                     false => notices::save_hint(file.location, file.saved_at),
                 });
                 // Обновляем подпись раз в секунду: чаще незачем.
-                row.ctx()
-                    .request_repaint_after(std::time::Duration::from_secs(1));
+                wake_after(row.ctx(), std::time::Duration::from_secs(1));
             }
             // Закреплённый блок: второстепенные кнопки, меню компоновки и кнопки окна.
             // Шаг между элементами закреплённого блока.

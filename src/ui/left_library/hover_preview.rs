@@ -1,5 +1,6 @@
 //! Просмотр эффекта до щелчка: мышь постояла на плитке — эффект виден в большом кадре.
 use crate::config::AppConfig;
+use crate::widgets::deadline::wake_after;
 use egui::{Id, Response};
 
 /// Плитка, на которой стоит мышь.
@@ -43,7 +44,7 @@ pub(super) fn is_due(tile: &Response, config: &AppConfig) -> bool {
     let left = config.background.hover_preview_delay.as_secs_f64() - (now - rest.since);
     if left > 0.0 {
         let left = std::time::Duration::from_secs_f64(left);
-        tile.ctx.request_repaint_after(left);
+        wake_after(&tile.ctx, left);
         return false;
     }
     true

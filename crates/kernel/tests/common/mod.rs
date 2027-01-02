@@ -159,14 +159,23 @@ pub fn allow(right: Right) -> Grant {
 pub fn grant(right: Right, decision: Decision) -> Grant {
     let mut scope = Scope::default();
     if names_a_place(right) && decision != Decision::Deny {
-        let root = std::path::absolute("/").unwrap();
-        scope.folders = vec![root.display().to_string()];
+        scope.folders = every_root();
     }
     Grant {
         right,
         decision,
         scope,
     }
+}
+
+/// Корни всех дисков, на которых проверки держат файлы. В Windows «вся файловая система» — не один корень: временная папка и сам
+/// репозиторий бывают на разных дисках, и право на `/` — это право только на нынешний.
+fn every_root() -> Vec<String> {
+    let places = [std::env::temp_dir(), std::path::absolute("/").unwrap()];
+    let roots = places.iter().filter_map(|place| place.ancestors().last());
+    let mut roots: Vec<String> = roots.map(|root| root.display().to_string()).collect();
+    roots.dedup();
+    roots
 }
 
 pub fn listen(hub: &mut Hub, link: Link, topics: &[Topic], now: Now) {

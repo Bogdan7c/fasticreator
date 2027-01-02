@@ -6,6 +6,7 @@ use super::{
     EditorApp,
     asked_works::{AskedFor, Ending, RestoredVoice},
 };
+use crate::widgets::deadline::wake_after;
 use crate::{
     engine::recorder::folders_for,
     session::services::media::{
@@ -88,7 +89,7 @@ impl EditorApp {
                 self.unfinished_voices.look_again_at = None;
                 self.unfinished_voices.looked_in.clear();
             } else {
-                context.request_repaint_after(left);
+                wake_after(context, left);
             }
         }
         // Упасть могло окно, чей проект ещё ни разу не сохраняли: его записи лежат у программы, и рядом с открытым проектом их нет.

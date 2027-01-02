@@ -8,6 +8,7 @@ use common::{
     desk::{Client, Desk, capability, command, film, package, settings},
     folder::{Folder, link_to},
 };
+use document::test_support::full_path;
 use document::{
     editor::{Basis, Batch, CommandError, EditorCommand, GestureOutcome},
     model::{knowledge::Knowledge, project::Place as Spot},
@@ -105,7 +106,7 @@ impl Actions for Copies {
     fn perform(&self, asked: &Asked, _: &str, input: &Value) -> Result<Acted, Refusal> {
         // Права уже проверены, и как раз сейчас ссылку переводят.
         self.folder.link("link.mp4", "diary.mp4");
-        assert_eq!(asked.real("/etc/passwd"), None);
+        assert_eq!(asked.real(&full_path("/etc/passwd")), None);
         let file = asked.real(input["path"].as_str().unwrap()).unwrap();
         let text = std::fs::read_to_string(file.as_path()).unwrap();
         self.read.lock().unwrap().push(text);
@@ -311,9 +312,9 @@ fn without_a_right_nothing_is_touched() {
         })
     };
     for path in [
-        "/etc/passwd/x",
-        "/no/such/file",
-        "/etc/passwd",
+        &full_path("/etc/passwd/x"),
+        &full_path("/no/such/file"),
+        &full_path("/etc/passwd"),
         "not absolute",
     ] {
         assert_eq!(code(try_out(&reader, path)), not_granted, "{path}");
@@ -331,7 +332,7 @@ fn without_a_right_nothing_is_touched() {
     let begin = nowhere(1);
     disk.0.store(0, Ordering::SeqCst);
     desk.session.disconnect(gone.link);
-    assert_eq!(code(try_out(&gone, "/etc/passwd/x")), closed);
+    assert_eq!(code(try_out(&gone, &full_path("/etc/passwd/x"))), closed);
     assert_eq!(code(gone.gesture(begin)), closed);
     assert_eq!(code(gone.act("a", "listen", json!({}))), closed);
     let answer = gone.ask(Request::Acquire {

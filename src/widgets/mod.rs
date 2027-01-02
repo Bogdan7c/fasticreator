@@ -3,6 +3,8 @@
 
 // Подмодуль рисованных значков вкладок через Painter.
 pub mod curve_editor;
+/// Кадр к назначенному сроку.
+pub mod deadline;
 pub mod deed;
 pub mod dialog;
 pub mod diamond;

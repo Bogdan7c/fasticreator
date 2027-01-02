@@ -10,6 +10,7 @@ use common::{
     grant,
 };
 use document::model::{knowledge::Knowledge, project::Project};
+use document::test_support::full_path;
 use kernel::*;
 use protocol::*;
 use serde_json::json;
@@ -222,7 +223,8 @@ fn a_repeated_preview_still_needs_the_right_of_its_file() {
 fn a_branch_one_may_not_read_is_not_described() {
     let desk = Desk::new();
     let ann = desk.join("ann", vec![allow(Right::EditDirectly)]);
-    let file = json!({ "name": "a.mp4", "path": "/a.mp4", "has_video": true, "duration": "1s" });
+    let path = full_path("/a.mp4");
+    let file = json!({ "name": "a.mp4", "path": path, "has_video": true, "duration": "1s" });
     let bob = desk.editor("bob");
     bob.send("add", vec![command("media.add", json!({ "file": file }))])
         .unwrap();

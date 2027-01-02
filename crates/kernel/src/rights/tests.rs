@@ -1,6 +1,7 @@
 //! Порядок сложения прав против простой независимой модели: перебираются все сочетания источников. Таблица порядка — в
 //! `docs/core/contracts.md`, §8; модель здесь повторяет именно её и ничего не берёт из `decide`.
 use super::*;
+use document::test_support::full_path;
 use protocol::{ClientId, ClientRule, ProjectId, Refusal, VariantId};
 use std::{
     io,
@@ -8,11 +9,13 @@ use std::{
 };
 
 /// Диск без ссылок, на котором всё внутри `/locked` прочесть нельзя.
+///
+/// Все пути здесь пишут по-юниксовому и переводят в полные: без буквы диска Windows права честно отказывают.
 struct LockedFiles;
 
 impl Files for LockedFiles {
     fn real_path(&self, path: &Path) -> io::Result<PathBuf> {
-        if path.starts_with("/locked") {
+        if path.starts_with(full_path("/locked")) {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         Ok(path.to_path_buf())
@@ -26,6 +29,33 @@ impl Files for LockedFiles {
 const NOW: u64 = 1_000;
 const MOST: u64 = 10;
 const VARIANT: VariantId = VariantId(7);
+
+/// Диск, где у корня настоящее имя не то, которым его назвали, а кроме корня ничего нет. Так отвечает Windows: корень `E:\` — это
+/// `\\?\E:\`.
+struct RespelledRoot;
+
+impl Files for RespelledRoot {
+    fn real_path(&self, path: &Path) -> io::Result<PathBuf> {
+        match path.parent() {
+            None => Ok(path.join("real")),
+            Some(_) => Err(io::ErrorKind::NotFound.into()),
+        }
+    }
+
+    fn is_link(&self, _: &Path) -> io::Result<bool> {
+        Err(io::ErrorKind::NotFound.into())
+    }
+}
+
+/// Файл, которого ещё нет прямо в корне, лежит внутри корня: экспорт в корень флешки не должен выйти «вне разрешённых папок».
+#[test]
+fn a_new_file_right_in_the_root_is_inside_the_root() {
+    let find =
+        |rooted: &str| RealPath::find(&RespelledRoot, Path::new(&full_path(rooted))).unwrap();
+    let (root, file) = (find("/"), find("/film.mp4"));
+    assert!(file.is_inside(&root), "{file:?} {root:?}");
+    assert!(find("/films/day.mp4").is_inside(&root));
+}
 
 /// Что сказано строкой: своей или роли.
 type Said = Option<Decision>;
@@ -149,8 +179,8 @@ fn line(case: Case, decision: Decision) -> Grant {
     }
     if case.right == Right::ReadFiles {
         match case.place {
-            Place::OnLine => scope.folders = vec!["/films".to_owned()],
-            Place::Narrowed => scope.folders = vec!["/films/cuts".to_owned()],
+            Place::OnLine => scope.folders = vec![full_path("/films")],
+            Place::Narrowed => scope.folders = vec![full_path("/films/cuts")],
             _ => {}
         }
     }
@@ -166,8 +196,8 @@ fn charter(case: Case) -> Charter {
         _ if case.right != Right::ReadFiles => Some(Vec::new()),
         Place::OnLine => None,
         Place::NoFolders => Some(Vec::new()),
-        Place::Unreadable => Some(vec!["/locked/films".to_owned()]),
-        _ => Some(vec!["/films".to_owned()]),
+        Place::Unreadable => Some(vec![full_path("/locked/films")]),
+        _ => Some(vec![full_path("/films")]),
     };
     Charter {
         own: case.own.map(|said| line(case, said)).into_iter().collect(),
@@ -181,12 +211,17 @@ fn charter(case: Case) -> Charter {
     }
 }
 
+/// Настоящий путь на подставном диске.
+fn real(rooted: &str) -> RealPath {
+    RealPath::find(&LockedFiles, Path::new(&full_path(rooted))).unwrap()
+}
+
 fn need(case: Case) -> Need {
     let file = match case.place {
         Place::Outside => "/music/take.wav",
         _ => "/films/take.mov",
     };
-    let file = RealPath::find(&LockedFiles, Path::new(file)).unwrap();
+    let file = real(file);
     let need = Need::new(case.right).in_variant(match case.limit {
         Limit::OtherVariant => VARIANT,
         _ => VariantId::MAIN,
@@ -328,7 +363,7 @@ fn folders_of(lines: &[(Decision, &str)]) -> Rights {
         decision: *decision,
         scope: Scope {
             // Несколько папок одной строки пишут через запятую.
-            folders: folder.split(',').map(ToOwned::to_owned).collect(),
+            folders: folder.split(',').map(full_path).collect(),
             ..Scope::default()
         },
     });
@@ -357,8 +392,7 @@ fn several_lines_about_folders_agree_with_the_requests_they_answer() {
             personal: &personal,
         };
         let is_allowed = files.iter().any(|file| {
-            let file = RealPath::find(&LockedFiles, Path::new(file)).unwrap();
-            let need = Need::new(Right::WriteFiles).at(file);
+            let need = Need::new(Right::WriteFiles).at(real(file));
             let verdict = effective.judge(&need, NOW, &Spending::default());
             verdict.decision == Decision::Allow
         });
@@ -407,13 +441,11 @@ fn a_folder_is_open_when_some_file_in_it_is() {
         };
         for folder in folders {
             let is_open = files.iter().any(|file| {
-                let file = Path::new(file);
-                let path = RealPath::find(&LockedFiles, file).unwrap();
-                let need = Need::new(Right::WriteFiles).at(path);
+                let need = Need::new(Right::WriteFiles).at(real(file));
                 let verdict = effective.judge(&need, NOW, &Spending::default());
-                file.starts_with(folder) && verdict.decision != Deny
+                Path::new(file).starts_with(folder) && verdict.decision != Deny
             });
-            let place = RealPath::find(&LockedFiles, Path::new(folder)).unwrap();
+            let place = real(folder);
             assert_eq!(
                 effective.opens_in(Right::WriteFiles, &place, NOW),
                 is_open,
@@ -433,7 +465,7 @@ fn lines_above_hide_a_line_below_only_together() {
         decision,
         scope: Scope {
             variants: variants.to_vec(),
-            folders: vec!["/a".to_owned()],
+            folders: vec![full_path("/a")],
             ..Scope::default()
         },
     };
@@ -441,7 +473,7 @@ fn lines_above_hide_a_line_below_only_together() {
         right: Right::WriteFiles,
         decision,
         scope: Scope {
-            folders: folders.iter().map(|own| (*own).to_owned()).collect(),
+            folders: folders.iter().map(|own| full_path(own)).collect(),
             ..Scope::default()
         },
     };

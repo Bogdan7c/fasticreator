@@ -106,7 +106,15 @@ impl RealPath {
         let mut missing = 0_usize;
         for part in path.components() {
             match part {
-                Component::Prefix(_) | Component::RootDir => found.push(part),
+                Component::Prefix(_) => found.push(part),
+                Component::RootDir => {
+                    found.push(part);
+                    // У корня тоже есть настоящая запись: Windows зовёт `E:\` как `\\?\E:\`. Без неё файл, которого ещё нет прямо
+                    // в корне диска, не попал бы ни в одну разрешённую папку. Не прочитался — о беде скажет следующая часть.
+                    if let Ok(real) = files.real_path(&found) {
+                        found = real;
+                    }
+                }
                 Component::CurDir => {}
                 // `found` уже без ссылок, поэтому его родитель — настоящий.
                 Component::ParentDir => {

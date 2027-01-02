@@ -5,6 +5,7 @@ use super::{
     EditorApp,
     search_desk::{NO_FILE, Quest},
 };
+use crate::widgets::deadline::wake_after;
 use crate::{
     editor::{EditorAction, EditorCommand},
     engine::{self, surface_finding::SurfaceFinding, to_media_time},
@@ -95,7 +96,7 @@ impl EditorApp {
         };
         if is_moving {
             self.state.track_tool.surfaces.phase = SurfacePhase::Looking { share: 0.0 };
-            context.request_repaint_after(settle);
+            wake_after(context, settle);
             return;
         }
         self.surfaces.finder.look(Some(order));

@@ -5,6 +5,7 @@
 //!
 //! Заканчивает программу система — рассказать уже некому. Сам дубль от этого не прячется: рядом с ним лежит отметка «ещё не в проекте», и предложит его следующий запуск.
 use super::{EditorApp, SignNumber};
+use crate::widgets::deadline::wake_after;
 use crate::{
     terminal::say,
     ui::notices::{VoiceTrouble, voice_troubles},
@@ -84,7 +85,7 @@ impl EditorApp {
             self.words_seen.push(words.clone());
         }
         if let Some(left) = self.state.fade_notice(now) {
-            context.request_repaint_after(left);
+            wake_after(context, left);
         }
     }
 

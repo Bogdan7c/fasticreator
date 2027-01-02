@@ -179,13 +179,18 @@ mod tests {
     #[test]
     fn ones_own_lock_is_shared_and_strangers_wait() {
         let folder = TempDir::new("own-locks");
-        let film = folder.file("film.fcreator");
+        // Занимают настоящий путь, как это делает файл проекта. Спрашивают другим его написанием: свой файл обязаны узнать и так.
+        // Временная папка бывает не настоящей сама по себе: в Windows это короткое имя без `\\?\`, на macOS — ссылка.
+        let film = real_place(&folder.file("film.fcreator"));
+        let name = folder.path().file_name().unwrap();
+        let spelled = folder.path().join("..").join(name).join("film.fcreator");
         let (ours, theirs) = (Locks::default(), Locks::default());
         let first = ours.take(&film).unwrap();
         let second = ours.take(&film).unwrap();
         assert!(Arc::ptr_eq(&first, &second));
         assert!(matches!(theirs.take(&film), Err(NoLock::Taken)));
-        assert!(theirs.is_held_elsewhere(&film) && !ours.is_held_elsewhere(&film));
+        assert!(theirs.is_held_elsewhere(&spelled));
+        assert!(!ours.is_held_elsewhere(&spelled), "свой замок — не чужой");
         drop(first);
         assert!(matches!(theirs.take(&film), Err(NoLock::Taken)));
         drop(second);

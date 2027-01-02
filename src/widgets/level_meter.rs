@@ -5,6 +5,7 @@
 
 use crate::config::AppConfig;
 use crate::model::volume_scale::{peak_db, share_of_db};
+use crate::widgets::deadline::wake_after;
 use egui::{Color32, Context, Id, Painter, Rect, Sense, Ui, Vec2, WidgetInfo, WidgetType};
 use std::time::Duration;
 
@@ -87,7 +88,7 @@ pub fn follow_level(ctx: &Context, id: Id, peaks: [f32; 2]) -> MeterReading {
         .followed_by(peaks, now);
     ctx.data_mut(|data| data.insert_temp(id, reading));
     if reading.is_falling() {
-        ctx.request_repaint_after(FALL_REPAINT);
+        wake_after(ctx, FALL_REPAINT);
     }
     reading
 }
