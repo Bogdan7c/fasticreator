@@ -2,9 +2,11 @@
 //!
 //! Своего потока у него нет: считает тот, кто позвал, и смотрит за ним через [`Watch`]. Результат — обычные команды монтажа, их видно
 //! и можно подвинуть.
+mod reach;
 mod settings;
 mod work;
 
+pub use reach::{Reach, Reached, TrackReach};
 pub use settings::Settings;
 pub use work::{Balanced, Montage, Unbalanced, balance};
 

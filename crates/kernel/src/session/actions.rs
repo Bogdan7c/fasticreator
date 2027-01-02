@@ -435,6 +435,14 @@ impl Placing {
         self
     }
 
+    /// То, что порт запомнил о миге этой просьбы. Тому, кто её повторяет, это держать, пока он ждёт: сама работа к тому времени уже кончилась. `None` — помнить нечего, или ответ на неё уже есть.
+    pub fn remembered(&self) -> Option<Remembered> {
+        match &self.0 {
+            Rest::Compose { begun, .. } => begun.remembered.clone(),
+            Rest::Answered(_) => None,
+        }
+    }
+
     /// Составляет заказ. Ответ — номер работы или нескольких. Просьбу отозвали раньше — такими они и родятся: отменёнными.
     pub fn place(self) -> Result<PlacedOrder, Refusal> {
         let output = match self.0 {

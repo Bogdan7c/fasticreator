@@ -5,9 +5,10 @@
 //!
 //! Что под точкой, заказчик мог уже знать: окно подсвечивает это под рукой, и человек выбирает из нескольких. Тогда он называет найденное сам ([`AttachInput::seen`]), и на кадр
 //! больше не смотрят.
+pub use super::seen_on::SeenOn;
 use super::{
     super::{
-        firsts::{First, Firsts, Stood},
+        firsts::{First, Firsts, Stood, Tied},
         footage::{Footage, Witnessed, print_of},
         masks::showing::{clue_at, shown},
         search::{Followed, SearchInput, Subject},
@@ -33,13 +34,12 @@ use crate::{
     session::works::{
         craft::{
             About, Asking, Craft, Described, Edit, Inputs, Made, Occupation, Ordered, PriorEdit,
-            SignsOfLife,
+            Replaced, SignsOfLife,
         },
         tools::Memory,
         underway::{Underway, left},
     },
 };
-use document::file_stamp::ContentMark;
 use kernel::{WhileInHand, reasons};
 use media_engine::cutouts::{Clue, Hint, Side};
 use model_store::Model;
@@ -61,10 +61,7 @@ use protocol::{ActsOn, HistoryEffect, OperationId, Refusal, RefusalCode, Right, 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, json};
-use std::{
-    path::Path,
-    sync::{Arc, Mutex, PoisonError},
-};
+use std::sync::{Arc, Mutex, PoisonError};
 
 pub const ATTACH: &str = "tracking.attach";
 
@@ -138,7 +135,7 @@ pub struct AttachInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     completes: Option<PriorEdit>,
     /// Ключ прежней просьбы, operation, которую эта повторяет: пока смотрели на кадр, картинку под точкой подвинули. Ставят по нынешнему монтажу, но клип целиком: разрезали
-    /// его — ответ `tracking.clip_cut`.
+    /// его — ответ `tracking.clip_cut`, привязали к другому — `job.target_changed`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     repeats: Option<OperationId>,
 }
@@ -243,33 +240,6 @@ impl AttachInput {
     }
 }
 
-/// Картинка, на которой увидели цель.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SeenOn {
-    source: MediaId,
-    /// Кадр файла.
-    moment: Time,
-    /// Содержимое файла.
-    content: ContentMark,
-}
-
-impl SeenOn {
-    /// Та, что под точкой в этом документе. `None` — каким файл был, ещё не узнали: сказать потом, тот ли он, будет нельзя.
-    pub fn under(document: &Project, spot: &PictureSpot) -> Option<Self> {
-        let source = document.media_source(spot.source)?;
-        Some(Self {
-            source: spot.source,
-            moment: spot.moment,
-            content: source.content_mark()?,
-        })
-    }
-
-    /// Лежит ли в файле то самое содержимое. Проект подмены на диске не замечает. Диск молчит — это не «да»: посмотрят заново, и почему файл не открылся, скажет тот, кто его откроет. Ходит на диск.
-    fn is_in(&self, file: &Path) -> bool {
-        self.content.is_in(file) == Some(true)
-    }
-}
-
 /// Чем кончилось, из итога работы.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Attached {
@@ -325,6 +295,8 @@ pub struct AttachErrand {
     stance: Option<Stance>,
     /// Клип тем временем поставили рукой: он остаётся там, а за целью едет оттуда.
     keeps_place: bool,
+    /// За чем клип ехал, когда его отпустили. `None` — ведут не его: маску для эффекта эта работа заведёт сама.
+    tied: Option<Tied>,
     completes: Option<PriorEdit>,
     spot: PictureSpot,
     still: Still,
@@ -364,11 +336,13 @@ impl Craft for AttachDropped {
                 TRACK_LOCKED,
                 FOLLOW_REJECTED,
                 reasons::TRACKING_CLIP_CUT,
+                reasons::JOB_TARGET_CHANGED,
                 operations::reasons::MEDIA_HAS_NO_PICTURE,
                 reasons::TRACKING_NOTHING_HERE,
                 reasons::TRACKING_SURFACES_ABSENT,
                 reasons::MASKS_MODEL_ABSENT,
                 reasons::MEDIA_FILE_MISSING,
+                reasons::MEDIA_FILE_UNREADABLE,
                 reasons::MEDIA_FILE_CHANGED,
                 reasons::ENGINE_NOT_HERE,
                 reasons::ENGINE_FAILED,
@@ -450,13 +424,21 @@ impl Craft for AttachDropped {
         let first = first.unwrap_or_else(|| {
             let uncut = Uncut::of(&document, clip);
             let stood = document.clip(clip).map(Stood::of);
-            Arc::new(First::about(still.file().to_owned(), uncut).standing(stood))
+            let first = First::about(still.film(), uncut).standing(stood);
+            Arc::new(match effect_of(dropped) {
+                None => first.leading(Tied::of(&frozen.document, Follower::Clip(clip))),
+                Some(_) => first,
+            })
         });
         // Разрежут — ставить возле цели нечего.
         first.check_uncut(&frozen.document)?;
         // Место, выбранное рукой после броска, важнее найденного.
         let keeps_place = document.clip(clip).is_some_and(|own| first.is_moved(own));
-        self.0.remember(asked, &first);
+        self.0.remember(asking, &first);
+        let tied = match effect_of(dropped) {
+            None => first.tied_or_now(&frozen.document, Follower::Clip(clip)),
+            Some(_) => None,
+        };
         let choices = &asking.settings.objects;
         let catalogue = asking.models;
         let errand = AttachErrand {
@@ -471,6 +453,7 @@ impl Craft for AttachDropped {
             seen,
             stance: input.stance,
             keeps_place,
+            tied,
             completes: input.completes,
             spot,
             still,
@@ -511,15 +494,29 @@ impl Craft for AttachDropped {
         Inputs::of(own).with_files(document.media_source(source))
     }
 
+    /// Привязка брошенного: заменит её поиск пути, но просят об обоих сразу. Привязали его тем временем к другому — ставить возле найденного уже незачем.
+    fn replaces(&self, errand: &AttachErrand, document: &Project, _: &Knowledge) -> Vec<Replaced> {
+        let tied = errand.tied.map(|own| own.now_in(document));
+        tied.map(Tied::replaced).into_iter().collect()
+    }
+
+    fn replaced_at_first(&self, errand: &AttachErrand) -> Option<Vec<Replaced>> {
+        Some(errand.tied.map(Tied::replaced).into_iter().collect())
+    }
+
     fn make(&self, errand: &AttachErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
-        let file = errand.still.witnessed();
+        let film = errand.still.film();
+        let file = film.witnessed();
         let seen = errand.seen;
-        let seen = seen.filter(|(_, on)| on.is_in(errand.still.file()));
+        let seen = seen.filter(|(_, on)| on.is_in(&film.file));
         let target = match seen {
             Some((target, _)) => target,
-            None => errand.look(underway)?,
+            None => {
+                let target = errand.look(underway)?;
+                errand.first.found_in(film);
+                target
+            }
         };
-        errand.first.found_in(errand.still.file());
         file.is_same()?;
         let aiming = underway.settings().objects.aiming.clone();
         Ok(Made::edit(errand.edit(target, aiming, file)))
@@ -704,7 +701,9 @@ impl Attaching {
                 let DocumentChange::MaskAdded { mask, .. } = *change else {
                     return Err(left().into());
                 };
-                (Some(Follower::Mask { clip, mask }), true)
+                let follower = Follower::Mask { clip, mask };
+                self.first.leads(Tied::of(batch.document()?, follower));
+                (Some(follower), true)
             }
         };
         let mask = match follower {

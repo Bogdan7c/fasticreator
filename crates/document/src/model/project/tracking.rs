@@ -255,7 +255,8 @@ impl Project {
         if source.frame_size().is_none() || !spec.outline.is_sound() {
             return Err(ClipOpError::FollowRejected);
         }
-        spec.made_from = source.content_mark();
+        // Кто искал, знает ролик в лицо точнее: документ о подмене файла узнаёт позже.
+        spec.made_from = spec.made_from.or(source.content_mark());
         let id = self.ids.object();
         self.objects.put(id, spec);
         Ok(id)

@@ -1,7 +1,7 @@
 //! Пока искали предмет, видео поставили из другого файла. Рамку обводили в ролике, а не в пути: переехал тот же — поиск повторяют, а в другом она ни о чём не говорит.
 use super::{
     early::Customer,
-    objects::{Street, named, told},
+    objects::{Street, named, puts_film, told},
     *,
 };
 use crate::session::services::objects::{
@@ -10,6 +10,7 @@ use crate::session::services::objects::{
 };
 use crate::test_support::TempDir;
 use clerk::{Former, Pursuit};
+use document::file_stamp::ContentMark;
 
 #[test]
 fn a_repeated_search_wants_the_same_film() {
@@ -167,4 +168,85 @@ fn a_long_search_is_remembered_behind_any_number_of_later_requests() {
     street.finds(240, Some(Ok(())));
     told(street.bench.ended(again));
     assert_eq!(street.objects().len(), 1);
+}
+
+/// Рамку обвели в одном ролике, а пока поиск стоял в очереди, файл подменили или он пропал. Проект знает ролик в лицо, и чужого не ищут, хотя сам он о подмене ещё не слышал. Пропавший — тоже не
+/// прежний: о нём теперь не известно ничего.
+#[test]
+fn a_film_that_is_not_the_outlined_one_is_never_searched() {
+    for is_gone in [false, true] {
+        let folder = TempDir::new("street-not-the-same");
+        // Слежение за файлами увидело бы подмену само. Такой файл читают, пока не остановят, и проект о ней не узнаёт.
+        let file = folder.file(&format!("{}.mp4", fake::ENDLESS));
+        puts_film(&file, 1);
+        let street = Street::over(&file);
+        street.bench.person(EditorCommand::RecognizeMediaSource {
+            media: street.video,
+            mark: ContentMark::at(&file).unwrap(),
+        });
+        let expected = if is_gone {
+            std::fs::remove_file(&file).unwrap();
+            "media.file_missing"
+        } else {
+            puts_film(&file, 2);
+            "media.file_changed"
+        };
+        let job = street
+            .bench
+            .orders(street.bench.owner, SEARCH, street.input());
+        street.bench.until_so("конца", || {
+            if !street.orders().is_empty() {
+                street.finds(240, Some(Ok(())));
+            }
+            street.bench.job(job).state.is_over()
+        });
+        let end = street.bench.ended(job);
+        assert!(street.objects().is_empty(), "{is_gone}: {end:?}");
+        assert_eq!(why(&end), expected);
+    }
+}
+
+/// Ролик переехал, пока поиск стоял в очереди, и по старому пути его уже нет. Споткнулся об это поиск, составленный по прежнему пути, — это не отказ, а устаревшая просьба: её повторяют и находят
+/// предмет на новом месте.
+#[test]
+fn a_film_gone_from_its_former_place_is_sought_at_the_new_one() {
+    let folder = TempDir::new("street-left");
+    let file = folder.file("street.mp4");
+    puts_film(&file, 1);
+    let street = Street::over(&file);
+    let relink = |file: &std::path::Path| {
+        street.bench.person(EditorCommand::RelinkMediaSource {
+            media: street.video,
+            path: file.to_str().unwrap().to_owned(),
+        });
+    };
+    street.bench.person(EditorCommand::RecognizeMediaSource {
+        media: street.video,
+        mark: ContentMark::at(&file).unwrap(),
+    });
+    let customer = Customer::of(&street.bench);
+    let alley = folder.file("alley.mp4");
+    puts_film(&alley, 3);
+    // Чужой поиск занял сети, и этот ждёт своей очереди.
+    let strange = street.searches(street.input_in(street.adds_video(&alley)));
+    let pursuit = Pursuit {
+        variant: protocol::VariantId::MAIN,
+        former: Former::NamedIn("repeats"),
+    };
+    let action = customer.action(SEARCH, "moved", street.input());
+    let pursued = customer.clerk.pursue(action, pursuit);
+    super::early::until("работы", || pursued.is_placed());
+    let moved = folder.file("moved.mp4");
+    std::fs::rename(&file, &moved).unwrap();
+    relink(&moved);
+    let session = street.bench.host.session();
+    session.cancel_job(street.bench.owner, strange).unwrap();
+    super::early::until("конца", || {
+        if street.orders().iter().any(|order| order.file == moved) {
+            street.finds(240, Some(Ok(())));
+        }
+        customer.state(&pursued).is_over()
+    });
+    let end = customer.end(&pursued);
+    assert!(matches!(end, JobState::Done { .. }), "{end:?}");
 }

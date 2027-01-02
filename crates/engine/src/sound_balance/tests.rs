@@ -1,7 +1,8 @@
 //! Баланс на настоящих файлах: после него ролик звучит с заказанной громкостью.
 use super::*;
-use crate::automation::{Hearing, VOICE_LUFS};
+use crate::automation::{Hearing, TrackRoles, VOICE_LUFS};
 use crate::editor::EditorCommand;
+use crate::model::ids::TrackId;
 use crate::model::knowledge::Knowledge;
 use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
 use crate::model::project::Project;
@@ -9,11 +10,12 @@ use crate::model::project::{ClipSpec, Speed, TrackKind, TrackState};
 use crate::model::sound_care::{Ducking, LoudnessTarget, RoleChoice, SoundRole, VoiceCare};
 use crate::model::sound_mix::Volume;
 use crate::model::time::{Time, TimeRange};
+use crate::plan::PlaybackPlan;
 use crate::shelves::Shelves;
 use crate::test_support::DirectEdits;
 use media_engine::{error::EngineError, test_support::media};
 use std::{
-    collections::HashSet,
+    collections::{BTreeSet, HashSet},
     sync::atomic::{AtomicBool, AtomicUsize},
 };
 
@@ -173,6 +175,112 @@ fn music_alone_only_gets_the_right_loudness() {
         answer.settings.commands_for(&project)[..],
         [EditorCommand::EditProjectSettings { .. }]
     ));
+}
+
+/// О чём баланс говорит «поставлю», то он и ставит, ни настройкой больше. А пока файлов не слушали, он вправе ответить «может быть», но не «не трону».
+#[test]
+fn what_it_says_beforehand_is_what_it_sets() {
+    type Change = (&'static str, fn(&mut Project, TrackId, TrackId));
+    let cases: [Change; 10] = [
+        ("как есть", |_, _, _| ()),
+        ("одна музыка", |project, voice, _| {
+            let role = TrackState::Role(RoleChoice::Chosen(SoundRole::Music));
+            project.set_track_state(voice, role).unwrap();
+        }),
+        (
+            "музыку назвали звуками",
+            |project, _, music| {
+                let role = TrackState::Role(RoleChoice::Chosen(SoundRole::Effects));
+                project.set_track_state(music, role).unwrap();
+            },
+        ),
+        ("голос выключен", |project, voice, _| {
+            project
+                .set_track_state(voice, TrackState::Muted(true))
+                .unwrap();
+        }),
+        ("музыки не слышно", |project, _, music| {
+            let silent = TrackState::Volume(Volume::SILENT);
+            project.set_track_state(music, silent).unwrap();
+        }),
+        (
+            "музыка уже уступает",
+            |project, _, music| {
+                let deep = TrackState::Ducking(Ducking::from_db(20.0));
+                project.set_track_state(music, deep).unwrap();
+            },
+        ),
+        (
+            "голос ровняли рукой",
+            |project, voice, _| {
+                let clip = project.track(voice).unwrap().clips()[0].id();
+                let care = VoiceCare::default().with_evenness(40.0);
+                project.set_clip_voice_care(clip, care).unwrap();
+            },
+        ),
+        ("дорожка закрыта", |project, voice, _| {
+            project
+                .set_track_state(voice, TrackState::Lock(true))
+                .unwrap();
+        }),
+        (
+            "слушают одну музыку",
+            |project, _, music| {
+                project
+                    .set_track_state(music, TrackState::Solo(true))
+                    .unwrap();
+            },
+        ),
+        ("звуков нет вовсе", |project, voice, music| {
+            for track in [voice, music] {
+                let role = TrackState::Role(RoleChoice::Chosen(SoundRole::Effects));
+                project.set_track_state(track, role).unwrap();
+            }
+        }),
+    ];
+    for (what, change) in cases {
+        let mut project = Project::new(Default::default());
+        add_voice(&mut project);
+        add_loud_music(&mut project);
+        let [voice, music] = [0, 1].map(|index| project.tracks()[index].id());
+        for track in [voice, music] {
+            // Ни одну из них баланс сюда не поставил бы.
+            let volume = TrackState::Volume(Volume::from_db(-3.3));
+            project.set_track_state(track, volume).unwrap();
+        }
+        change(&mut project, voice, music);
+        let mut hearing = Hearing::default();
+        let (goes_on, tell) = (|| false, |_| ());
+        let watch = Watch::new(&goes_on, &tell);
+        let answer = balance(montage(&project), -14.0, &mut hearing, &watch).unwrap();
+        let commands = answer.settings.commands_for(&project).into_iter();
+        let set: BTreeSet<String> = commands
+            .filter_map(|command| match command {
+                EditorCommand::SetClipVoiceCare { clip, .. } => Some(format!("{clip:?}")),
+                EditorCommand::SetTrackState { track, state } => Some(match state {
+                    TrackState::Volume(_) => format!("{track:?}"),
+                    other => format!("{track:?} {}", matches!(other, TrackState::Ducking(_))),
+                }),
+                _ => None,
+            })
+            .collect();
+        let plan = PlaybackPlan::snapshot(&project).unwrap();
+        let says = |hearing: &Hearing, least: Reach| -> BTreeSet<String> {
+            let said = Reached::in_montage(&project, &TrackRoles::of(&plan, hearing));
+            let tracks = said.tracks.iter().flat_map(|own| {
+                let volume = (own.volume, format!("{:?}", own.track));
+                [volume, (own.ducking, format!("{:?} true", own.track))]
+            });
+            let voices = said.voices.iter();
+            let voices = voices.map(|(clip, reach)| (*reach, format!("{clip:?}")));
+            let all = tracks.chain(voices).filter(|(reach, _)| *reach >= least);
+            all.map(|(_, name)| name).collect()
+        };
+        assert_eq!(says(&hearing, Reach::Sets), set, "{what}");
+        assert_eq!(says(&hearing, Reach::MaySet), set, "{what}: всё услышано");
+        let unheard = says(&Hearing::default(), Reach::MaySet);
+        assert!(unheard.is_superset(&set), "{what}: {unheard:?} {set:?}");
+    }
 }
 
 /// Дорожку звуков баланс не ровняет, выключенную рукой — не включает.

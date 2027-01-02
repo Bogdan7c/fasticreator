@@ -122,6 +122,7 @@ fn hand_in(desk: &Desk, run: JobRun, path: &str) -> Settled {
     let finished = desk.host.finish_job_editing(
         run,
         &JobEdit {
+            last_look: &|| Ok(()),
             kept: KeptInHistory::Step,
             place: Address::MAIN,
             while_in_hand: WhileInHand::GoesBeside,
