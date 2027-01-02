@@ -37,6 +37,19 @@ impl Case {
         }
     }
 
+    /// То же, но за миг до замены проекта случится то, что положат в `edit`.
+    fn edited_first() -> (Self, Arc<EditedFirst>) {
+        let home = ProjectHome::default();
+        let own = Arc::new(ReplacesItself::new(home.clone()));
+        let edited = Arc::new(EditedFirst {
+            next: own.clone(),
+            edit: Mutex::default(),
+        });
+        let desk = Desk::with(home, edited.clone());
+        own.serve(&desk.host);
+        (Self::of(desk), edited)
+    }
+
     fn open_other(&self, unsaved: &str) -> Result<Value, Refusal> {
         let input = json!({ "path": self.other, "unsaved": unsaved });
         self.desk.act(OPEN, input)
@@ -212,18 +225,28 @@ impl ReplacesProject for EditedFirst {
     }
 }
 
+/// Копию стёрли в тот самый миг, когда проект уже меняли на другой: последняя сверка была до этого. Ответ называет не то место, где копия лежала, а то, где она лежит.
+#[test]
+fn a_copy_erased_during_the_replacement_is_laid_again() {
+    let (case, edited) = Case::edited_first();
+    let folder = case.desk.folder.file("allowed/kept/Unsaved projects");
+    *edited.edit.lock().unwrap() = Some(Box::new(move || {
+        let inside = fs::read_dir(folder).unwrap();
+        let copy = inside
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.extension().is_some_and(|kind| kind == "fcreator"));
+        fs::remove_file(copy.expect("копия уже должна лежать")).unwrap();
+    }));
+    let opened = case.open_other("keep_copy").unwrap();
+    let kept = PathBuf::from(opened["kept_copy"].as_str().unwrap());
+    assert_eq!(markers_in(&kept), case.marks + 1, "назвали то, чего уже нет");
+    assert_eq!(case.copies(), [kept]);
+}
+
 /// В копию легло не всё: правка вышла, пока её писали. Расстаются только с тем, что легло.
 #[test]
 fn an_edit_made_after_the_copy_is_not_lost() {
-    let home = ProjectHome::default();
-    let own = Arc::new(ReplacesItself::new(home.clone()));
-    let edited = Arc::new(EditedFirst {
-        next: own.clone(),
-        edit: Mutex::default(),
-    });
-    let desk = Desk::with(home, edited.clone());
-    own.serve(&desk.host);
-    let case = Case::of(desk);
+    let (case, edited) = Case::edited_first();
     let (session, owner) = (case.desk.session.clone(), case.desk.owner);
     *edited.edit.lock().unwrap() = Some(Box::new(move || {
         let at = Time::try_from_secs_f64(9.0).unwrap();
