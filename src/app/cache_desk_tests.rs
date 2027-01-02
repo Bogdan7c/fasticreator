@@ -3,7 +3,7 @@ use super::super::{
     cache_stand::{calm, does, ends, until, working},
     editing_tests::Window,
     steadiness::tests::{reply, wanted},
-    tracking_desk::tests::opened,
+    tracking_desk::tests::opened_off_disk,
 };
 use crate::{
     cache_making::{CacheTask, Stop, fake::FakeState},
@@ -31,7 +31,7 @@ fn lacking_edges(window: &mut Window) -> Vec<EdgePart> {
 
 /// Окно, где стабилизация уже ответила, но краёв ещё нет. Отдаёт просьбу о них.
 fn lacking() -> (Window, crate::model::ids::ClipId, EdgePart) {
-    let (mut window, clip) = opened();
+    let (mut window, clip) = opened_off_disk();
     let part = lacks_edges(&mut window);
     (window, clip, part)
 }
@@ -96,7 +96,7 @@ fn playback_makes_the_work_wait() {
 
 #[test]
 fn an_export_takes_the_card_for_itself() {
-    let (mut window, clip) = opened();
+    let (mut window, clip) = opened_off_disk();
     window.app().gets_ready_to_export();
     window.app().state.select_clip(clip);
     window.settle();

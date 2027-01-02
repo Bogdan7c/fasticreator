@@ -30,6 +30,8 @@ const MEASURED: Intent = Intent {
         window.press(Modifiers::CTRL, Key::Comma);
         window.settle();
         window.click("Render cache");
+        // Пробы заказывает показ самой страницы: без кадров её нет.
+        window.settle();
         wait_until(window, "пробы кончились", |window| {
             window.app().measuring().is_none()
         });

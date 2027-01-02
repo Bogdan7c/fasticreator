@@ -214,6 +214,22 @@ pub fn short_voice() -> PathBuf {
     )
 }
 
+/// Файл ролика «street.mp4». Предмет в проверках ищут подставные, и кадров в нём нет, но на диске он лежит: о файле, которого нет, службе не сказать, тот ли он. Один на все прогоны, как и
+/// остальные файлы проверок.
+pub fn film_without_frames() -> PathBuf {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-media/without-frames");
+    let file = folder.join("street.mp4");
+    if !file.exists() {
+        std::fs::create_dir_all(&folder).unwrap();
+        // Проверки идут разом: имя появляется, только когда файл уже целый.
+        let own = (std::process::id(), std::thread::current().id());
+        let unfinished = folder.join(format!("{own:?}.draft"));
+        std::fs::write(&unfinished, vec![1; 300_000]).unwrap();
+        std::fs::rename(&unfinished, &file).unwrap();
+    }
+    file
+}
+
 /// Монтаж, в котором говорит этот голос, номер его файла и дорожки.
 pub fn spoken_film() -> (Project, MediaId, TrackId) {
     spoken_film_from(&voice())

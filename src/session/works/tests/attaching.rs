@@ -1,7 +1,9 @@
 //! Клип бросили на картинку: место ему находит одна работа, путь цели ищет вторая, а отменяется всё вместе.
+mod chain;
+
 use super::{
     early::{Customer, until},
-    objects::{Street, named, told},
+    objects::{Street, named, puts_film, told},
     *,
 };
 use crate::test_support::TempDir;
@@ -11,7 +13,7 @@ use crate::{
         ids::{ClipId, EffectId},
         knowledge::Knowledge,
         mask::MaskShape,
-        media::{FileContent, MediaKind, MediaStreams},
+        media::{FileContent, MadeFrom, MediaKind, MediaStreams},
         project::{ClipEdge, ClipSpec, LinkPolicy, Place, Speed},
         settings::FrameSize,
         time::{TICKS_PER_SECOND, TimeRange},
@@ -106,9 +108,12 @@ impl Street {
 
     /// Ролик лежит на диске, в файле видео под этим номером, и проект об этом знает. Ответ — примета содержимого.
     fn holds_film(&self, folder: &TempDir, number: u8) -> ContentMark {
-        let file = folder.file(&format!("street-{number}.mp4"));
-        puts_film(&file, number);
-        let mark = ContentMark::at(&file).unwrap();
+        self.holds_film_in(&folder.file(&format!("street-{number}.mp4")), number)
+    }
+
+    fn holds_film_in(&self, file: &std::path::Path, number: u8) -> ContentMark {
+        puts_film(file, number);
+        let mark = ContentMark::at(file).unwrap();
         let document = self.bench.document();
         let source = document.media_source(self.video).unwrap();
         if source.asset_path() != file.to_str() {
@@ -117,14 +122,20 @@ impl Street {
                 path: file.to_str().unwrap().to_owned(),
             });
         }
-        let length = source.duration();
+        self.renews(mark);
+        mark
+    }
+
+    /// Проект узнал, что теперь в файле.
+    fn renews(&self, mark: ContentMark) {
+        let document = self.bench.document();
+        let length = document.media_source(self.video).unwrap().duration();
         let found = FileContent::new(MediaStreams::only(MediaKind::Video), length).unwrap();
         let found = found.with_frame_size(FrameSize::new(1920, 1080).unwrap());
         self.bench.person(EditorCommand::RenewMediaSource {
             media: self.video,
             found: Some(found.unwrap().with_mark(Some(mark))),
         });
-        mark
     }
 
     /// Просьба о титре, брошенном на лицо, которое заказчик уже увидел: на первой секунде ролика с этой приметой.
@@ -148,7 +159,9 @@ impl Street {
 
     /// Кладёт поверх ролика другой.
     fn covers(&self) {
-        let media = self.adds_video(std::path::Path::new("/media/other.mp4"));
+        let other = self.first_file().with_file_name("other.mp4");
+        puts_film(&other, 9);
+        let media = self.adds_video(&other);
         let whole = TimeRange::new(Time::ZERO, seconds(8)).unwrap();
         let spec = ClipSpec::media("other", media, whole, Time::ZERO, Speed::NORMAL);
         self.bench.person(EditorCommand::ConnectClip { spec });
@@ -179,10 +192,6 @@ impl Street {
         self.bench
             .person(EditorCommand::TrimClip { clip, edge, at });
     }
-}
-
-fn puts_film(file: &std::path::Path, number: u8) {
-    std::fs::write(file, vec![number; 300_000]).unwrap();
 }
 
 /// Лицо на другой картинке: в другом месте, но под той же точкой.
@@ -457,13 +466,17 @@ fn a_target_is_not_trusted_when_the_disk_does_not_confirm_its_film() {
         let sight = sight();
         let street = Street::seeing(&sight);
         let folder = TempDir::new("street-unsure");
-        let content = street.holds_film(&folder, 1);
+        // Слежение за файлами увидело бы подмену само. Такой файл читают, пока не остановят, и проект о ней не узнаёт.
+        let file = folder.file(&format!("{}.mp4", fake::ENDLESS));
+        let content = street.holds_film_in(&file, 1);
         let (title, input) = street.drops_on_seen_face(content);
         sight.faces.will_find(&[MOVED_FACE]);
         if is_silent {
-            std::fs::remove_file(folder.file("street-1.mp4")).unwrap();
+            // Файл на месте, но прочесть его самим не дают: о содержимом диск молчит.
+            let closed = std::os::unix::fs::PermissionsExt::from_mode(0o000);
+            std::fs::set_permissions(&file, closed).unwrap();
         } else {
-            puts_film(&folder.file("street-1.mp4"), 2);
+            puts_film(&file, 2);
         }
         street.attaches(input);
         assert_eq!(sight.looks(), 1, "молчит: {is_silent}");

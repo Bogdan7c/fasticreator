@@ -1,15 +1,81 @@
 //! Догадка, чем занята дорожка: говорят на ней, играет музыка или это отдельные звуки.
 use super::heard_tracks;
-use super::hearing::Sources;
+use super::hearing::{Hearing, Sources};
 use crate::model::ids::{CompoundId, TrackId};
 use crate::model::project::ClipContent;
 use crate::model::sound_care::{RoleChoice, SoundRole};
 use crate::model::time::Time;
-use crate::plan::{MontagePlan, PlaybackPlan, PlaybackTrack, track::PlaybackClip};
-use std::collections::HashMap;
+use crate::plan::{MontagePlan, PlaybackPlan, PlaybackSource, PlaybackTrack, track::PlaybackClip};
+use std::collections::{HashMap, HashSet};
 
 /// Файл короче этого — отдельный звук: щелчок, свист, удар.
 const LONGEST_EFFECT_SECONDS: f64 = 4.0;
+
+/// Чем занята дорожка.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Occupation {
+    /// `None` — на ней ничего не звучит.
+    Known(Option<SoundRole>),
+    /// Не всё на ней ещё прослушано: это догадка по одному виду файлов, и услышанное её может опровергнуть.
+    Unheard(Option<SoundRole>),
+}
+
+impl Occupation {
+    pub const fn role(self) -> Option<SoundRole> {
+        match self {
+            Self::Known(role) | Self::Unheard(role) => role,
+        }
+    }
+}
+
+/// Чем заняты дорожки, без самих кривых громкости: их считать дольше.
+pub struct TrackRoles {
+    roles: HashMap<TrackId, SoundRole>,
+    unheard: HashSet<TrackId>,
+}
+
+impl TrackRoles {
+    pub fn of(plan: &PlaybackPlan, hearing: &Hearing) -> Self {
+        let sources = Sources::new(plan, hearing);
+        let tracks = plan.montage().audio().tracks().iter();
+        let unheard = tracks.filter(|track| is_unheard(plan, &sources, track));
+        Self {
+            roles: of_every_track(plan, &sources),
+            unheard: unheard.map(PlaybackTrack::id).collect(),
+        }
+    }
+
+    /// О дорожке главного монтажа.
+    pub fn of_track(&self, track: TrackId) -> Occupation {
+        let role = self.roles.get(&track).copied();
+        if self.unheard.contains(&track) {
+            Occupation::Unheard(role)
+        } else {
+            Occupation::Known(role)
+        }
+    }
+}
+
+/// Может ли догадка о дорожке ещё измениться, когда её дослушают.
+fn is_unheard(plan: &PlaybackPlan, sources: &Sources<'_>, track: &PlaybackTrack) -> bool {
+    if matches!(track.mix().role, RoleChoice::Chosen(_)) {
+        return false;
+    }
+    track.clips().iter().any(|clip| match clip.content() {
+        ClipContent::Compound(compound) => plan.compound(*compound).is_some_and(|montage| {
+            heard_tracks(montage).any(|track| is_unheard(plan, sources, track))
+        }),
+        _ => {
+            // О коротком файле и так понятно, что это отдельный звук.
+            let source = sources.of_sound(clip).filter(|own| !is_short(own));
+            source.is_some() && sources.heard(clip).is_none()
+        }
+    })
+}
+
+fn is_short(source: &PlaybackSource) -> bool {
+    source.duration().as_secs_f64() < LONGEST_EFFECT_SECONDS
+}
 
 /// Занятие каждой звуковой дорожки проекта, на которой что-то лежит или занятие выбрано рукой.
 pub(super) fn of_every_track(
@@ -49,7 +115,7 @@ impl Guess<'_> {
         match clip.content() {
             ClipContent::Media(_) => {
                 let source = self.sources.of_sound(clip)?;
-                if source.duration().as_secs_f64() < LONGEST_EFFECT_SECONDS {
+                if is_short(source) {
                     return Some(SoundRole::Effects);
                 }
                 let heard = self.sources.heard(clip);

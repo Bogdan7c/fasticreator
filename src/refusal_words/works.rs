@@ -27,6 +27,9 @@ fn target_changed_text(refusal: &Refusal) -> &'static str {
         Some("output") => {
             "The output volume was set meanwhile, so it was left as you made it. Press Balance sound to replace it."
         }
+        Some(ducking) if ducking.ends_with("/ducking") => {
+            "“Quieter under voice” was changed on a track meanwhile, so nothing was changed. Press Balance sound to replace it."
+        }
         Some(track) if track.starts_with("track:") => {
             "The volume of a track was set meanwhile, so nothing was changed. Press Balance sound to replace it."
         }

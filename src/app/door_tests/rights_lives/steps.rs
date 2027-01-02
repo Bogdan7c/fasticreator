@@ -179,9 +179,14 @@ impl Mix {
                 Step::TakeOff,
                 Step::Wear(role),
                 Step::AddFolder(folder),
+                Step::Works(Term::Day),
             ])),
             Step::DeleteRole(_) | Step::TakeOff | Step::ByHand(_) => {
                 Some(dice.pick(&[Step::AddFolder(folder), Step::Works(Term::Day)]))
+            }
+            // Срок и тумблер прав на файлы не называют: следующая папка обязана открыться так же, как без них.
+            Step::Works(_) | Step::Switch(_) | Step::Export(_) if page.folders.is_empty() => {
+                Some(Step::AddFolder(folder))
             }
             _ => None,
         }

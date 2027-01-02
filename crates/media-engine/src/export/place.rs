@@ -220,12 +220,17 @@ impl UnfinishedFile {
     /// Ставит готовое на место. Передумать можно до самого переезда: право отозвали или человек нажал «Отмена», пока дописывался
     /// хвост и сверялась папка. Дальше файл есть, и просьба о нём уже ничего не меняет.
     pub(crate) fn publish_unless(self, cancel: &AtomicBool) -> Result<()> {
-        self.publish_when(|| !cancel.load(Ordering::Acquire))
+        self.publish_when(|| true, cancel)
     }
 
-    /// То же, но о переезде спрашивают `may_place`: зовут его один раз, до сверок с диском. Ответа ждут сколько угодно долго — редактор бывает занят, — и всё, на чём стоит переезд (папка,
-    /// черновик, место), сверяют уже после него: иначе заменили бы файл, появившийся во время ожидания.
-    pub(crate) fn publish_when(self, may_place: impl FnOnce() -> bool) -> Result<()> {
+    /// То же, но о переезде спрашивают ещё и `may_place`: зовут его один раз, до сверок с диском. Ответа ждут сколько угодно долго — редактор бывает занят, — и всё, на чём стоит переезд
+    /// (папка, черновик, место), сверяют уже после него: иначе заменили бы файл, появившийся во время ожидания. `cancel` смотрят последним, после всех обращений к диску: на медленном диске
+    /// передумать успевают и пока сверяют.
+    pub(crate) fn publish_when(
+        self,
+        may_place: impl FnOnce() -> bool,
+        cancel: &AtomicBool,
+    ) -> Result<()> {
         if !may_place() {
             return Err(EngineError::Cancelled);
         }
@@ -239,6 +244,9 @@ impl UnfinishedFile {
         let taken = || EngineError::PlaceTaken(self.target.clone());
         // Вплотную к переезду. Чужую замену ровно между сверкой и переименованием не заметить: переезда «только поверх того самого» система не умеет.
         let landing = landing.ok_or_else(taken)?;
+        if cancel.load(Ordering::Acquire) {
+            return Err(EngineError::Cancelled);
+        }
         let moved = self.folder.move_within(self.draft.name(), place, landing);
         let settled = moved.map_err(|error| match error.kind() {
             io::ErrorKind::AlreadyExists if landing == Landing::Free => taken(),
@@ -406,11 +414,14 @@ mod tests {
             folder: Some(pinned),
         };
         let file = written(&target, agreed).unwrap();
-        let refused = file.publish_when(|| {
-            std::fs::remove_file(&target).unwrap();
-            std::fs::write(&target, "чужое, и длиннее").unwrap();
-            true
-        });
+        let refused = file.publish_when(
+            || {
+                std::fs::remove_file(&target).unwrap();
+                std::fs::write(&target, "чужое, и длиннее").unwrap();
+                true
+            },
+            &AtomicBool::new(false),
+        );
         assert_eq!(refused, Err(EngineError::PlaceTaken(target.clone())));
         assert_eq!(
             std::fs::read_to_string(&target).unwrap(),
@@ -421,11 +432,14 @@ mod tests {
         // Под именем черновика положили другой файл: его не публикуют и не удаляют.
         let file = written(&target, Publishing::default()).unwrap();
         let draft = folder.join(file.draft().name());
-        let refused = file.publish_when(|| {
-            std::fs::remove_file(&draft).unwrap();
-            std::fs::write(&draft, "подложенное").unwrap();
-            true
-        });
+        let refused = file.publish_when(
+            || {
+                std::fs::remove_file(&draft).unwrap();
+                std::fs::write(&draft, "подложенное").unwrap();
+                true
+            },
+            &AtomicBool::new(false),
+        );
         assert!(
             matches!(refused, Err(EngineError::Output { .. })),
             "{refused:?}"
@@ -444,11 +458,14 @@ mod tests {
             ..Publishing::default()
         };
         let file = written(&target, terms).unwrap();
-        let refused = file.publish_when(|| {
-            std::fs::rename(&folder, &moved).unwrap();
-            std::fs::create_dir(&folder).unwrap();
-            true
-        });
+        let refused = file.publish_when(
+            || {
+                std::fs::rename(&folder, &moved).unwrap();
+                std::fs::create_dir(&folder).unwrap();
+                true
+            },
+            &AtomicBool::new(false),
+        );
         assert_eq!(refused, Err(EngineError::FolderChanged(folder.clone())));
         assert_eq!(left_in(&folder), [""; 0]);
         assert_eq!(left_in(&moved), ["film.mp4"]);
@@ -574,6 +591,27 @@ mod tests {
         let file = written(&target, Publishing::default()).unwrap();
         assert!(file.publish_unless(&AtomicBool::new(true)).is_err());
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "прежнее");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Передумали уже после слова редактора, пока шли сверки с диском: прежний файл цел. Отмену смотрят последней, вплотную к переименованию.
+    #[test]
+    fn a_cancel_that_comes_after_the_word_still_keeps_the_former_file() {
+        let folder = folder("cancel-after-word");
+        let target = folder.join("film.mp4");
+        std::fs::write(&target, "прежнее").unwrap();
+        let file = written(&target, Publishing::default()).unwrap();
+        let cancel = AtomicBool::new(false);
+        let refused = file.publish_when(
+            || {
+                cancel.store(true, Ordering::Release);
+                true
+            },
+            &cancel,
+        );
+        assert_eq!(refused, Err(EngineError::Cancelled));
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "прежнее");
+        assert_eq!(left_in(&folder), ["film.mp4"]);
         std::fs::remove_dir_all(folder).unwrap();
     }
 

@@ -1,11 +1,11 @@
 //! Правило свёрнутого окна: кадр, принявший нажатие, может оказаться последним.
 //!
-//! Стенду всё же приходится рисовать после нажатия — иначе не открылось бы меню, в котором щёлкают дальше. Поэтому эти кадры обязаны быть пустыми: ничего не заказать и
-//! ничего не поправить. Тогда всё равно, нарисованы они или окно уже свернули.
+//! Свёрнутому окну стенд после нажатия кадров сам не даёт; проверке, которой они нужны, — открыть меню и щёлкнуть дальше — приходится их просить. Такие кадры обязаны быть пустыми: ничего
+//! не заказать, не отменить, не поправить и не записать в настройки. Тогда всё равно, нарисованы они или окно уже свернули.
 
-use crate::app::EditorApp;
+use crate::{app::EditorApp, workspace::settings::WorkspaceSettings};
 use egui::{Event, Ui};
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, rc::Rc, sync::Arc};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum Watch {
@@ -57,9 +57,15 @@ impl AfterPress {
             (press, !idle)
         });
         let is_checked = self.watch.get() == Watch::Pressed && !is_input;
-        let before = is_checked.then(|| (app.controller.asked_times(), versions(app)));
+        let before = is_checked.then(|| Seen::of(app));
         app.compose(ui);
-        if let Some((asked, edited)) = before {
+        if let Some(Seen {
+            asked,
+            stops,
+            edited,
+            settings,
+        }) = before
+        {
             let ordered = app.controller.asked_after(asked);
             let ordered: Vec<_> = ordered.iter().filter(|name| !is_for_show(name)).collect();
             assert!(
@@ -70,6 +76,15 @@ impl AfterPress {
                 self.is_edit_expected.get() || versions(app) == edited,
                 "кадр после нажатия ещё что-то поправил, а у свёрнутого окна его нет"
             );
+            assert_eq!(
+                app.controller.stops_asked(),
+                stops,
+                "кадр после нажатия ещё что-то отменил, а у свёрнутого окна его нет"
+            );
+            assert!(
+                *app.workspace.home().now() == *settings,
+                "кадр после нажатия ещё что-то записал в настройки, а у свёрнутого окна его нет"
+            );
         }
         if is_press && self.watch.get() != Watch::Off {
             self.watch.set(Watch::Pressed);
@@ -77,11 +92,13 @@ impl AfterPress {
     }
 }
 
-/// Нажатие, которое окно принимает: отпущенная кнопка мыши или нажатая клавиша.
+/// Действие, которое окно принимает: отпущенная кнопка мыши, нажатая клавиша или прокрутка колеса.
 const fn is_press(event: &Event) -> bool {
     matches!(
         event,
-        Event::PointerButton { pressed: false, .. } | Event::Key { pressed: true, .. }
+        Event::PointerButton { pressed: false, .. }
+            | Event::Key { pressed: true, .. }
+            | Event::MouseWheel { .. }
     )
 }
 
@@ -97,6 +114,25 @@ const fn is_idle(event: &Event) -> bool {
 fn is_for_show(action: &str) -> bool {
     // Числа страницы настроек о форматах этого компьютера и поиск незаконченных записей для вопроса о них.
     matches!(action, "cache.measure" | "voice.find_unfinished")
+}
+
+/// Что было перед кадром: по разнице видно, что он что-то сделал.
+struct Seen {
+    asked: u64,
+    stops: u64,
+    edited: (String, u64),
+    settings: Arc<WorkspaceSettings>,
+}
+
+impl Seen {
+    fn of(app: &EditorApp) -> Self {
+        Self {
+            asked: app.controller.asked_times(),
+            stops: app.controller.stops_asked(),
+            edited: versions(app),
+            settings: app.workspace.home().now(),
+        }
+    }
 }
 
 /// Версии ветки и всей работы: по ним видно, что кадр что-то поправил.

@@ -375,6 +375,48 @@ fn several_lines_about_folders_agree_with_the_requests_they_answer() {
     }
 }
 
+/// Папка открыта ровно тогда, когда в ней есть файл, о котором просьба не кончится отказом: так карточка подписывает `off` каждую папку отдельно.
+#[test]
+fn a_folder_is_open_when_some_file_in_it_is() {
+    use Decision::{Allow, Ask, Deny};
+    let folders = ["/a", "/a/x", "/b", "/c"];
+    let files = ["/a/f", "/a/x/f", "/a/y/f", "/b/f", "/c/f"];
+    let lists: [&[(Decision, &str)]; 9] = [
+        &[],
+        &[(Allow, "/a/x")],
+        &[(Ask, "/b")],
+        &[(Deny, "/a"), (Allow, "/b")],
+        &[(Deny, "/a/x"), (Allow, "/a")],
+        &[(Deny, "/a"), (Allow, "/a/x")],
+        &[(Ask, "/a"), (Allow, "/c")],
+        &[(Ask, "/locked"), (Allow, "/b")],
+        &[(Deny, "/locked"), (Allow, "/b")],
+    ];
+    for lines in lists {
+        let rights = folders_of(lines);
+        let personal = Personal::default();
+        let effective = Effective {
+            rights: &rights,
+            personal: &personal,
+        };
+        for folder in folders {
+            let is_open = files.iter().any(|file| {
+                let file = Path::new(file);
+                let path = RealPath::find(&LockedFiles, file).unwrap();
+                let need = Need::new(Right::WriteFiles).at(path);
+                let verdict = effective.judge(&need, NOW, &Spending::default());
+                file.starts_with(folder) && verdict.decision != Deny
+            });
+            let place = RealPath::find(&LockedFiles, Path::new(folder)).unwrap();
+            assert_eq!(
+                effective.opens_in(Right::WriteFiles, &place, NOW),
+                is_open,
+                "{folder}: {lines:?}"
+            );
+        }
+    }
+}
+
 /// Несколько запретов сверху вместе закрывают всё, что открывает строка ниже: права «хоть где-то» тогда нет — ни по веткам, ни по
 /// папкам. Открыт остался хоть один кусок — право есть.
 #[test]

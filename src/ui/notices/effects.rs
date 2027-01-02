@@ -1,6 +1,6 @@
 //! Слова об эффектах: кто их получил, проба незнакомых и версии из библиотеки.
 use crate::effect_trial::Refusal;
-use crate::model::{effects::EffectTarget, project::EffectSkip};
+use crate::model::{effects::EffectTarget, project::SkipReason};
 use effect_catalog::Effect;
 use std::time::Duration;
 
@@ -121,9 +121,9 @@ pub(crate) fn version_changes_text(now: &Effect, next: &Effect) -> String {
 pub(crate) fn no_receiver_text(
     is_nothing_chosen: bool,
     target: EffectTarget,
-    skipped: &[EffectSkip],
+    skipped: &[SkipReason],
 ) -> String {
-    if let Some(text) = skipped_effect_text(0, skipped, target) {
+    if let Some(text) = skipped_text(0, skipped) {
         return text;
     }
     match (is_nothing_chosen, target) {
@@ -134,12 +134,8 @@ pub(crate) fn no_receiver_text(
     .to_owned()
 }
 
-/// Что сказать, когда эффект получили не все выделенные: сколько получило, сколько нет и почему. `None` — получили все.
-pub(crate) fn skipped_effect_text(
-    added: usize,
-    skipped: &[EffectSkip],
-    target: EffectTarget,
-) -> Option<String> {
+/// Что сказать, когда положили не всем выделенным: сколько получило, сколько нет и почему. `None` — получили все.
+pub(crate) fn skipped_text(added: usize, skipped: &[SkipReason]) -> Option<String> {
     if skipped.is_empty() {
         return None;
     }
@@ -149,17 +145,30 @@ pub(crate) fn skipped_effect_text(
         _ => format!("Added to {added} clips."),
     }];
     let reasons = [
-        EffectSkip::LockedTrack,
-        EffectSkip::MissingFile,
-        EffectSkip::NoTarget,
+        SkipReason::LockedTrack,
+        SkipReason::MissingFile,
+        SkipReason::NoPicture,
+        SkipReason::NoSound,
+        SkipReason::NotAlike,
+        SkipReason::Unfit,
+        SkipReason::EdgeTaken,
     ];
     for reason in reasons {
         let count = skipped.iter().filter(|skip| **skip == reason).count();
-        let (one, many) = match (reason, target) {
-            (EffectSkip::LockedTrack, _) => ("is on a locked track", "are on locked tracks"),
-            (EffectSkip::MissingFile, _) => ("has a missing file", "have missing files"),
-            (EffectSkip::NoTarget, EffectTarget::Picture) => ("has no picture", "have no picture"),
-            (EffectSkip::NoTarget, EffectTarget::Sound) => ("has no sound", "have no sound"),
+        let (one, many) = match reason {
+            SkipReason::LockedTrack => ("is on a locked track", "are on locked tracks"),
+            SkipReason::MissingFile => ("has a missing file", "have missing files"),
+            SkipReason::NoPicture => ("has no picture", "have no picture"),
+            SkipReason::NoSound => ("has no sound", "have no sound"),
+            SkipReason::NotAlike => (
+                "does not match the copied clip",
+                "do not match the copied clip",
+            ),
+            SkipReason::Unfit => ("cannot take it", "cannot take it"),
+            SkipReason::EdgeTaken => (
+                "already has a transition there",
+                "already have a transition there",
+            ),
         };
         match count {
             0 => {}

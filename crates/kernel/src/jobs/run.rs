@@ -1,5 +1,5 @@
 //! Работа в руках исполнителя.
-use super::{Errand, own::Ending};
+use super::{Errand, order::is_same_but_spared, own::Ending};
 use crate::{
     ProjectTurn,
     bell::{Bell, Ear, Waker},
@@ -163,7 +163,7 @@ impl JobRun {
     /// Те ли это входы, для которых работу заказали: ни один не стал другим, не пропал и не прибавился. Проект среди них сверяет сама
     /// сессия, и называть его здесь незачем.
     pub fn is_still_about(&self, current: &InputVersions) -> bool {
-        self.versions == *current
+        is_same_but_spared(&self.versions, current)
     }
 
     pub fn limits(&self) -> JobLimits {

@@ -323,6 +323,11 @@ impl<'project> InspectorSelection<'project> {
         self.items.iter().map(|item| item.id.value()).collect()
     }
 
+    /// Есть ли среди выбранного хоть что-то на открытой дорожке: добавлять есть куда.
+    pub(crate) fn is_any_editable(&self) -> bool {
+        self.items.iter().any(|item| !item.track_locked)
+    }
+
     /// Все ли выбранные дорожки открыты для правок.
     pub(crate) fn is_editable(&self) -> bool {
         !self.items.is_empty() && self.items.iter().all(|item| !item.track_locked)

@@ -4,7 +4,7 @@
 //! вместе с ней. Поэтому созревшую просьбу он отдаёт обычным потокам [`Scribe`], в том же пределе, что и просьбы окна. Места у них нет — просьба ждёт и его.
 //!
 //! Чего именно ждать, знает сама просьба ([`When`]): её спрашивают после каждого звонка сессии и не позже срока, который она назвала.
-use super::{InHands, Scribe, Terms};
+use super::{InHands, Scribe, Terms, Ticket};
 use kernel::{Ear, ProjectTurn, reasons};
 use protocol::{Action, Refusal, RefusalCode};
 use std::{
@@ -36,6 +36,8 @@ pub(super) struct Early {
     when: When,
     /// Уже созрела, но составить пока некому.
     ripe: Option<Action>,
+    /// По итогу какой её составят.
+    former: Option<Ticket>,
 }
 
 impl Early {
@@ -45,7 +47,14 @@ impl Early {
             project,
             when,
             ripe: None,
+            former: None,
         }
+    }
+
+    /// Это продолжение той просьбы: о ней помнят, пока не составят эту.
+    pub fn following(self, former: Ticket) -> Self {
+        let former = Some(former);
+        Self { former, ..self }
     }
 
     /// Спрашивает, пора ли. `None` — ждать её больше не надо, и чем кончилось, знает билет. Иначе она сама и сколько можно спать.
@@ -75,7 +84,11 @@ impl Early {
             Ripeness::NotYet(sleep) => Some((self, sleep)),
             Ripeness::Ripe(action) => match scribe.seat() {
                 Some(seat) => {
-                    scribe.compose(self.in_hands.seated(seat), action, Terms::default());
+                    let terms = Terms {
+                        former: self.former,
+                        ..Terms::default()
+                    };
+                    scribe.compose(self.in_hands.seated(seat), action, terms);
                     None
                 }
                 // Освободившееся место звонит само.

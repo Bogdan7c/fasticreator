@@ -1,5 +1,6 @@
 //! Общие строки инспектора: заголовок секции и «название, ползунок, число».
 
+use super::SpreadRequest;
 use super::columns::{label_width, slider_width};
 use super::effect_list::EffectListRequest;
 use super::effect_presets::PresetRequest;
@@ -154,6 +155,7 @@ pub(super) struct Edits {
     /// Что просят сделать с эффектом, кроме правки ручек.
     pub(super) effect: Option<(EffectSubject, EffectAction)>,
     pub(super) effect_list: Option<EffectListRequest>,
+    pub(super) spread: Option<SpreadRequest>,
     pub(super) preset: Option<PresetRequest>,
     pub(super) preview: Option<LivePreview>,
     /// Видны ли плитки эффектов: их рисуют, только пока на них смотрят.
