@@ -14,6 +14,7 @@ channel | crates/media-engine/src/render/fusion/background.rs | try_recv | 1 | �
 channel | crates/media-engine/src/render/opener.rs | try_iter | 1 | — | кадр, которому нужен файл, ждёт в `wait_for`: там конец канала назван, и файл открывают сами
 channel | src/app/effect_preview.rs | try_recv | 1 | — | таблица цвета под мышью: в проект не идёт ничего, а что файл негоден, говорит его плитка
 channel | src/app/effect_tiles/mod.rs | try_recv | 1 | — | без плитки остаётся значок; о гибели потока говорит следующий заказ
+channel | src/app/folders_shown.rs | try_recv | 1 | — | отправитель лежит рядом, в той же структуре: закрыться канал не может
 channel | src/app/variant_comparer.rs | try_recv | 1 | — | упал ли поток, окно спрашивает отдельно: `has_stopped`
 channel | src/ending/signals.rs | try_recv | 1 | — | отправитель лежит рядом, в той же структуре: закрыться канал не может
 channel | src/session/project/places/leftovers.rs | recv_timeout | 1 | — | «не ответили» и «ответить некому» здесь одно и то же «работу в файле не нашли»: копию тогда берегут
