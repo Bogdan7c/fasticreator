@@ -67,8 +67,8 @@ pub(super) fn note_deed(deed: &Deed) {
         Deed::Remove { .. } => note("shelf.remove"),
         Deed::Import { .. } => note("shelf.import"),
         Deed::Export { .. } => note("shelf.export"),
-        // На полку таблица цвета не ложится: в проект её положит следующая правка.
-        Deed::ReadTable { .. } | Deed::Panic => {}
+        // На полку таблица цвета не ложится: в проект её положит следующая правка. Пустую папку шаблонов заводят, чтобы человек положил в неё файлы.
+        Deed::ReadTable { .. } | Deed::PrepareTemplatesFolder | Deed::Panic => {}
     }
 }
 

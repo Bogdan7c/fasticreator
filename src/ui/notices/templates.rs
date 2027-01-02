@@ -61,8 +61,13 @@ pub(crate) fn template_not_changed(why: &NotDone) -> String {
     }
 }
 
-pub(crate) fn folder_not_made(error: &std::io::Error) -> String {
-    format!("The templates folder could not be made: {error}.")
+pub(crate) fn folder_not_made(why: &NotDone) -> String {
+    match why {
+        NotDone::NotWritten { why, .. } => {
+            format!("The templates folder could not be made: {why}.")
+        }
+        why => not_done(why),
+    }
 }
 
 pub(crate) fn templates_unreadable(problem: &str) -> String {

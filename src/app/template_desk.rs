@@ -69,16 +69,12 @@ impl EditorApp {
     }
 
     pub(super) fn open_template_folder(&mut self) {
-        let Some(folder) = self.shelves.home().templates_folder() else {
+        if self.shelves.home().templates_folder().is_none() {
             return self.state.notify(notices::NO_TEMPLATES);
-        };
-        let folder = folder.to_owned();
-        // Пока шаблонов нет, нет и папки, а класть файлы человеку уже надо куда-то.
-        if let Err(error) = std::fs::create_dir_all(&folder) {
-            let text = notices::folder_not_made(&error);
-            return self.state.notify(text);
         }
-        self.show_folder(&folder);
+        // Пока шаблонов нет, нет и папки, а класть файлы человеку уже надо куда-то. Заводит её хозяин полок своим потоком, а проводник
+        // покажет ответ.
+        self.ask_shelf(Deed::PrepareTemplatesFolder, Awaited::TemplatesFolder);
     }
 
     /// Выделенная графика: клип и что он показывает.
