@@ -68,14 +68,14 @@ fn whole(root: &Path, request: &Request, video_block: VideoBlock) -> Result<()> 
         budgets_tool(root)?;
     }
     language::run(root, Purpose::Compare)?;
-    // Нужны настоящие именованные каналы и права файлов, а на чужой машине это ещё и слишком долго.
-    if cfg!(target_os = "linux") && matches!(video_block, VideoBlock::Present) {
-        every_fault(root)?;
-    }
     let lint = ["clippy", "--workspace", "--locked"];
     cargo(root, lint, &["--all-targets", "--", "-D", "warnings"])?;
     // Тесты включают признаки чтения видеопамяти и прячут мёртвый код обычной сборки.
     cargo(root, lint, &["--", "-D", "warnings"])?;
+    // Нужны настоящие именованные каналы и права файлов, а на чужой машине это ещё и слишком долго.
+    if cfg!(target_os = "linux") && matches!(video_block, VideoBlock::Present) {
+        every_fault(root)?;
+    }
     let parallel = Parallel {
         jobs: request.jobs,
         app_parts: request.app_parts,
