@@ -7,7 +7,10 @@ use crate::{
     session::project::{FileChoice, SafePlaces},
     ui::confirm::{CopyAnswer, HomelessAnswer},
 };
-use document::disk::watched::{Watched, unwatched};
+use document::{
+    disk::watched::{Watched, unwatched},
+    file_lock::{FileLock, NoLock},
+};
 use std::{
     fmt::Write as _,
     path::Path,
@@ -589,14 +592,21 @@ impl Stage {
                 .is_some_and(|plan| plan.fault == Fault::Silent)
     }
 
-    /// Самое позднее, что лежит на диске: в файле или в копии.
-    fn best_on_disk(&self) -> usize {
+    /// Все проекты и копии на диске.
+    fn projects(&self) -> Vec<PathBuf> {
         let folders = ["films", "own/Unsaved projects"];
         let files = folders
             .iter()
             .filter_map(|name| fs::read_dir(self.folder.file(name)).ok());
         let paths = files.flatten().map(|entry| entry.unwrap().path());
-        let works = paths.filter(|path| path.extension().is_some_and(|kind| kind == "fcreator"));
+        paths
+            .filter(|path| path.extension().is_some_and(|kind| kind == "fcreator"))
+            .collect()
+    }
+
+    /// Самое позднее, что лежит на диске: в файле или в копии.
+    fn best_on_disk(&self) -> usize {
+        let works = self.projects().into_iter();
         works
             .filter_map(|path| own_work_at(&path))
             .max()
@@ -631,6 +641,16 @@ impl Stage {
         self.places.wait_until_tidied();
         if let Some(app) = self.app.take() {
             app.controller.home().wait_until_tidy();
+        }
+        self.locks_are_let_go();
+    }
+
+    /// Процесс отпускает замки вместе с собой, а здесь поток, который держал молчащий диск, доживает ещё мгновение, и следующий запуск принял бы копию за чужую.
+    fn locks_are_let_go(&self) {
+        let until = Instant::now() + ANSWERS_WITHIN;
+        let is_taken = |path: &PathBuf| matches!(FileLock::take(path), Err(NoLock::Taken));
+        while unwatched(|| self.projects().iter().any(is_taken)) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(1));
         }
     }
 
