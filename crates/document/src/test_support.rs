@@ -13,6 +13,15 @@ pub fn clip_searches() -> u64 {
     crate::model::labour::searches()
 }
 
+/// Полный путь на любой системе: `full_path("/films/a.mp4")` в Linux и есть он, а в Windows это тот же путь на нынешнем диске.
+///
+/// Путь от корня без буквы диска Windows полным не считает, и проверка прав честно отвечает на него `NotAbsolute`. Поэтому путь,
+/// который пойдёт в права или на диск, проверки не пишут буквально.
+pub fn full_path(rooted: &str) -> String {
+    let full = std::path::absolute(rooted).expect("путь проверки не пуст");
+    full.display().to_string()
+}
+
 pub mod chains;
 mod direct_edits;
 mod viewer;
