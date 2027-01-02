@@ -3,6 +3,7 @@ use super::*;
 use crate::preferences::touched::Touched;
 use crate::{
     app::{
+        asleep::OnDemand,
         editing_tests::{Window, seconds},
         sound_tests::add_sound,
         transcript_tests::{say, window},
@@ -75,6 +76,7 @@ fn playhead(window: &mut Window) -> f64 {
 fn a_pause_is_heard_shortened_and_returned() {
     let (mut window, _) = heard();
     let music = add_sound(&mut window, "/media/song.mp3");
+    waits_for_the_rest(&mut window);
     let music_ends = |window: &mut Window| {
         let track = window.app().document().track(music).unwrap();
         track.clips().last().unwrap().end()
@@ -116,15 +118,19 @@ fn a_pause_is_heard_shortened_and_returned() {
         &window,
         "Shortened 1 place: the video is 1.7 s shorter."
     ));
+    waits_for_the_rest(&mut window);
     assert!(!is_shown(&window, "Pause 0"), "второй раз не предлагают");
     assert!(is_shown(&window, "Removed 1.7 s"));
     assert!(!is_enabled(&window, "Shorten"));
 
     window.press(Modifiers::CTRL, Key::Z);
     assert_eq!(video(&mut window), [(0.0, 8.0)]);
+    waits_for_the_rest(&mut window);
     window.click("Shorten");
+    waits_for_the_rest(&mut window);
     window.click("Removed 1.7 s");
     assert_eq!(video(&mut window), [(0.0, 8.0)]);
+    waits_for_the_rest(&mut window);
     assert!(is_shown(&window, "Pause 2.0 s"));
 }
 
@@ -178,6 +184,7 @@ fn listening_ends_by_itself() {
         .apply_actions(vec![EditorAction::Command(mute)]);
     is_over(&mut window);
 
+    waits_for_the_rest(&mut window);
     listen(&mut window);
     window.click("Done");
     window.settle();
@@ -250,6 +257,20 @@ fn hesitations_are_found_when_asked() {
     assert_eq!(video(&mut window), [(0.0, 3.267), (3.267, 6.5)]);
 }
 
+/// Клип сдвигают по его же файлу: звучит уже другое место.
+fn trim_the_voice(app: &mut EditorApp) {
+    let clip = app
+        .document()
+        .clips_everywhere()
+        .find(|clip| clip.stream() == crate::model::media::MediaKind::Audio);
+    let clip = clip.unwrap().id();
+    app.changed_by(EditorCommand::TrimClip {
+        clip,
+        edge: crate::model::project::ClipEdge::End,
+        at: seconds(6.0),
+    });
+}
+
 /// Монтаж удлинили, а служба об этом ещё не знает: диск задумался. Новое место не выдают за тишину и не вырезают, пока его не расслышат.
 #[test]
 fn a_fresh_edit_waits_until_it_is_heard() {
@@ -259,17 +280,7 @@ fn a_fresh_edit_waits_until_it_is_heard() {
     speech.state().is_stuck = true;
     let revision = {
         let app = window.app();
-        // Клип сдвигают по его же файлу: звучит уже другое место.
-        let clip = app
-            .document()
-            .clips_everywhere()
-            .find(|clip| clip.stream() == crate::model::media::MediaKind::Audio);
-        let clip = clip.unwrap().id();
-        app.changed_by(EditorCommand::TrimClip {
-            clip,
-            edge: crate::model::project::ClipEdge::End,
-            at: seconds(6.0),
-        });
+        trim_the_voice(app);
         // Кнопку показали до правки, а нажали после.
         app.apply_gaps_action(GapsAction::Shorten);
         assert_eq!(
@@ -284,6 +295,28 @@ fn a_fresh_edit_waits_until_it_is_heard() {
     speech.state().is_stuck = false;
     waits_for_the_rest(&mut window);
     assert!(is_enabled(&window, "Shorten"));
+}
+
+/// Пока правку не расслышали, пауз нет. Окно тем временем уснуло, и вернуть их на экран должна служба: сам человек к нему уже не прикоснётся.
+#[test]
+fn an_edit_heard_at_last_wakes_the_window() {
+    let (mut window, speech) = heard();
+    window.click("Pauses");
+    speech.state().is_stuck = true;
+    trim_the_voice(window.app());
+    window.settle();
+    let is_found = |app: &EditorApp| !app.gaps.found.open.is_empty();
+    let context = window.harness.ctx.clone();
+    let lived = context.input(|input| input.time);
+    let app = window.app();
+    let mut frames = OnDemand::of(&context, app, lived);
+    frames.rest(app);
+    assert!(!is_found(app));
+    speech.state().is_stuck = false;
+    while !is_found(app) {
+        frames.next(app, "пауз после правки");
+    }
+    frames.rest(app);
 }
 
 /// Нерасслышанное не выдаётся за паузу, а гигабайты без просьбы не качаются.

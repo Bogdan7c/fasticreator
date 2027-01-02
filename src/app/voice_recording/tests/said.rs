@@ -2,7 +2,8 @@
 use crate::{
     app::{
         Closing, EditorApp,
-        close::tests::{closes_unseen, opened, waits_unseen},
+        asleep::Calls,
+        close::tests::{closes_unseen, opened},
         editing_tests::{PATIENCE, Window, seconds},
     },
     model::project::{Clip, TrackKind},
@@ -85,6 +86,8 @@ impl Drop for Talker {
 /// Окно с проектом в файле и говорящий перед ним.
 struct Stage {
     window: Window,
+    /// Чем будят цикл событий, пока кадров нет: по часам за закрытием не следит никто.
+    calls: Calls,
     film: PathBuf,
     talker: Talker,
     _folder: TempDir,
@@ -93,12 +96,14 @@ struct Stage {
 impl Stage {
     fn new(name: &str, countdown: u32) -> Self {
         let folder = TempDir::new(name);
-        let (mut window, film) = opened(&folder);
+        let (mut window, film, calls) = opened(&folder);
         let app = window.app();
         app.data_folder = Some(folder.file("personal"));
         let talker = Talker::at(app, countdown);
+        talker.stand.calls(calls.bell());
         Self {
             window,
+            calls,
             film,
             talker,
             _folder: folder,
@@ -161,7 +166,7 @@ fn what_was_said_without_a_single_frame_is_a_take() {
         assert!(stage.talker.says(said));
         let app = stage.window.app();
         assert_ne!(app.close_is_asked(), Closing::PersonDecides, "{note}");
-        closes_unseen(app);
+        closes_unseen(app, &stage.calls);
         stage.all_is_kept();
         let spoken = said as f64 / 1000.0 - f64::from(countdown);
         if spoken <= 0.0 {
@@ -235,11 +240,7 @@ fn a_silent_disk_is_left_for_the_spare_folder_before_the_window_closes() {
     stage.talker.says(1300);
     let app = stage.window.app();
     assert_eq!(app.close_is_asked(), Closing::Underway);
-    let until = Instant::now() + PATIENCE;
-    while app.follow_closing() != Closing::Done {
-        assert!(Instant::now() < until, "окно не закрылось");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    closes_unseen(app, &stage.calls);
     stage.all_is_kept();
     assert!(!stage.voices_in_file().is_empty());
 }
@@ -254,7 +255,7 @@ fn a_window_never_takes_the_voice_away_by_itself() {
         stage.talker.says(7000);
         let app = stage.window.app();
         assert_eq!(app.close_is_asked(), Closing::Underway);
-        waits_unseen(app, Closing::PersonDecides);
+        stage.calls.close_up_to(app, Closing::PersonDecides);
         std::thread::sleep(PATIENT_FOR * 4);
         assert_eq!(
             app.follow_closing(),
@@ -266,11 +267,11 @@ fn a_window_never_takes_the_voice_away_by_itself() {
         harness.get_by_label_contains("7 s of it are not on the disk yet");
         if closes {
             stage.window.click(notices::WORKS_CLOSE_STOP);
-            closes_unseen(stage.window.app());
+            closes_unseen(stage.window.app(), &stage.calls);
             continue;
         }
         stage.talker.stand.disk.change(|own| own.hangs = false);
-        closes_unseen(stage.window.app());
+        closes_unseen(stage.window.app(), &stage.calls);
         stage.all_is_kept();
         let voices = stage.voices_in_file();
         assert!(

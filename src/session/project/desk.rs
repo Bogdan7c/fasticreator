@@ -25,11 +25,13 @@ pub use trouble::Urgency;
 
 use super::{ChosenFile, Leaving, Next, ProjectHome, Scribe, Told, Wanted, has_nothing_to_lose};
 use crate::{
+    engine::answering::Answering,
     model::{project::Project, settings::ProjectSettings},
     project_file::ProjectWriter,
     saving::{Autosaving, SafetyCopies},
 };
 use kernel::{Host, NoEdits, Parting, reasons};
+use media_engine::playback::Wake;
 use opening::Reader;
 pub use parting::Replacement;
 use parting::{Question, Waiting};
@@ -74,20 +76,16 @@ pub struct ProjectDesk {
 }
 
 impl ProjectDesk {
-    /// `writer` пишет файл по просьбе человека и по сроку.
+    /// `writer` пишет файл по просьбе человека и по сроку. `wake` зовут из чужих потоков, когда делу пора дальше: неподвижное окно само не посмотрит.
     pub fn new(
         host: &Host,
         home: &ProjectHome,
         writer: Box<dyn ProjectWriter>,
-        wake: impl Fn() + Send + 'static,
+        wake: Wake,
     ) -> std::io::Result<Self> {
         let (tell, told) = channel();
-        let tell = move |news| {
-            // Окно закрылось — рассказывать некому.
-            drop(tell.send(news));
-            // Неподвижное окно кадров не рисует, и без этого новость ждала бы мыши.
-            wake();
-        };
+        let telling = Answering::new(tell, wake.clone());
+        let tell = move |news| telling.answer(news);
         Ok(Self {
             scribe: Scribe::start(host.clone(), home.clone(), writer, tell)?,
             host: host.clone(),
@@ -101,7 +99,7 @@ impl ProjectDesk {
             to_take: None,
             after_write: None,
             to_open: None,
-            reader: Reader::default(),
+            reader: Reader::waking(wake),
             close_approved: false,
             parted_at: None,
             has_refused_to_save: false,
@@ -166,7 +164,8 @@ impl ProjectDesk {
         !self.has_no_scribe && self.scribe.is_busy()
     }
 
-    /// Нужен ли окну следующий кадр: дело ещё не кончено, а ждёт оно не человека.
+    /// Дело ещё не кончено, а ждёт оно не человека.
+    #[cfg(test)]
     pub fn is_waiting(&self) -> bool {
         self.after_write.is_some() || self.is_writing() || self.reader.is_reading()
     }
@@ -239,6 +238,8 @@ impl ProjectDesk {
                 Told::AllInFile(path) => events.push(SaveEvent::saved_for_person(path)),
                 Told::NotNext(why) => self.has_not_begun(why, person, events),
                 Told::StillWriting => events.push(SaveEvent::StillWriting),
+                // Спросят его о том же, что и всегда, в начале следующего обхода: для этого и разбудили.
+                Told::IsFree => {}
             }
         }
         if !is_writing {

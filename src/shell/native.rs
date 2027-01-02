@@ -1,5 +1,6 @@
 //! Bounded ApplicationHandler из pinned app_shell: startup, resize, compose, submit.
 //! egui-winit переводит ввод один раз; app разрешает close лишь после save/drain.
+use super::call::{Call, waker};
 use super::closing::{ClosingDeed, ClosingWatch};
 use super::desktop_theme::DesktopTheme;
 use super::wayland_drop::{DroppedPath, WaylandDrop};
@@ -27,6 +28,7 @@ enum NativeFrameOutcome {
 #[path = "gpu_tests.rs"]
 mod gpu_tests;
 use anyhow::{Context, Result};
+use media_engine::playback::Wake;
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -38,15 +40,6 @@ use winit::{
     platform::run_on_demand::EventLoopExtRunOnDemand,
     window::{UserAttentionType, Window, WindowId},
 };
-
-/// Просьба к циклу окна из другого потока.
-#[derive(Clone, Copy, Debug)]
-enum Call {
-    /// Перерисовать окно к этому моменту: приходит от egui и из рабочих потоков движка.
-    RepaintAt(Instant),
-    /// Система просит закончить. Кадра для этого не ждут: свёрнутому окну его могут и не дать.
-    EndOfWork,
-}
 
 /// Редактору нужна видеокарта, а она появляется только вместе с окном.
 type BuildEditor = Box<dyn FnOnce(GpuSession) -> Result<EditorApp>>;
@@ -69,6 +62,8 @@ struct WindowRuntime {
     // Clipboard использует borrowed Wayland display: уничтожается раньше окна/GPU.
     input: egui_winit::State,
     context: egui::Context,
+    /// Чем окно будят все остальные.
+    wake: Wake,
     renderer: Renderer,
     window: Arc<Window>,
     repaint_at: Option<Instant>,
@@ -142,13 +137,20 @@ impl WindowRuntime {
             Renderer::new(window.clone()).context("Не удалось запустить shared GPU renderer")?;
         let context = egui::Context::default();
         crate::theme::fonts::install(&context);
+        let to_loop = move |call| {
+            // Цикла событий уже нет только при закрытии: будить некого.
+            let _ = repaint.send_event(call);
+        };
         // Без этого спящее окно не узнало бы, что рабочий поток приготовил кадр.
-        context.set_request_repaint_callback(move |request| {
-            if let Some(at) = Instant::now().checked_add(request.delay) {
-                // Цикла событий уже нет только при закрытии: перерисовывать нечего.
-                let _ = repaint.send_event(Call::RepaintAt(at));
+        context.set_request_repaint_callback({
+            let to_loop = to_loop.clone();
+            move |request| {
+                if let Some(at) = Instant::now().checked_add(request.delay) {
+                    to_loop(Call::RepaintAt(at));
+                }
             }
         });
+        let wake = waker(&context, to_loop);
         let input = egui_winit::State::new(
             context.clone(),
             egui::ViewportId::ROOT,
@@ -158,16 +160,14 @@ impl WindowRuntime {
             Some(renderer.max_texture_side()),
         );
         window.request_redraw();
-        let wake_context = context.clone();
-        let file_drop =
-            WaylandDrop::listen(&window, Arc::new(move || wake_context.request_repaint()));
-        let wake_context = context.clone();
-        let desktop_theme = DesktopTheme::listen(Arc::new(move || wake_context.request_repaint()));
+        let file_drop = WaylandDrop::listen(&window, wake.clone());
+        let desktop_theme = DesktopTheme::listen(wake.clone());
         Ok(Self {
             file_drop,
             desktop_theme,
             window,
             renderer,
+            wake,
             context,
             input,
             repaint_at: None,
@@ -186,11 +186,10 @@ impl WindowRuntime {
 
     /// Доступ движка к видеокарте окна.
     fn gpu_session(&self) -> GpuSession {
-        let context = self.context.clone();
         GpuSession {
             gpu: self.renderer.gpu(),
             textures: self.renderer.textures(),
-            wake: Arc::new(move || context.request_repaint()),
+            wake: self.wake.clone(),
         }
     }
 
@@ -536,6 +535,8 @@ impl ApplicationHandler<Call> for NativeHost {
                     runtime.repaint_by(at);
                 }
             }
+            // Проснулся — этого довольно: дальше цикл сам дойдёт до `about_to_wait`.
+            Call::News => {}
             Call::EndOfWork => {
                 let farewell = self.editor.as_mut().map(EditorApp::end_by_system);
                 match (farewell, &mut self.runtime) {

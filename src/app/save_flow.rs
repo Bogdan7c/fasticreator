@@ -24,6 +24,7 @@ use crate::{
 };
 use kernel::{Host, View};
 use lost::LostFiles;
+use media_engine::playback::Wake;
 use protocol::Refusal;
 use std::path::{Path, PathBuf};
 
@@ -109,17 +110,17 @@ impl Person for AtWindow<'_> {
 }
 
 impl SaveFlow {
-    /// `writer` пишет файл, `picker` спрашивает его у человека.
+    /// `writer` пишет файл, `picker` спрашивает его у человека, `wake` будит окно, когда они ответили.
     pub fn new(
         host: &Host,
         home: &ProjectHome,
         writer: Box<dyn ProjectWriter>,
         picker: Box<dyn FilePicker>,
-        wake: impl Fn() + Send + 'static,
+        wake: Wake,
     ) -> std::io::Result<Self> {
         Ok(Self {
-            desk: ProjectDesk::new(host, home, writer, wake)?,
-            dialogs: FileDialogs::new(picker),
+            desk: ProjectDesk::new(host, home, writer, wake.clone())?,
+            dialogs: FileDialogs::new(picker, wake),
             picked: None,
             lost: LostFiles::default(),
         })
@@ -185,7 +186,7 @@ impl SaveFlow {
 
     /// Диалоги показывает настоящее окно: до его появления привязывать их не к чему.
     pub fn use_picker(&mut self, picker: Box<dyn FilePicker>) {
-        self.dialogs = FileDialogs::new(picker);
+        self.dialogs.use_picker(picker);
     }
 
     /// О каком действии стол спрашивает человека. `None` — вопроса нет.
@@ -238,7 +239,8 @@ impl SaveFlow {
         self.desk.is_writing()
     }
 
-    /// Нужен ли окну следующий кадр.
+    /// Дело ещё не кончено, а ждёт оно не человека.
+    #[cfg(test)]
     pub fn is_waiting(&self) -> bool {
         self.desk.is_waiting()
     }

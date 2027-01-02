@@ -1,7 +1,10 @@
 //! Беды во время записи: сказанное встаёт туда, где его говорили, или остаётся файлом, и человек об этом знает.
 use super::*;
 use crate::{
-    app::window_variants_tests::{neighbour_of, removal},
+    app::{
+        asleep::OnDemand,
+        window_variants_tests::{neighbour_of, removal},
+    },
     editor::EditorAction,
     preferences::VoiceSettings,
     session::services::media::fake::thrown,
@@ -589,4 +592,31 @@ fn a_recording_that_was_cut_off_is_offered_and_restored() {
             sources.any(|own| own.name().starts_with("Voice 1"))
         });
     }
+}
+
+/// Дубль дописали, когда окно давно уснуло. По часам оно на диск не смотрит: о готовом файле говорит сама запись.
+#[test]
+fn a_take_saved_at_last_wakes_the_window() {
+    let mut booth = Booth::new();
+    let (opened, started) = booth.roll();
+    booth.speak(1.0, 0.5);
+    booth.microphone.state().holds_on = true;
+    let take = booth.take(opened, started - opened + 1.0);
+    let app = booth.window.app();
+    app.last_work.ends_within(Duration::ZERO);
+    app.keep_voice_take_now();
+    assert_eq!(app.leaving_voices.len(), 1);
+
+    let (context, lived) = (booth.window.harness.ctx.clone(), booth.now());
+    let mut frames = OnDemand::of(&context, booth.window.app(), lived);
+    frames.rest(booth.window.app());
+    booth.microphone.state().holds_on = false;
+    booth.microphone.state().phase = RecordingPhase::Finished(take);
+    // Так о готовом файле говорит настоящая запись.
+    context.request_repaint();
+    while !booth.window.app().leaving_voices.is_empty() {
+        frames.next(booth.window.app(), "дубля, который дописан");
+    }
+    assert_eq!(booth.voices().len(), 1);
+    frames.rest(booth.window.app());
 }

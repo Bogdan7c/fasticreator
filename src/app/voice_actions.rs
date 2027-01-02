@@ -191,7 +191,7 @@ impl EditorApp {
         while self.unsaved_voice().is_some() && Instant::now() < until {
             std::thread::sleep(LOOKS_EVERY);
         }
-        self.settle_leaving_voices();
+        self.follow_leaving_voices();
     }
 
     fn place_voice_now(&mut self, until: Instant) {
@@ -283,7 +283,7 @@ impl EditorApp {
         {
             self.halt_voice_without_right();
         }
-        self.follow_leaving_voices(context);
+        self.follow_leaving_voices();
         self.advance_voice(context);
         self.state.microphone_is_open = self.is_microphone_open();
     }

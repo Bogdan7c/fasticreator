@@ -280,8 +280,7 @@ pub mod fake {
     impl VoiceInput for StandMicrophone {
         fn start(&mut self, order: VoiceOrder, cutoff: Cutoff) -> Box<dyn VoiceRun> {
             let VoiceOrder { folders, rules } = order;
-            let wake: Wake = Arc::new(|| {});
-            Box::new(Self::start(self, folders, rules, cutoff, wake))
+            Box::new(Self::start(self, folders, rules, cutoff))
         }
     }
 

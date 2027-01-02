@@ -9,11 +9,13 @@
 //! беречь.
 mod fall;
 mod next;
+mod unfinished;
 
 pub use next::NotNext;
 
 use fall::Deed;
 use next::Waiting;
+use unfinished::Unfinished;
 
 use super::{
     PLACE_ANSWERS_WITHIN,
@@ -36,7 +38,6 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
         mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
     thread::JoinHandle,
@@ -69,6 +70,9 @@ pub enum Told {
     NotNext(NotNext),
     /// Прежняя запись держит просьбу дольше, чем положено. Отпустит её диск — запись начнётся.
     StillWriting,
+    /// Писаря застали занятым, и дело, которое его занимало, кончилось: пора спросить снова. Остальные слова о деле приходят раньше, чем он освободится, и разбуженный
+    /// ими застал бы его занятым.
+    IsFree,
 }
 
 /// Чем кончилась запись. Проект за это время могли и сменить: тогда ответ не о нынешнем.
@@ -109,8 +113,7 @@ pub struct Scribe {
     /// `None` — писарь уже заканчивает.
     jobs: Option<Sender<Job>>,
     thread: Option<JoinHandle<()>>,
-    /// Сколько дел взято и ещё не рассказано, чем они кончились.
-    unfinished: Arc<AtomicUsize>,
+    unfinished: Arc<Unfinished>,
     waiting: Waiting,
 }
 
@@ -123,7 +126,7 @@ impl Scribe {
         tell: impl FnMut(Told) + Send + 'static,
     ) -> std::io::Result<Self> {
         let (jobs, asked) = channel();
-        let (unfinished, waiting) = (Arc::<AtomicUsize>::default(), Waiting::default());
+        let (unfinished, waiting) = (Arc::<Unfinished>::default(), Waiting::default());
         let desk = Desk {
             unfinished: unfinished.clone(),
             hand: Hand {
@@ -154,32 +157,32 @@ impl Scribe {
 
     /// Отдаёт начатую запись. Двух сразу у проекта не бывает, поэтому очередь не растёт.
     pub fn write(&self, saving: Saving, reason: SaveReason) {
-        self.unfinished.fetch_add(1, Ordering::AcqRel);
+        self.unfinished.begins();
         self.send(Job::Write(Box::new(saving), reason));
     }
 
     /// Отдаёт просьбу, которая ждёт конца нынешней записи. Дальше окно ей не нужно.
     pub fn save_next(&self, next: NextSave) {
-        self.unfinished.fetch_add(1, Ordering::AcqRel);
+        self.unfinished.begins();
         self.waiting.begins();
         self.send(Job::SaveNext(Box::new(next)));
     }
 
     /// Проверяет, не прошла ли беда с файлом. Не прошла — расскажет о ней.
     pub fn look_again(&self) {
-        self.unfinished.fetch_add(1, Ordering::AcqRel);
+        self.unfinished.begins();
         self.send(Job::LookAgain);
     }
 
     /// Кладёт нынешнюю работу копией в сторону и рассказывает, где она.
     pub fn put_aside(&self) {
-        self.unfinished.fetch_add(1, Ordering::AcqRel);
+        self.unfinished.begins();
         self.send(Job::PutAside);
     }
 
-    /// Осталось ли что-нибудь, о чём ещё не рассказали. Ядро узнаёт о конце записи мгновением раньше.
+    /// Осталось ли что-нибудь, о чём ещё не рассказали. Ядро узнаёт о конце записи мгновением раньше. Ответил «да» — потом скажет [`Told::IsFree`].
     pub fn is_busy(&self) -> bool {
-        self.unfinished.load(Ordering::Acquire) > 0
+        self.unfinished.is_busy()
     }
 
     /// Сохранять ли проект самому и как часто. Срок действует сразу, а отсчёт при этом не начинается заново.
@@ -204,20 +207,20 @@ impl Scribe {
     /// Вышел срок страховочной копии.
     #[cfg(test)]
     pub fn copy_is_due(&self) {
-        self.unfinished.fetch_add(1, Ordering::AcqRel);
+        self.unfinished.begins();
         self.send(Job::CopyIsDue);
     }
 
     /// Потока не стало, а окно об этом не просило. Отвечать на взятое теперь некому.
     #[cfg(test)]
     pub fn vanishes(&self) {
-        self.unfinished.fetch_add(1, Ordering::AcqRel);
+        self.unfinished.begins();
         self.send(Job::Vanish);
     }
 
     #[cfg(test)]
     pub fn time_is_up(&self) {
-        self.unfinished.fetch_add(1, Ordering::AcqRel);
+        self.unfinished.begins();
         self.send(Job::TimeIsUp);
     }
 
@@ -273,7 +276,7 @@ impl Hand {
 
 /// То, что лежит у писаря на столе.
 struct Desk {
-    unfinished: Arc<AtomicUsize>,
+    unfinished: Arc<Unfinished>,
     hand: Hand,
     host: Host,
     home: ProjectHome,
@@ -363,7 +366,7 @@ impl Desk {
                     let left = self.left(&mut period, Instant::now());
                     // Сперва файл: что легло в него, в копии уже не нуждается.
                     if left.until_autosave.is_some_and(|left| left.is_zero()) {
-                        self.unfinished.fetch_add(1, Ordering::AcqRel);
+                        self.unfinished.begins();
                         self.deed = Some(Deed::Look);
                         self.save_itself();
                         self.has_told();

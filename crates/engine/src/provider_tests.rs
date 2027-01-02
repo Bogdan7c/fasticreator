@@ -75,6 +75,7 @@ fn a_fallen_thread_leaves_nobody_waiting() {
         reading: Reading::default(),
         active: HashMap::from([(awaited, Arc::default())]),
         immediate: Vec::new(),
+        wake: Arc::new(|| {}),
     };
     let mut told = Vec::new();
     provider.drain(MediaClock::ZERO, &mut told);
@@ -313,4 +314,117 @@ fn missing_and_broken_files_name_the_reason() {
     assert_eq!(failure(without_file), MediaFailure::SourceMissing);
     let broken = ResolvedMediaSource::new(MediaId::from_value(2)).with_asset_path(not_media);
     assert_eq!(failure(broken), MediaFailure::DecodeFailed);
+}
+
+/// Служба, которой отвечает `work`, и побудки, которые она раздала.
+fn served_by(
+    work: impl FnOnce(mpsc::Receiver<Job>, &Replies) + Send + 'static,
+) -> (MediaService, mpsc::Receiver<()>) {
+    let (wake, woken) = mpsc::channel();
+    let wake = Arc::new(move || {
+        // Проверка кончилась раньше потока.
+        let _ = wake.send(());
+    });
+    let provider = EngineMediaProvider::served_by(wake, work).unwrap();
+    (MediaService::new(Box::new(provider)), woken)
+}
+
+fn any_picture() -> MediaIntent {
+    MediaIntent::Thumbnail {
+        source: ResolvedMediaSource::new(MediaId::from_value(1)),
+        at: Time::ZERO,
+        size: FrameSize::new(16, 9).unwrap(),
+    }
+}
+
+/// Спит, пока не разбудят, и только тогда смотрит, что пришло. Так живёт окно.
+fn told_when_woken(service: &mut MediaService, woken: &mpsc::Receiver<()>) -> Vec<MediaEvent> {
+    let mut told = Vec::new();
+    while told.is_empty() {
+        woken
+            .recv_timeout(PATIENCE)
+            .expect("событие есть, а окно не разбудили");
+        service.pump_into(MediaClock::ZERO, &mut told);
+    }
+    told
+}
+
+fn why(event: &MediaEvent) -> Option<(RequestId, MediaFailure)> {
+    match event {
+        MediaEvent::Failed { request, error } => Some((*request, *error)),
+        _ => None,
+    }
+}
+
+/// Просьбу отменили, а поток о ней ещё и не слышал: об отмене окно узнаёт не от него.
+#[test]
+fn a_cancelled_request_wakes_the_window() {
+    let (release, is_released) = mpsc::channel::<()>();
+    let (mut service, woken) = served_by(move |jobs, _| {
+        // Поток занят другим до самого конца.
+        let _ = is_released.recv();
+        drop(jobs);
+    });
+    let request = service.submit(any_picture(), MediaClock::ZERO).unwrap();
+    assert!(woken.try_recv().is_err(), "ещё ничего не случилось");
+    service
+        .cancel_out_of_view(request, MediaClock::ZERO)
+        .unwrap();
+    let told = told_when_woken(&mut service, &woken);
+    assert!(matches!(told[..], [MediaEvent::Cancelled { request: own, .. }] if own == request));
+    drop(release);
+}
+
+/// Файл, на котором разбор падает, остаётся без картинки. Остальные — нет.
+#[test]
+fn a_file_that_crashes_the_reader_does_not_stop_the_rest() {
+    let (mut service, woken) = served_by(|jobs, replies| {
+        for (turn, job) in jobs.iter().enumerate() {
+            let ended = replies.answer(&job, || match turn {
+                0 => std::panic::resume_unwind(Box::new("файл уронил разбор")),
+                _ => Err(EngineError::SourceMissing(Default::default())),
+            });
+            assert!((ended == Ended::Fallen) == (turn == 0));
+        }
+    });
+    for wanted in [MediaFailure::DecodeFailed, MediaFailure::SourceMissing] {
+        let request = service.submit(any_picture(), MediaClock::ZERO).unwrap();
+        let told = told_when_woken(&mut service, &woken);
+        assert_eq!(
+            told.iter().map(why).collect::<Vec<_>>(),
+            [Some((request, wanted))]
+        );
+    }
+}
+
+/// Потока не стало посреди дела. Ждать нечего ни тем, кого он уже взял, ни тем, кто придёт после.
+#[test]
+fn a_reader_that_is_gone_ends_every_wait() {
+    let (go, may_fall) = mpsc::channel::<()>();
+    let (mut service, woken) = served_by(move |jobs, _| {
+        let _held = jobs.recv();
+        let _ = may_fall.recv();
+        std::panic::resume_unwind(Box::new("поток упал"));
+    });
+    let clock = MediaClock::ZERO;
+    let mut asked = [(), ()].map(|()| service.submit(any_picture(), clock).unwrap());
+    go.send(()).unwrap();
+    let mut told: Vec<_> = told_when_woken(&mut service, &woken)
+        .iter()
+        .map(|event| why(event).unwrap())
+        .collect();
+    told.sort_by_key(|(request, _)| *request);
+    asked.sort();
+    assert_eq!(
+        told,
+        asked.map(|request| (request, MediaFailure::ProviderUnavailable))
+    );
+    while woken.try_recv().is_ok() {}
+    let late = service.submit(any_picture(), clock).unwrap();
+    let told = told_when_woken(&mut service, &woken);
+    assert_eq!(
+        why(&told[0]),
+        Some((late, MediaFailure::ProviderUnavailable))
+    );
+    assert!(service.is_idle());
 }

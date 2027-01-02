@@ -11,6 +11,7 @@ use super::{
 use crate::{
     app::{
         Closing,
+        asleep::Calls,
         close::{CloseState, tests::opened},
         random_edits_tests::{Dice, side_by_side},
         voice_recording::tests::said::Talker,
@@ -131,6 +132,8 @@ struct Lived {
 
 struct Room {
     bench: Bench,
+    /// Чем будят цикл событий, пока окно закрывают без кадров.
+    calls: Calls,
     program: Program,
     asking: Vec<JoinHandle<Client>>,
     talker: Talker,
@@ -144,16 +147,18 @@ struct Room {
 impl Room {
     fn new(countdown: u32) -> Self {
         let folder = TempDir::new("said-life");
-        let (window, _) = opened(&folder);
+        let (window, _, calls) = opened(&folder);
         let mut bench = Bench::around(window);
         let app = bench.window.app();
         app.data_folder = Some(folder.file("personal"));
         app.change_settings(|own| own.voice.seen_within_seconds = 30);
         let talker = Talker::at(app, countdown);
+        talker.stand.calls(calls.bell());
         let grants = voice_grants(folder.path(), &[Right::Microphone]);
         let program = program(&mut bench, "Helper", grants);
         Self {
             bench,
+            calls,
             program,
             asking: Vec::new(),
             talker,
@@ -340,17 +345,10 @@ impl Room {
 
     /// Закрывают окно. Зовут человека — он остаётся, а не позвали — окно уходит само.
     fn closes(&mut self) {
-        let mut closing = self.app().close_is_asked();
-        let until = Instant::now() + PATIENCE;
-        while closing == Closing::Underway {
-            assert!(
-                Instant::now() < until,
-                "окно не закрылось и никого не позвало"
-            );
-            std::thread::sleep(Duration::from_millis(5));
-            closing = self.app().follow_closing();
-        }
-        if closing == Closing::Done {
+        let app = self.bench.window.app();
+        let _ = app.close_is_asked();
+        let decided = |closing| closing != Closing::Underway;
+        if self.calls.close_until(app, decided) == Closing::Done {
             return;
         }
         // Вопроса может и не быть: пока его рисуют, ждать становится нечего.

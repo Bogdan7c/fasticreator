@@ -714,3 +714,35 @@ pub(super) fn spoken(shelf: &Shelf, samples: &[f32]) -> Draft {
 pub(super) fn sound_in(path: &Path) -> Vec<u8> {
     std::fs::read(path).unwrap()[56..].to_vec()
 }
+
+/// Окно не спрашивает, дописан ли дубль: о каждой перемене говорит сама запись. Сперва закрыт микрофон, потом готов файл, и разбуженный видит это сразу.
+#[test]
+fn every_turn_of_a_recording_wakes_the_one_who_waits() {
+    let home = scratch("woken");
+    let recorder = Arc::new(OnceLock::<Recorder>::new());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let wake: Wake = Arc::new({
+        let (recorder, seen) = (recorder.clone(), seen.clone());
+        move || {
+            // Первая новость могла опередить саму проверку.
+            if let Some(recorder) = recorder.get() {
+                let now = (is_over(&recorder.phase()), recorder.is_microphone_open());
+                seen.lock().unwrap().push(now);
+            }
+        }
+    });
+    let place = (folders(&home), Arc::new(RealDisk) as Arc<_>);
+    let source = steady(1.0, Instant::now());
+    let started = Recorder::start_with(place, RULES, (Cutoff::never(), wake), source);
+    let recorder = recorder.get_or_init(|| started);
+    wait_for(recorder, |phase| *phase == RecordingPhase::Recording);
+    recorder.finish();
+    take_of(recorder);
+    let patience = Instant::now() + Duration::from_secs(10);
+    let closed_then_written = [(false, false), (true, false)];
+    while !seen.lock().unwrap().ends_with(&closed_then_written) {
+        assert!(Instant::now() < patience, "{:?}", seen.lock().unwrap());
+        sleep(Duration::from_millis(2));
+    }
+    std::fs::remove_dir_all(home).unwrap();
+}

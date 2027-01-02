@@ -247,6 +247,8 @@ struct Microphone {
 pub struct StandMicrophone {
     microphone: Arc<(Mutex<Microphone>, Condvar)>,
     pub disk: BadDisk,
+    /// Кому запись говорит о переменах. Никто не слушает — новости никому не нужны.
+    bell: Arc<Mutex<Option<Wake>>>,
     /// Терпение из настроек проверкам ни к чему: молчащий диск здесь ждут столько.
     patience: Option<Duration>,
 }
@@ -273,18 +275,24 @@ impl StandMicrophone {
         }
     }
 
+    /// Дальше о переменах говорят сюда.
+    pub fn calls(&self, bell: Wake) {
+        *self.bell.lock().unwrap() = Some(bell);
+    }
+
     pub fn start(
         &self,
         folders: TakeFolders,
         mut rules: RecordingRules,
         cutoff: Cutoff,
-        wake: Wake,
     ) -> Recorder {
         if let Some(patience) = self.patience {
             rules.disk_answers_within = patience;
             rules.confirm_every = patience / 4;
         }
         let own = self.clone();
+        let bell = self.bell.lock().unwrap().clone();
+        let wake = bell.unwrap_or_else(|| Arc::new(|| {}));
         let place = (folders, Arc::new(self.disk.clone()) as Arc<dyn Disk>);
         Recorder::start_with(place, rules, (cutoff, wake), move |maker| own.opens(&maker))
     }
