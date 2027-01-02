@@ -4,9 +4,13 @@
 //! Такой файл остаётся, когда программа упала, систему выключили или диск не дал дописать. Сказанное в нём цело. В проект он сам не ложится: вернуть его или нет, решает человек, а
 //! возвращённый ввозят, как любой файл.
 //!
+//! Имя у файла бывает и постоянное: его дописали, а в сохранённый проект дубль не попал. Об этом говорит отметка рядом. Стоит он в файле того проекта, для которого записывали, — отметку убирают
+//! молча: прошлый запуск просто не успел.
+//!
 //! Под рабочим именем файл мог попасть и на монтаж: имя ему сменить не дали. Такой уже не потерян: его не предлагают, не переименовывают и не убирают, пока его держит открытый проект.
 use crate::{
     model::{knowledge::Knowledge, project::Project},
+    session::project::{PLACE_ANSWERS_WITHIN, is_in_project_file},
     session::works::{
         craft::{About, Asking, Craft, Described, Inputs, Made, Occupation, Ordered, SignsOfLife},
         tools::Memory,
@@ -18,7 +22,8 @@ use media_engine::{
     error::EngineError,
     recording::{
         Discarded, KnownRecording, LastWord, RecordingSign, Renamed, Unfinished, discard,
-        is_same_file, is_unfinished_name, look_for_unfinished, restore, set_aside,
+        is_recording_name, is_same_file, is_settled, look_for_unfinished, project_of, restore,
+        set_aside,
     },
 };
 use operations::reasons::MEDIA_IN_USE;
@@ -90,10 +95,10 @@ pub fn restored_in(told: Option<&Value>) -> Option<ShownVoice> {
 struct InUse(BTreeSet<PathBuf>);
 
 impl InUse {
-    /// Незаконченные, которые он держит в этот самый миг: с обычными файлами сличать их незачем. Снимок из просьбы не годится: пока она ждала, запись могли положить на монтаж.
-    fn unfinished_now(underway: &Underway<'_>) -> Self {
+    /// Записи голоса, которые он держит в этот самый миг: с остальными файлами сличать их незачем. Снимок из просьбы не годится: пока она ждала, запись могли положить на монтаж.
+    fn recordings_now(underway: &Underway<'_>) -> Self {
         let Self(files) = Self::any_now(underway);
-        let files = files.into_iter().filter(|file| is_unfinished_name(file));
+        let files = files.into_iter().filter(|file| is_recording_name(file));
         Self(files.collect())
     }
 
@@ -145,7 +150,7 @@ impl Craft for FindUnfinished {
     fn described(&self) -> Described {
         Described {
             id: FIND,
-            summary: "Ищет в этих папках записи голоса, которые никто не дописал: программа упала или погас свет. Идущую прямо сейчас и ту, что уже стоит в открытом проекте, не называет, папки \
+            summary: "Ищет в этих папках записи голоса, которые никто не дописал или не сохранил в проекте: программа упала или погас свет. Идущую прямо сейчас и ту, что уже стоит в открытом проекте, не называет, папки \
                       нет — нет и записей. Итог — `found`, последние первыми: `file`, его примета `sign`, сколько в нём `seconds` звука и `written_at`. `look_again_in` — через сколько секунд спросить ещё раз: диск замков не умеет, а в какой-то файл писали недавно, и идёт эта запись или брошена, скажет только \
                       время. Файлов не меняет: обычной запись делает `voice.restore`, \
                       а убирает `voice.discard`.",
@@ -188,8 +193,10 @@ impl Craft for FindUnfinished {
             found.extend(own.found);
         }
         // О проекте спрашивают последним: поиск по диску долгий.
-        let in_use = InUse::unfinished_now(underway);
-        let found = found.iter().filter(|own| !in_use.holds(&own.path));
+        let in_use = InUse::recordings_now(underway);
+        let found = found
+            .iter()
+            .filter(|own| !in_use.holds(&own.path) && !is_in_its_project(&own.path));
         let mut found: Vec<_> = found.map(FoundVoice::of).collect();
         found.sort_by_key(|own| std::cmp::Reverse(own.written_at));
         let mut told = Map::from_iter([(FOUND.to_owned(), json!(found))]);
@@ -274,7 +281,7 @@ impl Craft for Restore {
         underway.step();
         let real = underway.enter(Right::WriteFiles, &errand.file)?;
         underway.begin_for_good()?;
-        let may_go = |own: &Path| last_word(&InUse::unfinished_now(underway), own, underway);
+        let may_go = |own: &Path| last_word(&InUse::recordings_now(underway), own, underway);
         let restored = restore(real.as_path(), &errand.sign, &may_go);
         let restored = placed(restored.map_err(|error| refused(&error))?)?;
         Ok(Made::told(ShownVoice::told(&restored)))
@@ -330,7 +337,11 @@ impl Craft for Discard {
         let real = underway.enter(Right::WriteFiles, &errand.file)?;
         underway.begin_for_good()?;
         let bin = &underway.tools().media.bin;
-        let may_go = |own: &Path| last_word(&InUse::unfinished_now(underway), own, underway);
+        // Проект, для которого её записывали, мог и не открыться в миг поиска, а теперь прочтётся: стоит она в нём — её не убирают.
+        let may_go = |own: &Path| match is_in_its_project(own) {
+            true => LastWord::InUse,
+            false => last_word(&InUse::recordings_now(underway), own, underway),
+        };
         let discarded = discard(real.as_path(), &errand.sign, &may_go, |path| bin(path));
         match discarded.map_err(|error| refused(&error))? {
             Discarded::Away => Ok(Made::told(Map::new())),
@@ -399,6 +410,17 @@ impl Craft for SetAside {
     fn trial(&self) -> crate::session::works::proof::Trial {
         super::fake::trial_of_set_aside()
     }
+}
+
+/// Лежит ли запись в файле того проекта, для которого её записывали. Тогда отметка «ещё не в проекте» осталась от прошлого запуска, и её убирают. Не узнали — «нет»: о записи спросят человека.
+fn is_in_its_project(own: &Path) -> bool {
+    let project = project_of(own);
+    let is_there =
+        project.is_some_and(|project| is_in_project_file(&project, own, PLACE_ANSWERS_WITHIN));
+    if is_there {
+        is_settled(own);
+    }
+    is_there
 }
 
 /// Сначала — не держит ли запись проект: ради этого ходят по ссылкам на диске. Потом — ждут ли ещё саму просьбу: этот вопрос последний.

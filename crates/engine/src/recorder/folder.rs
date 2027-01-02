@@ -16,6 +16,7 @@ pub fn folders_for(project: Option<&Path>, program: Option<&Path>) -> Option<Tak
     Some(TakeFolders {
         usual: beside.or(program)?.join(FOLDER),
         rescued: program.map(|own| own.join(RESCUED)),
+        project: project.map(Path::to_owned),
     })
 }
 
@@ -38,6 +39,8 @@ mod tests {
         assert_eq!(beside.rescued, Some(program.join(RESCUED)));
         let unsaved = folders_for(None, Some(program)).unwrap();
         assert_eq!(unsaved.usual, program.join(FOLDER));
+        assert_eq!(beside.project.as_deref(), Some(project));
+        assert_eq!(unsaved.project, None);
         assert_eq!(folders_for(None, None), None);
         assert_eq!(folders_for(Some(project), None).unwrap().rescued, None);
         for folder in [beside.usual, beside.rescued.unwrap()] {

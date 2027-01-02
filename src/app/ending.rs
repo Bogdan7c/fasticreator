@@ -4,6 +4,8 @@
 //! Бережёт её отдельный поток, раньше всего остального: главный в этот миг может ждать видеокарту или кадр, которого свёрнутому
 //! окну никто не закажет. А вот проститься по-хорошему — дописать голос, настройки, отпустить помощников — может только главный.
 //!
+//! Зовут его сразу, а не после первой записи: файл проекта бывает и на зависшем диске, и ожидание съело бы время голоса.
+//!
 //! Одно исключение: диск полон, и работу не положить никуда или только туда, где её сотрёт перезагрузка. Тогда окно остаётся и
 //! спрашивает, пока система не убьёт его сама.
 use super::{EditorApp, close::CloseState};
@@ -69,6 +71,8 @@ struct Signs {
     is_homeless: AtomicBool,
     /// Человек решил остаться.
     person_stays: AtomicBool,
+    /// Первую запись ведёт поток, который услышал систему. Второй раз стоять у того же файла окну незачем.
+    is_saved_by_listener: AtomicBool,
 }
 
 impl Signs {
@@ -157,6 +161,13 @@ impl LastWork {
         self.keep_while(&|| self.signs.is_hurried())
     }
 
+    /// То же в первый раз. Если это уже делает другой поток, здесь не ждут.
+    fn keep_first(&self) {
+        if !self.signs.is_saved_by_listener.load(Ordering::Acquire) {
+            let _ = self.keep();
+        }
+    }
+
     fn keep_while(&self, is_hurried: &dyn Fn() -> bool) -> Result<(), NotSafe> {
         let mut save = self.save();
         let kept = save.last.keep(DISK_ANSWERS_WITHIN, is_hurried);
@@ -198,6 +209,9 @@ impl LastWork {
     pub(super) fn person_stays(&self) {
         *self.signs.until() = None;
         self.signs.person_stays.store(true, Ordering::Release);
+        self.signs
+            .is_saved_by_listener
+            .store(false, Ordering::Release);
         self.is_settled();
     }
 
@@ -234,9 +248,10 @@ impl LastWork {
             stop.wait();
             signs.begin();
             self.stop_accepting();
+            signs.is_saved_by_listener.store(true, Ordering::Release);
+            ask_the_window();
             // Не вышло — окно узнает об этом само и спросит человека.
             let _ = self.keep_while(&|| is_asked_again() || signs.is_out_of_time());
-            ask_the_window();
             // Простится окно само — программа кончится вместе с ним, и сюда уже никто не вернётся. А работу, которой не нашлось надёжного
             // места, не бросают: ждут, что решит человек, пока ждёт система.
             let is_homeless = || signs.is_homeless.load(Ordering::Acquire);
@@ -286,8 +301,9 @@ impl EditorApp {
         if self.close == CloseState::Complete {
             return Farewell::Done;
         }
+        self.voice_ends_with_the_system();
         // Дальше ждут микрофона и чужих программ, а времени может и не хватить. О неудаче скажет вторая попытка.
-        let _ = self.last_work.keep();
+        self.last_work.keep_first();
         self.keep_voice_at_the_end();
         self.errands.give_up();
         self.engine_ports.pause();

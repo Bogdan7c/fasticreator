@@ -49,6 +49,14 @@ impl Claim {
         self.turn
     }
 
+    /// Файл проекта, если речь о нём, а не о копии.
+    pub fn own_file(&self) -> Option<&Path> {
+        match &self.place {
+            Where::OwnFile(file) => Some(file.real()),
+            Where::Copy(_) => None,
+        }
+    }
+
     fn real(&self) -> &Path {
         match &self.place {
             Where::OwnFile(file) => file.real(),
@@ -71,6 +79,11 @@ impl Claim {
     /// пережить и перезагрузку.
     pub fn holds(&self, known: &WorkMarks, places: &SafePlaces) -> bool {
         self.work.cover_all(known) && self.is_proven(places, None)
+    }
+
+    /// Лежит ли здесь вся названная работа и проживёт ли это место не меньше, чем файл `beside`: о нём тогда можно больше не напоминать.
+    pub fn outlasts(&self, beside: &Path, places: &SafePlaces) -> bool {
+        self.is_proven(places, Some(beside))
     }
 
     fn is_proven(&self, places: &SafePlaces, spare: Option<&Path>) -> bool {

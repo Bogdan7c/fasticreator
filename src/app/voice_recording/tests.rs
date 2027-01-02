@@ -1,5 +1,6 @@
 //! Запись голоса глазами человека: клавиша, отсчёт, дубль на монтаже и в проигрывателе.
 mod former;
+pub(in crate::app) mod next_start;
 pub(in crate::app) mod said;
 mod troubles;
 
@@ -136,8 +137,14 @@ impl Booth {
             .collect()
     }
 
+    /// Сообщение целиком: строка и подсказка к ней.
     fn notice(&mut self) -> String {
-        self.window.app().state.last_notice.clone().unwrap()
+        let state = &self.window.app().state;
+        let line = state.last_notice.clone().unwrap();
+        match state.notice_detail() {
+            Some(detail) => format!("{line}\n{detail}"),
+            None => line,
+        }
     }
 }
 

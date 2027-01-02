@@ -21,6 +21,13 @@ pub(in crate::app) fn opened(folder: &TempDir) -> (Window, PathBuf, Calls) {
     let film = folder.file("film.fcreator");
     let empty = Project::new(Default::default());
     save_document(&empty, &film, &AtomicProjectWriter::new()).unwrap();
+    opened_again(folder)
+}
+
+/// То же, а файл уже есть.
+pub(in crate::app) fn opened_again(folder: &TempDir) -> (Window, PathBuf, Calls) {
+    let film = folder.file("film.fcreator");
+    let empty = Project::new(Default::default());
     let mut window = Window::new();
     let app = window.app();
     // В окне стенда стоит свой монтаж, и он не записан: сперва расстаются с ним.

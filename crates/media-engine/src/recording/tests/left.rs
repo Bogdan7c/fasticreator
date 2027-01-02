@@ -322,24 +322,3 @@ fn a_recording_swapped_at_the_very_last_moment_stays_in_its_place() {
         fs::remove_dir_all(home).unwrap();
     }
 }
-
-/// Готовый дубль, о котором некому сказать, снова становится незаконченным. Под его именем уже другой — того не трогают.
-#[test]
-fn a_take_nobody_saw_is_offered_next_time() {
-    let home = scratch("for-later");
-    let named = leave_restored(&home, 1);
-    let part = TakePart::whole(named.clone(), MediaTime::ZERO);
-    let soon = || Instant::now() + LONG;
-    leave_for_later(vec![part.clone()], soon()).unwrap();
-    assert!(!named.exists());
-    assert_eq!(unfinished_in(&home).unwrap().len(), 1);
-    let another = leave_restored(&home.join("another"), 1);
-    fs::rename(another, &named).unwrap();
-    let stays = leave_for_later(vec![part.clone()], soon());
-    assert!(stays.is_err() && named.exists());
-    // Не отложилась одна — остальные от этого не остаются.
-    let other = leave_restored(&home.join("other"), 1);
-    let parts = vec![part, TakePart::whole(other.clone(), MediaTime::ZERO)];
-    assert!(leave_for_later(parts, soon()).is_err() && !other.exists());
-    fs::remove_dir_all(home).unwrap();
-}

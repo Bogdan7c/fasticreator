@@ -25,10 +25,15 @@ pub(super) trait Disk: Send + Sync {
     }
     /// Новый файл. Занятое имя — отказ [`io::ErrorKind::AlreadyExists`].
     fn create(&self, path: &Path) -> io::Result<Box<dyn DiskFile>>;
-    /// Меняет рабочее имя этого файла на постоянное и отвечает, на какое. Лежит под рабочим именем уже другой — отказ: его не трогают.
-    fn give_name(&self, working: &Path, own: FileIdentity) -> io::Result<PathBuf> {
+    /// Меняет рабочее имя этого файла на постоянное и отвечает, на какое. Рядом ложится отметка, что в проекте `project` его ещё нет. Лежит под рабочим именем уже другой — отказ: его не трогают.
+    fn give_name(
+        &self,
+        working: &Path,
+        own: FileIdentity,
+        project: Option<&Path>,
+    ) -> io::Result<PathBuf> {
         let is_own = |path: &Path| Ok(FileIdentity::at(path) == Some(own));
-        match shelf::give_name(working, &is_own)? {
+        match shelf::give_name(working, project, &is_own)? {
             Moved::To(place) => Ok(place),
             Moved::AnotherIsThere => Err(io::Error::new(
                 io::ErrorKind::NotFound,
@@ -360,10 +365,10 @@ impl Draft {
     }
 
     /// Просит постоянное имя.
-    pub(super) fn takes_name(&self) -> io::Result<PathBuf> {
+    pub(super) fn takes_name(&self, project: Option<&Path>) -> io::Result<PathBuf> {
         let own = self.file.identity();
         let own = own.ok_or_else(|| io::Error::other("the system does not know this file"))?;
-        self.of_folder(self.disk.give_name(&self.path, own))
+        self.of_folder(self.disk.give_name(&self.path, own, project))
     }
 
     /// Найдёт ли его следующий запуск, когда диск ответит: под своим ли он именем, насколько об этом известно.
@@ -403,6 +408,8 @@ impl Draft {
         self.last_put = 0;
         let confirmed = self.file.confirm();
         confirmed.map_err(|error| Broken::Confirm(self.failure(error)))?;
+        // Пока диск подтверждал, файл могли переписать чужим: заголовок кладут только в своё.
+        self.holds_all_put()?;
         self.promise(self.written)
     }
 

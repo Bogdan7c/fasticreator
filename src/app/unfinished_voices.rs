@@ -60,6 +60,15 @@ impl UnfinishedVoices {
         self.asking != Asking::Nothing && !self.found.is_empty()
     }
 
+    /// Проект уже другой, и найденное при прежнем могло оказаться в нём: чаще всего это открытая копия, в которой дубль и стоит. Ищут заново, а на что ответили «потом», о том молчат и дальше.
+    fn forget_project(&mut self) {
+        let put_off = std::mem::take(&mut self.put_off);
+        *self = Self {
+            put_off,
+            ..Self::default()
+        };
+    }
+
     /// О каких файлах сейчас спрашивают.
     #[cfg(test)]
     pub(super) fn shown_files(&self) -> Vec<PathBuf> {
@@ -111,6 +120,10 @@ impl EditorApp {
 
     /// Поиск кончился. Не вышло — человек о нём и не просил: причина остаётся в журнале, а в следующий запуск поищут снова.
     pub(super) fn end_voice_search(&mut self, ending: Ending) {
+        if !ending.is_same_project {
+            // Нашли при прежнем проекте. При нынешнем уже ищут сами.
+            return;
+        }
         let JobState::Done { result } = ending.state else {
             return eprintln!("Незаконченных записей голоса не искали: {:?}", ending.state);
         };
@@ -245,6 +258,7 @@ impl EditorApp {
     /// Открыли другой проект, а запись возвращали для прежнего, и лечь в него она не успела. В нынешний её не кладут: об этом никто не просил. Она снова незаконченная, и прежний предложит её,
     /// когда его откроют. Заказывают это сразу, и следующих кадров оно не ждёт.
     pub(super) fn set_voices_of_the_former_project_aside(&mut self) {
+        self.unfinished_voices.forget_project();
         let mut aside = Vec::new();
         let order = &self.controller;
         for asked in &self.asked_works {

@@ -155,8 +155,22 @@ impl EditorApp {
         }
     }
 
-    /// То же, когда окно закрывает система. Спросить некого, поэтому ждут весь отпущенный срок: и нынешнюю запись, и те, которых окно не дождалось раньше.
-    pub(super) fn keep_voice_at_the_end(&mut self) {
+    /// Проект уже другой, какой бы дорогой его ни открыли, а запись ещё идёт. Адрес у неё прежний: она дописывается, как и после «Новый» и «Открыть», и в чужой монтаж не встаёт.
+    pub(super) fn voice_leaves_its_project(&mut self) {
+        let asked = self.turn_of_request();
+        let Some(mut voice) = self.end_voice_recording() else {
+            return;
+        };
+        if voice.is_speaking() || voice.is_finishing() {
+            voice.finish(asked);
+            self.leaving_voices.push(voice);
+        } else {
+            self.let_voice_go(voice);
+        }
+    }
+
+    /// Окно закрывает система. Голос заканчивают раньше всего остального и никого не ждут: пишет его свой поток, и его время идёт, пока окно стоит у зависшего файла проекта.
+    pub(super) fn voice_ends_with_the_system(&mut self) {
         // Микрофон ещё не включали: сохранять нечего.
         self.cancel_asked_voice();
         let until = self.last_work.voice_is_kept_until();
@@ -173,6 +187,11 @@ impl EditorApp {
         }
         let voice = self.end_voice_recording();
         self.leaving_voices.extend(voice);
+    }
+
+    /// Ждёт весь отпущенный срок: и нынешнюю запись, и те, которых окно не дождалось раньше. Спросить некого.
+    pub(super) fn keep_voice_at_the_end(&mut self) {
+        let until = self.last_work.voice_is_kept_until();
         if self.controller.gesture_active() {
             self.apply_actions(vec![EditorAction::CommitGesture]);
         }
@@ -191,7 +210,7 @@ impl EditorApp {
                 notices::voice_not_saved(left.as_secs_f64())
             ));
         }
-        self.leave_voice_trouble_for_later(until);
+        self.say_voice_trouble_in_terminal();
     }
 
     fn place_voice_now(&mut self, until: Instant) {

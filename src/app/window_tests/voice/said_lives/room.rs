@@ -13,6 +13,7 @@ use crate::{
     session::project::PendingIntent,
     ui::notices,
 };
+use gpu::FrameFate;
 use law::{Lived, NEVER_ENDS, NOT_LET, NOT_RESTORED, RATE, foreign_among, lost_in};
 use media_engine::recording::{RecordingPhase, leave_unfinished, stand::BadDisk, stand::Then};
 use std::{
@@ -307,6 +308,14 @@ impl Room {
         }
     }
 
+    fn is_seen(&mut self, is_seen: bool) {
+        let fate = match is_seen {
+            true => FrameFate::Completed,
+            false => FrameFate::Queued,
+        };
+        self.app().stand_screen.fate = fate;
+    }
+
     fn disk_is(&self, meanwhile: Meanwhile) {
         match meanwhile {
             Meanwhile::Nothing => {}
@@ -352,6 +361,8 @@ impl Room {
             if self.comes_to_a_decision(how.is_drawn) == Closing::Done {
                 return;
             }
+            // Окно зовёт человека, и его показывают.
+            self.is_seen(true);
             // Вопроса может и не быть: пока его рисуют, ждать становится нечего, или остаться решило само окно.
             self.bench.window.settle();
             let Some(question) = self.question() else {
@@ -391,9 +402,7 @@ impl Room {
         };
         let lost = app.voices().filter(is_over).map(|own| own.lost().whole());
         let lost: f64 = lost.map(|own| own.as_secs_f64()).sum();
-        let untold = app.has_unseen_voice_trouble();
-        let untold = untold.then(|| app.state.last_notice.clone()).flatten();
-        (lost * RATE).ceil() as usize + lost_in(&untold.unwrap_or_default())
+        (lost * RATE).ceil() as usize + lost_in(&app.unseen_voice_words())
     }
 
     fn system_ends(&mut self, disk_answers_after: Option<u64>) {
@@ -465,9 +474,11 @@ impl Room {
             }
             Act::Close(how) => self.closes(how),
             Act::SystemEnds { disk_answers_after } => self.system_ends(disk_answers_after),
+            Act::Hides(is_hidden) => self.is_seen(!is_hidden),
             Act::Waits(hundredths) => std::thread::sleep(Duration::from_millis(hundredths * 10)),
         }
         self.the_sign_is_true();
+        self.nothing_is_hidden();
     }
 
     /// Кончилась ли жизнь. Закрылось окно — программы больше нет: чего нет на диске, того нет нигде.
@@ -475,6 +486,8 @@ impl Room {
         if self.app().close == CloseState::Complete && self.lived.closed == 0 {
             self.lived.closed = 1;
             self.all_is_kept();
+            self.disk_is(Meanwhile::DiskAnswers);
+            self.nothing_hides_after_the_goodbye();
         }
         self.finding.is_some() || self.lived.closed > 0
     }
@@ -519,6 +532,7 @@ impl Room {
 
     /// Беды кончились, запись заканчивают: всё начатое доходит до конца. Сказанное — и тогда, когда устройство так и молчит.
     pub(super) fn settles(&mut self) {
+        self.is_seen(true);
         self.act(Act::DiskAnswers);
         let is_landed = self.steps_until(WORDS_LAND_WITHIN, |app| {
             let mut voices = app.voice.iter().chain(&app.leaving_voices);

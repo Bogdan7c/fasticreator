@@ -35,6 +35,14 @@ fn speaks(bench: &mut Bench) {
 }
 
 fn sounds_in(home: &Path) -> Vec<PathBuf> {
+    let files = files_in(home).into_iter();
+    files
+        .filter(|path| path.extension().is_some_and(|end| end == "wav"))
+        .collect()
+}
+
+/// Звук и отметки рядом с ним.
+fn files_in(home: &Path) -> Vec<PathBuf> {
     let folders = ["usual", "rescued"].map(|name| home.join(name));
     let entries = folders.iter().filter_map(|own| std::fs::read_dir(own).ok());
     let paths = entries.flatten().map(|entry| entry.unwrap().path());
@@ -75,7 +83,12 @@ fn one_call_goes_wrong(fate: Fate, mishap: Mishap) {
         let note = format!("{fate:?}, {mishap:?} на обращении {number}");
         let disk = BadDisk::with(Calls::breaking(number, mishap));
         let name = format!("call-{fate:?}-{mishap:?}-{number}");
-        let mut bench = Bench::on(disk, &name, rules(SOON));
+        // Терпение коротко, только когда диск и правда молчит: на занятой машине и здоровый отвечает не сразу, и это была бы уже вторая беда.
+        let patience = match mishap {
+            Mishap::Hangs => SOON,
+            _ => LONG,
+        };
+        let mut bench = Bench::on(disk, &name, rules(patience));
         speaks(&mut bench);
         if fate == Fate::Removed {
             for path in bench.working() {
@@ -124,7 +137,7 @@ fn one_call_goes_wrong(fate: Fate, mishap: Mishap) {
     assert!(tried > 20, "{mishap:?}: перебирать было нечего");
 }
 
-/// Программы не стало перед любым обращением к диску. Следующий запуск находит всё, что диск успел подтвердить.
+/// Программы не стало перед любым обращением к диску. Следующий запуск предлагает всё, что диск успел подтвердить: проекта эти записи ещё не видели, и имя у файла тут ничего не решает.
 #[test]
 fn whenever_the_program_dies_what_the_disk_confirmed_comes_back() {
     let tried = through_every_call(|number| {
@@ -142,13 +155,15 @@ fn whenever_the_program_dies_what_the_disk_confirmed_comes_back() {
         let saved = bench.recorder.shared.saved.load(Ordering::Acquire) as usize;
         // Замки уходят вместе с программой, а эта ещё жива: смотрят на копию.
         let remains = scratch(&format!("remains-{number}"));
-        for file in sounds_in(&bench.home) {
+        for file in files_in(&bench.home) {
             let place = remains.join(file.strip_prefix(&bench.home).unwrap());
             std::fs::create_dir_all(place.parent().unwrap()).unwrap();
             std::fs::copy(&file, place).unwrap();
         }
+        let mut offered = Vec::new();
         for folder in ["usual", "rescued"].map(|name| remains.join(name)) {
             for own in unfinished_in(&folder).unwrap() {
+                offered.push(own.path.clone());
                 let restored = restore(&own.path, &own.sign, &|_| LastWord::Go).unwrap();
                 assert!(matches!(restored, Renamed::At(_)), "{note}");
             }
@@ -156,6 +171,13 @@ fn whenever_the_program_dies_what_the_disk_confirmed_comes_back() {
         // Читают так, как прочтёт любой проигрыватель: сколько обещает заголовок. Под рабочим именем остаётся только файл, в котором звука ещё не было.
         let whole = sounds_in(&remains).into_iter();
         let whole = whole.filter(|path| !shelf::is_working(path));
+        let whole: Vec<_> = whole.collect();
+        assert_eq!(
+            whole.len(),
+            offered.len(),
+            "{note}: предложили не всё: {offered:?}"
+        );
+        let whole = whole.into_iter();
         let found = whole.flat_map(|path| {
             let length = MediaTime::from_samples(promised(&path), losses::SLOW_RATE);
             sound_of(&TakePart::whole(path, length), &note).1

@@ -3,7 +3,7 @@ use crate::{
     app::{
         Closing, EditorApp,
         asleep::Calls,
-        close::tests::{closes_unseen, opened},
+        close::tests::{closes_unseen, opened, opened_again},
         editing_tests::{PATIENCE, Window, seconds},
     },
     model::project::{Clip, TrackKind},
@@ -14,7 +14,7 @@ use crate::{
 use egui::{Key, Modifiers};
 use egui_kittest::kittest::Queryable as _;
 use media_engine::recording::{
-    MicrophoneSign,
+    MicrophoneSign, holder_dies,
     stand::{StandMicrophone, Sulk, Then, samples_in},
 };
 use media_engine::time::MediaTime;
@@ -90,19 +90,42 @@ impl Drop for Talker {
 }
 
 /// Окно с проектом в файле и говорящий перед ним.
-struct Stage {
-    window: Window,
+pub(super) struct Stage {
+    pub(super) window: Window,
     /// Чем будят цикл событий, пока кадров нет: по часам за закрытием не следит никто.
-    calls: Calls,
-    film: PathBuf,
-    talker: Talker,
-    _folder: TempDir,
+    pub(super) calls: Calls,
+    pub(super) film: PathBuf,
+    pub(super) talker: Talker,
+    folder: TempDir,
 }
 
 impl Stage {
-    fn new(name: &str, countdown: u32) -> Self {
+    pub(super) fn new(name: &str, countdown: u32) -> Self {
         let folder = TempDir::new(name);
-        let (mut window, film, calls) = opened(&folder);
+        let window = opened(&folder);
+        Self::around(window, folder, countdown)
+    }
+
+    /// Программы не стало, и её запустили снова с тем же проектом.
+    pub(super) fn dies_and_starts_again(mut self) -> Self {
+        let folders = self.folders();
+        let Self {
+            window,
+            talker,
+            folder,
+            ..
+        } = self;
+        drop((window, talker));
+        folders.iter().for_each(|own| holder_dies(own));
+        let window = opened_again(&folder);
+        Self::around(window, folder, 0)
+    }
+
+    fn around(
+        (mut window, film, calls): (Window, PathBuf, Calls),
+        folder: TempDir,
+        countdown: u32,
+    ) -> Self {
         let app = window.app();
         app.data_folder = Some(folder.file("personal"));
         let talker = Talker::at(app, countdown);
@@ -112,12 +135,12 @@ impl Stage {
             calls,
             film,
             talker,
-            _folder: folder,
+            folder,
         }
     }
 
     /// Папка записей проекта и запасная.
-    fn folders(&mut self) -> Vec<PathBuf> {
+    pub(super) fn folders(&mut self) -> Vec<PathBuf> {
         let folders = self.window.app().voice_folders().unwrap();
         [Some(folders.usual), folders.rescued]
             .into_iter()
@@ -126,7 +149,7 @@ impl Stage {
     }
 
     /// Человек нажал запись, и с тех пор окну не дали ни одного кадра.
-    fn starts_unseen(&mut self) {
+    pub(super) fn starts_unseen(&mut self) {
         // Нажатие рисует кадры: устройство открывается только после них.
         self.talker.stand.sulks(Sulk::Opening { is_heard: false });
         self.window.press(Modifiers::NONE, Key::R);
@@ -134,7 +157,7 @@ impl Stage {
         self.talker.is_heard();
     }
 
-    fn voices_in_file(&self) -> Vec<(f64, f64)> {
+    pub(super) fn voices_in_file(&self) -> Vec<(f64, f64)> {
         let document = load_document(&self.film).unwrap().document;
         let clips = document
             .tracks()
@@ -147,14 +170,14 @@ impl Stage {
             .collect()
     }
 
-    fn all_is_kept(&mut self) {
+    pub(super) fn all_is_kept(&mut self) {
         let folders = self.folders();
         let missing = self.talker.missing(&folders);
         assert!(missing.is_empty(), "пропало {}", missing.len());
     }
 }
 
-fn voices(window: &Window) -> Vec<Clip> {
+pub(super) fn voices(window: &Window) -> Vec<Clip> {
     let clips = window.clips(TrackKind::Audio).into_iter();
     clips
         .filter(|clip| clip.name().starts_with("Voice"))
@@ -405,7 +428,8 @@ fn words_lost_behind_a_saved_countdown_are_named() {
     assert!(stage.talker.says(1500));
     stage.window.wait_until("конца записи", |window| {
         let app = window.app();
-        app.voice.is_none() && app.leaving_voices.is_empty()
+        let is_over = app.voice.is_none() && app.leaving_voices.is_empty();
+        is_over && !app.has_unseen_voice_trouble()
     });
     let seen = stage.window.app().words_seen.join(" ");
     for wanted in ["is kept in", "1.50 s of sound is lost"] {

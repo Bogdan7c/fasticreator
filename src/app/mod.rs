@@ -246,7 +246,7 @@ use crate::ui::project_settings::{self, ProjectSettingsWindow};
 pub(crate) use close::Closing;
 use editor_actions::EditorActionRequest;
 pub(crate) use ending::Farewell;
-pub(crate) use seen_sign::{SightWatch, SignNumber};
+pub(crate) use seen_sign::{FrameReports, Sights, SignNumber, Signs};
 use services::EngineServices;
 pub(crate) use start::StartRequest;
 use window_controller::WindowController;
@@ -987,8 +987,6 @@ impl EditorApp {
         self.gaps.forget_project();
         self.searches.forget_project();
         self.aim.forget_project();
-        // Запись закончена раньше, вместе с просьбой открыть другой проект.
-        self.voice = None;
         self.asked_voice = None;
         self.voice_end = None;
         self.voice_lost = Default::default();
@@ -1019,6 +1017,7 @@ impl EditorApp {
         // между проектами и не создаёт dangling media references.
         self.clipboard = None;
         self.has_foreign_drafts = true;
+        self.voice_leaves_its_project();
         Ok(())
     }
 
@@ -1281,15 +1280,7 @@ impl EditorApp {
         self.send_off_hand_wishes(ui.ctx());
         // Запись могла начаться прямо сейчас: применяем её последствия в этом же кадре.
         self.flush_save_events();
-        #[cfg(test)]
-        if let Some(words) = &self.state.last_notice
-            && self.words_seen.last() != Some(words)
-        {
-            self.words_seen.push(words.clone());
-        }
-        if let Some(left) = self.state.fade_notice(frame_time) {
-            ui.ctx().request_repaint_after(left);
-        }
+        self.fade_last_notice(frame_time, ui.ctx());
         // Конца записи и чтения кадр не ждёт: о нём скажет тот, кто пишет и читает. А отказ заменить проект сам начинает новое дело, и его разбирают следующим кадром.
         if !self.save_events.is_empty() {
             ui.ctx().request_repaint();

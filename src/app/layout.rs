@@ -12,6 +12,7 @@ use crate::widgets::deed;
 use egui::{Panel, Ui};
 
 // Импортируем панели окна: каждая рисует свою зону.
+use crate::state::voice::DrawnWords;
 use crate::ui::{
     left_library, preview, scopes,
     status_bar::{self, StatusWish},
@@ -102,7 +103,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
     // Действия шапки исполняет приложение: оно знает и документ, и настройки компоновки.
     app.apply_top_bar_actions(top_actions, ui.ctx());
     // Служебную полосу регистрируем раньше таймлайна, чтобы она легла ниже него.
-    Panel::bottom("status_bar")
+    let strip = Panel::bottom("status_bar")
         // Высота служебной полосы задана в геометрии окна.
         .exact_size(app.config.layout.status_bar_height)
         // Фон служебной полосы темнее панелей.
@@ -124,7 +125,14 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
                 Some(StatusWish::Offer) => app.take_notice_offer(),
                 None => {}
             }
-        });
+        })
+        .response;
+    // Закрыло ли полосу что-нибудь, видно, только когда собран весь кадр.
+    app.state.drawn_notice = Some(DrawnWords {
+        layer: strip.layer_id,
+        plate: strip.rect,
+        is_whole: true,
+    });
     // Инспектор занимает место раньше таймлайна, поэтому стоит во всю высоту окна.
     let inspector_place = inspector_panel::reserve(app, ui, inspector_slot, &margins);
     let memory = app.workspace.memory();

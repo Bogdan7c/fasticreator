@@ -120,8 +120,11 @@ impl LastSave {
         let reached = self.home.reached(&self.host);
         let Some(why) = self.save(&time) else {
             // Беречь нечего — ещё не значит «сохранено»: копии убирают, только когда их работа и правда лежит в файле.
-            let home = self.home.clone();
-            within(&place_waits, move || home.is_safe_in_file(reached));
+            let (host, home) = (self.host.clone(), self.home.clone());
+            within(&place_waits, move || {
+                home.is_safe_in_file(reached);
+                home.is_done_with_voices(&host, reached);
+            });
             self.is_settled();
             return Ok(Kept::InFile);
         };

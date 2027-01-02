@@ -354,9 +354,36 @@ const MUTANTS: &[Mutant] = &[
             "if self.has_unseen_voice_trouble() {",
             "if self.has_unseen_voice_trouble() && false {",
         )],
+        // Не случайные жизни: в них эту беду ловили по везению, а сюда она приходит всегда.
         caught: of_the_app(
-            "app::window_desk::tests::voice::said_lives::what_was_said_is_in_the_project_or_the_person_knows",
+            "app::voice_recording::tests::next_start::words_about_a_loss_are_seen_only_on_the_screen",
         ),
+    },
+    Mutant {
+        title: "собранный кадр со словами о потере считают увиденным",
+        needs: Needs::App,
+        changes: &[Change::Rename(
+            "src/app/seen_sign.rs",
+            "FrameReports::Given => fate(frame),",
+            "FrameReports::Given => FrameFate::Completed,",
+        )],
+        caught: of_the_app(
+            "app::voice_recording::tests::next_start::words_about_a_loss_are_seen_only_on_the_screen",
+        ),
+    },
+    Mutant {
+        title: "запись получает постоянное имя без отметки «ещё не в проекте»",
+        needs: Needs::App,
+        changes: &[Change::Rename(
+            "crates/media-engine/src/recording/shelf.rs",
+            "        if !is_ours_there {",
+            "        if !is_ours_there || true {",
+        )],
+        caught: Caught::Test {
+            package: "media-engine",
+            target: &["--lib"],
+            name: "recording::tests::every_call::whenever_the_program_dies_what_the_disk_confirmed_comes_back",
+        },
     },
     Mutant {
         title: "сказанное на замолчавшем диске объявлено пропавшим",

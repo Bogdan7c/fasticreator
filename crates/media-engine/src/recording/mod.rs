@@ -21,18 +21,22 @@ mod stock;
 #[cfg(test)]
 mod tests;
 mod unfinished;
+mod unplaced;
 mod wav;
 mod writer;
 
 pub use device::MicrophoneSign;
 pub use shelf::TakeFolders;
-pub use shelf::is_working as is_unfinished_name;
+pub use shelf::{is_named_by_us as is_recording_name, is_working as is_unfinished_name};
 pub use unfinished::{
     AskLast, Discarded, KnownRecording, LastWord, RecordingSign, Renamed, Search, Unfinished,
-    discard, is_recording, leave_for_later, look_for_unfinished, restore, set_aside, unfinished_in,
+    discard, is_recording, look_for_unfinished, restore, set_aside, unfinished_in,
 };
 #[cfg(any(test, feature = "test-support"))]
-pub use unfinished::{leave_restored, leave_unfinished, sign_of};
+pub use unfinished::{leave_restored, leave_unfinished, offered_to_the_next_start, sign_of};
+#[cfg(any(test, feature = "test-support"))]
+pub use unplaced::holder_dies;
+pub use unplaced::{belongs_to, is_settled, is_unplaced, project_of};
 
 use crate::{
     error::{EngineError, Result},
@@ -148,10 +152,11 @@ impl TakePart {
         }
     }
 
-    /// Убирает файл, если под этим именем всё ещё он.
+    /// Убирает файл, если под этим именем всё ещё он, а следом и его отметку.
     fn remove(&self) {
         if self.identity.is_some() && FileIdentity::at(&self.path) == self.identity {
             draft::remove(&self.path);
+            unplaced::is_settled(&self.path);
         }
     }
 }

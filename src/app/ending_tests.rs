@@ -564,9 +564,13 @@ fn a_hung_window_still_keeps_the_work_and_obeys_the_second_signal() {
     let film = film_in(&folder);
     let mut editor = Editor::start(&folder, HUNG);
     editor.send(Signal::TERM);
-    // Главный поток просят закончить уже после записи.
+    // Главный поток зовут сразу, а пишут, не дожидаясь его ответа.
     editor.hear("asked");
-    assert_eq!(markers_in(&film), 2);
+    let until = Instant::now() + PATIENCE;
+    while markers_in(&film) != 2 {
+        assert!(Instant::now() < until, "работу так и не записали");
+        std::thread::sleep(Duration::from_millis(2));
+    }
     let asked = Instant::now();
     editor.send(Signal::TERM);
     assert!(editor.ended().success());

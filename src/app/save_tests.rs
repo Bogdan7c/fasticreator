@@ -83,6 +83,16 @@ struct ScriptedPicker {
     media: Vec<PathBuf>,
 }
 
+/// Диалог, в котором человек выберет это место для проекта.
+pub(in crate::app) fn saves_as(place: PathBuf) -> Box<dyn FilePicker> {
+    Box::new(ScriptedPicker {
+        open: None,
+        save: Some(place),
+        save_calls: AtomicUsize::new(0),
+        media: Vec::new(),
+    })
+}
+
 // Реализация подставного выбора файла.
 impl FilePicker for ScriptedPicker {
     // Отдаём заранее заданный путь открытия.

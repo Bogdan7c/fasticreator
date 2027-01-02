@@ -124,10 +124,15 @@ impl Disk for PatientDisk {
             .map(|file| Box::new(file) as Box<dyn DiskFile>)
     }
 
-    fn give_name(&self, working: &Path, own: FileIdentity) -> io::Result<PathBuf> {
-        let working = working.to_owned();
+    fn give_name(
+        &self,
+        working: &Path,
+        own: FileIdentity,
+        project: Option<&Path>,
+    ) -> io::Result<PathBuf> {
+        let (working, project) = (working.to_owned(), project.map(Path::to_owned));
         self.ask(
-            move |disk| disk.give_name(&working, own),
+            move |disk| disk.give_name(&working, own, project.as_deref()),
             // Об этом файле уже сказали, что он остался под рабочим именем: под ним его и предложат вернуть.
             move |named| {
                 let is_own = |path: &Path| Ok(FileIdentity::at(path) == Some(own));

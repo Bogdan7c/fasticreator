@@ -13,7 +13,7 @@ use crate::{
         project::{OtherTakes, Project, TakePlace},
     },
     terminal::say,
-    ui::notices,
+    ui::notices::{self, VoiceTrouble},
 };
 use kernel::reasons;
 use media_engine::{
@@ -132,18 +132,18 @@ impl EditorApp {
                 error => engine_failed(error),
             },
         });
-        let left = voice.left();
-        let mut said = match (error, left.first()) {
+        let (left, lost) = (voice.left(), voice.lost());
+        self.tell_of_voice_trouble(match (error, left.first()) {
             (error, Some(file)) => {
                 let folder = file.parent().unwrap_or(file);
-                notices::voice_cut_off(&notices::voice_error_text(error), folder)
+                VoiceTrouble::cut_off(&notices::voice_error_text(error), folder, lost)
             }
             // Не записано ничего: диск не дал завести файл.
-            (EngineError::Output { reason, .. }, None) => notices::no_place_for_voice(reason),
-            (error, None) => notices::voice_error_text(error),
-        };
-        said.push_str(&notices::voice_lost(voice.lost()));
-        self.tell_of_voice_trouble(said, &[]);
+            (EngineError::Output { reason, .. }, None) => {
+                VoiceTrouble::nothing_left(notices::no_place_for_voice(reason), lost)
+            }
+            (error, None) => VoiceTrouble::nothing_left(notices::voice_error_text(error), lost),
+        });
         self.offer_what_is_left(&left);
         self.keep_for_its_light(voice);
     }
@@ -195,6 +195,8 @@ impl EditorApp {
                     .collect();
                 return self.keep_aside(take, &left, KeptAside::Refused);
             };
+            // Отменит его человек и сохранит проект уже без него — следующий запуск о записи не спросит.
+            self.controller.home().has_voices([part.path.clone()]);
             first = first.or_else(|| done.change().placed_clips().first().copied());
             last = Some(done);
         }
@@ -202,8 +204,8 @@ impl EditorApp {
             clip: ObjectId::Clip(clip.value()),
             interrupted: take.interrupted.as_ref().map(engine_failed),
         });
-        let mut said = notices::voice_recorded(&names_of(&take.parts), take.interrupted.as_ref());
-        said.push_str(&notices::voice_lost(take.lost));
+        let what = notices::voice_recorded(&names_of(&take.parts), take.interrupted.as_ref());
+        let mut said = what.clone() + &notices::voice_lost(take.lost);
         if let Some(rescued) = take.parts.iter().find(|part| part.is_rescued) {
             said.push_str(&notices::voice_rescued(folder_of(rescued)));
         }
@@ -220,7 +222,11 @@ impl EditorApp {
             self.state.notify(said);
         } else {
             // Сам дубль на месте, а договорённого в нём нет.
-            self.tell_of_voice_trouble(said, &[]);
+            self.tell_of_voice_trouble(VoiceTrouble {
+                lost: take.lost,
+                what,
+                whole: said,
+            });
         }
     }
 
@@ -258,7 +264,7 @@ impl EditorApp {
                 refusal: engine_failed(trouble),
             });
             let why = notices::voice_error_text(trouble);
-            return self.tell_where_it_is(take, &take.parts, why);
+            return self.tell_where_it_is(take, &take.parts, &why);
         }
         if voice.has_speech() {
             return self.keep_aside(take, &take.parts, KeptAside::ShorterThanFrame);
@@ -293,15 +299,14 @@ impl EditorApp {
             KeptAside::ShorterThanFrame => notices::VOICE_TOO_SHORT.to_owned(),
             KeptAside::Refused => self.state.last_notice.clone().unwrap_or_default(),
         };
-        self.tell_where_it_is(take, parts, said);
+        self.tell_where_it_is(take, parts, &said);
     }
 
     /// Дубль остался файлами `parts`. Чего нет и в них, о том говорят здесь же, почему бы он ни остался.
-    fn tell_where_it_is(&mut self, take: &Take, parts: &[TakePart], mut why: String) {
-        why.push_str(&notices::voice_lost(take.lost));
+    fn tell_where_it_is(&mut self, take: &Take, parts: &[TakePart], why: &str) {
         let folder = parts.first().map_or(Path::new(""), folder_of);
-        let said = notices::voice_kept_aside(&names_of(parts), folder, &why);
-        self.tell_of_voice_trouble(said, parts);
+        let names = names_of(parts);
+        self.tell_of_voice_trouble(VoiceTrouble::kept_aside(&names, folder, why, take.lost));
     }
 }
 
