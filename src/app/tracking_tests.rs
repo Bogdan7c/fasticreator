@@ -32,7 +32,12 @@ use std::path::Path;
 pub(in crate::app) const FRAMES: u32 = 240;
 
 /// Окно с роликом на восемь секунд и титром над ним; инспектор виден целиком.
-fn staged(mut window: Window, film: &Path) -> (Window, ClipId, ClipId) {
+fn staged(window: Window) -> (Window, ClipId, ClipId) {
+    staged_over(window, &film_without_frames())
+}
+
+/// То же, а файл ролика проект ищет здесь.
+fn staged_over(mut window: Window, film: &Path) -> (Window, ClipId, ClipId) {
     window.harness.set_size(Vec2::new(1360.0, 1700.0));
     let mut project = Project::new(ProjectSettings::default());
     let streams = MediaStreams::only(MediaKind::Video);
@@ -60,7 +65,7 @@ pub(in crate::app) fn opened() -> (Window, ClipId) {
 
 /// То же в этом окне.
 pub(in crate::app) fn opened_in(window: Window) -> (Window, ClipId) {
-    let (mut window, clip, _) = staged(window, &film_without_frames());
+    let (mut window, clip, _) = staged(window);
     window.app().state.select_clip(clip);
     window.settle();
     (window, clip)
@@ -68,14 +73,14 @@ pub(in crate::app) fn opened_in(window: Window) -> (Window, ClipId) {
 
 /// То же, но файла на диске нет, и спрашивать о нём некому: иначе его взялись бы слушать и взвешивать.
 pub(in crate::app) fn opened_off_disk() -> (Window, ClipId) {
-    let (mut window, clip, _) = staged(Window::new(), Path::new("/nowhere/street.mp4"));
+    let (mut window, clip, _) = staged_over(Window::new(), Path::new("/nowhere/street.mp4"));
     window.app().state.select_clip(clip);
     window.settle();
     (window, clip)
 }
 
 pub(in crate::app) fn titled() -> (Window, ClipId) {
-    let (mut window, _, title) = staged(Window::new(), &film_without_frames());
+    let (mut window, _, title) = staged(Window::new());
     window.app().state.select_clip(title);
     window.settle();
     (window, title)
