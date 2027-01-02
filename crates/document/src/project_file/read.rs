@@ -328,7 +328,7 @@ fn lost_files(document: &Project) -> impl Iterator<Item = LostFile> {
     let sources = document.media_sources().iter();
     let lost = sources.filter(|source| {
         let path = source.asset_path().map(Path::new);
-        path.is_none_or(|path| !path.exists())
+        path.is_none_or(|path| !disk::exists(path).unwrap_or(false))
     });
     lost.map(|source| LostFile {
         media: source.id(),

@@ -84,8 +84,10 @@ fn ways_around(text: &str) -> Vec<(usize, &'static str)> {
             // `disk::File::open`, `rustix::fs::…` и путь модуля `disk::fs` — не то.
             let is_here = code.match_indices(way).any(|(at, _)| {
                 let before = &code[..at];
-                !before.ends_with("rustix::")
-                    && !before.ends_with(|sign: char| sign.is_alphanumeric())
+                // У метода слева стоит имя, и это он и есть.
+                way.starts_with('.')
+                    || !before.ends_with("rustix::")
+                        && !before.ends_with(|sign: char| sign.is_alphanumeric())
             });
             if is_here {
                 found.push((number + 1, way));

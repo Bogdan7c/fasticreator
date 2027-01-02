@@ -310,7 +310,7 @@ mod tests {
         assert!(Head::read(&path).unwrap().label_at(&path).is_none());
     }
 
-    /// Копия не подтверждает сама себя: файл проекта — это не она.
+    /// Копия не подтверждает сама себя: файл проекта — это не она, где бы она ни лежала. Переложили её руками — спросят лишний раз, но не промолчат.
     #[test]
     fn a_copy_is_not_a_file_that_covers_it() {
         let folder = TempDir::new("copy-covers");
@@ -318,7 +318,12 @@ mod tests {
         fs::write(&path, copy_at(&path, None)).unwrap();
         fs::copy(&path, &by_hand).unwrap();
         let mark = marks().own().unwrap();
-        assert!(!file_covers(&path, &mark) && file_covers(&by_hand, &mark));
+        assert!(!file_covers(&path, &mark) && !file_covers(&by_hand, &mark));
+        // Открыли её и сохранили — это уже проект, и работа в нём есть.
+        let loaded = load_document(&by_hand).unwrap();
+        let record = ProjectRecord::of_project(&loaded.document, None).marked(&loaded.marks);
+        save_document(record, &by_hand, &AtomicProjectWriter::new()).unwrap();
+        assert!(file_covers(&by_hand, &mark));
     }
 
     /// Путь, которого не записать текстом: узнают копию и там.
