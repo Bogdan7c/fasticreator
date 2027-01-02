@@ -61,7 +61,9 @@ impl Bench {
         };
         let place = (folders(&home), Arc::new(disk.clone()) as Arc<dyn Disk>);
         let recorder = Recorder::start_with(place, rules, (Cutoff::never(), silent_wake()), open);
-        let gauge = told.recv().unwrap();
+        // Повисшая запись обязана уронить проверку, а не остановить её.
+        let gauge = told.recv_timeout(Duration::from_secs(20));
+        let gauge = gauge.expect("до микрофона дело так и не дошло");
         wait_for(&recorder, |phase| *phase != RecordingPhase::Opening);
         Self {
             home,
@@ -83,8 +85,9 @@ impl Bench {
         let mut feed = self.feed.lock().unwrap();
         // Запись могла закончиться сама: микрофон уже закрыт, и слушать некому.
         let Some(feed) = &mut *feed else { return };
-        feed.accept(&said, captured);
-        self.model.extend(said.into_iter().map(Some));
+        if feed.accept(&said, captured) {
+            self.model.extend(said.into_iter().map(Some));
+        }
     }
 
     /// Карта теряет кусок. Узнают о нём по следующему.

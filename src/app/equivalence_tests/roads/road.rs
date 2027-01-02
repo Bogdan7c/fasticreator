@@ -11,6 +11,7 @@ use crate::{
     model::project::Project, serve::Headless, test_support::TempDir, workspace::WorkspaceStore,
 };
 use client::{Client, Entrance, Local, News, Settings};
+use media_engine::recording::sign_of;
 use protocol::{
     ClientId, EventBody, EventNumber, Page, Place, Read, Refusal, Request, Right, ServerMessage,
     Subscribe, Topic, VariantId,
@@ -129,6 +130,23 @@ fn saves_only_when_asked(home: &Path) {
     // Незнакомый ключ отвергает весь файл, и служба молча живёт по умолчаниям: так запись по часам уже возвращалась.
     let read = WorkspaceStore::at(file).load();
     assert!(!read.contents.settings.autosave, "{read:?}");
+}
+
+/// В примету входит сам файл, а он у каждой дороги свой: сравнивать приметы между собой нечего. Зато каждая обязана быть приметой того файла, о котором ответ, и проверяют здесь это.
+fn name_the_sign(answer: &mut serde_json::Map<String, Value>) {
+    let file = answer
+        .get("file")
+        .and_then(Value::as_str)
+        .map(PathBuf::from);
+    let Some(file) = file.filter(|file| file.exists()) else {
+        return;
+    };
+    let Some(sign) = answer.get_mut("sign") else {
+        return;
+    };
+    if *sign == json!(sign_of(&file)) {
+        *sign = json!("примета этого файла");
+    }
 }
 
 impl Road {
@@ -265,7 +283,7 @@ impl Road {
         }
     }
 
-    /// Папка и имя у каждой дороги свои, и в ответах вместо них стоят слова.
+    /// Папка и имя у каждой дороги свои, и в ответах вместо них стоят слова. Примета записи голоса — тоже: [`name_the_sign`].
     fn unname(&self, told: &mut Value) {
         match told {
             Value::String(text) if *text == self.author => AUTHOR.clone_into(text),
@@ -278,6 +296,7 @@ impl Road {
                 }
             }
             Value::Object(fields) => {
+                name_the_sign(fields);
                 for value in fields.values_mut() {
                     self.unname(value);
                 }

@@ -1,7 +1,8 @@
 //! Поток записи: берёт сказанное из запаса и кладёт на диск.
 //!
 //! Всё, что диск ещё не подтвердил, остаётся в памяти. Поэтому отказ диска сказанного не уносит: файл закрывают на том, что в нём точно есть, а продолжение начинают в новом файле
-//! с того же места, с небольшим нахлёстом. Отказали и все остальные места — запись кончается сразу, и человек узнаёт об этом тогда же. А если хоть одно из них не отказало, а молчит,
+//! с того же места, с небольшим нахлёстом. Отказали и все остальные места — запись кончается сразу, и человек узнаёт об этом тогда же. Узнать уже не успеет — места перебирают до конца
+//! отпущенного программе времени. А если хоть одно из них не отказало, а молчит,
 //! сказанное ждёт его в памяти, сколько бы ни пришлось: выбросить его вправе только человек.
 use super::{
     RecordingRules, Shared, TakePart,
@@ -218,9 +219,12 @@ impl Writer<'_> {
 
     /// Даёт молчащему диску время. `false` — запись отменили, и ждать нечего.
     fn waits_for_the_disk(&self) -> bool {
-        let until = Instant::now() + self.rules.confirm_every;
+        let since = Instant::now();
         while !self.shared.is_unwanted() {
-            if Instant::now() >= until {
+            // Времени могло стать мало, пока ждали: тогда и места перебирают чаще.
+            let pause = self.rules.confirm_every;
+            let pause = pause.min(self.shared.patience.within());
+            if since.elapsed() >= pause {
                 return true;
             }
             std::thread::sleep(LOOKS_EVERY);
@@ -245,25 +249,24 @@ impl Writer<'_> {
             own.draft.seal(broken);
             self.part_with(own, closed);
         }
-        self.look_for_a_place(broken.why(), reel, closed, kept)
+        self.look_for_a_place(Some(broken.why().clone()), reel, closed, kept)
     }
 
-    /// Места так и не нашлось, но какой-то диск ещё не отказал, а промолчал. Его спрашивают снова.
+    /// Места так и не нашлось, но какой-то диск ещё не отказал, а промолчал. Или отказали все, а программу заканчивают, и другого случая не будет. Спрашивают снова.
     fn look_for_a_place_again(
         &self,
         reel: &mut Option<Reel>,
         closed: &mut Vec<Reel>,
         kept: &Kept,
     ) -> Result<(), EngineError> {
-        let Some(why) = self.shelf.hears_the_silent_out() else {
-            return Ok(());
-        };
-        self.look_for_a_place(&why, reel, closed, kept)
+        let why = self.shelf.hears_the_silent_out();
+        self.look_for_a_place(why, reel, closed, kept)
     }
 
+    /// `why` — отказ, с которого всё началось. Неизвестен — назовут первый из здешних.
     fn look_for_a_place(
         &self,
-        why: &EngineError,
+        mut why: Option<EngineError>,
         reel: &mut Option<Reel>,
         closed: &mut Vec<Reel>,
         kept: &Kept,
@@ -275,6 +278,7 @@ impl Writer<'_> {
                 Ok(draft) => draft,
                 Err(error) => {
                     eprintln!("Запись голоса здесь не продолжить: {error}");
+                    why.get_or_insert(error);
                     continue;
                 }
             };
@@ -288,6 +292,7 @@ impl Writer<'_> {
                 return Ok(());
             };
             eprintln!("Запись голоса здесь не продолжить: {}", broken.why());
+            why.get_or_insert_with(|| broken.why().clone());
             next.draft.seal(&broken);
             self.part_with(next, closed);
         }
@@ -295,7 +300,11 @@ impl Writer<'_> {
             eprintln!("Запись голоса ждёт в памяти: диск не отвечает");
             return Ok(());
         }
-        Err(why.clone())
+        if self.shared.tries_to_the_last() {
+            eprintln!("Запись голоса ждёт в памяти: до конца программы ещё есть время");
+            return Ok(());
+        }
+        Err(why.unwrap_or_else(super::cancelled))
     }
 
     fn part_with(&self, reel: Reel, closed: &mut Vec<Reel>) {
@@ -404,8 +413,10 @@ impl Written {
             for draft in settled.spare {
                 if draft.is_silent() {
                     shelf.loses_reach_of(&draft);
-                    // Подтверждённое лежит в этом файле и не пропало, хотя в дубль сейчас не попадёт. Сам файл не трогают.
                     out_of_reach = Some(draft.failure(SILENT));
+                }
+                if draft.is_silent() && draft.is_named() {
+                    // Подтверждённое лежит в этом файле и не пропало, хотя в дубль сейчас не попадёт. Сам файл не трогают.
                     aside.push((from, from + draft.confirmed()));
                     is_out_of_reach = true;
                 }
@@ -495,6 +506,7 @@ mod tests {
         tests::{folders, scratch, shelf, sound_in, spoken},
         unfinished_in,
     };
+    use free_place::test_support::every_call::{Calls, Mishap, through_every_call};
     use std::{
         fs,
         os::unix::fs::PermissionsExt as _,
@@ -574,6 +586,28 @@ mod tests {
             fs::set_permissions(&usual, fs::Permissions::from_mode(0o755)).unwrap();
             fs::remove_dir_all(home).unwrap();
         }
+    }
+
+    /// Файл убрали из-под записи, и при спасении диск один раз ответил неправду, на каком бы обращении это ни случилось. Дублем становится только копия, в которой весь звук, и одной неправды мало,
+    /// чтобы её не было. Поток здесь один, поэтому перебор полный и всякий раз тот же.
+    #[test]
+    fn a_copy_that_differs_is_never_a_take() {
+        let tried = through_every_call(|number| {
+            let home = scratch(&format!("writer-lies-{number}"));
+            let disk = BadDisk::with(Calls::breaking(number, Mishap::Lies));
+            let shelf = Shelf::new(folders(&home), Arc::new(disk.clone()));
+            let draft = spoken(&shelf, &[0.25; 9]);
+            fs::remove_file(draft.path()).unwrap();
+            let saved = settled(vec![draft], &shelf);
+            let [part] = &saved.parts[..] else {
+                panic!("обращение {number}: {:?}", saved.interrupted);
+            };
+            let sound = sound_in(&part.path);
+            assert_eq!(sound, [0.25f32.to_le_bytes(); 9].concat(), "{number}");
+            fs::remove_dir_all(home).unwrap();
+            disk.calls.made() > number
+        });
+        assert!(tried > 10, "перебирать было нечего: {tried}");
     }
 
     /// Файлы убрали из-под записи, а диск не подтвердил ни одной копии первого. Весь его звук сохранён во втором, и недописанные копии не остаются. Не сохранён нигде — копии лежат до

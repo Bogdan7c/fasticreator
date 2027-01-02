@@ -70,7 +70,7 @@ pub const UNWANTED_VOICES_TITLE: &str = "Move to the trash?";
 pub const VOICES_TO_TRASH: &str = "Move to trash";
 pub const VOICE_IN_TRASH: &str = "The recording is in the trash.";
 pub const ANOTHER_VOICE_IN_PLACE: &str =
-    "Another recording is in its place now, so nothing was removed.";
+    "Another recording is in its place now. It was left as it is.";
 pub const VOICE_NOT_IN_TRASH: &str =
     "The recording could not be moved to the trash. Its file is still in place.";
 
@@ -112,10 +112,11 @@ pub fn unfinished_voices_text(found: &[FoundVoice]) -> String {
     )
 }
 
+/// Ввоз ещё впереди: сорвётся он — скажет карточка файла.
 pub fn voice_restored(file: &Path) -> String {
     let name = file.file_stem().unwrap_or(file.as_os_str());
     format!(
-        "{} is restored. It is in the library.",
+        "{} is restored and is being added to the library.",
         name.to_string_lossy()
     )
 }

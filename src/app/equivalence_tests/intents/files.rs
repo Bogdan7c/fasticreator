@@ -381,12 +381,18 @@ const UNWANTED: Intent = Intent {
     ends: Ends::Outside,
 };
 
-/// Запись лежит в корзине проверок, а на прежнем месте её нет.
+/// Запись лежит в корзине проверок, и это она сама, а на прежнем месте её нет. Имя у неё там новое: прежде чем отдать, её берут в сторону и сверяют уже там.
 fn take_thrown() {
     let folder = file(TO_DISCARD).join(VOICES);
-    let names = std::fs::read_dir(folder).unwrap();
-    let names: Vec<_> = names.map(|own| own.unwrap().file_name()).collect();
-    assert_eq!(names, ["Voice 1 (unfinished).wav.thrown"]);
+    let files = std::fs::read_dir(folder).unwrap();
+    let files: Vec<_> = files.map(|own| own.unwrap().path()).collect();
+    let [thrown] = &files[..] else {
+        panic!("{files:?}");
+    };
+    assert!(thrown.extension().is_some_and(|end| end == "thrown"));
+    let same = TempDir::new("thrown");
+    let same = media_engine::recording::leave_unfinished(same.path(), 1);
+    assert_eq!(std::fs::read(thrown).unwrap(), std::fs::read(same).unwrap());
 }
 
 const VOICES: &str = "Voice recordings";

@@ -67,6 +67,7 @@ fn a_recording_of_a_killed_program_is_found_and_opens() {
     let Renamed::At(restored) = restore(&path, &own.sign, &|_| LastWord::Go).unwrap() else {
         panic!("проекта здесь нет");
     };
+    let restored = restored.path;
     assert_eq!(restored, usual.join("Voice 1.wav"));
     // Движок открывает её, как любой файл.
     read_back(&restored);

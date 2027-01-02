@@ -2,6 +2,7 @@
 //! человека после слова «стоп» нельзя.
 //!
 //! Чья сейчас запись и открыт ли микрофон, знает окно. Сюда оно кладёт не слова об этом, а сами признаки: знак остановки спрашивает поток микрофона, индикатор горит у устройства.
+use media_engine::recording::MicrophoneSign;
 use protocol::{
     ClientId, OperationId,
     window::{VoiceRecordingEnd, VoiceRecordingStage, VoiceRecordingState},
@@ -15,16 +16,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Ответ самого устройства. Спрашивать можно из любого потока.
-pub type DeviceSign = Arc<dyn Fn() -> bool + Send + Sync>;
+/// Ответ самого устройства или его записи. Спрашивать можно из любого потока.
+pub type Ask<Answer> = Arc<dyn Fn() -> Answer + Send + Sync>;
 
 /// Что говорит о записи её устройство, какой бы кадр окно ни нарисовало последним.
 #[derive(Clone)]
 pub struct DeviceSigns {
-    /// Открыт ли микрофон на самом деле.
-    pub light: DeviceSign,
+    /// Что с микрофоном на самом деле.
+    pub light: Ask<MicrophoneSign>,
     /// Сказано ли что-нибудь после отсчёта.
-    pub speech: DeviceSign,
+    pub speech: Ask<bool>,
 }
 
 /// Как часто смотреть, закрылось ли устройство.
@@ -51,7 +52,7 @@ enum Device {
     Untouched,
     /// Поток микрофона уже запускают, а индикатора у окна ещё нет: открыто ли устройство, сказать нечем.
     Starting,
-    Lit(DeviceSign),
+    Lit(Ask<MicrophoneSign>),
 }
 
 /// Запись одной программы. Держит её окно, вместе с самой записью: отпустило — останавливать больше нечего.
@@ -115,7 +116,7 @@ impl HeldVoice {
         match &*device {
             Device::Untouched => true,
             Device::Starting => false,
-            Device::Lit(is_on) => !is_on(),
+            Device::Lit(sign) => !sign().is_lit(),
         }
     }
 
@@ -146,8 +147,8 @@ pub(super) enum Stopped {
 #[derive(Default)]
 pub(super) struct VoiceBoard {
     held: Mutex<Weak<HeldVoice>>,
-    /// Устройство последней записи, чьей бы она ни была.
-    signs: Mutex<Option<DeviceSigns>>,
+    /// Устройства записей, чьими бы они ни были, последняя — в конце. Прежнее система могла так и не отпустить, и пока она молчит, о нём помнят.
+    signs: Mutex<Vec<DeviceSigns>>,
 }
 
 impl VoiceBoard {
@@ -156,7 +157,9 @@ impl VoiceBoard {
     }
 
     pub fn listens(&self, signs: DeviceSigns) {
-        *self.signs.lock().unwrap_or_else(PoisonError::into_inner) = Some(signs);
+        let mut known = self.signs.lock().unwrap_or_else(PoisonError::into_inner);
+        known.retain(|own| (own.light)().is_lit());
+        known.push(signs);
     }
 
     fn held(&self) -> Option<Arc<HeldVoice>> {
@@ -198,16 +201,21 @@ impl VoiceBoard {
 
     /// Рассказ окна стареет вместе с его кадром. Что известно точнее, берут у самого устройства.
     pub fn correct(&self, told: &mut VoiceRecordingState) {
-        let signs = self.signs.lock().unwrap_or_else(PoisonError::into_inner);
-        let signs = signs.clone();
+        let signs = {
+            let known = self.signs.lock().unwrap_or_else(PoisonError::into_inner);
+            known.clone()
+        };
         let mut has_speech = false;
-        if let Some(signs) = signs {
-            told.is_microphone_open = (signs.light)();
-            has_speech = (signs.speech)();
+        if let Some(latest) = signs.last() {
+            let light = MicrophoneSign::of_all(signs.iter().map(|own| (own.light)()));
+            told.is_microphone_open = light.is_lit();
+            told.microphone_does_not_answer = light == MicrophoneSign::DoesNotAnswer;
+            has_speech = (latest.speech)();
         }
         if self.is_over_unseen() {
             *told = VoiceRecordingState {
                 is_microphone_open: told.is_microphone_open,
+                microphone_does_not_answer: told.microphone_does_not_answer,
                 last: told.last.take(),
                 ..VoiceRecordingState::default()
             };
@@ -231,6 +239,7 @@ impl VoiceBoard {
             VoiceRecordingStage::Preparing | VoiceRecordingStage::Counting => {
                 *told = VoiceRecordingState {
                     is_microphone_open: told.is_microphone_open,
+                    microphone_does_not_answer: told.microphone_does_not_answer,
                     last: Some(VoiceRecordingEnd::Cancelled),
                     ..VoiceRecordingState::default()
                 };
@@ -256,7 +265,10 @@ mod tests {
     fn lit(is_on: &Arc<AtomicBool>) -> DeviceSigns {
         let is_on = Arc::clone(is_on);
         DeviceSigns {
-            light: Arc::new(move || is_on.load(Ordering::SeqCst)),
+            light: Arc::new(move || match is_on.load(Ordering::SeqCst) {
+                true => MicrophoneSign::On,
+                false => MicrophoneSign::Off,
+            }),
             speech: Arc::new(|| false),
         }
     }
@@ -339,5 +351,33 @@ mod tests {
         board.correct(&mut unseen);
         assert_eq!(unseen.stage, VoiceRecordingStage::Saving);
         assert_eq!(unseen.last, None);
+    }
+
+    /// Прежнее устройство система так и не отпустила, а рядом пишут новую запись. Кончилась она — о прежнем всё ещё помнят, пока система не ответит.
+    #[test]
+    fn a_device_that_never_answered_is_not_forgotten_behind_a_newer_one() {
+        let board = VoiceBoard::default();
+        let tells = |sign: &Arc<Mutex<MicrophoneSign>>| {
+            let sign = Arc::clone(sign);
+            DeviceSigns {
+                light: Arc::new(move || *sign.lock().unwrap()),
+                speech: Arc::new(|| false),
+            }
+        };
+        let [former, newer] = [MicrophoneSign::On; 2].map(|sign| Arc::new(Mutex::new(sign)));
+        board.listens(tells(&former));
+        *former.lock().unwrap() = MicrophoneSign::DoesNotAnswer;
+        let told = || {
+            let mut told = VoiceRecordingState::default();
+            board.correct(&mut told);
+            (told.is_microphone_open, told.microphone_does_not_answer)
+        };
+        assert_eq!(told(), (true, true));
+        board.listens(tells(&newer));
+        assert_eq!(told(), (true, false), "слушает новая");
+        *newer.lock().unwrap() = MicrophoneSign::Off;
+        assert_eq!(told(), (true, true), "новая кончилась, прежняя молчит");
+        *former.lock().unwrap() = MicrophoneSign::Off;
+        assert_eq!(told(), (false, false));
     }
 }

@@ -18,7 +18,7 @@ use crate::{
 };
 use egui::Context;
 use kernel::{Warrant, reasons};
-use media_engine::recording::LostSound;
+use media_engine::recording::{LostSound, MicrophoneSign};
 use protocol::{
     Refusal, RefusalCode,
     window::{VoiceRecordingEnd, VoiceRecordingStage, VoiceRecordingState, WindowBusy},
@@ -266,7 +266,8 @@ impl EditorApp {
     pub(super) fn tell_voice(&self) {
         let now = self.state.voice.as_ref();
         self.window_teller.desk.tell_voice(VoiceRecordingState {
-            is_microphone_open: self.state.microphone_is_open,
+            is_microphone_open: self.state.microphone.is_lit(),
+            microphone_does_not_answer: self.state.microphone == MicrophoneSign::DoesNotAnswer,
             last: self.voice_end.clone(),
             lost: told_lost(now.map_or(self.voice_lost, |voice| voice.lost)),
             ..now.map(told).unwrap_or_default()

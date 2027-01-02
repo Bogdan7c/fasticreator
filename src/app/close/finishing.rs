@@ -2,9 +2,9 @@
 //! Так же ждут голоса, который ещё не лёг на диск: замолчи диск хоть на минуту, сказанное живёт только в памяти.
 //!
 //! Остальное не держит окна: расшифровка речи, скачивание, кадры впрок кладут готовое на диск по частям и в другой раз продолжают с того же места.
-use super::CloseState;
+use super::{CloseState, VoiceAtClosing};
 use crate::{
-    app::{EditorApp, window_controller::CutShort},
+    app::{EditorApp, voice_recording::VoiceRecording, window_controller::CutShort},
     session::works::Ticket,
     ui::{
         confirm::{self, WorksCloseAnswer},
@@ -50,17 +50,27 @@ impl Finishing {
 impl EditorApp {
     /// Закрывает окно, когда кончится то, что оборвать нельзя. Нет такого — сразу.
     pub(super) fn close_after_works(&mut self) {
+        let voice = self.voice_at_closing();
         let works = self.works_cut_short();
-        if works.is_empty() && !self.is_writing_to_disk() {
+        if voice == VoiceAtClosing::Untold {
+            self.stays_to_tell();
+        } else if works.is_empty() && self.is_all_on_the_disk(voice) {
             self.part_with_the_project();
         } else {
             self.close = CloseState::FinishesWorks(Finishing::begin(&works));
         }
     }
 
-    /// Пишет ли на диск то, что живёт только в этом окне: вещи на полку или голос.
-    fn is_writing_to_disk(&self) -> bool {
-        self.shelves.is_waiting() || self.unsaved_voice().is_some()
+    /// Нет ли того, что живёт только в этом окне: вещей, которые ещё летят на полку, или голоса.
+    fn is_all_on_the_disk(&self, voice: VoiceAtClosing) -> bool {
+        !self.shelves.is_waiting() && voice == VoiceAtClosing::Over
+    }
+
+    /// Окно остаётся: сперва человек прочтёт, что случилось.
+    fn stays_to_tell(&mut self) {
+        self.close = CloseState::Open;
+        self.closing_is_called_off = true;
+        self.show_voice_trouble();
     }
 
     fn works_cut_short(&self) -> Vec<CutShort> {
@@ -86,6 +96,7 @@ impl EditorApp {
         if !matches!(self.close, CloseState::FinishesWorks(_)) {
             return;
         }
+        let voice = self.voice_at_closing();
         // Раньше взгляда на начатые: сорвётся любая между этими двумя взглядами — её увидят.
         let left = self.works_cut_short();
         let CloseState::FinishesWorks(finishing) = &mut self.close else {
@@ -99,7 +110,9 @@ impl EditorApp {
             .map(|own| self.controller.work_state(own));
         if states.any(|state| matches!(state, JobState::Failed { .. } | JobState::Outdated)) {
             self.call_off_closing();
-        } else if left.is_empty() && !self.is_writing_to_disk() {
+        } else if voice == VoiceAtClosing::Untold {
+            self.stays_to_tell();
+        } else if left.is_empty() && self.is_all_on_the_disk(voice) {
             self.close = CloseState::Open;
             self.part_with_the_project();
         }
@@ -126,9 +139,10 @@ impl EditorApp {
         if self.shelves.is_waiting() {
             doing.push(notices::WRITING_TO_SHELVES);
         }
-        let voice = self
-            .unsaved_voice()
-            .map(|left| notices::voice_only_in_memory(left.as_secs_f64()));
+        let voice = self.voices().any(VoiceRecording::holds_closing).then(|| {
+            let left = self.unsaved_voice().unwrap_or_default();
+            notices::voice_only_in_memory(left.as_secs_f64())
+        });
         doing.extend(voice.as_deref());
         // Поиск и путь по нему — две работы с одним именем.
         doing.dedup();
@@ -145,7 +159,7 @@ impl EditorApp {
             for work in &finishing.works {
                 self.controller.stop_work(work);
             }
-            self.give_unsaved_voice_up();
+            self.gives_voice_up();
             self.part_with_the_project();
             // Разрешение на закрытие читается в начале следующего кадра.
             ui.ctx().request_repaint();

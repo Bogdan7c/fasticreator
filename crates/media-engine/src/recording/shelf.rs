@@ -20,6 +20,10 @@ const UNFINISHED: &str = "(unfinished)";
 /// Столько соседних имён пробуют, прежде чем признать, что с папкой что-то не так. Не настройка: человеку такого не выбирать.
 const NAMES_TRIED: u32 = 1000;
 
+/// Столько раз переписывают звук в одну папку, если копия не сходится с оригиналом. Не настройка: соврать могло и само чтение, и тогда второй раз сойдётся, а диск, который врёт дважды, не
+/// исправится и на третий.
+const COPIES_TRIED: u32 = 2;
+
 /// Чем называют молчание диска.
 pub(super) const SILENT: &str = "the disk does not answer";
 
@@ -64,6 +68,17 @@ impl Settled {
             spare,
         }
     }
+}
+
+/// Куда удалось переписать звук.
+#[derive(Default)]
+struct Copies {
+    /// Прочитанное в них сошлось с оригиналом, хотя целиком он поместиться мог и не во всякую.
+    good: Vec<Draft>,
+    /// Не сошлось. Что-то в них могло и уцелеть, поэтому они остаются под рабочими именами, пока весь звук не окажется в другом месте.
+    broken: Vec<Draft>,
+    /// Почему отказала первая папка.
+    why: Option<EngineError>,
 }
 
 pub(super) struct Shelf {
@@ -166,7 +181,8 @@ impl Shelf {
 
     /// Диск этого файла замолчал. Файл остаётся под рабочим именем: вернуть его предложат, когда диск ответит.
     pub(super) fn loses_reach_of(&self, draft: &Draft) {
-        if draft.written() > 0 {
+        // У кого нет имени, того не найдёт и следующий запуск.
+        if draft.written() > 0 && draft.is_named() {
             self.begun.is_out_of_reach(draft.path());
         }
         self.falls_silent(draft.folder());
@@ -243,18 +259,22 @@ impl Shelf {
             let why = draft.failure(SILENT);
             return Settled::nowhere(why, vec![draft]);
         }
-        let (copies, why) = self.copies_of(&mut draft);
-        let mut spare = copies;
-        let fullest = spare.iter().enumerate();
+        let Copies {
+            mut good,
+            broken,
+            why,
+        } = self.copies_of(&mut draft);
+        let fullest = good.iter().enumerate();
         let fullest = fullest.max_by_key(|(_, copy)| copy.confirmed());
-        let best = fullest.map(|(at, _)| at).map(|at| spare.swap_remove(at));
+        let best = fullest.map(|(at, _)| at).map(|at| good.swap_remove(at));
+        let mut spare = good;
+        spare.extend(broken);
         let copied = best.as_ref().map_or(0, Draft::confirmed);
         if copied < draft.confirmed() && draft.is_whole() && draft.is_at(&own) {
             spare.extend(best);
             return Settled::at(self.placed(own, &draft), spare);
         }
-        let failed = |why: &str| draft.failure(why);
-        let nowhere = why.unwrap_or_else(|| failed("the copy is broken"));
+        let nowhere = why.unwrap_or_else(|| draft.failure("the copy is broken"));
         let Some(mut copy) = best else {
             spare.push(draft);
             return Settled::nowhere(nowhere, spare);
@@ -265,30 +285,48 @@ impl Shelf {
         }
         let working = copy.path().to_owned();
         let path = copy.takes_name().unwrap_or(working);
-        // Исходник уйдёт лишь после сверки: разошлось прочитанное — верить можно только ему, и он остаётся.
-        if copy.is_at(&path) && copy.holds_confirmed_of(&mut draft) {
+        // Исходник уйдёт, только если в копии есть всё, что в нём подтверждено: прочитанное уже сверили.
+        if copied == draft.confirmed() && copy.is_at(&path) {
             spare.push(draft);
         }
         Settled::at(self.placed(path, &copy), spare)
     }
 
-    /// Переписывает весь звук туда, где для него есть место. Копия — начало того же звука, и бывает их две: первая папка отказала на полпути. Ещё — почему отказала она.
-    fn copies_of(&self, draft: &mut Draft) -> (Vec<Draft>, Option<EngineError>) {
-        let mut why = None;
-        let mut copies = Vec::new();
+    /// Переписывает весь звук туда, где для него есть место. Копия — начало того же звука, и бывает их две: первая папка отказала на полпути. Не сошлась с оригиналом — дублем ей не быть: её
+    /// пробуют переписать ещё раз и в другой папке.
+    fn copies_of(&self, draft: &mut Draft) -> Copies {
+        let mut copies = Copies::default();
         // Спасённое кладут отдельно, чтобы его не искали среди обычного. Своя папка — последняя надежда.
         for folder in self.folders().into_iter().rev() {
-            let copied = self.begin_in(&folder).and_then(|mut copy| {
-                let copied = draft.copy_into(&mut copy);
-                copies.push(copy);
-                copied
-            });
-            match copied {
-                Ok(()) => break,
-                Err(error) => why = why.or(Some(error)),
+            for _ in 0..COPIES_TRIED {
+                let (mut copy, copied) = match self.begin_in(&folder) {
+                    Ok(mut copy) => {
+                        let copied = draft.copy_into(&mut copy);
+                        (copy, copied)
+                    }
+                    Err(error) => {
+                        copies.why.get_or_insert(error);
+                        break;
+                    }
+                };
+                let is_same = copy.repeats(draft);
+                if is_same {
+                    copies.good.push(copy);
+                } else {
+                    eprintln!("Копия записи не сошлась с ней: {}", copy.path().display());
+                    copies.broken.push(copy);
+                }
+                match copied {
+                    Ok(()) if is_same => return copies,
+                    Ok(()) => {}
+                    Err(error) => {
+                        copies.why.get_or_insert(error);
+                        break;
+                    }
+                }
             }
         }
-        (copies, why)
+        copies
     }
 
     fn placed(&self, path: PathBuf, draft: &Draft) -> Placed {
@@ -302,14 +340,29 @@ impl Shelf {
     }
 }
 
+/// Чем кончилась смена имени.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Moved {
+    To(PathBuf),
+    /// Под прежним именем лежит уже другой файл. Он там и остался.
+    AnotherIsThere,
+}
+
+/// Тот ли файл лежит под этим именем.
+pub(super) type IsOwn<'a> = &'a dyn Fn(&Path) -> io::Result<bool>;
+
 /// Меняет рабочее имя на постоянное. Занятого не трогает: номер берут следующий.
-pub(super) fn give_name(working: &Path) -> io::Result<PathBuf> {
-    rename(working, |number| format!("{NAME} {number}.{EXTENSION}"))
+pub(super) fn give_name(working: &Path, is_own: IsOwn<'_>) -> io::Result<Moved> {
+    rename(
+        working,
+        |number| format!("{NAME} {number}.{EXTENSION}"),
+        is_own,
+    )
 }
 
 /// То же в обратную сторону: под рабочим именем запись снова найдут.
-pub(super) fn take_name_away(named: &Path) -> io::Result<PathBuf> {
-    rename(named, working_name)
+pub(super) fn take_name_away(named: &Path, is_own: IsOwn<'_>) -> io::Result<Moved> {
+    rename(named, working_name, is_own)
 }
 
 /// Похоже ли имя на то, какое даём готовым записям мы.
@@ -317,22 +370,33 @@ pub(super) fn is_named_by_us(path: &Path) -> bool {
     path.extension().is_some_and(|end| end == EXTENSION) && number_of(path).is_some()
 }
 
-fn rename(own: &Path, name: impl Fn(u32) -> String) -> io::Result<PathBuf> {
+/// Система переименовывает то, что лежит под именем, а лечь туда другой файл может и между вопросом и переездом. Поэтому сверяют и после: чужой едет обратно. И тот, о ком узнать не вышло, — тоже: неизвестный своим не считается.
+fn rename(own: &Path, name: impl Fn(u32) -> String, is_own: IsOwn<'_>) -> io::Result<Moved> {
     let folder = own.parent().unwrap_or(Path::new(""));
     let first = number_of(own).unwrap_or(1);
     for number in first..first.saturating_add(NAMES_TRIED) {
         let place = folder.join(name(number));
-        match free_place::settle(own, &place) {
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(error),
-            Ok(settled) => {
-                if let Some(error) = settled.draft_stays {
-                    eprintln!("Прежнее имя записи осталось: {error}");
-                }
-                confirm_name(&place);
-                return Ok(place);
-            }
+        if !is_own(own)? {
+            return Ok(Moved::AnotherIsThere);
         }
+        let settled = match free_place::settle(own, &place) {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            settled => settled?,
+        };
+        if let Some(error) = settled.draft_stays {
+            eprintln!("Прежнее имя записи осталось: {error}");
+        }
+        let seen = is_own(&place);
+        if !matches!(seen, Ok(true)) {
+            let back = free_place::settle(&place, own)?;
+            if let Some(error) = back.draft_stays {
+                eprintln!("Файл остался и под именем {}: {error}", place.display());
+            }
+            confirm_name(own);
+            return seen.map(|_| Moved::AnotherIsThere);
+        }
+        confirm_name(&place);
+        return Ok(Moved::To(place));
     }
     Err(io::ErrorKind::AlreadyExists.into())
 }
@@ -368,6 +432,27 @@ pub(super) fn latest_number(folder: &Path) -> io::Result<u32> {
 mod tests {
     use super::*;
     use crate::recording::tests::{scratch, shelf, sound_in, spoken};
+
+    /// Имя сменили, а чей под ним файл, диск не сказал. Своим его не считают: он едет обратно, и человеку называют причину.
+    #[test]
+    fn a_file_nobody_could_check_keeps_its_former_name() {
+        use std::{cell::Cell, fs};
+        let home = scratch("shelf-unknown");
+        let working = home.join("Voice 1 (unfinished).wav");
+        fs::write(&working, b"sound").unwrap();
+        let looks = Cell::new(0);
+        let is_own = |_: &Path| {
+            looks.set(looks.get() + 1);
+            match looks.get() {
+                1 => Ok(true),
+                _ => Err(io::ErrorKind::TimedOut.into()),
+            }
+        };
+        let error = give_name(&working, &is_own).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert!(working.exists() && !home.join("Voice 1.wav").exists());
+        fs::remove_dir_all(home).unwrap();
+    }
 
     /// Соседнее окно ищет брошенные записи и на миг запирает каждый файл, какой увидит. Имя, которое оно застало в этот миг, не берут: под чужим замком запись сочли бы брошенной.
     #[cfg(unix)]

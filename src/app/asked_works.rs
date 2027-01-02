@@ -6,7 +6,7 @@ use super::{
     asked_files::{AskedFiles, OtherFile},
     caption_actions::SubtitlesOrder,
 };
-use crate::session::works::Ticket;
+use crate::session::{services::media::unfinished::ShownVoice, works::Ticket};
 use kernel::ProjectTurn;
 use protocol::JobState;
 use serde::Serialize;
@@ -32,8 +32,8 @@ pub(super) enum AskedFor {
     UnfinishedVoices,
     /// Вернуть одну из них.
     RestoredVoice(RestoredVoice),
-    /// Ввезти возвращённую: вот этот файл. О самом ввозе говорит [`Self::Files`], а здесь помнят, что у записи ещё нет проекта.
-    LandingVoice(PathBuf),
+    /// Ввезти возвращённую: вот эту. О самом ввозе говорит [`Self::Files`], а здесь помнят, что у записи ещё нет проекта.
+    LandingVoice(ShownVoice),
     /// Отложить возвращённую для проекта, который уже закрыли.
     VoiceSetAside,
     /// Убрать её в корзину.

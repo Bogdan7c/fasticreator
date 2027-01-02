@@ -3,11 +3,13 @@ use crate::config::AppConfig;
 use crate::state::voice::{DrawnProgram, MicrophoneSound, VoiceStage, VoiceView};
 use crate::theme::fonts;
 use crate::theme::shape::{ICON_BUTTON, SMALL_RADIUS, icon_in};
+use crate::ui::notices;
 use crate::widgets::chrome::{draw_focus_ring, report_button_accessibility};
 use crate::widgets::control::{Availability, ControlState, ControlStyle, Selection};
 use crate::widgets::deed::LeadsTo as _;
 use crate::widgets::timeline_icons::{TimelineIconKind, draw_timeline_icon};
 use egui::{Align2, Painter, Pos2, Rect, Sense, Ui, Vec2};
+use media_engine::recording::MicrophoneSign;
 
 const COUNT_RADIUS: f32 = 46.0;
 const COUNT_SIZE: f32 = 52.0;
@@ -52,19 +54,25 @@ pub(super) fn record_button(ui: &mut Ui, voice: Option<&VoiceView>, config: &App
 pub(super) fn show_progress(
     painter: &Painter,
     stage: Rect,
-    (voice, microphone_is_open): (Option<&VoiceView>, bool),
+    (voice, microphone): (Option<&VoiceView>, MicrophoneSign),
     config: &AppConfig,
 ) -> Option<DrawnProgram> {
     let Some(voice) = voice else {
-        if microphone_is_open {
-            badge(painter, stage, "The microphone is still on…", config);
+        match microphone {
+            MicrophoneSign::Off => {}
+            MicrophoneSign::On => {
+                badge(painter, stage, notices::MICROPHONE_STILL_ON, config);
+            }
+            MicrophoneSign::DoesNotAnswer => {
+                badge(painter, stage, notices::MICROPHONE_UNANSWERED, config);
+            }
         }
         return None;
     };
     if let VoiceStage::Counting(left) = voice.stage {
         countdown(painter, stage.center(), left, config);
     }
-    let words = words(voice, microphone_is_open);
+    let words = words(voice, microphone.is_lit());
     if let Some(program) = &voice.program {
         return Some(badge(
             painter,
@@ -194,7 +202,7 @@ mod tests {
             let mut output = context.run_ui(input.clone(), |ui| {
                 let stage = Rect::from_min_size(Pos2::ZERO, stage);
                 let painter = ui.painter().with_clip_rect(stage);
-                drawn = show_progress(&painter, stage, (Some(&view), false), config);
+                drawn = show_progress(&painter, stage, (Some(&view), MicrophoneSign::Off), config);
                 above(ui);
             });
             output.textures_delta.clear();

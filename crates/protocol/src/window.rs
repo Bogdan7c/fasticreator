@@ -339,6 +339,9 @@ pub struct VoiceRecordingState {
     /// Открыт ли микрофон на самом деле. Бывает и после записи: устройство закрывается, когда может.
     #[serde(default)]
     pub is_microphone_open: bool,
+    /// Система не ответила за свой срок, и слушает ли микрофон, неизвестно. Закрытым его при этом не называют, а выключит его наверняка только перезапуск редактора. Новой записи это не мешает.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub microphone_does_not_answer: bool,
     /// Сколько сказанного пропало: диск не поспевал или звуковая карта пропустила. На этих местах тишина той же длины. Нет записи — о последней.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lost: Option<String>,

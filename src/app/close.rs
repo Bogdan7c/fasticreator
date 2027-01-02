@@ -6,6 +6,7 @@
 mod finishing;
 #[cfg(test)]
 pub(super) mod tests;
+mod voice;
 
 use super::EditorApp;
 use crate::{
@@ -15,6 +16,7 @@ use crate::{
 };
 use finishing::Finishing;
 use std::time::Duration;
+pub(super) use voice::VoiceAtClosing;
 
 #[derive(Debug, PartialEq)]
 pub(super) enum CloseState {
@@ -64,7 +66,6 @@ impl EditorApp {
             // Итог работы и ответ полки ставит на место окно, и слова о неудаче — тоже его.
             self.follow_ended_works();
             self.follow_shelves();
-            self.follow_leaving_voices();
         }
         self.pump_save();
         if self.close_if_allowed() {
@@ -112,13 +113,22 @@ impl EditorApp {
     /// Просьба закрыть окно от системы или из меню. Вопрос об экспорте идёт первым, но сам
     /// экспорт живёт до настоящего закрытия: от вопроса о правках ещё можно отказаться.
     pub(super) fn request_close(&mut self) {
+        if self.close == CloseState::Open && !self.save.is_closing() {
+            self.takes_voice_back();
+        }
+        self.goes_on_closing();
+    }
+
+    /// То же посреди уже начатого закрытия: сказанное человеком раньше остаётся в силе.
+    fn goes_on_closing(&mut self) {
         self.keep_voice_take_soon();
         if matches!(self.close, CloseState::FinishesWorks(_)) {
             // Просьба повторилась: окно и так закроется, как только доделает начатое.
             return;
         }
         // Вопрос о правках уже на экране: второй поверх него только запутал бы.
-        if self.save.question().is_some() && self.unsaved_voice().is_none() {
+        let asks_about_edits = self.save.question().is_some();
+        if asks_about_edits && self.voice_at_closing() == VoiceAtClosing::Over {
             self.part_with_the_project();
         } else if self.has_exports() {
             self.close = CloseState::AsksAboutExport;
@@ -181,12 +191,13 @@ impl EditorApp {
         self.last_work.stop_accepting();
         self.door.close();
         self.follow_others();
-        // Последний взгляд перед тем, что уже не вернуть: программы не станет вместе со всем, что живёт только в памяти.
-        if self.save.has_new_work() || self.unsaved_voice().is_some() {
+        // Последний взгляд перед тем, что уже не вернуть: программы не станет вместе со всем, что живёт только в памяти. Голос — первым: его дубль и сам правит проект.
+        let voice = self.voice_at_closing();
+        if voice != VoiceAtClosing::Over || self.save.has_new_work() {
             // Окно остаётся, и дверь следующий кадр откроет снова.
             self.engine_ports.resume();
             self.last_work.accept_again();
-            self.request_close();
+            self.goes_on_closing();
             return false;
         }
         let host = self.controller.host();

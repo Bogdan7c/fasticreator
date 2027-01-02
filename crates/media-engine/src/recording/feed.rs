@@ -1,6 +1,6 @@
 //! Часть записи, которая живёт внутри вызова звуковой карты: не ждёт и не выделяет память.
 //!
-//! Счёт идёт в отсчётах с первого принятого куска. Чего не довезли, о том говорит дыра с точным местом и точной длиной, поэтому сказанное после неё стоит там же, где стояло бы без
+//! Счёт идёт в отсчётах с первого принятого куска, и ведёт его сам вызов карты ([`Gauge::heard`]): принятое — уже сказанное, где бы оно ни лежало и ответила ли система об устройстве. Чего не довезли, о том говорит дыра с точным местом и точной длиной, поэтому сказанное после неё стоит там же, где стояло бы без
 //! неё.
 use crate::error::EngineError;
 use cpal::{FromSample, Sample};
@@ -19,9 +19,15 @@ const QUEUE_SECONDS: usize = 4;
 /// Сколько дыр помещается там же. Кончится место — дыра растёт, пока о ней не скажут.
 const QUEUE_GAPS: usize = 256;
 
+/// Отметка в счёте принятого: дальше не принимают.
+const IS_CLOSED: u64 = 1 << 63;
+
 /// Что вызов карты сообщает потоку записи.
 #[derive(Debug, Default)]
 pub(super) struct Gauge {
+    /// Сколько отсчётов прозвучало с первого принятого, вместе с потерянными. Старший бит — [`IS_CLOSED`]: счёт и конец приёма меняют одним движением, и о каждом отсчёте известно, приняли его или нет.
+    heard: AtomicU64,
+    sample_rate: OnceLock<u32>,
     /// Начало записи по первому ответу карты.
     first_answer: OnceLock<Instant>,
     /// На сколько наносекунд раньше оно было на самом деле.
@@ -30,14 +36,37 @@ pub(super) struct Gauge {
     skipped: AtomicBool,
     /// Сколько отсчётов не довезли за всю запись.
     lost: AtomicU64,
-    /// Дыра в самом конце: звука после неё не было.
-    tail: AtomicU64,
-    /// Когда источник велели закрыть.
+    /// Когда перестали принимать.
     closing: OnceLock<Instant>,
     failure: OnceLock<EngineError>,
 }
 
 impl Gauge {
+    /// Принимает ли запись ещё столько отсчётов. Приняла — они сказаны, и с этого мига их берегут.
+    fn admits(&self, samples: u64) -> bool {
+        let admitted = self
+            .heard
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |own| {
+                (own & IS_CLOSED == 0).then(|| own + samples)
+            });
+        admitted.is_ok()
+    }
+
+    /// Дальше не принимают ничего. Отвечает, сколько приняли: всё это уже в очереди или ляжет в неё сейчас же.
+    pub(super) fn closes(&self) -> u64 {
+        let _ = self.closing.set(Instant::now());
+        self.heard.fetch_or(IS_CLOSED, Ordering::AcqRel) & !IS_CLOSED
+    }
+
+    /// Сколько отсчётов прозвучало с первого принятого. Карта могла потерять и самый последний кусок: сколько в нём было, добавится, когда источник закроют.
+    pub(super) fn heard(&self) -> u64 {
+        self.heard.load(Ordering::Acquire) & !IS_CLOSED
+    }
+
+    pub(super) fn sample_rate(&self) -> Option<u32> {
+        self.sample_rate.get().copied()
+    }
+
     /// Когда прозвучал первый записанный отсчёт.
     pub(super) fn started(&self) -> Option<Instant> {
         let first = *self.first_answer.get()?;
@@ -69,15 +98,6 @@ impl Gauge {
 
     pub(super) fn lost(&self) -> u64 {
         self.lost.load(Ordering::Acquire)
-    }
-
-    /// Источник сейчас закроют. Карта могла потерять и самый последний кусок, а следующего, по которому видно, сколько пропало, уже не будет.
-    pub(super) fn is_closing(&self) {
-        let _ = self.closing.set(Instant::now());
-    }
-
-    pub(super) fn tail(&self) -> u64 {
-        self.tail.load(Ordering::Acquire)
     }
 }
 
@@ -124,6 +144,7 @@ impl Feed {
         sample_rate: u32,
         channels: u16,
     ) -> (Self, Heard) {
+        let _ = gauge.sample_rate.set(sample_rate);
         let (sound, heard_sound) = RingBuffer::new(room);
         let (gaps, heard_gaps) = RingBuffer::new(QUEUE_GAPS);
         let feed = Self {
@@ -150,23 +171,32 @@ impl Feed {
         self.sound.slots()
     }
 
-    /// Принимает кусок, первый отсчёт которого прозвучал в `captured`.
-    pub(super) fn accept<T>(&mut self, input: &[T], captured: Instant)
+    /// Дальше не принимают: сказанное после этого никому не обещано.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn is_heard_out(&self) -> bool {
+        self.gauge.closing.get().is_some()
+    }
+
+    /// Принимает кусок, первый отсчёт которого прозвучал в `captured`. `false` — запись уже не слушает.
+    pub(super) fn accept<T>(&mut self, input: &[T], captured: Instant) -> bool
     where
         T: Sample,
         f32: FromSample<T>,
     {
         let frames = input.len() / self.channels;
         if frames == 0 {
-            return;
+            return true;
         }
         // До первого куска терять было нечего: счёт начинается с него, и начало записи даёт он же.
         let is_after_skip = self.gauge.skipped.swap(false, Ordering::AcqRel);
-        self.settle(frames, captured, is_after_skip);
-        if is_after_skip && let Some(expected) = self.expected {
-            // Без замены пропуска весь звук после него уехал бы раньше картинки.
-            self.lose(self.samples_between(expected, captured));
+        // Без замены пропуска весь звук после него уехал бы раньше картинки.
+        let skipped = self.expected.filter(|_| is_after_skip);
+        let skipped = skipped.map_or(0, |expected| self.samples_between(expected, captured));
+        if !self.gauge.admits(frames as u64 + skipped) {
+            return false;
         }
+        self.settle(frames, captured, is_after_skip);
+        self.lose(skipped);
         let length = Duration::from_secs_f64(frames as f64 / f64::from(self.sample_rate));
         self.expected = Some(captured + length);
         for frame in input.chunks_exact(self.channels) {
@@ -174,6 +204,7 @@ impl Feed {
                 self.lose(1);
             }
         }
+        true
     }
 
     /// `false` — очередь полна. Сперва говорят о дыре, и только потом кладут звук, который за ней.
@@ -225,16 +256,17 @@ impl Feed {
     }
 }
 
-/// Источник закрыли: больше звука не будет, и о последней дыре говорят отдельно.
+/// Источник закрыли: больше звука не будет, а о последней дыре сказать уже нечем, кроме общего счёта.
 impl Drop for Feed {
     fn drop(&mut self) {
         let is_after_skip = self.gauge.skipped.swap(false, Ordering::AcqRel);
         if is_after_skip && let Some(expected) = self.expected {
             let closed = self.gauge.closing.get().copied();
             let closed = closed.unwrap_or_else(Instant::now);
-            self.lose(self.samples_between(expected, closed));
+            let skipped = self.samples_between(expected, closed);
+            self.lose(skipped);
+            self.gauge.heard.fetch_add(skipped, Ordering::AcqRel);
         }
-        self.gauge.tail.store(self.gap, Ordering::Release);
     }
 }
 

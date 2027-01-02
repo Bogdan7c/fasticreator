@@ -31,6 +31,7 @@ fn open_on<D: DeviceTrait>(device: &D, maker: &FeedMaker) -> Result<(D::Stream, 
         ))),
     }?;
     maker.may_listen()?;
+    // Вправе не вернуться: ждут его только здесь, в потоке устройства.
     stream.play().map_err(failure)?;
     Ok((stream, config.sample_rate()))
 }
@@ -99,6 +100,7 @@ mod tests {
         sync::{
             Arc, Mutex,
             atomic::{AtomicBool, Ordering},
+            mpsc,
         },
         time::Duration,
     };
@@ -119,6 +121,8 @@ mod tests {
         asked: Asked,
         step: Step,
         meanwhile: Arc<dyn Fn() + Send + Sync>,
+        /// Столько отсчётов карта отдаёт раньше, чем система скажет «открыто».
+        hears_early: usize,
     }
 
     impl Slow {
@@ -129,7 +133,11 @@ mod tests {
         }
     }
 
-    struct SlowStream(Asked);
+    /// Вызов карты живёт, пока открыто устройство.
+    struct SlowStream(
+        Asked,
+        #[expect(dead_code, reason = "держит вызов карты")] Box<dyn Send>,
+    );
 
     impl StreamTrait for SlowStream {
         fn play(&self) -> Result<(), Error> {
@@ -216,7 +224,7 @@ mod tests {
             &self,
             config: StreamConfig,
             _: SampleFormat,
-            _: D,
+            mut heard: D,
             _: E,
             _: Option<Duration>,
         ) -> Result<SlowStream, Error>
@@ -226,8 +234,19 @@ mod tests {
         {
             assert_eq!(config.buffer_size, BufferSize::Default);
             self.asked.lock().unwrap().push("build");
+            if self.hears_early > 0 {
+                let mut sound = vec![0.5_f32; self.hears_early];
+                let format = SampleFormat::F32;
+                // SAFETY: указатель и длина — одного и того же куска f32, а живёт он дольше вызова.
+                let data =
+                    unsafe { Data::from_parts(sound.as_mut_ptr().cast(), sound.len(), format) };
+                let now = cpal::StreamInstant::new(1_000, 0);
+                let (callback, capture) = (now, now);
+                let told = cpal::InputStreamTimestamp { callback, capture };
+                heard(&data, &InputCallbackInfo::new(told));
+            }
             self.reaches(Step::Build);
-            Ok(SlowStream(Arc::clone(&self.asked)))
+            Ok(SlowStream(Arc::clone(&self.asked), Box::new(heard)))
         }
 
         fn build_output_stream_raw<D, E>(
@@ -244,6 +263,65 @@ mod tests {
         {
             unreachable!("звука не играют")
         }
+    }
+
+    /// Карта отдала первый кусок ещё во время открытия, человека остановили, а система так и не ответила. Кусок — уже сказанное: он в дубле, и ждать систему для этого не стали. А устройство, о
+    /// котором она наконец сказала «открыто», слушать не пускают.
+    #[test]
+    fn sound_given_before_the_system_answers_is_kept() {
+        const EARLY: usize = 4800;
+        let home = scratch("cpal-early");
+        let asked = Asked::default();
+        let (answers, hung) = mpsc::channel::<()>();
+        let hung = Mutex::new(hung);
+        let device = Slow {
+            asked: Arc::clone(&asked),
+            step: Step::Build,
+            meanwhile: Arc::new(move || {
+                let _ = hung.lock().unwrap().recv();
+            }),
+            hears_early: EARLY,
+        };
+        let long = Duration::from_secs(30);
+        let rules = RecordingRules {
+            stock: long,
+            confirm_every: Duration::from_millis(20),
+            lead_in: Duration::ZERO,
+            disk_answers_within: long,
+            device_answers_within: long,
+        };
+        let disk = Arc::new(crate::recording::draft::RealDisk);
+        let place = (
+            folders(&home),
+            disk as Arc<dyn crate::recording::draft::Disk>,
+        );
+        let cutoff = (Cutoff::never(), Arc::new(|| {}) as crate::recording::Wake);
+        let recorder =
+            Recorder::start_with(place, rules, cutoff, move |maker| open_on(&device, &maker));
+        let until = Instant::now() + long;
+        let waits_for = |what: &str, is_so: &dyn Fn() -> bool| {
+            while !is_so() {
+                assert!(Instant::now() < until, "не дождались: {what}");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
+        waits_for("первого звука", &|| recorder.has_speech());
+        recorder.finish();
+        waits_for("дубля", &|| {
+            matches!(recorder.phase(), RecordingPhase::Finished(_))
+        });
+        let RecordingPhase::Finished(take) = recorder.phase() else {
+            unreachable!("дубля только что дождались");
+        };
+        assert_eq!(take.length.to_samples(48_000), EARLY as i64);
+        assert!(take.lost.is_none() && take.interrupted.is_none());
+        assert!(recorder.is_microphone_open(), "система ещё не ответила");
+        drop(answers);
+        waits_for("закрытого устройства", &|| {
+            !recorder.is_microphone_open()
+        });
+        assert_eq!(*asked.lock().unwrap(), ["build"]);
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[derive(Clone, Copy, Debug)]
@@ -278,6 +356,7 @@ mod tests {
                     asked: Arc::clone(&asked),
                     step,
                     meanwhile: Arc::new(meanwhile),
+                    hears_early: 0,
                 };
                 let mut cutoff = Cutoff::when(move || is_forbidden.load(Ordering::SeqCst));
                 if matches!(what, TooLate) {
