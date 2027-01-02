@@ -21,6 +21,7 @@ use std::{
     io::{self, Write as _},
     path::Path,
     sync::{Arc, mpsc},
+    time::Instant,
 };
 
 /// Диалог, в котором человек думает, пока проверка не откроет ворота. Файла нет — диалог на этом падает.
@@ -230,16 +231,18 @@ fn a_look_into_the_file_and_a_copy_judged_at_last_wake_the_window() {
         window.app.document().markers().len() == 5
     });
     gate.wait_for_work();
-    // Прежние слова гаснут по своему сроку и разбудили бы окно вместо ответа.
-    window.wakes_up_to("погасших слов", |window| {
-        window.app.state.last_notice.is_none()
-    });
     window.falls_asleep();
+    let asked = Instant::now();
     gate.open();
     window.wakes_up_to("слова о своей версии", |window| {
         let told = window.app.state.notice_detail().map(Path::new);
         told.is_some_and(|told| told.starts_with(own.path()))
     });
+    // Слова о том, что проект открыт, гаснут через двенадцать секунд и тоже будят окно: такое пробуждение — не ответ.
+    assert!(
+        asked.elapsed() < Duration::from_secs(5),
+        "о своей версии узнали случайно"
+    );
     assert_eq!(markers_in(&places.untold(&[path])[0]), 2);
 }
 

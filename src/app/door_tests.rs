@@ -581,9 +581,12 @@ fn a_closing_window_refuses_frames_before_it_waits_for_programs() {
     });
     app.request_close();
     let began = Instant::now();
-    bench.window.harness.step();
+    // Сперва заглянут в файл проекта, лежит ли работа в нём, а потом закроют.
+    while bench.window.app().close != CloseState::Complete {
+        assert!(began.elapsed() < PATIENCE, "окно не закрывается");
+        bench.window.harness.step();
+    }
     let took = began.elapsed();
-    assert_eq!(bench.window.app().close, CloseState::Complete);
     // Дверь ждала бы застрявшего пять секунд; отпускает его только отказ в кадре.
     assert!(
         took < Duration::from_secs(4),
