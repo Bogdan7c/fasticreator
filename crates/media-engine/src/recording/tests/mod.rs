@@ -5,6 +5,7 @@ mod left;
 pub(super) mod losses;
 mod said;
 mod silence;
+mod unplaced;
 
 use super::{
     draft::{DiskFile, Draft},
@@ -34,6 +35,7 @@ pub(super) fn folders(home: &Path) -> TakeFolders {
     TakeFolders {
         usual: home.join("usual"),
         rescued: Some(home.join("rescued")),
+        project: Some(home.join("film.fcreator")),
     }
 }
 

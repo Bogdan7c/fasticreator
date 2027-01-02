@@ -20,6 +20,7 @@
 //! | `names` | Как называется файл проекта, куда ведёт его имя и что с ним разрешили сделать |
 //! | `copies` | Копия работы, которой нет места в своём файле: как её кладут и узнают |
 //! | `places` | Куда кладут копии и как их находит следующий запуск |
+//! | `voices` | Записи голоса: когда следующему запуску предлагать их уже незачем |
 //! | `in_time` | Дело с диском, которого ждут не дольше срока |
 //! | `queue` | По одному файлу работают по очереди, и опоздавший снимок не ложится поверх нового |
 //! | `errands` | Просьбы чужих программ, которые исполняет окно |
@@ -51,6 +52,7 @@ mod tests;
 mod tidying;
 #[cfg(test)]
 pub mod trial;
+mod voices;
 
 pub use aside::{Leaving, Left, NotSafe, PutAside};
 pub use beside::Beside;
@@ -73,6 +75,7 @@ pub use places::{
 };
 pub use saving::{NotWritten, Saving, StoreError, write};
 pub use scribe::{Ended, NotNext, Scribe, SilentDisk, ThenWhat, Told};
+pub use voices::is_in_project_file;
 
 use crate::project_file::{FilePrint, FileTrouble, WriteError};
 use described::{

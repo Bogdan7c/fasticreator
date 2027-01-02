@@ -1,7 +1,8 @@
 //! Случайные жизни сказанного. Под окном — настоящий движок записи, подставные только звук и беды: диск молчит, а потом отказывает, устройство не открывается, не запускается или не отпускает,
 //! под именем незаконченной записи ложится чужая, у программы отбирают право, окно закрывают посреди речи, гаснет вся система. Верно всегда одно и то же ([`law`]):
-//! 1. каждый отсчёт, сказанный после конца отсчёта, стоит в проекте, либо его файл предложит следующий запуск, либо человеку сказали, что он потерян или отложен, и человек это видел. Готовый
-//!    файл сам по себе — ещё не конец: о нём никто не узнает. Потерять сказанное молча вправе только человек, который закрыл окно, зная об этом;
+//! 1. каждый отсчёт, сказанный после конца отсчёта, стоит в проекте, либо его файл предложит следующий запуск, либо человеку сказали, что он потерян, и слова эти были ПОКАЗАНЫ. Потерять сказанное
+//!    молча вправе только человек, который закрыл окно, зная об этом;
+//!    и после каждого действия: убей программу прямо сейчас — и каждая запись с постоянным именем либо стоит в файле проекта на диске, либо её предложит следующий запуск;
 //! 2. ответ «вернуть» возвращает ту запись, которую показали, и никакую другую, и в проект попадает она же;
 //! 3. пока система держит устройство, знак микрофона горит, а начать новую запись оно не мешает дольше своего срока.
 //!
@@ -106,6 +107,8 @@ enum Act {
     SystemEnds {
         disk_answers_after: Option<u64>,
     },
+    /// Окно прячут или показывают. Кадры в спрятанном собирают, а до экрана они не доходят.
+    Hides(bool),
     /// Проходит столько сотых секунды без единого кадра.
     Waits(u64),
 }
@@ -155,7 +158,7 @@ fn swap(dice: &mut Dice) -> Swap {
 }
 
 fn next(dice: &mut Dice) -> Act {
-    match dice.roll(45) {
+    match dice.roll(47) {
         0..=3 => Act::Record,
         4 => Act::Escape,
         5..=7 => Act::Ask,
@@ -175,6 +178,7 @@ fn next(dice: &mut Dice) -> Act {
         36 => dice.pick(&[Act::Later, Act::Saves]),
         37 => Act::Close(leaving(dice)),
         38 | 39 => Act::NeighbourDies,
+        40 | 41 => Act::Hides(dice.roll(3) == 0),
         _ => Act::Waits(dice.pick(&[2, 10, 30, 60])),
     }
 }
@@ -236,6 +240,18 @@ fn endings() -> Vec<Vec<Act>> {
             Act::Close(STAYS),
             Act::DiskRefuses,
             Act::Waits(60),
+            leaves(saves, nothing, false),
+        ],
+        // То же, а окно спрятано: слова о пропаже собраны в кадр, которого никто не видел.
+        vec![
+            Act::Saves,
+            Act::SpeaksUp,
+            silent(true),
+            Act::Say(400),
+            Act::DiskRefuses,
+            Act::Hides(true),
+            Act::Waits(60),
+            Act::Frames(3),
             leaves(saves, nothing, false),
         ],
         // Файл дописался, а на монтаж ещё не встал. Кадры идут.
@@ -339,6 +355,7 @@ fn endings() -> Vec<Vec<Act>> {
             Act::Say(400),
             Act::Record,
         ],
+        restored(Swap::Nothing),
         restored(Swap::Rewritten),
         restored(Swap::AtTheLastMoment),
         restored(Swap::OnceRestored),
@@ -360,7 +377,10 @@ fn room_of(seed: u64) -> Room {
 }
 
 fn run(seed: u64, acts: impl IntoIterator<Item = Act>) -> Life {
-    let mut room = room_of(seed);
+    run_in(room_of(seed), acts)
+}
+
+fn run_in(mut room: Room, acts: impl IntoIterator<Item = Act>) -> Life {
     let mut chain = Vec::new();
     for act in acts {
         room.act(act);
@@ -377,6 +397,28 @@ fn run(seed: u64, acts: impl IntoIterator<Item = Act>) -> Life {
         finding: room.finding.take(),
         lived: room.lived,
     }
+}
+
+/// Каждый известный конец сам по себе, в чистом мире. В случайных жизнях он тоже есть, но то, что было до него, может и увести от беды: поймать её тогда — везение.
+#[test]
+fn every_known_end_is_reached_for_sure() {
+    let all = endings().len() as u64;
+    let lived = side_by_side((0..all).collect(), |number| {
+        let ending = endings().swap_remove(number as usize);
+        run_in(Room::new(0, false), ending)
+    });
+    let mut full = law::Lived::default();
+    lived.iter().for_each(|life| full.adds(life.lived));
+    let findings = lived.into_iter().zip(0..).filter_map(|(life, number)| {
+        let (kind, words) = life.finding?;
+        Some(format!(
+            "— конец {number}: {kind}: {words}\n  {:?}",
+            life.chain
+        ))
+    });
+    let findings: Vec<_> = findings.collect();
+    assert!(findings.is_empty(), "{}", findings.join("\n"));
+    assert!(full.is_full(), "проверять было нечего: {full:?}");
 }
 
 fn live(seed: u64) -> Life {
@@ -422,6 +464,6 @@ fn what_was_said_is_in_the_project_or_the_person_knows() {
     assert!(told.is_empty(), "{}", told.join("\n"));
     // Зелёный ответ чего-то стоит, только если в жизнях говорили. Одной повторяемой это не должно, как и жизни, от которой оставили один конец: записей там не возвращают.
     let is_cut = lives < LIVES || number("FASTICREATOR_SAID_STEPS").is_some();
-    assert!(is_cut || all.is_full(), "проверять было нечего: {all:?}");
+    assert!(is_cut || all.is_lively(), "проверять было нечего: {all:?}");
     eprintln!("{all:?}");
 }

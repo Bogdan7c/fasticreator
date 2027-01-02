@@ -47,6 +47,7 @@ irreversible | crates/media-engine/src/export/folder.rs | места | 2 | crate
 irreversible | crates/media-engine/src/export/folder_elsewhere.rs | места | 2 | crates/media-engine/src/export/place.rs::a_file_that_appeared_meanwhile_is_not_replaced | то же там, где папку не держат открытой
 irreversible | crates/media-engine/src/films/trial.rs | места | 1 | своё | пробная плёнка
 irreversible | crates/media-engine/src/recording/draft.rs | места | 3 | crates/media-engine/src/recording/tests/losses.rs::a_file_taken_over_by_someone_else_is_left_to_them | запись голоса: уходит, только если под именем всё ещё она
+irreversible | crates/media-engine/src/recording/unplaced.rs | места | 2 | crates/media-engine/src/recording/tests/unplaced.rs::a_number_somebody_has_is_left_alone | отметка «ещё не в проекте»: звука в ней нет. Переписывают только свою, когда проект сохранили в другом файле; убирают, когда запись в проекте или имя так и не понадобилось
 irreversible | crates/media-engine/src/smooth/shelf.rs | места | 3 | своё | полка плавного замедления
 irreversible | crates/media-engine/src/stacks/make.rs | места | 1 | своё | полка готовых кадров
 irreversible | crates/media-engine/src/stacks/shelf.rs | места | 6 | своё | полка готовых кадров

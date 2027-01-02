@@ -138,9 +138,14 @@ impl Disk for BadDisk {
         RealDisk.latest_number(folder)
     }
 
-    fn give_name(&self, working: &Path, own: FileIdentity) -> io::Result<PathBuf> {
+    fn give_name(
+        &self,
+        working: &Path,
+        own: FileIdentity,
+        project: Option<&Path>,
+    ) -> io::Result<PathBuf> {
         self.answer(working)?;
-        RealDisk.give_name(working, own)
+        RealDisk.give_name(working, own, project)
     }
 
     fn identity_at(&self, path: &Path) -> io::Result<Option<FileIdentity>> {

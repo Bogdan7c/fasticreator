@@ -1,7 +1,10 @@
 //! Закон сказанного: где оно обязано быть и что человеку обязаны были показать.
 use super::{room::FOREIGN_SAMPLE, *};
-use crate::{model::project::Project, project_file::load_document};
-use media_engine::recording::{is_unfinished_name, stand::samples_in};
+use crate::{
+    app::voice_recording::tests::next_start::hidden_from_the_next_start, model::project::Project,
+    project_file::load_document,
+};
+use media_engine::recording::{offered_to_the_next_start, stand::samples_in};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
@@ -13,11 +16,15 @@ pub(super) const NEVER_ENDS: &str = "беды кончились, а запис�
 const FOREIGN: &str = "вернули запись, которой не показывали";
 pub(super) const NOT_RESTORED: &str =
     "показанную запись просили вернуть, а она осталась под рабочим именем";
+const HIDDEN: &str = "записи нет в файле проекта, а следующий запуск о ней промолчит";
 const SIGN_IS_OFF: &str = "знак погас, а системы устройство не отпустила";
 pub(super) const NOT_LET: &str = "новой записи мешает прежнее устройство";
 
 /// Отсчётов в секунде у стенда.
 pub(super) const RATE: f64 = 1000.0;
+
+/// Столько ещё живёт программа, с окном которой простились: живой диск дописывает за сотые.
+const WRITES_ON_FOR: Duration = Duration::from_millis(400);
 
 /// Чем жизнь была полна: пустые жизни ничего не проверяют.
 #[derive(Debug, Default, Clone, Copy)]
@@ -46,6 +53,11 @@ impl Lived {
         self.neighbours += other.neighbours;
         self.closed += other.closed;
         self.told += other.told;
+    }
+
+    /// В случайных жизнях остальное — везение, поэтому полноты требуют от известных концов.
+    pub const fn is_lively(&self) -> bool {
+        self.spoken > 0 && self.closed > 0
     }
 
     pub const fn is_full(&self) -> bool {
@@ -101,8 +113,9 @@ pub(super) fn foreign_among<'a>(files: impl Iterator<Item = &'a Path>) -> usize 
         .count()
 }
 
-/// Сколько отсчётов эти слова называют пропавшими.
+/// Сколько отсчётов эти слова называют пропавшими. Общий счёт стоит в самой строке, а в подсказке он разложен по причинам.
 pub(super) fn lost_in(words: &str) -> usize {
+    let words = words.lines().next().unwrap_or_default();
     let parts: Vec<_> = words.split(" s of sound is lost").collect();
     let named = parts[..parts.len() - 1].iter();
     let seconds = named.filter_map(|part| part.rsplit(' ').next()?.parse::<f64>().ok());
@@ -113,40 +126,34 @@ impl Room {
     /// Сказанное, о котором не позаботился никто: в проекте его нет, следующий запуск не предложит, а человек о нём не читал.
     fn unaccounted(&mut self) -> Vec<usize> {
         let mut files = Files::new();
-        let is_closed_by_person = self.lived.closed > 0 && self.is_closed_by_person;
-        let mut kept = if is_closed_by_person {
+        let mut kept = if self.lived.closed > 0 {
             // Окна уже нет, и проект — это его файл.
             in_project(&load_document(&self.film).unwrap().document, &mut files)
         } else {
             in_project(self.app().document(), &mut files)
         };
         let folders = self.folders();
-        let entries = folders.iter().filter_map(|own| std::fs::read_dir(own).ok());
-        let paths = entries.flatten().map(|entry| entry.unwrap().path());
-        let sounds: Vec<_> = paths
-            .filter(|own| own.extension().is_some_and(|end| end == "wav"))
-            .collect();
-        let unfinished = sounds.iter().filter(|own| is_unfinished_name(own));
-        unfinished.for_each(|own| kept.extend(sound_of(&mut files, own)));
+        for own in folders
+            .iter()
+            .flat_map(|own| offered_to_the_next_start(own))
+        {
+            kept.extend(sound_of(&mut files, &own));
+        }
         let said = self.talker.said.clone();
-        let mut left: BTreeSet<usize> = said.difference(&kept).copied().collect();
+        let left: BTreeSet<usize> = said.difference(&kept).copied().collect();
         if left.is_empty() {
             return Vec::new();
         }
         // Дальше верят только словам, которые человек видел.
         let seen = self.app().words_seen.clone();
-        for file in sounds.iter().filter(|own| !is_unfinished_name(own)) {
-            let name = file.file_stem().unwrap().to_string_lossy();
-            let is_named = |words: &String| words.contains(&*name) && words.contains("is kept in");
-            if seen.iter().any(is_named) {
-                for own in sound_of(&mut files, file) {
-                    left.remove(own);
-                }
-            }
-        }
         // Названное пропавшим сходится с пропавшим с точностью до кадра на запись.
         let named: usize = seen.iter().map(|words| lost_in(words)).sum();
-        let named = named + self.lost_untold;
+        // Окно ещё живо, а слова закрыты вопросом: они ждут, и без них оно не закроется.
+        let waiting = match self.lived.closed {
+            0 => lost_in(&self.app().unseen_voice_words()),
+            _ => 0,
+        };
+        let named = named + waiting + self.lost_untold;
         let is_named = named > 0 && left.len() <= named + 40 * self.lived.spoken;
         self.lived.told += 1;
         if is_named {
@@ -165,6 +172,24 @@ impl Room {
                 left.len()
             );
             self.report(LOST, told);
+        }
+    }
+
+    /// Программу убили прямо сейчас. Записи с постоянными именами от этого не прячутся.
+    pub(super) fn nothing_is_hidden(&mut self) {
+        let folders = self.folders();
+        let hidden = hidden_from_the_next_start(&folders, &self.film);
+        if !hidden.is_empty() {
+            self.report(HIDDEN, format!("{hidden:?}"));
+        }
+    }
+
+    /// Окна уже нет, а программа ещё жива, и диск отвечает только теперь. Дописанное после прощания не прячется тоже.
+    pub(super) fn nothing_hides_after_the_goodbye(&mut self) {
+        let until = Instant::now() + WRITES_ON_FOR;
+        while self.finding.is_none() && Instant::now() < until {
+            self.nothing_is_hidden();
+            std::thread::sleep(Duration::from_millis(10));
         }
     }
 

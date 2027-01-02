@@ -47,6 +47,7 @@ mod offered;
 mod opening;
 mod parting;
 mod proven;
+mod voices;
 
 /// Дольше этого ничего здесь не ждут: проверка обязана упасть, а не зависнуть.
 const PATIENCE: Duration = Duration::from_secs(60);

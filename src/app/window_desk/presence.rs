@@ -18,7 +18,7 @@ impl EditorApp {
     }
 
     /// Свёрнуто ли окно и не закрыто ли оно целиком другими. Не сказала об этом система — человека считают у окна.
-    pub(super) fn is_out_of_sight(&self, context: &Context) -> bool {
+    pub(in crate::app) fn is_out_of_sight(&self, context: &Context) -> bool {
         let told = context.input(|input| input.viewport().visible());
         told == Some(false) || self.is_put_away
     }

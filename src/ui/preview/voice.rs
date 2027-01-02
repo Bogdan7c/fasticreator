@@ -1,6 +1,6 @@
 //! Запись голоса в плеере: кнопка, большой отсчёт поверх кадра и плашка идущей записи.
 use crate::config::AppConfig;
-use crate::state::voice::{DrawnProgram, MicrophoneSound, VoiceStage, VoiceView};
+use crate::state::voice::{DrawnWords, MicrophoneSound, VoiceStage, VoiceView};
 use crate::theme::fonts;
 use crate::theme::shape::{ICON_BUTTON, SMALL_RADIUS, icon_in};
 use crate::ui::notices;
@@ -56,7 +56,7 @@ pub(super) fn show_progress(
     stage: Rect,
     (voice, microphone): (Option<&VoiceView>, MicrophoneSign),
     config: &AppConfig,
-) -> Option<DrawnProgram> {
+) -> Option<DrawnWords> {
     let Some(voice) = voice else {
         match microphone {
             MicrophoneSign::Off => {}
@@ -127,7 +127,7 @@ fn countdown(painter: &Painter, center: Pos2, left: u32, config: &AppConfig) {
 }
 
 /// Длинные слова переносит, а не обрезает: на плашке бывает имя программы, а по нему человек решает, пускать ли её к микрофону.
-fn badge(painter: &Painter, stage: Rect, text: &str, config: &AppConfig) -> DrawnProgram {
+fn badge(painter: &Painter, stage: Rect, text: &str, config: &AppConfig) -> DrawnWords {
     let theme = &config.theme;
     let font = egui::FontId::proportional(BADGE_SIZE);
     let dot_room = 2.0 * DOT_RADIUS + 6.0;
@@ -153,7 +153,7 @@ fn badge(painter: &Painter, stage: Rect, text: &str, config: &AppConfig) -> Draw
             visible.contains_rect(row)
         });
     painter.galley(at, galley, theme.overlay_text);
-    DrawnProgram {
+    DrawnWords {
         layer: painter.layer_id(),
         plate,
         is_whole,

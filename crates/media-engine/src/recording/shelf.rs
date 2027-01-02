@@ -1,8 +1,10 @@
 //! Папки записей: имена дублей, место готового и место спасённого.
 //!
-//! Пока человек говорит, файл носит рабочее имя: «Voice 3 (unfinished).wav» рядом с будущим «Voice 3.wav». По нему незаконченную запись узнаёт и человек, и следующий запуск.
+//! Пока человек говорит, файл носит рабочее имя: «Voice 3 (unfinished).wav» рядом с будущим «Voice 3.wav». По нему незаконченную запись узнаёт и человек, и следующий запуск. А когда имя уже
+//! постоянное, но в проекте дубля ещё нет, его узнают по отметке рядом: [`unplaced`].
 use super::{
     draft::{Disk, Draft, confirm_name},
+    unplaced,
     wav::{HEADER_BYTES, is_marked},
 };
 use crate::error::{EngineError, Result};
@@ -34,6 +36,8 @@ pub struct TakeFolders {
     pub usual: PathBuf,
     /// Куда складывать, когда в неё не выходит: диск отказал, папку убрали или файл подменили. `None` — больше некуда.
     pub rescued: Option<PathBuf>,
+    /// Файл проекта, для которого записывают: его называет отметка готовой записи. `None` — файла у проекта ещё нет.
+    pub project: Option<PathBuf>,
 }
 
 /// Файл на своём месте.
@@ -249,7 +253,7 @@ impl Shelf {
         let own = draft.path().to_owned();
         if draft.is_whole()
             && draft.is_at(&own)
-            && let Ok(path) = draft.takes_name()
+            && let Ok(path) = self.names(&draft)
             // Имя сменилось, а взглянуть на него диск уже не дал: это всё ещё он, сверяли прямо перед сменой.
             && (draft.is_at(&path) || draft.is_silent())
         {
@@ -284,12 +288,16 @@ impl Shelf {
             return Settled::nowhere(nowhere, spare);
         }
         let working = copy.path().to_owned();
-        let path = copy.takes_name().unwrap_or(working);
+        let path = self.names(&copy).unwrap_or(working);
         // Исходник уйдёт, только если в копии есть всё, что в нём подтверждено: прочитанное уже сверили.
         if copied == draft.confirmed() && copy.is_at(&path) {
             spare.push(draft);
         }
         Settled::at(self.placed(path, &copy), spare)
+    }
+
+    fn names(&self, draft: &Draft) -> io::Result<PathBuf> {
+        draft.takes_name(self.folders.project.as_deref())
     }
 
     /// Переписывает весь звук туда, где для него есть место. Копия — начало того же звука, и бывает их две: первая папка отказала на полпути. Не сошлась с оригиналом — дублем ей не быть: её
@@ -352,53 +360,89 @@ pub(super) enum Moved {
 pub(super) type IsOwn<'a> = &'a dyn Fn(&Path) -> io::Result<bool>;
 
 /// Меняет рабочее имя на постоянное. Занятого не трогает: номер берут следующий.
-pub(super) fn give_name(working: &Path, is_own: IsOwn<'_>) -> io::Result<Moved> {
-    rename(
-        working,
-        |number| format!("{NAME} {number}.{EXTENSION}"),
-        is_own,
-    )
+///
+/// Отметку «ещё не в проекте» кладут раньше: между двумя именами нет мига, когда запись никто не предложил бы. Не легла отметка — не меняют и имени: рабочее говорит то же самое.
+pub(super) fn give_name(
+    working: &Path,
+    project: Option<&Path>,
+    is_own: IsOwn<'_>,
+) -> io::Result<Moved> {
+    for number in numbers_for(working) {
+        let place = working.with_file_name(format!("{NAME} {number}.{EXTENSION}"));
+        // Под этим именем уже чужая запись, и отметка рядом с ней говорила бы о ней.
+        if place.try_exists()? {
+            continue;
+        }
+        match unplaced::put(&place, project) {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            put => put?,
+        }
+        let moved = move_to(working, &place, is_own);
+        // Осталась запись здесь, хотя и с ошибкой, — остаётся и отметка. Имя успел занять другой — его запись ни при чём.
+        let is_ours_there = match &moved {
+            Ok(Some(Moved::To(_))) => true,
+            Ok(_) => false,
+            Err(_) => !matches!(place.try_exists(), Ok(false)),
+        };
+        if !is_ours_there {
+            unplaced::is_settled(&place);
+        }
+        if let Some(moved) = moved? {
+            return Ok(moved);
+        }
+    }
+    Err(io::ErrorKind::AlreadyExists.into())
 }
 
-/// То же в обратную сторону: под рабочим именем запись снова найдут.
+/// То же в обратную сторону: под рабочим именем запись снова найдут, и отметка ей больше не нужна.
 pub(super) fn take_name_away(named: &Path, is_own: IsOwn<'_>) -> io::Result<Moved> {
-    rename(named, working_name, is_own)
+    for number in numbers_for(named) {
+        let place = named.with_file_name(working_name(number));
+        if let Some(moved) = move_to(named, &place, is_own)? {
+            if matches!(moved, Moved::To(_)) {
+                unplaced::is_settled(named);
+            }
+            return Ok(moved);
+        }
+    }
+    Err(io::ErrorKind::AlreadyExists.into())
+}
+
+fn numbers_for(own: &Path) -> std::ops::Range<u32> {
+    let first = number_of(own).unwrap_or(1);
+    first..first.saturating_add(NAMES_TRIED)
 }
 
 /// Похоже ли имя на то, какое даём готовым записям мы.
-pub(super) fn is_named_by_us(path: &Path) -> bool {
+pub fn is_named_by_us(path: &Path) -> bool {
     path.extension().is_some_and(|end| end == EXTENSION) && number_of(path).is_some()
 }
 
 /// Система переименовывает то, что лежит под именем, а лечь туда другой файл может и между вопросом и переездом. Поэтому сверяют и после: чужой едет обратно. И тот, о ком узнать не вышло, — тоже: неизвестный своим не считается.
-fn rename(own: &Path, name: impl Fn(u32) -> String, is_own: IsOwn<'_>) -> io::Result<Moved> {
-    let folder = own.parent().unwrap_or(Path::new(""));
-    let first = number_of(own).unwrap_or(1);
-    for number in first..first.saturating_add(NAMES_TRIED) {
-        let place = folder.join(name(number));
-        if !is_own(own)? {
-            return Ok(Moved::AnotherIsThere);
-        }
-        let settled = match free_place::settle(own, &place) {
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-            settled => settled?,
-        };
-        if let Some(error) = settled.draft_stays {
-            eprintln!("Прежнее имя записи осталось: {error}");
-        }
-        let seen = is_own(&place);
-        if !matches!(seen, Ok(true)) {
-            let back = free_place::settle(&place, own)?;
-            if let Some(error) = back.draft_stays {
-                eprintln!("Файл остался и под именем {}: {error}", place.display());
-            }
-            confirm_name(own);
-            return seen.map(|_| Moved::AnotherIsThere);
-        }
-        confirm_name(&place);
-        return Ok(Moved::To(place));
+///
+/// `None` — имя занято, и никто не переезжал.
+fn move_to(own: &Path, place: &Path, is_own: IsOwn<'_>) -> io::Result<Option<Moved>> {
+    if !is_own(own)? {
+        return Ok(Some(Moved::AnotherIsThere));
     }
-    Err(io::ErrorKind::AlreadyExists.into())
+    let settled = match free_place::settle(own, place) {
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(None),
+        settled => settled?,
+    };
+    if let Some(error) = settled.draft_stays {
+        eprintln!("Прежнее имя записи осталось: {error}");
+    }
+    let seen = is_own(place);
+    if !matches!(seen, Ok(true)) {
+        let back = free_place::settle(place, own)?;
+        if let Some(error) = back.draft_stays {
+            eprintln!("Файл остался и под именем {}: {error}", place.display());
+        }
+        confirm_name(own);
+        return seen.map(|_| Some(Moved::AnotherIsThere));
+    }
+    confirm_name(place);
+    Ok(Some(Moved::To(place.to_owned())))
 }
 
 fn working_name(number: u32) -> String {
@@ -448,7 +492,7 @@ mod tests {
                 _ => Err(io::ErrorKind::TimedOut.into()),
             }
         };
-        let error = give_name(&working, &is_own).unwrap_err();
+        let error = give_name(&working, None, &is_own).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
         assert!(working.exists() && !home.join("Voice 1.wav").exists());
         fs::remove_dir_all(home).unwrap();

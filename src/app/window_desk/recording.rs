@@ -2,10 +2,10 @@
 //!
 //! Микрофон личный. Поэтому программа ничего не пишет за спиной: идёт запись в открытом окне, с отсчётом и подписью, кто её начал, и человек обрывает её в любой миг. Свёрнутое
 //! или закрытое другими окно отказывает. Угадывать этого не надо, доказывает кадр: сперва рисуют подпись, кто просит, и микрофон включают, только когда она побывала на экране
-//! (`app::seen_sign`). Есть ли подпись в кадре, говорит тот, кто рисует плашку записи ([`DrawnProgram`](crate::state::voice::DrawnProgram)), а не сама просьба: общую строку сообщений занимает кто угодно. Не побывала за срок
+//! (`app::seen_sign`). Есть ли подпись в кадре, говорит тот, кто рисует плашку записи ([`DrawnWords`](crate::state::voice::DrawnWords)), а не сама просьба: общую строку сообщений занимает кто угодно. Не побывала за срок
 //! из настроек — просьбе отказано, а микрофон так и не включали. Последнее слово — у потока микрофона, перед самым устройством: до него ещё ждут диска, и за это время могло измениться всё
 //! (`StartedBy::cutoff`). Остановить свою запись программа вправе без кадра ([`HeldVoice`]). Запись рукой этого не ждёт: человек и так смотрит в окно. Свернули посреди записи — она идёт, а знак о ней остаётся в заголовке окна. Начатое человеком программа не трогает.
-use super::super::{EditorApp, SignNumber, voice_recording::StartedBy};
+use super::super::{EditorApp, FrameReports, SignNumber, Signs, voice_recording::StartedBy};
 use crate::{
     engine::to_project_time,
     session::{
@@ -114,8 +114,34 @@ impl EditorApp {
         }
     }
 
+    /// Всё, чего в собранном кадре ещё не видели.
+    pub(crate) fn unseen_signs(&self, context: &Context) -> Signs {
+        Signs {
+            program: self.unseen_sign(context),
+            trouble: self.unseen_trouble_sign(context),
+        }
+    }
+
+    /// Кадр с этим побывал на экране.
+    pub(crate) fn are_seen(&mut self, seen: Signs) {
+        if let Some(sign) = seen.program {
+            self.sign_is_seen(sign);
+        }
+        if let Some(sign) = seen.trouble {
+            self.trouble_is_seen(sign);
+        }
+    }
+
+    /// Можно ли на этой видеокарте узнать, что стало с кадром.
+    pub(crate) fn frame_reports(&self) -> FrameReports {
+        match self.screen_confirms_frames() {
+            true => FrameReports::Given,
+            false => FrameReports::Missing,
+        }
+    }
+
     /// Подпись, которую ещё не видели, если в собранном кадре она есть: имя программы нарисовано целиком, и ничего на нём не лежит.
-    pub(crate) fn unseen_sign(&self, context: &Context) -> Option<SignNumber> {
+    fn unseen_sign(&self, context: &Context) -> Option<SignNumber> {
         let asked = self.asked_voice.as_ref()?;
         // Система говорит, что окна не видно. Очередь показа примет такой кадр, как любой другой, а человеку он ничего не покажет.
         if asked.seen_at.is_some() || self.is_out_of_sight(context) {
@@ -130,7 +156,7 @@ impl EditorApp {
     }
 
     /// Кадр с этой подписью побывал на экране.
-    pub(crate) fn sign_is_seen(&mut self, sign: SignNumber) {
+    fn sign_is_seen(&mut self, sign: SignNumber) {
         if let Some(asked) = self.asked_voice.as_mut().filter(|own| own.sign == sign) {
             asked.seen_at.get_or_insert_with(Instant::now);
         }

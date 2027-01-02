@@ -7,7 +7,8 @@ name: checks
 
 on:
   push:
-    branches: [main]
+    # core-third — общая ветка блока 4.Core: чужие системы должны увидеть её до вливания, а не после.
+    branches: [main, core-third]
   pull_request:
 
 permissions:

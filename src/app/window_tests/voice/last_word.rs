@@ -346,7 +346,12 @@ fn what_a_program_heard_without_a_frame_is_never_cancelled() {
             "{note}"
         );
         // Ненужный файл убирает сама запись, и кадра для этого тоже не нужно.
-        let files = || std::fs::read_dir(&folders.usual).unwrap().count();
+        let is_sound =
+            |file: &std::fs::DirEntry| file.path().extension().is_some_and(|end| end == "wav");
+        let files = || {
+            let files = std::fs::read_dir(&folders.usual).unwrap();
+            files.filter(|own| is_sound(own.as_ref().unwrap())).count()
+        };
         let until = Instant::now() + PATIENCE;
         while files() != usize::from(is_spoken) {
             assert!(Instant::now() < until, "{note}: файлов {}", files());

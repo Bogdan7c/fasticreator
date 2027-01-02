@@ -100,15 +100,15 @@ pub fn unwanted_voices_text(found: &[FoundVoice]) -> String {
 pub fn unfinished_voices_text(found: &[FoundVoice]) -> String {
     let lengths = lengths_of(found);
     let what = match &lengths[..] {
-        [one] => format!("{one} of sound was not saved to the end."),
+        [one] => format!("{one} of sound did not get into a saved project."),
         many => format!(
-            "{} recordings were not saved to the end: {}.",
+            "{} recordings did not get into a saved project: {}.",
             many.len(),
             many.join(", ")
         ),
     };
     format!(
-        "{what} Everything said until then can be restored and added to the library of this project."
+        "{what} Everything that was said can be restored and added to the library of this project."
     )
 }
 

@@ -11,7 +11,7 @@ use super::{
     gpu::{DrawOutcome, Renderer, UiFrame},
 };
 use crate::{
-    app::{Closing, EditorApp, Farewell, SightWatch},
+    app::{Closing, EditorApp, Farewell, Sights},
     ending::Stop,
     gpu_textures::GpuSession,
     shelves::ShelvesHome,
@@ -82,7 +82,7 @@ struct WindowRuntime {
     /// Когда посмотреть, как идёт закрытие.
     closing_looks_at: Option<Instant>,
     /// Увидел ли человек подпись, без которой микрофон не включают.
-    sight: SightWatch<gpu::PresentTicket>,
+    sights: Sights<gpu::PresentTicket>,
 }
 
 pub(crate) fn run(
@@ -180,7 +180,7 @@ impl WindowRuntime {
             closing: ClosingWatch::default(),
             awaits_person: false,
             closing_looks_at: None,
-            sight: SightWatch::default(),
+            sights: Sights::default(),
         })
     }
 
@@ -304,9 +304,11 @@ impl WindowRuntime {
         }
         // Окну дали ещё один кадр: значит, прошлый дошёл до экрана.
         let renderer = &self.renderer;
-        if let Some(sign) = self.sight.next_frame(|frame| renderer.fate(frame)) {
-            editor.sign_is_seen(sign);
-        }
+        let reports = editor.frame_reports();
+        let seen = self
+            .sights
+            .next_frame(|frame| renderer.fate(frame), reports);
+        editor.are_seen(seen);
         let mut input = self.input.take_egui_input(&self.window);
         input.events = self.wheel.whole(input.events);
         if self.wheel.awaits_frame() {
@@ -381,8 +383,8 @@ impl WindowRuntime {
             DrawOutcome::Queued => {
                 editor.frame_is_queued();
                 if let Some(frame) = self.renderer.accepted() {
-                    let sign = editor.unseen_sign(&self.context);
-                    self.sight.accepted(frame, sign);
+                    self.sights
+                        .accepted(frame, editor.unseen_signs(&self.context));
                 }
                 self.drop_policy.on_submitted();
                 editor.window_reached_screen();

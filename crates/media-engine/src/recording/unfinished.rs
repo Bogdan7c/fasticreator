@@ -1,9 +1,11 @@
-//! Незаконченные записи: программа упала, систему выключили или окно закрылось раньше, чем дописался файл.
+//! Незаконченные записи: программа упала, систему выключили или окно закрылось раньше, чем дописался файл. Или файл дописан и назван, а в сохранённый проект дубль так и не попал: о нём говорит
+//! отметка рядом ([`unplaced`]).
 //!
 //! Весь подтверждённый звук в таком файле есть, а размеры в заголовке отстали. Их берут из длины самого файла, и запись становится обычной.
 use super::{
-    TakePart, draft, shelf,
-    shelf::{Moved, SILENT, give_name, is_named_by_us, is_working, take_name_away},
+    draft, shelf,
+    shelf::{Moved, give_name, is_named_by_us, is_working, take_name_away},
+    unplaced,
     wav::{HEADER_BYTES, LARGEST_SAMPLES, SAMPLE_BYTES, header, is_marked, rate_in},
 };
 use crate::{
@@ -17,12 +19,11 @@ use std::{
     fs::{File, OpenOptions, TryLockError},
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    sync::mpsc::{self, RecvTimeoutError},
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, SystemTime},
 };
 
 /// Там, где замка нет, живой считают запись, которую правили недавно. Заголовок меняют каждые несколько секунд, поэтому минуты хватает с запасом. Не настройка: ошибка здесь стоит чужой записи.
-const RECENTLY: Duration = Duration::from_secs(60);
+pub(super) const RECENTLY: Duration = Duration::from_secs(60);
 
 /// Занятый замок спрашивают ещё раз через столько. На миг он бывает и не у того, кто пишет: соседнее окно ищет то же самое, а запускаемой программе он достаётся вместе со всеми открытыми
 /// файлами. Поверить первому ответу — спрятать брошенную запись до следующего запуска. Не настройка: пишущий держит замок всё время, и ждать дольше незачем.
@@ -113,7 +114,7 @@ pub enum LastWord {
 /// Последнее слово об этом файле. Спрашивают вплотную к шагу, когда у диска спросили уже всё: пока запись чинили, сверяли и ждали его ответа, её могли положить на монтаж, а просьбу — снять.
 pub type AskLast<'a> = &'a dyn Fn(&Path) -> LastWord;
 
-/// Запись, которую никто не дописал.
+/// Запись, которую никто не дописал или не положил в сохранённый проект.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unfinished {
     pub path: PathBuf,
@@ -176,6 +177,14 @@ pub fn look_for_unfinished(folder: &Path) -> Result<Search> {
     search(folder, Locks::of_this_system())
 }
 
+/// Что в этой папке предложит следующий запуск, если всех, кто сейчас жив, убить в этот миг.
+#[cfg(any(test, feature = "test-support"))]
+#[expect(clippy::unwrap_used, reason = "это часть тестов")]
+pub fn offered_to_the_next_start(folder: &Path) -> Vec<PathBuf> {
+    let found = search(folder, Locks::Gone).unwrap().found;
+    found.into_iter().map(|own| own.path).collect()
+}
+
 pub(super) fn search(folder: &Path, locks: Locks) -> Result<Search> {
     let entries = match std::fs::read_dir(folder) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Search::default()),
@@ -186,11 +195,15 @@ pub(super) fn search(folder: &Path, locks: Locks) -> Result<Search> {
         let path = entry
             .map_err(|error| EngineError::open(folder, error))?
             .path();
-        if !is_working(&path) {
+        let seen = if is_working(&path) {
+            look(&path, locks)
+        } else if let Some(recording) = unplaced::recording_of(&path) {
+            look_at_mark(&path, &recording, locks)
+        } else {
             continue;
-        }
+        };
         // Один нечитаемый файл не прячет остальных.
-        match look(&path, locks) {
+        match seen {
             Ok(Seen::Unfinished(own)) => found.push(own),
             Ok(Seen::Nothing) => {}
             Ok(Seen::TooEarly(wait)) => {
@@ -211,7 +224,8 @@ pub(super) fn search(folder: &Path, locks: Locks) -> Result<Search> {
 }
 
 /// Что под этим именем.
-enum Seen {
+#[derive(Debug)]
+pub(super) enum Seen {
     Unfinished(Unfinished),
     /// Возвращать нечего: запись идёт, пуста или писали её не мы.
     Nothing,
@@ -219,11 +233,32 @@ enum Seen {
     TooEarly(Duration),
 }
 
+/// Имя у записи уже постоянное, а в проект её не положили.
+fn look_at_mark(mark: &Path, recording: &Path, locks: Locks) -> io::Result<Seen> {
+    let mut file = match File::open(recording) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            unplaced::clear_orphan(mark);
+            return Ok(Seen::Nothing);
+        }
+        file => file?,
+    };
+    // Живую держит сама отметка: замок записи отпускают вместе с файлом, когда его дописали.
+    match unplaced::life_at(mark, locks.of_marks())? {
+        Life::Over => look_inside(recording, &mut file),
+        Life::Goes => Ok(Seen::Nothing),
+        Life::Unclear(wait) => Ok(Seen::TooEarly(wait)),
+    }
+}
+
 fn look(path: &Path, locks: Locks) -> io::Result<Seen> {
-    let mut file = File::open(path)?;
+    look_at(path, File::open(path)?, locks)
+}
+
+/// То же об уже открытом файле. Пока спрашивали о замке, запись могли дописать, назвать и отпустить: замок свободен, а под рабочим именем её больше нет.
+pub(super) fn look_at(path: &Path, mut file: File, locks: Locks) -> io::Result<Seen> {
     match life_of(&file, locks)? {
-        Life::Over => {}
-        Life::Goes => return Ok(Seen::Nothing),
+        Life::Over if is_same(path, &file)? => {}
+        Life::Over | Life::Goes => return Ok(Seen::Nothing),
         Life::Unclear(wait) => return Ok(Seen::TooEarly(wait)),
     }
     let about = file.metadata()?;
@@ -238,14 +273,22 @@ fn look(path: &Path, locks: Locks) -> io::Result<Seen> {
         }
         return Ok(Seen::Nothing);
     }
-    let Some((rate, samples)) = sound_of(&mut file, about.len())? else {
+    look_inside(path, &mut file)
+}
+
+fn look_inside(path: &Path, file: &mut File) -> io::Result<Seen> {
+    let about = file.metadata()?;
+    if about.len() <= u64::from(HEADER_BYTES) {
+        return Ok(Seen::Nothing);
+    }
+    let Some((rate, samples)) = sound_of(file, about.len())? else {
         return Ok(Seen::Nothing);
     };
     Ok(Seen::Unfinished(Unfinished {
         path: path.to_owned(),
-        sign: RecordingSign::of(&mut file)?,
+        sign: RecordingSign::of(file)?,
         length: MediaTime::from_samples(samples as i64, rate),
-        written_at,
+        written_at: about.modified()?,
     }))
 }
 
@@ -263,11 +306,25 @@ pub(super) enum Locks {
     Kept,
     /// Судят по времени правки.
     Absent,
+    /// Живых нет: так папку увидит следующий запуск, если всех убить прямо сейчас.
+    #[cfg(any(test, feature = "test-support"))]
+    Gone,
 }
 
 impl Locks {
+    /// Отметку пишут один раз и запирают везде: писать под своим замком ей не мешает и Windows.
+    pub(super) const OF_MARKS: Self = Self::Kept;
+
     const fn of_this_system() -> Self {
         if cfg!(unix) { Self::Kept } else { Self::Absent }
+    }
+
+    const fn of_marks(self) -> Self {
+        match self {
+            Self::Kept | Self::Absent => Self::OF_MARKS,
+            #[cfg(any(test, feature = "test-support"))]
+            Self::Gone => Self::Gone,
+        }
     }
 }
 
@@ -282,6 +339,10 @@ pub(super) enum Life {
 
 /// Замок при этом берём мы: пока файл открыт, второй такой же вопрос получит ответ «занят».
 pub(super) fn life_of(file: &File, locks: Locks) -> io::Result<Life> {
+    #[cfg(any(test, feature = "test-support"))]
+    if locks == Locks::Gone {
+        return Ok(Life::Over);
+    }
     if locks == Locks::Kept {
         for is_last in [false, false, true] {
             match file.try_lock() {
@@ -306,9 +367,12 @@ pub(super) fn life_of(file: &File, locks: Locks) -> io::Result<Life> {
 
 /// Делает незаконченную запись обычной: размеры в заголовке — по настоящей длине, имя — постоянное. Отдаёт её место. У той, что стоит в проекте, имя прежнее: под новым проект бы её не нашёл. Берётся только за ту, которую показывали.
 ///
+/// Отметка «ещё не в проекте» при этом остаётся, и держит её теперь эта программа: не успеют ввезти — следующий запуск предложит запись снова.
+///
 /// Спрашивают дважды: чинить снятое тоже незачем, а починка пишет на диск, и за это время передумать могли ещё раз.
 pub fn restore(path: &Path, shown: &RecordingSign, may_go: AskLast<'_>) -> Result<Renamed> {
-    with_dead_recording(path, |file| {
+    let is_restored = |renamed: &Renamed| matches!(renamed, Renamed::At(_));
+    with_dead_recording(path, is_restored, |file| {
         if !is_shown(path, shown, file)? {
             return Ok(Renamed::AnotherIsThere);
         }
@@ -318,7 +382,9 @@ pub fn restore(path: &Path, shown: &RecordingSign, may_go: AskLast<'_>) -> Resul
         }
         mend(file, sound)?;
         match may_go(path) {
-            LastWord::Go => moves(path, file, |is_own| give_name(path, is_own)),
+            // Имя у неё уже постоянное, не хватало ей только проекта.
+            LastWord::Go if !is_working(path) => known(path, file),
+            LastWord::Go => moves(path, file, |is_own| give_name(path, None, is_own)),
             LastWord::InUse if is_same(path, file)? => known(path, file),
             LastWord::InUse => Ok(Renamed::AnotherIsThere),
             LastWord::CalledOff => Ok(Renamed::CalledOff),
@@ -355,48 +421,6 @@ pub fn set_aside(path: &Path, shown: &RecordingSign, may_go: AskLast<'_>) -> Res
     })
 }
 
-/// Готовые дубли, о которых человек так и не узнал: программы сейчас не станет, а сказать о них некому. Под рабочим именем их предложит следующий запуск. Папка бывает и на зависшем диске, поэтому
-/// его ждут только до `until`. Ошибка — первый, кого отложить не вышло: он так и лежит готовым файлом.
-pub fn leave_for_later(parts: Vec<TakePart>, until: Instant) -> Result<()> {
-    let Some(first) = parts.first().map(|part| part.path.clone()) else {
-        return Ok(());
-    };
-    let failure = |reason: String| EngineError::Output {
-        path: first.clone(),
-        reason,
-    };
-    let (tell, told) = mpsc::channel();
-    let renaming = std::thread::Builder::new().spawn(move || {
-        let left: Vec<_> = parts.iter().map(leave_one_for_later).collect();
-        let _ = tell.send(left.into_iter().collect::<Result<()>>());
-    });
-    renaming.map_err(|error| failure(error.to_string()))?;
-    let within = until.saturating_duration_since(Instant::now());
-    match told.recv_timeout(within) {
-        Ok(left) => left,
-        Err(RecvTimeoutError::Timeout) => Err(failure(SILENT.to_owned())),
-        Err(RecvTimeoutError::Disconnected) => Err(failure("the thread broke".to_owned())),
-    }
-}
-
-fn leave_one_for_later(part: &TakePart) -> Result<()> {
-    let failure = |error: io::Error| EngineError::Output {
-        path: part.path.clone(),
-        reason: error.to_string(),
-    };
-    if is_working(&part.path) {
-        return Ok(());
-    }
-    let is_own = |path: &Path| {
-        let own = part.identity;
-        Ok(own.is_some() && FileIdentity::at(path) == own)
-    };
-    match take_name_away(&part.path, &is_own).map_err(failure)? {
-        Moved::To(_) => Ok(()),
-        Moved::AnotherIsThere => Err(failure(io::ErrorKind::NotFound.into())),
-    }
-}
-
 /// Та ли запись лежит под этим именем, которую видели. Ходит на диск.
 pub fn is_recording(path: &Path, seen: &RecordingSign) -> Result<bool> {
     let sign = File::open(path).and_then(|mut file| RecordingSign::of(&mut file));
@@ -413,7 +437,8 @@ pub fn discard(
     may_go: AskLast<'_>,
     away: impl FnOnce(&Path) -> io::Result<()>,
 ) -> Result<Discarded> {
-    with_dead_recording(path, |file| {
+    let never = |_: &Discarded| false;
+    with_dead_recording(path, never, |file| {
         let is_shown = is_shown(path, shown, file)?;
         // Починенную на месте уже не узнать, но важнее то, что её держит проект: об этом и говорят.
         match may_go(path) {
@@ -426,8 +451,11 @@ pub fn discard(
             return Ok(Discarded::AnotherIsThere);
         };
         let thrown = away(&own.path).inspect_err(|_| {
-            // Не убралась — лежит там, где лежала. Имя за это время заняли — остаётся под новым: оно такое же рабочее, и предложат её снова.
-            if let Err(stays) = free_place::settle(&own.path, path) {
+            // Не убралась — лежит там, где лежала. Имя за это время заняли — остаётся под новым: оно такое же рабочее, и предложат её снова. А постоянного имени ей не возвращают: отметки рядом
+            // с ним больше нет.
+            if is_working(path)
+                && let Err(stays) = free_place::settle(&own.path, path)
+            {
                 eprintln!("Запись осталась под именем {}: {stays}", own.path.display());
             }
         });
@@ -485,24 +513,38 @@ fn is_shown(path: &Path, shown: &RecordingSign, file: &mut File) -> io::Result<b
     Ok(RecordingSign::of(file)? == *shown && is_same(path, file)?)
 }
 
-/// Берётся за запись, которую никто не пишет, и держит её замок, пока с ней не кончат.
-fn with_dead_recording<T>(path: &Path, deed: impl FnOnce(&mut File) -> io::Result<T>) -> Result<T> {
+/// Берётся за запись, которую никто не пишет, и держит её замок, пока с ней не кончат. У названной, но не положенной в проект жизнь не в ней самой, а в отметке, и держат её,
+/// если `stays`: запись осталась у этой программы.
+fn with_dead_recording<T>(
+    path: &Path,
+    stays: impl FnOnce(&T) -> bool,
+    deed: impl FnOnce(&mut File) -> io::Result<T>,
+) -> Result<T> {
     let failure = |reason: String| EngineError::Output {
         path: path.to_owned(),
         reason,
     };
-    if !is_working(path) {
+    let is_unfinished = match is_working(path) {
+        true => Ok(true),
+        false if is_named_by_us(path) => unplaced::is_marked(path),
+        false => Ok(false),
+    };
+    if !is_unfinished.map_err(|error| failure(error.to_string()))? {
         return Err(failure("not an unfinished recording".to_owned()));
     }
     let opened = OpenOptions::new().read(true).write(true).open(path);
     let mut file = opened.map_err(|error| EngineError::open(path, error))?;
-    let done = life_of(&file, Locks::of_this_system()).and_then(|life| {
-        if life != Life::Over {
-            let busy = io::ErrorKind::ResourceBusy;
-            return Err(io::Error::new(busy, "still being recorded"));
-        }
-        deed(&mut file)
-    });
+    let is_dead = match is_working(path) {
+        true => life_of(&file, Locks::of_this_system()).map(|life| life == Life::Over),
+        false => unplaced::adopt(path),
+    };
+    if !is_dead.map_err(|error| failure(error.to_string()))? {
+        return Err(failure("still being recorded".to_owned()));
+    }
+    let done = deed(&mut file);
+    if !done.as_ref().is_ok_and(stays) {
+        unplaced::lets_go(path);
+    }
     done.map_err(|error| failure(error.to_string()))
 }
 

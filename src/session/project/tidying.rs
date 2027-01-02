@@ -28,7 +28,8 @@ use crate::{
 };
 use kernel::{Moment, ProjectTurn, WorkVersion};
 use std::{
-    path::Path,
+    collections::BTreeSet,
+    path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
@@ -119,6 +120,7 @@ impl ProjectHome {
     /// Убирает копии открытого проекта, всё из которых есть и в названном месте. Копии другого не трогают: пока один берегли, открыть
     /// могли и другой, и сбережённое — не о нём.
     pub(super) fn tidy(&self, claim: &Claim) {
+        self.voices_are_saved_in(claim);
         let copies = {
             let place = whole(&self.0.place);
             if place.turn != claim.turn() {
@@ -222,6 +224,7 @@ impl ProjectHome {
             Left::Kept => {
                 if let Some(claim) = &former.in_file {
                     self.remove_spare(&former.copies, claim);
+                    self.settles_voices(claim, &former.voices);
                 }
             }
         }
@@ -286,6 +289,8 @@ pub(super) struct Former {
     pub line: WorkMarks,
     /// Его файл, если к этому мигу вся работа лежала в нём.
     pub in_file: Option<Claim>,
+    /// Его записи голоса: о них ещё помнит следующий запуск.
+    pub voices: BTreeSet<PathBuf>,
 }
 
 impl Place {
@@ -306,6 +311,7 @@ impl Place {
             copies,
             line: self.lineage.whole(),
             in_file,
+            voices: self.all_voices(),
         }
     }
 
