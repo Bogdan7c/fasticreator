@@ -15,10 +15,11 @@ use crate::{
             keep::{KEEP, KeepInput},
             known::KnownPhysics,
             travel::{MOVE, MoveInput},
+            waiting::{Awaited, Needed},
         },
-        works::Ticket,
+        works::{Former, Pursuit, Ticket},
     },
-    state::kept_physics::{KeptPhysicsFiles, KeptPhysicsView, KeptPhysicsWork},
+    state::kept_physics::{KeptPhysicsFiles, KeptPhysicsView, KeptPhysicsWork, PhysicsNeeds},
     workspace::FrameChoice,
 };
 use kernel::{ProjectTurn, reasons};
@@ -36,7 +37,7 @@ pub(super) struct PhysicsDesk {
 
 struct Asked {
     what: What,
-    /// О каком монтаже просили. Повторяют просьбу о нём же, хотя на экране уже другая ветка.
+    /// О каком монтаже просили: на экране мог оказаться и другой.
     about: Place,
     ticket: Ticket,
 }
@@ -68,11 +69,11 @@ impl EditorApp {
         let left_at = known.trips().into_iter().map(|trip| trip.from);
         let shelf = &self.playback.shelves().physics;
         known.kept.seek(world, shelf, left_at.collect());
-        self.ask_again_for_physics();
         let standing = known.kept.standing();
         let files = standing.map_or(KeptPhysicsFiles::Checking, |own| files_of(&own));
         let problem = self.trouble_with_physics(&known);
-        let writing = known.working().map(|share| (KeptPhysicsWork::File, share));
+        let waits = known.awaited().map(|own| self.awaited_first(own));
+        let writing = waits.or_else(|| known.working().map(|share| (KeptPhysicsWork::File, share)));
         self.state.kept_physics = KeptPhysicsView {
             is_project_saved: project.is_some(),
             working: writing.or_else(|| self.awaited_physics()),
@@ -150,13 +151,18 @@ impl EditorApp {
         } = about.clone();
         let ticket = match &what {
             What::Frames(range) => self.orders_frames_of(&about, *range),
-            What::Keep => self.controller.order(
+            // Поправят предметы посреди расчёта — человек ждёт уже нынешнего падения, и в том же монтаже.
+            What::Keep => self.controller.pursue(
                 KEEP,
                 &KeepInput {
                     variant: Some(variant),
                     sequence,
                     look,
                     format,
+                },
+                Pursuit {
+                    variant,
+                    former: Former::Unnamed,
                 },
             ),
             What::Forget(agreed) => self.controller.order(
@@ -179,20 +185,19 @@ impl EditorApp {
         });
     }
 
-    /// Пока считали, физику поправили: человек ждёт нынешней, и просят о ней — в том же монтаже. Его больше нет — отказ об этом и скажет.
-    fn ask_again_for_physics(&mut self) {
-        let Some(Asked {
-            what,
-            about,
-            ticket,
-        }) = &self.physics.asked
-        else {
-            return;
+    /// Чего ждёт запись, словами окна.
+    fn awaited_first(&self, awaited: Awaited) -> (KeptPhysicsWork, f32) {
+        let Awaited { what, clip, share } = awaited;
+        let needs = match what {
+            Needed::ObjectMask => PhysicsNeeds::Outline,
+            Needed::Cover => PhysicsNeeds::Cover,
+            Needed::SteadyPath => PhysicsNeeds::SteadyPath,
         };
-        let (what, about) = (what.clone(), about.clone());
-        if self.controller.work_state(ticket) == JobState::Outdated {
-            self.ask_about_physics(what, about);
-        }
+        let mut clips = self.controller.document().clips_everywhere();
+        let clip = clips.find(|own| own.id() == clip);
+        // Клип могли только что убрать: работа вот-вот об этом узнает.
+        let clip = clip.map_or_else(String::new, |own| own.name().to_owned());
+        (KeptPhysicsWork::Waits { needs, clip }, share)
     }
 
     /// О чём попросили и чего ещё ждут.
@@ -247,6 +252,7 @@ const fn files_of(standing: &KeptStanding) -> KeptPhysicsFiles {
                 KeptPhysicsFiles::DamagedFromElsewhere
             }
             KeptTrouble::Unreadable => KeptPhysicsFiles::Unreadable,
+            KeptTrouble::FolderUnreadable => KeptPhysicsFiles::FolderUnreadable,
         },
         own if own.outdated.is_empty() => KeptPhysicsFiles::Nothing,
         _ => KeptPhysicsFiles::Outdated,

@@ -1,6 +1,6 @@
 //! Отказы служб словами: почему заказанная работа кончилась ничем.
 use super::{core_refusal_text, engine::engine_refusal_text, media, objects};
-use crate::engine::refusal::EngineRefusal;
+use crate::{engine::refusal::EngineRefusal, session::services::ahead::physics::waiting};
 use kernel::reasons;
 use operations::reasons::{MEDIA_HAS_NO_PICTURE, MEDIA_TOO_SHORT};
 use protocol::{Refusal, Value};
@@ -13,6 +13,34 @@ pub(crate) fn size_text(bytes: u64) -> String {
         format!("{:.1} GB", megabytes / 1e3)
     } else {
         format!("{megabytes:.0} MB")
+    }
+}
+
+/// Пока считали, человек сам решил, каким быть тому, что хотели заменить. Чему именно, называет служба.
+fn target_changed_text(refusal: &Refusal) -> &'static str {
+    let changed = refusal.details.get("changed").and_then(Value::as_array);
+    let first = changed.and_then(|own| own.first()).and_then(Value::as_str);
+    match first {
+        Some("correction") => {
+            "The color correction was changed or removed meanwhile, so it was left as you made it. Press Match color to replace it."
+        }
+        Some("output") => {
+            "The output volume was set meanwhile, so it was left as you made it. Press Balance sound to replace it."
+        }
+        Some(track) if track.starts_with("track:") => {
+            "The volume of a track was set meanwhile, so nothing was changed. Press Balance sound to replace it."
+        }
+        Some(clip) if clip.starts_with("clip:") => {
+            "Even voice was changed on a clip meanwhile, so nothing was changed. Press Balance sound to replace it."
+        }
+        Some("object") => "The object was shown anew meanwhile, so it was left as you made it.",
+        Some("path") => {
+            "The path has changed meanwhile, so it was left alone. Press Track again to look for it anew."
+        }
+        Some("follow") => {
+            "It was attached to something else meanwhile, so it was left as you made it."
+        }
+        _ => "This was changed meanwhile, so it was left as you made it. Ask again to replace it.",
     }
 }
 
@@ -36,6 +64,7 @@ pub(crate) fn work_refusal_text(refusal: &Refusal, subject: Option<&str>) -> Str
         Some(reasons::EXECUTORS_STUCK) => {
             "The editor is still waiting for a disk that does not answer. Check it and try again."
         }
+        Some(reasons::JOB_TARGET_CHANGED) => target_changed_text(refusal),
         Some(reasons::JOB_SILENT) => {
             let seconds = number("seconds").unwrap_or_default();
             return format!(
@@ -89,6 +118,7 @@ pub(crate) fn work_refusal_text(refusal: &Refusal, subject: Option<&str>) -> Str
             "Save the project first: this is kept next to its file."
         }
         Some(reasons::PHYSICS_NOTHING) => "Nothing here falls, flows or ripples.",
+        Some(reasons::PHYSICS_NOT_WHOLE) => return not_whole_text(refusal),
         Some(reasons::PHYSICS_NEEDED_ELSEWHERE) => {
             "Another variant, format or look of this project uses the same kept physics."
         }
@@ -153,6 +183,42 @@ pub(crate) fn relinked_meanwhile_text(file: &str) -> String {
     format!("{file} was not used: this media has changed meanwhile.")
 }
 
+/// Физику не сохранили: чего-то, от чего зависит падение, нет и само не появится.
+fn not_whole_text(refusal: &Refusal) -> String {
+    let word = |name: &str| refusal.details.get(name).and_then(Value::as_str);
+    let clip = word("clip_name").map_or_else(|| "this clip".to_owned(), |own| format!("“{own}”"));
+    let is_cover = word("what") == Some("cover");
+    let (needs, makes) = if is_cover {
+        ("what passes in front of", "let the editor find it")
+    } else {
+        ("the outline of", "cut the object out")
+    };
+    let (trouble, advice) = match word("why") {
+        Some(waiting::FILE_MISSING) => {
+            let file = word("media_name").unwrap_or("one of the files");
+            (
+                format!("“{file}” is not on the disk, and things here meet its outline"),
+                "Put the file back or point the project to it".to_owned(),
+            )
+        }
+        Some(waiting::FAILED) => (
+            format!("The physics depends on {needs} {clip}, and that did not work out"),
+            "Select the clip to see why".to_owned(),
+        ),
+        Some(waiting::LOST) => (
+            format!(
+                "The physics depends on {needs} {clip}, and the saved one has disappeared from the disk"
+            ),
+            format!("Select the clip and {makes} again"),
+        ),
+        _ => (
+            format!("The physics depends on {needs} {clip}, and it is not being prepared"),
+            format!("Select the clip and {makes}"),
+        ),
+    };
+    format!("{trouble}. Nothing was saved. {advice}, then try again.")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -195,6 +261,7 @@ mod tests {
             reasons::REPLACEMENT_UNCONFIRMED,
             reasons::JOB_FORGOTTEN,
             reasons::PHYSICS_NOTHING,
+            reasons::PHYSICS_NOT_WHOLE,
             reasons::PHYSICS_NOT_REMOVED,
             reasons::PHYSICS_NEEDED_ELSEWHERE,
             reasons::PHYSICS_NOT_BROUGHT,

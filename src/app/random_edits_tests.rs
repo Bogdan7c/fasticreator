@@ -111,6 +111,36 @@ impl Dice {
     }
 }
 
+/// Сколько случайных жизней идёт разом. Не настройка: это доля машины, которую проверка берёт себе рядом с соседними.
+const SIDE_BY_SIDE: usize = 4;
+
+/// Делает своё с каждым по нескольку разом и отдаёт итоги в прежнем порядке: случайные жизни друг от друга не зависят.
+pub(super) fn side_by_side<T: Send, R: Send>(
+    items: Vec<T>,
+    work: impl Fn(T) -> R + Sync,
+) -> Vec<R> {
+    let total = items.len();
+    let waiting = std::sync::Mutex::new(items.into_iter().enumerate());
+    let done = std::sync::Mutex::new(Vec::with_capacity(total));
+    std::thread::scope(|scope| {
+        for _ in 0..SIDE_BY_SIDE.min(total) {
+            scope.spawn(|| {
+                loop {
+                    let next = waiting.lock().unwrap().next();
+                    let Some((number, item)) = next else {
+                        return;
+                    };
+                    let result = work(item);
+                    done.lock().unwrap().push((number, result));
+                }
+            });
+        }
+    });
+    let mut done = done.into_inner().unwrap();
+    done.sort_by_key(|(number, _)| *number);
+    done.into_iter().map(|(_, result)| result).collect()
+}
+
 fn chips(window: &Window) -> Vec<Rect> {
     window
         .harness

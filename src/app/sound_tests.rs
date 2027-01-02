@@ -4,12 +4,12 @@ use super::EditorApp;
 use super::compound_tests::double_click;
 use super::editing_tests::{PRIMARY, Window, seconds};
 use super::random_edits_tests::drag;
-use crate::editor::{CompoundEdit, EditorCommand};
+use crate::editor::{CompoundEdit, EditorAction, EditorCommand};
 use crate::model::ids::TrackId;
 use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
 use crate::model::project::{
-    Clip, ClipContent, ClipSpec, LinkPolicy, MediaPlace, NewTrackPlace, Speed, Track, TrackKind,
-    TrackState, VolumeLine,
+    Clip, ClipContent, ClipEdge, ClipSpec, LinkPolicy, MediaPlace, NewTrackPlace, Speed, Track,
+    TrackKind, TrackState, VolumeLine,
 };
 use crate::model::sound_care::{Ducking, LoudnessTarget, SoundRole};
 use crate::model::sound_mix::{Balance, Volume};
@@ -660,34 +660,26 @@ fn undo_during_the_balance_keeps_redo() {
     assert!(window.app().controller.can_redo());
 }
 
-/// Окно свернули сразу после заказа, и кадров у него нет. Голос тем временем сделали тише, и посчитанное устарело. Баланс всё равно ложится, и он — о нынешнем звуке.
+/// Окно свернули сразу после заказа, и кадров у него нет. Рядом тем временем положили ещё один голос, и посчитанное устарело. Баланс всё равно ложится, и он — о нынешнем звуке.
 #[test]
 fn a_minimized_window_still_gets_its_balance() {
     let mut window = window();
-    let voice = add_real_voice(&mut window);
-    let quieter = |window: &mut Window| {
-        let state = TrackState::Volume(Volume::from_db(-9.0));
-        let command = EditorCommand::SetTrackState {
-            track: voice,
-            state,
-        };
-        window.app().controller.apply(command).unwrap();
-    };
+    add_real_voice(&mut window);
     let master = |app: &mut EditorApp| app.controller.stored_document().settings().audio().master();
     let before = master(window.app());
     let host = window.app().controller.host().clone();
-    // Посчитанное ждёт, пока разрешат править: голос станет тише раньше, чем оно ляжет.
+    // Посчитанное ждёт, пока разрешат править: второй голос появится раньше, чем оно ляжет.
     host.refuse_edits(kernel::NoEdits::Ending);
     window.app().balance_sound(LoudnessTarget::Podcast);
-    quieter(&mut window);
+    add_real_voice(&mut window);
     host.accept_edits(kernel::NoEdits::Ending);
     window.wait_while_minimized("баланса", |app| master(app) != before);
     let balanced = master(window.app());
 
     let mut afresh = self::window();
-    let other = add_real_voice(&mut afresh);
-    assert_eq!(other, voice);
-    quieter(&mut afresh);
+    for _ in 0..2 {
+        add_real_voice(&mut afresh);
+    }
     afresh.app().balance_sound(LoudnessTarget::Podcast);
     wait_for_balance(&mut afresh);
     assert_eq!(balanced, master(afresh.app()), "выровняли прежний звук");
@@ -695,6 +687,76 @@ fn a_minimized_window_still_gets_its_balance() {
     wait_for_balance(&mut window);
     let said = window.app().state.last_notice.clone().unwrap();
     assert!(said.starts_with("Sound balanced at -1"), "{said}");
+}
+
+/// Пока считали баланс, дорожку подвинули рукой. Громкость остаётся такой, общий выход прежний, и человеку сказано почему.
+#[test]
+fn a_track_moved_by_hand_meanwhile_is_left_alone() {
+    let mut window = window();
+    let voice = add_real_voice(&mut window);
+    let host = window.app().controller.host().clone();
+    host.refuse_edits(kernel::NoEdits::Ending);
+    window.app().balance_sound(LoudnessTarget::Podcast);
+    let by_hand = Volume::from_db(-9.0);
+    window.app().apply_command(EditorCommand::SetTrackState {
+        track: voice,
+        state: TrackState::Volume(by_hand),
+    });
+    let before = window.app().controller.stored_document().clone();
+    host.accept_edits(kernel::NoEdits::Ending);
+    wait_for_balance(&mut window);
+    let document = window.app().controller.stored_document();
+    assert_eq!(document.track(voice).unwrap().mix().volume, by_hand);
+    assert_eq!(document.settings().audio(), before.settings().audio());
+    let said = window.app().state.last_notice.clone().unwrap();
+    assert!(said.contains("volume of a track was set"), "{said}");
+}
+
+/// Пока считали баланс, общий выход поставили рукой. Это решили позже, и посчитанное его не трогает, а человеку сказано почему.
+#[test]
+fn an_output_set_by_hand_meanwhile_is_left_alone() {
+    let mut window = window();
+    add_real_voice(&mut window);
+    let host = window.app().controller.host().clone();
+    // Посчитанное ждёт, пока разрешат править: выход поставят раньше, чем оно ляжет.
+    host.refuse_edits(kernel::NoEdits::Ending);
+    window.app().balance_sound(LoudnessTarget::Podcast);
+    let by_hand = Volume::from_db(-7.0);
+    let before = window.app().document().project_settings();
+    let edits = before
+        .with_audio(before.audio().with_master(by_hand))
+        .edits_since(before);
+    window
+        .app()
+        .apply_command(EditorCommand::EditProjectSettings { edits });
+    host.accept_edits(kernel::NoEdits::Ending);
+    wait_for_balance(&mut window);
+    let document = window.app().controller.stored_document();
+    assert_eq!(document.settings().audio().master(), by_hand);
+    let said = window.app().state.last_notice.clone().unwrap();
+    assert!(said.contains("output volume was set meanwhile"), "{said}");
+}
+
+/// Окно потеряло фокус посреди перетаскивания, и кадров у него больше нет: отпускания кнопки никто не увидит. Перетаскивание кончают без кадра, и посчитанное ложится.
+#[test]
+fn a_drag_the_window_lost_does_not_hold_the_balance_back() {
+    let mut window = window();
+    let voice = add_real_voice(&mut window);
+    let master = |app: &mut EditorApp| app.controller.stored_document().settings().audio().master();
+    let before = master(window.app());
+    let host = window.app().controller.host().clone();
+    // Посчитанное ждёт, пока разрешат править: рука возьмётся за край голоса раньше, чем оно ляжет.
+    host.refuse_edits(kernel::NoEdits::Ending);
+    window.app().balance_sound(LoudnessTarget::Podcast);
+    let clip = window.app().document().track(voice).unwrap().clips()[0].id();
+    let (edge, at) = (ClipEdge::End, seconds(9.0));
+    let command = EditorCommand::TrimClip { clip, edge, at };
+    let drag = vec![EditorAction::BeginGesture, EditorAction::Preview(command)];
+    window.app().apply_actions(drag);
+    host.accept_edits(kernel::NoEdits::Ending);
+    window.app().finish_abandoned_drag();
+    assert!(!window.app().controller.gesture_active());
+    window.wait_while_minimized("баланса", |app| master(app) != before);
 }
 
 /// Во время расчёта заглянули в составной клип: баланс ложится на весь монтаж, а человек остаётся там, где был.

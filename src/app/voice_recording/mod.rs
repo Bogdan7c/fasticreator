@@ -14,7 +14,7 @@ use crate::engine::recorder::VoiceRun;
 use crate::model::project::TakePlace;
 use crate::model::settings::FrameRate;
 use crate::model::time::Time;
-use crate::session::door::Hurry;
+use crate::session::{door::Hurry, window::HeldVoice};
 use crate::state::client_view::Seat;
 use crate::state::last_choice::ChoiceTurn;
 use crate::state::voice::{MicrophoneSound, PEAKS_PER_SECOND, VoiceStage, VoiceView};
@@ -23,9 +23,9 @@ use media_engine::{
     error::EngineError,
     recording::{Cutoff, LostSound, RecordingPhase, Take, TakePart},
 };
-use protocol::ConnectorId;
 use std::{
     path::PathBuf,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -42,31 +42,43 @@ const STUTTER_SECONDS: f64 = 0.06;
 #[derive(Debug, Clone)]
 pub(super) enum StartedBy {
     Person,
-    /// Программа. Уйти и вернуться она вправе: запись всё ещё её, потому что названа коннектором. А идёт запись, пока держится
+    /// Программа. Уйти и вернуться она вправе: запись всё ещё её, потому что узнают её по коннектору (`held`). А идёт запись, пока держится
     /// разрешение, на котором о ней просили.
     Program {
-        connector: ConnectorId,
+        /// Её имя: оно на плашке до самого конца записи.
+        name: Arc<str>,
         allowed: Warrant,
         /// Пока запись жива, об отзыве из другого окна узнают за секунду, даже если новость о нём потерялась.
         #[expect(dead_code, reason = "держат ради того, чтобы оно было живо")]
         watched: Hurry,
+        /// Этим программа останавливает запись сама, без кадра окна.
+        held: Arc<HeldVoice>,
+        /// До этого мига верно, что человек видел, кто включает микрофон.
+        opens_by: Instant,
     },
 }
 
 impl StartedBy {
-    /// Эта ли программа начала запись.
-    pub(super) fn is_program(&self, own: &ConnectorId) -> bool {
-        matches!(self, Self::Program { connector, .. } if connector == own)
+    /// Просила ли программа закончить. Человек заканчивает запись сам, кнопкой.
+    pub(super) fn is_stopped(&self) -> bool {
+        matches!(self, Self::Program { held, .. } if held.is_stopped())
     }
 
-    /// Чем поток микрофона сам узнаёт, что слушать больше нельзя: право программы отобрали или вышел срок. Кадра окна он не ждёт. Запись человека никто не обрывает.
+    /// Чем поток микрофона сам узнаёт, что слушать больше нельзя: программа просила закончить, право её отобрали или вышел срок. Кадра окна он не ждёт. Запись человека никто не обрывает.
     pub(super) fn cutoff(&self, host: &Host) -> Cutoff {
-        let Some(allowed) = self.warrant().cloned() else {
+        let Self::Program {
+            allowed,
+            held,
+            opens_by,
+            ..
+        } = self
+        else {
             return Cutoff::never();
         };
-        let host = host.clone();
+        let (host, allowed, stop) = (host.clone(), allowed.clone(), held.stop_sign());
         // Вопрос ядру, а не только к пометке на разрешении: срок вышел — заметить это должен кто-то, кроме просьб.
-        Cutoff::when(move || host.lapse_of(&allowed).is_some())
+        let is_due = move || stop.is_up() || host.lapse_of(&allowed).is_some();
+        Cutoff::when(is_due).opens_by(*opens_by)
     }
 
     /// Разрешение программы. У записи человека его нет: своё у него не отбирают.
@@ -175,7 +187,11 @@ impl VoiceRecording {
     }
 
     pub(super) fn view(&self) -> VoiceView {
-        VoiceView::preparing(self.start)
+        let program = match &self.started_by {
+            StartedBy::Person => None,
+            StartedBy::Program { name, .. } => Some(Arc::clone(name)),
+        };
+        VoiceView::preparing(self.start, program)
     }
 
     pub(super) const fn turn(&self) -> TakeTurn {
@@ -192,6 +208,11 @@ impl VoiceRecording {
 
     pub(super) fn is_microphone_open(&self) -> bool {
         self.run.is_microphone_open()
+    }
+
+    /// Индикатор того же устройства для чужих потоков.
+    pub(super) fn light(&self) -> Arc<dyn Fn() -> bool + Send + Sync> {
+        self.run.light()
     }
 
     pub(super) fn phase(&self) -> RecordingPhase {

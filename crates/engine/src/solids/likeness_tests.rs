@@ -2,12 +2,13 @@
 #![allow(clippy::unwrap_used)]
 use super::{
     super::{
+        head::{read_shapes, write_shapes},
         picture_tests::rope,
         shelf::key_of,
         stage::stage_of,
         tests::{Stage, choice, range, seconds},
     },
-    BETWEEN_CARDS, Shapes,
+    Shapes, between_cards,
 };
 use crate::{
     model::{
@@ -23,11 +24,11 @@ use crate::{
     test_support::DirectEdits as _,
 };
 use media_engine::test_support::media;
-use physics::Profile;
+use physics::Contour;
 use std::path::Path;
 
 /// Картинки двести на двести с мягким краем. Прозрачность — формула FFmpeg.
-const PICTURES: [(&str, &str); 8] = [
+const PICTURES: [(&str, &str); 10] = [
     ("disc", "255*clip((92-hypot(X-100,Y-100))/3+0.5,0,1)"),
     (
         "smaller-disc",
@@ -51,6 +52,15 @@ const PICTURES: [(&str, &str); 8] = [
     ),
     ("diamond", "255*clip((95-abs(X-100)-abs(Y-100))/4+0.5,0,1)"),
     ("wave", "255*clip((40+30*sin(X/14)-abs(Y-100))/5+0.5,0,1)"),
+    // Облик числами у этих двух один и тот же: отличает их только сам край.
+    (
+        "platform",
+        "255*between(X,5,194)*between(Y,60,149)*not(lt(Y,120)*(between(X,20,29)+between(X,90,99)+between(X,110,119)+between(X,180,189)))",
+    ),
+    (
+        "other-platform",
+        "255*between(X,5,194)*between(Y,60,149)*not(lt(Y,120)*(between(X,30,39)+between(X,60,69)+between(X,140,149)+between(X,170,179)))",
+    ),
 ];
 
 fn picture(stage: &mut Stage, name: &str, alpha: &str) -> ClipId {
@@ -72,7 +82,12 @@ fn picture(stage: &mut Stage, name: &str, alpha: &str) -> ClipId {
 
 /// Облик всего, что падает на этой сцене.
 fn shapes(stage: &Stage) -> Shapes {
-    let bodies = stage.plan().bodies().unwrap();
+    shapes_of(&stage.plan())
+}
+
+/// Облик всего, что падает в этом монтаже.
+pub(in super::super) fn shapes_of(plan: &PlaybackPlan) -> Shapes {
+    let bodies = plan.bodies().unwrap();
     let course = stage_of(&bodies).unwrap().course().clone();
     loop {
         if let Some(layout) = course.progress().layout() {
@@ -80,6 +95,15 @@ fn shapes(stage: &Stage) -> Shapes {
         }
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
+}
+
+/// Насколько разошлись края: наименьший допуск, с которым это одни и те же предметы.
+fn apart(one: &Shapes, other: &Shapes) -> f32 {
+    let steps = (0..90).map(|step| 1e-6 * 1.2_f32.powi(step));
+    steps
+        .take_while(|most| *most < 10.0)
+        .find(|most| one.are_within(other, |_, _| *most))
+        .unwrap_or(f32::INFINITY)
 }
 
 fn shape_of(alpha: (&str, &str)) -> Shapes {
@@ -100,7 +124,7 @@ fn only_the_same_picture_is_the_same_body() {
                 ..other.clone()
             };
             let names = (PICTURES[at].0, PICTURES[other_at].0);
-            let distance = one.distance(other);
+            let distance = apart(one, other);
             eprintln!("{names:?}: {distance:.4}");
             assert!(!one.are_like(&elsewhere), "{names:?}: {distance}");
         }
@@ -111,11 +135,11 @@ fn only_the_same_picture_is_the_same_body() {
 ///
 /// `FASTICREATOR_PROFILES=<файл> cargo test -p engine the_same_picture_on_two_cards -- --ignored --nocapture`
 ///
-/// Из наибольшего расхождения взят [`BETWEEN_CARDS`].
+/// Из наибольшего расхождения взят [`BETWEEN_CARDS`](super::BETWEEN_CARDS).
 #[test]
 #[ignore = "замер: нужны две видеокарты"]
 fn the_same_picture_on_two_cards() {
-    let mut found: Vec<(String, Vec<Profile>)> = Vec::new();
+    let mut found: Vec<(String, Shapes)> = Vec::new();
     for (name, alpha) in PICTURES {
         for scale in [100.0, 37.0, 9.0] {
             let mut stage = Stage::new();
@@ -124,52 +148,84 @@ fn the_same_picture_on_two_cards() {
                 style.scale = scale;
                 style.rotation = 17.0;
             });
-            found.push((format!("{name} {scale}%"), shapes(&stage).profiles));
+            found.push((format!("{name} {scale}%"), shapes(&stage)));
         }
     }
     for (role, text) in [("solid", "Rg&@S8"), ("soft", "Boo"), ("cloth", "FLAG")] {
         let mut stage = Stage::new();
         let title = stage.title(text, [0.0, 0.0]);
         stage.set(title, Knob::Acts, choice(role));
-        found.push((format!("{role} {text}"), shapes(&stage).profiles));
+        found.push((format!("{role} {text}"), shapes(&stage)));
     }
     let mut stage = Stage::new();
     rope(&mut stage, [-200.0, -200.0], [100.0, -100.0]);
-    found.push(("rope".to_owned(), shapes(&stage).profiles));
+    found.push(("rope".to_owned(), shapes(&stage)));
 
     let path = std::env::var("FASTICREATOR_PROFILES").unwrap();
-    let bits = |own: &Profile| {
-        own.numbers()
-            .map(|number| number.to_bits().to_string())
-            .join(" ")
-    };
     if !Path::new(&path).exists() {
-        let lines = found.iter().flat_map(|(_, own)| own.iter().map(bits));
-        std::fs::write(&path, lines.collect::<Vec<_>>().join("\n")).unwrap();
+        let mut numbers = Vec::new();
+        for (_, own) in &found {
+            write_shapes(own, &mut |number| numbers.push(number.to_string()));
+        }
+        std::fs::write(&path, numbers.join("\n")).unwrap();
         println!("записано: {} предметов", found.len());
         return;
     }
     let text = std::fs::read_to_string(&path).unwrap();
-    let mut lines = text.lines().map(|line| {
-        let mut numbers = [0.0; Profile::LENGTH];
-        let words = line
-            .split(' ')
-            .map(|word| f32::from_bits(word.parse().unwrap()));
-        numbers
-            .iter_mut()
-            .zip(words)
-            .for_each(|(to, from)| *to = from);
-        Profile::from_numbers(numbers)
-    });
+    let mut numbers = text.lines().map(|line| line.parse().unwrap());
     let mut farthest = 0.0_f32;
     for (name, own) in &found {
-        let far = own.iter().map(|own| own.distance(&lines.next().unwrap()));
-        let far = far.fold(0.0, f32::max);
-        println!("{name}: {far:.6}");
-        farthest = farthest.max(far);
+        let there = read_shapes(&mut numbers, &|count| usize::try_from(count).ok()).unwrap();
+        // Отличить, та же ли это карта, здесь незачем: узнают так, как узнавали бы с другой.
+        let there = Shapes {
+            card: own.card.wrapping_add(1),
+            ..there
+        };
+        let far = apart(own, &there);
+        let allowed = own.faces.iter().zip(&there.faces);
+        let allowed = allowed.map(|(one, other)| between_cards(one, other));
+        let share = far / allowed.fold(f32::INFINITY, f32::min);
+        println!("{name}: {far:.6}, это {share:.2} допуска");
+        farthest = farthest.max(share);
+        assert!(own.are_like(&there), "{name}");
     }
-    println!("дальше всего разошлось {farthest:.6}, допуск {BETWEEN_CARDS}");
-    assert!(farthest < BETWEEN_CARDS);
+    println!("дальше всего разошлось на {farthest:.2} допуска");
+}
+
+/// На другой видеокарте линия вправе пройти от снятого края в доле точки силуэта, и это та же самая форма. Дальше — уже другая, а величине точки, которую назвал файл, верят только в меньшую
+/// сторону.
+#[test]
+fn an_edge_may_move_by_a_part_of_its_own_dot() {
+    let own = shape_of(PICTURES[0]);
+    let dot = own.faces[0].dot;
+    assert!(0.5 * dot > super::BETWEEN_CARDS * own.faces[0].profile.size());
+    let moved = |by: f32, told_dot: f32| {
+        let mut there = own.clone();
+        there.card += 1;
+        there.faces[0].dot = told_dot;
+        let Some(Contour::Rings(rings)) = &mut there.faces[0].contour else {
+            panic!("у диска нет края");
+        };
+        let points = rings.iter_mut().flatten();
+        points.for_each(|[x, _]| *x += by * dot);
+        own.are_like(&there)
+    };
+    assert!(moved(0.5, dot));
+    assert!(!moved(1.5, dot));
+    assert!(!moved(1.5, 10.0 * dot), "файл сам себе расширил допуск");
+    assert!(!moved(0.5, 0.0));
+}
+
+/// Края не поместились в файл. Числа сошлись бы, но то ли это, неизвестно, и такой файл узнают только по точному отпечатку тел.
+#[test]
+fn an_edge_that_was_not_written_down_proves_nothing() {
+    let whole = shape_of(PICTURES[0]);
+    assert!(whole.are_like(&whole));
+    let mut bare = whole.clone();
+    for face in &mut bare.faces {
+        face.contour = None;
+    }
+    assert!(!bare.are_like(&bare) && !whole.are_like(&bare) && !bare.are_like(&whole));
 }
 
 /// Картинку подменили похожей, и силуэты сошлись бы, а расчёт всё равно назван иначе. Вернули прежнюю — подходит прежний. Пока файл тот, каким его увидели впервые, имя расчёта не меняется:

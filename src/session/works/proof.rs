@@ -4,6 +4,8 @@
 //! полю и сравнивают два итога на новом документе: посчитанный раньше и посчитанный заново. Итоги разные, а входы те же — служба прочитала то, чего не
 //! назвала. Списка полей здесь нет: их называет сам формат файла.
 //!
+//! Есть и решения человека, вокруг которых найденное ложится, не отменяя работы: [`Craft::keeps`]. С ними строже: в итоге они обязаны остаться нетронутыми.
+//!
 //! Вправе она сказать и что не зависит ни от чего: [`Inputs::none`]. Тогда итоги обязаны сойтись на всех переменах до единой.
 //!
 //! Служба даёт только монтаж и просьбу ([`Trial`]), а зовут проверку у каждой из `services::all` сами. Работы из просьбы составляет сам образец, той же дорогой, что и в настоящем ряду:
@@ -14,7 +16,7 @@
 //!
 //! У той, что берётся за дело сама, сверяют и ключи: вход у дела прежний, а ключ стал другим — после каждой правки его заказывали бы заново, и неудачное тоже.
 use super::{
-    craft::{About, Asking, Craft, End, Goods, Inputs, Made, RequestNumber},
+    craft::{About, Asking, Craft, End, Goods, Inputs, Made, RequestNumber, inputs_of},
     drafts::Ready,
     fake::{self, NoCard},
     helpers::Helpers,
@@ -153,6 +155,18 @@ pub fn prove<Own: Craft>(service: &Own) {
                 continue;
             }
             let late = worked.lay_on(&read(variation), known);
+            // Это решение человека, и посчитанное ложится вокруг него. Сверять с посчитанным заново нечего: та просьба пришла уже после. Зато само решение обязано уцелеть.
+            let decided = worked.keeps(service, &read(variation), known);
+            if decided != worked.keeps(service, &read(original), &Knowledge::default()) {
+                let laid = late.as_ref().ok().map(|own| &own.document);
+                let left = laid.and_then(|document| worked.keeps(service, document, known));
+                assert_eq!(
+                    left, decided,
+                    "{}: переписала решение человека: {}",
+                    own.id, variation.field
+                );
+                continue;
+            }
             let again = again.get_or_insert_with(|| lab.works(service, &read(variation), known));
             let fresh = match again {
                 Ok(again) => again[part].lay_on(&read(variation), known),
@@ -269,7 +283,7 @@ pub fn prove_keys<Own: Craft>(service: &Own, stage: &Stage) {
         memory: &memory,
     };
     let inputs = |errand: &Own::Errand, document: &Project| {
-        Inputs::versions(service.inputs(errand, document, &known))
+        Inputs::versions(inputs_of(service, errand, (document, &known)))
     };
     let wanted = service.wanted(&now).into_iter();
     let wanted = wanted.map(|own| {
@@ -418,9 +432,9 @@ impl<'a> Lab<'a> {
         };
         // Служба, которая ставит файл сама, сверяется с ядром посреди дела: вход у неё прежний.
         let now = |document: &Project, knowledge: &Knowledge| {
-            Inputs::versions(service.inputs(&parcel.errand, document, knowledge))
+            Inputs::versions(inputs_of(service, &parcel.errand, (document, knowledge)))
         };
-        let inputs = service.inputs(&parcel.errand, document, knowledge);
+        let inputs = inputs_of(service, &parcel.errand, (document, knowledge));
         let is_free = inputs.are_none();
         let order = parcel.order_of(&run);
         let underway = Underway::new((&self.host, &run), &desk, (None, order), &now);
@@ -445,7 +459,15 @@ impl<'a> Lab<'a> {
 impl<Own: Craft> Worked<Own> {
     /// Входы этой работы в другом документе.
     fn inputs_of(&self, service: &Own, document: &Project, knowledge: &Knowledge) -> InputVersions {
-        Inputs::versions(service.inputs(&self.parcel.errand, document, knowledge))
+        Inputs::versions(inputs_of(
+            service,
+            &self.parcel.errand,
+            (document, knowledge),
+        ))
+    }
+
+    fn keeps(&self, service: &Own, document: &Project, knowledge: &Knowledge) -> Option<u64> {
+        service.keeps(&self.parcel.errand, document, knowledge)
     }
 
     /// Написанные файлы: слова о каждом и что внутри.

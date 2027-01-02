@@ -12,7 +12,7 @@ use crate::{
     session::Requester,
     time::Now,
 };
-use protocol::{ClientId, EventBody, InputVersions, Job, JobId, Refusal, RefusalCode};
+use protocol::{ClientId, ConnectorId, EventBody, InputVersions, Job, JobId, Refusal, RefusalCode};
 use std::path::PathBuf;
 
 impl Hub {
@@ -218,6 +218,10 @@ impl Hub {
                 .err()
                 .unwrap_or_else(returned),
         )
+    }
+
+    pub(crate) fn connector_of(&self, client: ClientId) -> Option<ConnectorId> {
+        self.clients.get(client)?.connector().cloned()
     }
 
     /// Кто заказал эту работу. `None` — служба взялась сама.

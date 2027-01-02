@@ -60,7 +60,12 @@ pub enum DoorAction {
         connector: ConnectorId,
         name: String,
     },
-    /// Права целиком, какими их составили: ступенью ([`Access::grants`]) или по-своему.
+    /// Ступень, выбранная на карточке: выдачи [`Access::grants_over`] заменяют всё прежнее.
+    ChooseStep {
+        connector: ConnectorId,
+        grants: Vec<Grant>,
+    },
+    /// Права целиком, какими их составили, без выбора ступени: прежние прямые запреты остаются.
     SetGrants {
         connector: ConnectorId,
         grants: Vec<Grant>,
@@ -319,6 +324,10 @@ impl DoorDesk {
             }
             DoorAction::Rename { connector, name } => {
                 list.change(seen, |known| known.rename(&connector, &name))?;
+            }
+            DoorAction::ChooseStep { connector, grants } => {
+                let grants = self.host.signed(grants);
+                list.change(seen, |known| known.choose_step(&connector, grants))?;
             }
             DoorAction::SetGrants { connector, grants } => {
                 let grants = self.host.signed(grants);

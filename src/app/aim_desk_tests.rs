@@ -17,7 +17,7 @@ use crate::{
     model::{
         ids::MediaId,
         media::{MediaKind, MediaSourceSpec, MediaStreams},
-        project::{Clip, FrameEdit, Material, Project, TrackKind},
+        project::{Clip, ClipEdge, FrameEdit, Material, Project, TrackKind},
         settings::{FrameAspectPreset, FrameSize},
     },
     state::aim::Target,
@@ -202,6 +202,63 @@ fn a_title_dropped_on_a_face_stands_above_it_and_follows_it_in_one_undo() {
     assert!(objects(&window).is_empty(), "титр и путь отменились вместе");
     window.app().apply_actions(vec![EditorAction::Redo]);
     assert_eq!(window.harness.state().document(), &after);
+}
+
+/// Тот же миг монтажа показывает кадр ролика на полсекунды позже.
+fn shows_a_later_frame(window: &mut Window) {
+    let video = window.video(0);
+    let half = Time::try_from_secs_f64(0.5).unwrap();
+    let to_track = window.app().document().track_of_clip(video).unwrap().id();
+    let start = window.app().document().clip(video).unwrap().start();
+    for command in [
+        EditorCommand::TrimClip {
+            clip: video,
+            edge: ClipEdge::Start,
+            at: start.checked_add(half).unwrap(),
+        },
+        EditorCommand::MoveClip {
+            clip: video,
+            to_track,
+            start,
+        },
+    ] {
+        window.app().apply_command(command);
+    }
+}
+
+/// Лицо под рукой светилось, а под точкой оказался другой кадр: прямо перед тем, как титр отпустили, или сразу после, пока он ждал места. Лицо там в другом месте, и титр встаёт у него, а не там, где
+/// оно было.
+#[test]
+fn a_title_stands_at_the_face_of_the_picture_that_is_there_now() {
+    let moved_to = ([0.55, 0.2], [0.2, 0.6]);
+    let stands = |window: &Window| letters(window, &dropped(window).unwrap());
+    let changes = |window: &mut Window| {
+        window.app().fake_faces.will_find(&[moved_to]);
+        shows_a_later_frame(window);
+    };
+    let mut afresh = stage();
+    changes(&mut afresh);
+    drop_tile(&mut afresh, "Title", ON_FACE, Modifiers::NONE);
+    let expected = stands(&afresh);
+    for is_dropped in [false, true] {
+        let mut window = stage();
+        let host = window.app().controller.host().clone();
+        let to = carry(&mut window, "Title", ON_FACE, Modifiers::NONE);
+        if !is_dropped {
+            changes(&mut window);
+        }
+        host.refuse_edits(kernel::NoEdits::Ending);
+        button(&mut window, to, false, Modifiers::NONE);
+        assert!(!window.app().aim.is_settled(), "место ещё ищут");
+        if is_dropped {
+            changes(&mut window);
+        }
+        host.accept_edits(kernel::NoEdits::Ending);
+        wait_for_place(&mut window);
+        let own = stands(&window);
+        let is_there = own.minus(expected).length() < 1.0;
+        assert!(is_there, "отпустили: {is_dropped}: {own:?} {expected:?}");
+    }
 }
 
 /// Фигурой лицо обводят и закрывают: она остаётся под рукой и едет за ним.

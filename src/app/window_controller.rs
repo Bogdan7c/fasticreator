@@ -18,6 +18,7 @@ mod wanted_works;
 #[path = "window_works.rs"]
 mod works;
 pub(super) use variants::NotShown;
+pub(super) use wanted_works::CutShort;
 use wanted_works::WantedWorks;
 pub(super) use works::DoneWork;
 
@@ -31,12 +32,18 @@ use crate::model::{
     readings::Readings,
     window_view::{PreviewQuality, WindowView},
 };
-use crate::session::project::{Destination, Leaving, Look, Next, NotBegun, ProjectHome, Saving};
+use crate::session::project::{
+    Destination, Leaving, Look, Next, NextSave, NotBegun, ProjectHome, Saving, Where,
+};
 use crate::session::works::{Clerk, PriorEdit};
 use crate::state::client_view::{ClientView, Seat};
 use kernel::{Cause, Ear, Host, Link, Package, Parting, Refused, Session, View, Waker};
 use protocol::{EventBody, Job, Refusal, RefusalCode, Variant, VariantId};
-use std::{cell::RefCell, sync::Arc, time::SystemTime};
+use std::{
+    cell::RefCell,
+    sync::Arc,
+    time::{Instant, SystemTime},
+};
 
 /// Сколько новостей брать за раз. Окну важно лишь, что они были: очередь опустошается вся, а пачка держит её короткой.
 const NEWS_AT_ONCE: usize = 256;
@@ -659,6 +666,22 @@ impl WindowController {
         let saving = saving?;
         self.look();
         Ok(saving)
+    }
+
+    /// То же, а начнётся она, когда кончится нынешняя: о проекте и со взглядом, какие у человека сейчас.
+    pub(super) fn save_next(&self, to: Where) -> NextSave {
+        #[cfg(test)]
+        super::reached::note(match &to {
+            Where::Home => "project.save",
+            Where::Chosen(_) => "project.save_as",
+        });
+        NextSave {
+            to,
+            about: self.sight.project,
+            view: self.view.kept(),
+            cause: Cause::client(self.link.client()),
+            asked_at: Instant::now(),
+        }
     }
 
     /// То же без просьбы человека.

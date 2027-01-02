@@ -348,7 +348,23 @@ fn worn_role(
             &format!("Its own changes on top: {own}. See all rights."),
         );
     }
-    // Срок и папки принадлежат программе и при роли: без них роль с файлами не открывает ничего.
+    // Без папок роль с файлами не открывает ничего.
+    program_bounds(ui, config, view, asked);
+    if is_taken_off {
+        asked.push(ConnectionsAction::Ask(DoorAction::Wear {
+            connector: view.connector.id.clone(),
+            role: None,
+        }));
+    }
+}
+
+/// Срок и папки там, где ступени нет или она их не открывает: принадлежат они программе и видны всегда.
+fn program_bounds(
+    ui: &mut Ui,
+    config: &AppConfig,
+    view: &ConnectorView,
+    asked: &mut Vec<ConnectionsAction>,
+) {
     let mut until = view.connector.until;
     bounds::works(ui, config, &mut until);
     if until != view.connector.until {
@@ -358,21 +374,7 @@ fn worn_role(
             until,
         }));
     }
-    let mut folders = view.connector.folders.clone();
-    bounds::files(ui, config, view, &mut folders, asked);
-    if folders != view.connector.folders {
-        let connector = view.connector.id.clone();
-        asked.push(ConnectionsAction::Ask(DoorAction::SetFolders {
-            connector,
-            folders,
-        }));
-    }
-    if is_taken_off {
-        asked.push(ConnectionsAction::Ask(DoorAction::Wear {
-            connector: view.connector.id.clone(),
-            role: None,
-        }));
-    }
+    bounds::files(ui, config, view, asked);
 }
 
 /// Первый уровень: ступени и то, что выбирают вместе с ними.
@@ -395,18 +397,30 @@ fn steps(
     });
     hint(ui, config, level.map_or(words::CUSTOM, Level::hint));
     let Some(level) = level else {
-        return;
+        return program_bounds(ui, config, view, asked);
     };
-    if before.as_ref().map(|access| access.level) != Some(level) {
-        // Срок и папки человек выбрал сам, а вывод видео у каждой ступени свой. Выданное сверх ступени другая не держит.
-        access.export = Access::usual(level).export;
-        access.level = level;
-        access.extra.clear();
+    let is_chosen = before.as_ref().map(|access| access.level) != Some(level);
+    if is_chosen {
+        // Ступень заменяет всё, что ниже неё на карточке: настройки, заготовки, свои эффекты, сети и выданное сверх — в её исходное. Срок и папки человек выбрал сам, их берут с программы, и
+        // более ранний срок строк не продлевают.
+        let until = [access.until, view.connector.until];
+        access = Access {
+            until: until.into_iter().flatten().min(),
+            folders: view.connector.folders.clone(),
+            ..Access::usual(level)
+        };
     }
     if level > Level::NoAccess {
         limits(ui, config, view, &mut access, asked);
+    } else {
+        program_bounds(ui, config, view, asked);
     }
-    if before.as_ref() != Some(&access) {
+    if is_chosen {
+        asked.push(ConnectionsAction::Ask(DoorAction::ChooseStep {
+            connector: view.connector.id.clone(),
+            grants: access.grants_over(before.as_ref(), &view.connector.grants),
+        }));
+    } else if before.as_ref() != Some(&access) {
         asked.push(ConnectionsAction::Ask(DoorAction::SetGrants {
             connector: view.connector.id.clone(),
             grants: access.grants_over(before.as_ref(), &view.connector.grants),
@@ -480,7 +494,7 @@ fn limits(
         access.models = access.models.reversed();
     }
     hint(ui, config, words::ABOUT_MODELS);
-    bounds::files(ui, config, view, &mut access.folders, asked);
+    bounds::files(ui, config, view, asked);
 }
 
 /// Адреса страниц. Программе вне браузера они не нужны, поэтому поле есть только у сетевых заготовок или когда адрес уже назван.

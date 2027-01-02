@@ -144,6 +144,9 @@ impl craft::Craft for Cleaning {
         Ok(craft::Ordered::about(asking.frozen()?, ()))
     }
 
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &tools::Memory, _: &Refusal) {}
+
     fn inputs(&self, (): &(), _: &Project, _: &Knowledge) -> craft::Inputs {
         craft::Inputs::none("ей нечего читать")
     }
@@ -204,6 +207,9 @@ impl craft::Craft for Shooting {
     fn order(&self, _: Self::Input, asking: &Asking<'_>) -> Result<craft::Ordered<()>, Refusal> {
         Ok(craft::Ordered::about(asking.frozen()?, ()))
     }
+
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &tools::Memory, _: &Refusal) {}
 
     fn inputs(&self, (): &(), _: &Project, _: &Knowledge) -> craft::Inputs {
         craft::Inputs::none("ей нечего читать")
@@ -299,7 +305,7 @@ fn a_film_is_let_go_before_an_export_opens_it() {
         let shelves = Shelves::within("/nonexistent");
         let submitted = desk.submit(request, &document, Default::default(), &shelves);
         submitted.unwrap();
-        desk.queue().advance();
+        desk.advance();
         // Так открывает плёнку помощник экспорта: ждёт, пока её отпустят.
         let own = opened(&film);
         until("плёнки", &|| own.try_lock().is_ok());
@@ -311,7 +317,7 @@ fn a_film_is_let_go_before_an_export_opens_it() {
 
         own.unlock().unwrap();
         runner.send(RunEvent::Finished);
-        desk.queue().advance();
+        desk.advance();
         until("продолжения", &|| {
             shot.load(Ordering::SeqCst) > before
         });

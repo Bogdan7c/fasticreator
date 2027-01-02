@@ -236,6 +236,12 @@
             "type": ["string","null"]
           },
           "project": {"$ref":"#/$defs/ProjectId"},
+          "silent_places": {
+            "description": "Просили самую свежую копию, а столько папок, где она могла бы лежать, не ответили или не прочлись: там может найтись и новее. Прочли все — поля нет.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": ["integer","null"]
+          },
           "untied": {
             "description": "Клипы главной ветки, которые в файле держались друг за друга по кругу: родитель, сосед или маска. Такую связь не удержать, и её сняли: клипы стоят,\nгде их нарисовали. До конца работы с проектом о них помнит и `project.problems`.",
             "items": {"type":"string"},
@@ -316,6 +322,12 @@
             "type": ["string","null"]
           },
           "project": {"$ref":"#/$defs/ProjectId"},
+          "silent_places": {
+            "description": "Просили самую свежую копию, а столько папок, где она могла бы лежать, не ответили или не прочлись: там может найтись и новее. Прочли все — поля нет.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": ["integer","null"]
+          },
           "untied": {
             "description": "Клипы главной ветки, которые в файле держались друг за друга по кругу: родитель, сосед или маска. Такую связь не удержать, и её сняли: клипы стоят,\nгде их нарисовали. До конца работы с проектом о них помнит и `project.problems`.",
             "items": {"type":"string"},
@@ -4184,9 +4196,17 @@
       },
       "kind": "action",
       "output": {"$schema":"https://json-schema.org/draft/2020-12/schema","title":"null","type":"null"},
-      "refusals": ["window.not_ready","window.busy","window.moved","window.hidden","voice.no_place"],
+      "refusals": [
+        "window.not_ready",
+        "window.busy",
+        "window.moved",
+        "window.hidden",
+        "window.unconfirmed",
+        "voice.name_hidden",
+        "voice.no_place"
+      ],
       "rights": ["microphone","edit_directly"],
-      "summary": "Начинает запись голоса с места, где стоит плейхед: включает микрофон, отсчитывает три секунды и пускает монтаж. Человек видит отсчёт и подпись, кто её начал, и обрывает её в любой миг. Микрофон включается, только когда эта подпись побывала на экране: не побывала за voice.seen_within_seconds — window.hidden. Дубль встаёт на монтаж одной правкой. Как идёт запись и чем кончилась, говорит voice.recording."
+      "summary": "Начинает запись голоса с места, где стоит плейхед: включает микрофон, отсчитывает три секунды и пускает монтаж. Человек видит отсчёт и подпись, кто её начал, и обрывает её в любой миг. Микрофон включается, только когда ваше имя побывало на экране: не побывало за voice.seen_within_seconds — window.hidden; драйвер этого не подтверждает — window.unconfirmed; имя не поместилось — voice.name_hidden. Дубль встаёт на монтаж одной правкой. Как идёт запись и чем кончилась, говорит voice.recording."
     },
     {
       "acts_on": "whole",
@@ -4204,7 +4224,7 @@
       "output": {"$schema":"https://json-schema.org/draft/2020-12/schema","title":"null","type":"null"},
       "refusals": ["window.not_ready","window.busy"],
       "rights": [],
-      "summary": "Заканчивает запись, которую вы же и начали: сказанное встаёт на монтаж, а во время отсчёта запись отменяется. Записи нет — ничего не меняет. Начатую человеком или другой программой не трогает: window.busy."
+      "summary": "Заканчивает запись, которую вы же и начали: сказанное встаёт на монтаж, а во время отсчёта запись отменяется. Ответ приходит, когда микрофон закрыт; дубль встаёт со следующим кадром окна, и свёрнутое окно ставит его, когда вернётся. Записи нет — ничего не меняет. Начатую человеком или другой программой не трогает: window.busy."
     },
     {
       "acts_on": "whole",
@@ -6654,6 +6674,8 @@
       "output": {"properties":{"job":{"type":"integer"}},"required":["job"],"type":"object"},
       "refusals": [
         "physics.nothing",
+        "physics.not_whole",
+        "masks.model_absent",
         "project.not_named",
         "physics.folder_busy",
         "file.open_elsewhere",
@@ -6668,7 +6690,7 @@
         "job.silent"
       ],
       "rights": ["save_project","write_files"],
-      "summary": "Считает всю физику монтажа в качестве экспорта и кладёт её файлом рядом с проектом. Дальше показ и экспорт берут её готовой, а на другом компьютере всё падает точно так же. Лежит там такой же целый файл — сразу кончает. Прежние расчёты остаются: лишние уходят, когда проект записан и ни одной его ветке, ни отмене они не нужны."
+      "summary": "Считает всю физику монтажа в качестве экспорта и кладёт её файлом рядом с проектом. Дальше показ и экспорт берут её готовой, а на другом компьютере всё падает точно так же. Лежит там такой же целый файл — сразу кончает. Предметы, о которые стукаются, ещё вырезают или убирают тряску у их ролика — сперва дожидается: чего именно, говорит waits_for в physics.kept. Прежние расчёты остаются: лишние уходят, когда проект записан и ни одной его ветке, ни отмене они не нужны."
     },
     {
       "acts_on": "whole",
@@ -7136,6 +7158,11 @@
             "additionalProperties": false,
             "description": "Что под точкой, если это уже известно. Тогда на кадр не смотрят.",
             "properties": {
+              "content": {
+                "description": "Каким тогда было содержимое файла: `content` из чтения медиа. Ещё не известно — не присылайте `seen` вовсе: неизвестный файл за прежний не считают.",
+                "pattern": "^[0-9]+-[0-9a-f]{32}$",
+                "type": "string"
+              },
               "corners": {
                 "description": "Углы на картинке файла, в долях её ширины от середины.",
                 "items": {
@@ -7164,6 +7191,26 @@
                 "minItems": 4,
                 "type": "array"
               },
+              "media": {
+                "description": "Файл, на картинке которого это увидели.",
+                "oneOf": [
+                  {"pattern":"^media:[0-9]+$","type":"string","x-object":"media"},
+                  {
+                    "additionalProperties": false,
+                    "properties": {"$created":{"type":"string"},"which":{"default":0,"minimum":0,"type":"integer"}},
+                    "required": ["$created"],
+                    "type": "object"
+                  }
+                ],
+                "x-object": "media"
+              },
+              "moment": {
+                "description": "Какой его кадр смотрели. Под точкой теперь другой файл или другой кадр — найденному не верят и смотрят заново.",
+                "pattern": "^-?[0-9]+(\\.[0-9]+)?(/[0-9]+)?s$",
+                "type": "string",
+                "x-clock": "timeline",
+                "x-unit": "seconds"
+              },
               "reading": {
                 "description": "Какое из прочтений сети это было. Нужно, только чтобы вырезать по предмету эффект.",
                 "format": "uint8",
@@ -7177,7 +7224,7 @@
                 "type": "string"
               }
             },
-            "required": ["subject","corners"],
+            "required": ["subject","media","moment","content","corners"],
             "type": ["object","null"]
           },
           "stance": {
@@ -7230,6 +7277,7 @@
         "effect.not_found",
         "value.out_of_range",
         "track.locked",
+        "follow.rejected",
         "tracking.clip_cut",
         "media.has_no_picture",
         "tracking.nothing_here",
@@ -7706,6 +7754,24 @@
             "minLength": 1,
             "type": ["string","null"]
           },
+          "shown_on": {
+            "anyOf": [
+              {
+                "oneOf": [
+                  {"pattern":"^clip:[0-9]+$","type":"string","x-object":"clip"},
+                  {
+                    "additionalProperties": false,
+                    "properties": {"$created":{"type":"string"},"which":{"default":0,"minimum":0,"type":"integer"}},
+                    "required": ["$created"],
+                    "type": "object"
+                  }
+                ],
+                "x-object": "clip"
+              },
+              {"type":"null"}
+            ],
+            "description": "Клип, на котором предмет показали. Одно видео бывает в кадре дважды, и ведут тогда за этой копией. Не назван — за ближайшей."
+          },
           "source": {
             "description": "Видео из библиотеки, в котором ищут.",
             "oneOf": [
@@ -7856,12 +7922,6 @@
             ],
             "x-object": "tracked_object"
           },
-          "repeats": {
-            "description": "Ключ прежней такой же просьбы, которую повторяют, потому что она устарела. Путь с тех пор поправили — повтор не возьмут: поставленное рукой важнее найденного.",
-            "maxLength": 128,
-            "minLength": 1,
-            "type": ["string","null"]
-          },
           "variant": {
             "description": "Ветка. Не названа — та, которую вы показываете.",
             "format": "uint64",
@@ -7906,7 +7966,6 @@
         "tracking.model_absent",
         "tracking.repairing",
         "tracking.frame_gone",
-        "tracking.path_changed",
         "engine.not_available_here",
         "engine.failed",
         "kernel.crashed",
@@ -8098,6 +8157,32 @@
       ],
       "rights": ["microphone","write_files"],
       "summary": "Делает незаконченную запись голоса обычным файлом: чинит заголовок по тому звуку, который в ней есть, и даёт постоянное имя. Чужого файла не заменяет, а записи, которая уже стоит в открытом проекте, имени не меняет. Итог — `file`, путь, по которому она теперь лежит; в проект его кладёт `media.import`."
+    },
+    {
+      "acts_on": "whole",
+      "can_cancel": true,
+      "history": "none",
+      "id": "voice.set_aside",
+      "input": {
+        "additionalProperties": false,
+        "properties": {"file":{"description":"Полный путь, который назвал `voice.restore`.","type":"string"}},
+        "required": ["file"],
+        "type": "object"
+      },
+      "kind": "job",
+      "output": {"properties":{"job":{"type":"integer"}},"required":["job"],"type":"object"},
+      "refusals": [
+        "engine.failed",
+        "media.file_missing",
+        "media.in_use",
+        "kernel.crashed",
+        "project.replaced",
+        "works.stuck",
+        "session.closing",
+        "job.silent"
+      ],
+      "rights": ["microphone","write_files"],
+      "summary": "Снова считает запись голоса незаконченной: `voice.restore` её вернул, а в проект её так и не взяли, например, потому что открыли другой. Меняется одно имя, и `voice.find_unfinished` назовёт её опять. Итог — `file`, путь, по которому она теперь лежит. Чужого файла и записи, которая стоит в открытом проекте, не трогает."
     }
   ],
   "readings": [
@@ -8112,6 +8197,29 @@
         "items": {
           "properties": {
             "clip": {"description":"Номер клипа.","type":"string"},
+            "montage": {
+              "description": "О каком монтаже эти числа. Окно свёрнуто, а проект поправили — новый монтаж служба собирает сама, и до тех пор числа о прежнем.",
+              "properties": {
+                "is_current": {
+                  "description": "Нет — «готово» здесь о прежнем монтаже: нынешний ещё собирают, считают или собрать не вышло.",
+                  "type": "boolean"
+                },
+                "not_assembled": {
+                  "description": "Почему нынешний монтаж собрать не вышло: отказ, как у работы. Для него ничего не готовят, пока его не поправят. Пусто — он собран или его ещё собирают.",
+                  "type": ["object","null"]
+                },
+                "revision": {
+                  "description": "Какой правке ветки он отвечает: сравните с той, которую вернула ваша.",
+                  "type": ["integer","null"]
+                },
+                "variant": {
+                  "description": "Ветка. Пусто — готовить ещё не просили, и окно монтажа не показывало.",
+                  "type": ["integer","null"]
+                }
+              },
+              "required": ["variant","revision","is_current","not_assembled"],
+              "type": "object"
+            },
             "ready": {"description":"Готовая доля, от нуля до единицы.","type":"number"},
             "state": {
               "description": "failed — с этим файлом не вышло, и показывают его как есть. waiting — очередь ещё не дошла.",
@@ -8122,7 +8230,7 @@
               "enum": ["clean-footage","detailed-footage","smooth-frames"]
             }
           },
-          "required": ["clip","what","ready","state"],
+          "required": ["clip","what","ready","state","montage"],
           "type": "object"
         },
         "type": "array"
@@ -8173,6 +8281,29 @@
       "output": {
         "items": {
           "properties": {
+            "montage": {
+              "description": "О каком монтаже эти числа. Окно свёрнуто, а проект поправили — новый монтаж служба собирает сама, и до тех пор числа о прежнем.",
+              "properties": {
+                "is_current": {
+                  "description": "Нет — «готово» здесь о прежнем монтаже: нынешний ещё собирают, считают или собрать не вышло.",
+                  "type": "boolean"
+                },
+                "not_assembled": {
+                  "description": "Почему нынешний монтаж собрать не вышло: отказ, как у работы. Для него ничего не готовят, пока его не поправят. Пусто — он собран или его ещё собирают.",
+                  "type": ["object","null"]
+                },
+                "revision": {
+                  "description": "Какой правке ветки он отвечает: сравните с той, которую вернула ваша.",
+                  "type": ["integer","null"]
+                },
+                "variant": {
+                  "description": "Ветка. Пусто — готовить ещё не просили, и окно монтажа не показывало.",
+                  "type": ["integer","null"]
+                }
+              },
+              "required": ["variant","revision","is_current","not_assembled"],
+              "type": "object"
+            },
             "range": {
               "additionalProperties": false,
               "description": "Отрезок времени: начало входит, конец — нет.",
@@ -8206,7 +8337,7 @@
               "enum": ["frames","originals"]
             }
           },
-          "required": ["what","range","state","ready"],
+          "required": ["what","range","state","ready","montage"],
           "type": "object"
         },
         "type": "array"
@@ -8233,6 +8364,29 @@
               "type": "integer"
             },
             "missing": {"description":"Сколько ещё не сделано. То, что не вышло, сюда не входит.","type":"integer"},
+            "montage": {
+              "description": "О каком монтаже эти числа. Окно свёрнуто, а проект поправили — новый монтаж служба собирает сама, и до тех пор числа о прежнем.",
+              "properties": {
+                "is_current": {
+                  "description": "Нет — «готово» здесь о прежнем монтаже: нынешний ещё собирают, считают или собрать не вышло.",
+                  "type": "boolean"
+                },
+                "not_assembled": {
+                  "description": "Почему нынешний монтаж собрать не вышло: отказ, как у работы. Для него ничего не готовят, пока его не поправят. Пусто — он собран или его ещё собирают.",
+                  "type": ["object","null"]
+                },
+                "revision": {
+                  "description": "Какой правке ветки он отвечает: сравните с той, которую вернула ваша.",
+                  "type": ["integer","null"]
+                },
+                "variant": {
+                  "description": "Ветка. Пусто — готовить ещё не просили, и окно монтажа не показывало.",
+                  "type": ["integer","null"]
+                }
+              },
+              "required": ["variant","revision","is_current","not_assembled"],
+              "type": "object"
+            },
             "ready": {
               "description": "Сколько нужно монтажу и уже лежит в кеше: кадров у smooth-frames, кусков монтажа у frames, у остальных — кусков файлов.",
               "type": "integer"
@@ -8246,13 +8400,13 @@
               "enum": ["edges","clean-footage","detailed-footage","smooth-frames","proxies","frames"]
             }
           },
-          "required": ["what","ready","missing"],
+          "required": ["what","ready","missing","montage"],
           "type": "object"
         },
         "type": "array"
       },
       "rights": ["read_project"],
-      "summary": "Что готово впрок для монтажа, который показывает окно, а без окна — для того, о котором просили последним. Не просили ни о чём или готовить нечего — числа нули."
+      "summary": "Что готово впрок для монтажа, который показывает окно, а без окна — для того, о котором просили последним. Не просили ни о чём или готовить нечего — числа нули. К какой правке они относятся и нынешняя ли она, говорит montage."
     },
     {
       "acts_on": "whole",
@@ -11402,8 +11556,17 @@
               "type": "boolean"
             },
             "trouble": {
-              "description": "Почему файла с этим падением всё равно что нет. damaged — он испорчен; damaged_from_elsewhere — испорчен, а считали его на другом компьютере, и новый расчёт выйдет немного иначе; unreadable — диск его сейчас не отдаёт.",
-              "enum": [null,"damaged","damaged_from_elsewhere","unreadable"]
+              "description": "Почему файла с этим падением всё равно что нет. damaged — он испорчен; damaged_from_elsewhere — испорчен, а считали его на другом компьютере, и новый расчёт выйдет немного иначе; unreadable — диск его сейчас не отдаёт; folder_unreadable — не прочиталась сама папка рядом с проектом, и есть ли в ней что-нибудь, неизвестно.",
+              "enum": [null,"damaged","damaged_from_elsewhere","unreadable","folder_unreadable"]
+            },
+            "waits_for": {
+              "description": "Чего ждёт запись: без этого падение вышло бы другим. what — силуэта (object_mask), накидки (cover) или пути камеры (steady_path), clip — на каком клипе, share — какая доля готова.",
+              "properties": {
+                "clip": {"type":"string"},
+                "share": {"type":"number"},
+                "what": {"enum":["object_mask","cover","steady_path"]}
+              },
+              "type": ["object","null"]
             },
             "writing": {"description":"Какая доля файла готова. Пусто — не пишут.","type":["number","null"]}
           },
@@ -11412,7 +11575,7 @@
         "type": "array"
       },
       "rights": ["read_project"],
-      "summary": "Физика монтажа, который показывает окно: лежит ли она файлом рядом с проектом, цела ли и нет ли рядом расчёта от другого вида тех же предметов. Пусто — в нём никто не падает или окна нет: тогда о готовом скажет сама physics.keep."
+      "summary": "Физика монтажа, который показывает окно: лежит ли она файлом рядом с проектом, цела ли и нет ли рядом расчёта от другого вида тех же предметов. Пусто — в нём никто не падает или окна нет: тогда о готовом скажет сама physics.keep, а пока она идёт, здесь видно её ход."
     },
     {
       "acts_on": "whole",

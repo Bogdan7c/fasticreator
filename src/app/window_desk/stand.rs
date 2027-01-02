@@ -1,28 +1,62 @@
 //! Экран проверок. Окна у них нет, а показывать кадры кому-то надо: он отвечает за систему показа теми же шагами, что и `shell::native`.
-use super::super::{EditorApp, SightWatch};
+use super::super::{EditorApp, SightWatch, SignNumber};
+use egui::Context;
 use gpu::FrameFate;
 
-#[derive(Default)]
 pub(in crate::app) struct StandScreen {
     watch: SightWatch<()>,
-    /// Кадры окно рисует, а до экрана они не доходят.
-    pub(in crate::app) is_dark: bool,
+    /// Кадр, который сейчас рисуют, и подпись в нём. Один кадр egui бывает собирает дважды, а на экран уходит только последняя сборка: первая ничего не показала.
+    drawing: Option<(u64, Option<SignNumber>)>,
+    /// Что становится с каждым кадром. Иначе как «закончен» — окно рисует, а человек этого не видит.
+    pub(in crate::app) fate: FrameFate,
+    /// Говорит ли драйвер, что стало с кадром.
+    pub(in crate::app) confirms: bool,
+    /// Поверх имени программы что-то лежит: меню, подсказка, чужое окно редактора.
+    pub(in crate::app) covers_the_name: bool,
+}
+
+impl Default for StandScreen {
+    fn default() -> Self {
+        Self {
+            watch: SightWatch::default(),
+            drawing: None,
+            fate: FrameFate::Completed,
+            confirms: true,
+            covers_the_name: false,
+        }
+    }
 }
 
 impl EditorApp {
-    pub(in crate::app) fn stand_gives_a_frame(&mut self) {
-        let fate = if self.stand_screen.is_dark {
-            FrameFate::Queued
-        } else {
-            FrameFate::Completed
-        };
+    pub(in crate::app) fn stand_gives_a_frame(&mut self, context: &Context) {
+        let number = context.cumulative_frame_nr();
+        if self
+            .stand_screen
+            .drawing
+            .is_some_and(|(own, _)| own == number)
+        {
+            return;
+        }
+        if let Some((_, sign)) = self.stand_screen.drawing.replace((number, None)) {
+            self.stand_screen.watch.accepted((), sign);
+        }
+        let fate = self.stand_screen.fate;
         if let Some(sign) = self.stand_screen.watch.next_frame(|()| fate) {
             self.sign_is_seen(sign);
         }
     }
 
-    pub(in crate::app) fn stand_takes_the_frame(&mut self) {
-        let sign = self.unseen_sign();
-        self.stand_screen.watch.accepted((), sign);
+    pub(in crate::app) fn stand_takes_the_frame(&mut self, context: &Context) {
+        if let Some(drawn) = self.state.drawn_program
+            && self.stand_screen.covers_the_name
+        {
+            let above = egui::Area::new("stand_above".into()).order(egui::Order::Foreground);
+            above.fixed_pos(drawn.plate.min).show(context, |ui| {
+                let (_, place) = ui.allocate_space(drawn.plate.size());
+                ui.painter().rect_filled(place, 0.0, egui::Color32::BLACK);
+            });
+        }
+        let sign = self.unseen_sign(context);
+        self.stand_screen.drawing = Some((context.cumulative_frame_nr(), sign));
     }
 }

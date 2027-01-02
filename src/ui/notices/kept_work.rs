@@ -53,6 +53,8 @@ pub const RESTORE_VOICES: &str = "Restore";
 pub const VOICE_NOT_RESTORED: &str =
     "The recording could not be restored. Its file is still in place.";
 
+pub const VOICE_STAYS_WITH_ITS_PROJECT: &str = "The voice recording was for the project you closed, so it was not added here. Open that project and it will be offered again.";
+
 pub const DISCARD_VOICES: &str = "Remove\u{2026}";
 pub const UNWANTED_VOICES_TITLE: &str = "Move to the trash?";
 pub const VOICES_TO_TRASH: &str = "Move to trash";
@@ -108,6 +110,15 @@ pub fn voice_restored(file: &Path) -> String {
     )
 }
 
+/// Лечь в свой проект она успела, а открыт уже другой.
+pub fn voice_restored_before(file: &Path) -> String {
+    let name = file.file_stem().unwrap_or(file.as_os_str());
+    format!(
+        "{} is restored. It is in the library of the project you closed.",
+        name.to_string_lossy()
+    )
+}
+
 /// Вопрос о работе, которой не нашлось надёжного места.
 #[derive(Debug)]
 pub struct HomelessWords {
@@ -149,6 +160,10 @@ pub fn no_safety_copy_text(why: &NotSafe) -> String {
     )
 }
 
+/// Приписка к состоянию проекта в шапке, пока работы нет ни в файле, ни в надёжной копии.
+pub const NO_SAFETY_COPY_STATE: &str = "no safety copy";
+pub const NO_SAFETY_COPY_HINT: &str = "Your latest work is only in the memory of the editor. No folder takes a safety copy of it. Save the project on another disk.";
+
 pub fn lost_work_text(lost: &[&Lost]) -> String {
     let lines = lost
         .iter()
@@ -162,8 +177,45 @@ pub const SHOW_IN_FOLDER: &str = "Show in folder";
 /// Копия остаётся, и о ней спросят в следующий раз.
 pub const COPY_LATER: &str = "Later";
 
-/// Какие это копии и когда их оставили. Открывают первую, самую свежую.
-pub fn kept_copy_text(copies: &[Offered], now: SystemTime) -> String {
+/// Какие это копии и когда их оставили. Открывают первую, самую свежую. `silent` — сколько мест ещё не ответило: там может найтись и новее.
+pub fn kept_copy_text(copies: &[Offered], missed: Missed, now: SystemTime) -> String {
+    let still = match missed.silent {
+        0 => None,
+        1 => Some("Still looking in one more folder: a newer copy may turn up there.".to_owned()),
+        silent => Some(format!(
+            "Still looking in {silent} more folders: a newer copy may turn up there."
+        )),
+    };
+    let unread = (missed.unread > 0).then(|| unread_copies_text(missed.unread));
+    let found = found_copies_text(copies, now);
+    let parts: Vec<_> = [Some(found), still, unread].into_iter().flatten().collect();
+    parts.join(" ")
+}
+
+/// Чего поиск не увидел.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Missed {
+    /// Места, которые ещё не ответили.
+    pub silent: usize,
+    /// Места и копии, которые не прочлись.
+    pub unread: usize,
+}
+
+/// О том, что не прочлось. Копию это не тронуло, и «её нет» не значит.
+pub fn unread_copies_text(count: usize) -> String {
+    match count {
+        1 => {
+            "One place with safety copies could not be read: a copy may still be there.".to_owned()
+        }
+        count => {
+            format!(
+                "{count} places with safety copies could not be read: a copy may still be there."
+            )
+        }
+    }
+}
+
+fn found_copies_text(copies: &[Offered], now: SystemTime) -> String {
     let name = |offered: &Offered| {
         let stem = offered.copy.path.file_stem().unwrap_or_default();
         let when = when(offered.kept_at, now);
@@ -188,11 +240,12 @@ pub fn kept_copy_text(copies: &[Offered], now: SystemTime) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::project_file::{FilePrint, WorkMark, WorkMarks};
 
     #[test]
     fn copies_are_named_by_their_projects_and_their_time() {
         let now = SystemTime::now();
-        let print = crate::project_file::FilePrint::of(&[]);
+        let mark = WorkMark::of_unmarked(FilePrint::of(&[]));
         let copies = [
             "/x/Trip 2.fcreator",
             "/x/Trip.fcreator",
@@ -201,20 +254,28 @@ mod tests {
         let copies = copies.map(|path| Offered {
             copy: crate::session::project::LeftCopy {
                 path: path.into(),
-                print,
+                work: mark,
             },
+            work: WorkMarks::none().continued(mark),
             kept_at: now,
         });
         let moment = when(now, now);
         assert!(moment.starts_with("today at "), "{moment}");
         let newest = format!("\u{201c}Trip 2\u{201d}, {moment}");
-        assert_eq!(kept_copy_text(&copies[..1], now), format!("{newest}."));
         assert_eq!(
-            kept_copy_text(&copies[..2], now),
+            kept_copy_text(&copies[..1], Missed::default(), now),
+            format!("{newest}.")
+        );
+        for (silent, words) in [(1, "in one more folder"), (3, "in 3 more folders")] {
+            let text = kept_copy_text(&copies[..1], Missed { silent, unread: 0 }, now);
+            assert!(text.starts_with(&newest) && text.contains(words), "{text}");
+        }
+        assert_eq!(
+            kept_copy_text(&copies[..2], Missed::default(), now),
             format!("{newest}, is the latest. One older copy is in the folder.")
         );
         assert_eq!(
-            kept_copy_text(&copies, now),
+            kept_copy_text(&copies, Missed::default(), now),
             format!("{newest}, is the latest. 2 older copies are in the folder.")
         );
     }

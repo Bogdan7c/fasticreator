@@ -304,11 +304,15 @@ fn library_body(
         }
         return;
     }
-    // Эффект ложится на один из выделенных клипов, а когда не выделено ничего — слоем на то, что под курсором времени.
+    // Эффект ложится на выделенные клипы, переход — на один их стык, а когда не выделено ничего, берут то, что под курсором времени.
     let onward = Onward::from_here(ui);
     let catalogue = creative::show(ui, state, config, actions);
-    let one = iter::once_with(|| deed::ONE_OF_THEM.to_owned());
-    onward.is_about(ui, one.chain(chosen_or_shown(state)));
+    let who = match state.library.tab {
+        LibraryTab::Effects => deed::WHO_CAN,
+        _ => deed::ONE_OF_THEM,
+    };
+    let who = iter::once_with(|| who.to_owned());
+    onward.is_about(ui, who.chain(chosen_or_shown(state)));
     if let Some(catalogue) = catalogue {
         if let Some(chosen) = catalogue.chosen {
             state.see(LastChoice::Card(chosen));

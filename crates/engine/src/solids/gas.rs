@@ -18,7 +18,6 @@ use crate::{
     },
     plan::{Purpose, track::PlaybackClip},
 };
-use essence::Mark;
 use physics::{Air, Gas, GasSource};
 
 /// Насколько сетка воздуха шире кадра: за краем дым ещё немного живёт, иначе у самого края он бы ломался.
@@ -269,11 +268,6 @@ impl Cast {
             }
         }
         Some(opens)
-    }
-
-    pub(super) fn note_gas(&self, mark: &mut Mark) {
-        mark.tell(&self.air);
-        mark.tell(&self.puffs);
     }
 }
 

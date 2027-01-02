@@ -3,6 +3,7 @@
 //! Одновременно работает одна задача: видеоблок у видеокарты один. Заказывают видео у ядра, и пока до заказа не дошла его очередь,
 //! задача здесь только записана ([`ExportQueue::enlist`]); начать её можно после [`ExportQueue::call`].
 use super::request::{ExportRequest, ExportValidationError};
+use crate::cache_making::Shelved;
 use crate::model::project::Project;
 use crate::{
     cache_gate::{CacheGates, KeptForExport},
@@ -58,6 +59,8 @@ pub enum RunEvent {
     Progress(f32),
     /// Эти клипы пойдут в файл без улучшения, о котором просили.
     Unimproved(Vec<Unimproved>),
+    /// Помощник пополнил общую полку.
+    Shelved(Box<Shelved>),
     /// Ролик дописан и ждёт слова, чтобы встать на место.
     ReadyToPlace,
     Finished,
@@ -67,9 +70,11 @@ pub enum RunEvent {
 
 impl RunEvent {
     /// Кончилась ли на этом работа исполнителя.
-    const fn is_last(&self) -> bool {
+    pub(super) const fn is_last(&self) -> bool {
         match self {
-            Self::Progress(_) | Self::Unimproved(_) | Self::ReadyToPlace => false,
+            Self::Progress(_) | Self::Unimproved(_) | Self::Shelved(_) | Self::ReadyToPlace => {
+                false
+            }
             Self::Finished | Self::Cancelled | Self::Failed(_) => true,
         }
     }
@@ -385,6 +390,8 @@ pub struct ExportQueue {
     jobs: Vec<ExportJob>,
     /// Итоги, о которых человеку ещё не сказали.
     news: Vec<(ExportJobId, ExportNews)>,
+    /// Чем помощники пополнили общую полку и о чём ещё не рассказали тем, кто по ней рисует.
+    shelved: Vec<Shelved>,
     /// Сколько законченных задач помнить. Каждая держит снимок своего проекта: без него её не повторить.
     kept: usize,
     active: Option<(ExportJobId, Box<dyn ExportRun>)>,
@@ -403,6 +410,7 @@ impl ExportQueue {
             gates,
             jobs: Vec::new(),
             news: Vec::new(),
+            shelved: Vec::new(),
             kept,
             active: None,
             next_id: 1,
@@ -703,6 +711,11 @@ impl ExportQueue {
         std::mem::take(&mut self.news)
     }
 
+    /// Чем пополнили общую полку с прошлого раза.
+    pub(super) fn take_shelved(&mut self) -> Vec<Shelved> {
+        std::mem::take(&mut self.shelved)
+    }
+
     /// Человек видел, чем кончилось это видео: дальше строка уступает место новым, как и остальные.
     pub fn saw(&mut self, id: ExportJobId) {
         if let Some(job) = self.job_mut(id).filter(|job| !job.is_seen) {
@@ -717,8 +730,8 @@ impl ExportQueue {
     }
 
     /// Забирает события идущего экспорта и запускает следующий. Двигать очередь могут несколько хозяев: итоги дождутся того,
-    /// кто о них рассказывает.
-    pub fn advance(&mut self) {
+    /// кто о них рассказывает. Снаружи её двигает стол: [`ExportDesk::advance`](super::ExportDesk::advance).
+    pub(super) fn advance(&mut self) {
         while let Some((id, run)) = &mut self.active {
             let Some(event) = run.poll() else {
                 return;
@@ -781,6 +794,11 @@ impl ExportQueue {
             // Файл мог дописаться раньше, чем дошла отмена: тогда он готов, и это правда.
             RunEvent::Unimproved(clips) => {
                 job.attempt.course().unimproved = clips;
+                return;
+            }
+            // И отменённое видео полку уже пополнило.
+            RunEvent::Shelved(own) => {
+                self.shelved.push(*own);
                 return;
             }
             // Отвечает на это [`Self::advance`]: строке тут меняться не в чем.

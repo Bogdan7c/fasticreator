@@ -1,5 +1,6 @@
 //! Видео подменили, а путь предмета остался от прежнего: служба находит его заново целиком, и до сдачи в проекте лежит прежний.
 use super::{
+    early::{Customer, until},
     objects::{Street, sighting, told},
     *,
 };
@@ -80,7 +81,7 @@ impl Street {
 }
 
 /// Стенд, где за найденным предметом едет титр, а содержимое файла известно с самого начала.
-fn led() -> (Street, String) {
+pub(super) fn led() -> (Street, String) {
     let street = Street::new();
     street.bench.person(EditorCommand::RecognizeMediaSource {
         media: street.video,
@@ -230,25 +231,27 @@ fn an_outdated_search_lets_its_object_go_at_once() {
     }
 }
 
-/// Повтор называет первую просьбу. Видео стало другим — искать продолжают, и сколько бы раз оно ни менялось. А путь поправили рукой — повторяет не человек, и тронуть поправленное нельзя.
-/// О просьбе, которой не было, и говорить не о чем.
+/// Видео стало другим — ищут снова, и сколько бы раз оно ни менялось. А путь поправили рукой — повторяет не человек, и тронуть поправленное нельзя.
 #[test]
 fn a_repeat_never_touches_a_path_put_right_by_hand() {
     let (street, object) = led();
-    let first = street.tracks_again(&object);
-    let asked = street.bench.job(first).operation.unwrap();
-    let repeat = json!({ "object": object, "repeats": asked });
-    let orders = || {
-        street
-            .bench
-            .orders(street.bench.owner, TRACK_AGAIN, repeat.clone())
-    };
-    let mut job = first;
+    let customer = Customer::of(&street.bench);
+    let input = json!({ "object": object });
+    let action = customer.action(TRACK_AGAIN, "pursued", input);
+    let former = Former::Unnamed;
+    let variant = VariantId::MAIN;
+    let pursued = customer.clerk.pursue(action, Pursuit { variant, former });
+    let mut former = None;
     for number in 2..5 {
+        until("нового поиска", || {
+            pursued.is_placed() && pursued.job() != former
+        });
+        former = pursued.job();
         street.is_replaced(number, 8.0);
-        assert_eq!(street.bench.ended(job), JobState::Outdated);
-        job = orders();
     }
+    until("последнего поиска", || {
+        pursued.is_placed() && pursued.job() != former
+    });
     let own = street.bench.document();
     let own = own.tracked_objects().iter().next().unwrap();
     let mended = TrackingEdit::Mend {
@@ -257,14 +260,11 @@ fn a_repeat_never_touches_a_path_put_right_by_hand() {
         checked: Some(Time::try_from_secs_f64(1.0).unwrap()),
     };
     street.bench.person(EditorCommand::EditTracking(mended));
-    assert_eq!(street.bench.ended(job), JobState::Outdated);
-    for repeats in [json!(asked), json!("nobody")] {
-        let input = json!({ "object": object, "repeats": repeats });
-        let refused = street.bench.acts(street.bench.owner, TRACK_AGAIN, input);
-        let refused = refused.unwrap_err();
-        assert_eq!(reason(&refused), "tracking.path_changed");
-        assert_eq!(refused.field.as_deref(), Some("repeats"));
-    }
+    let JobState::Failed { refusal } = customer.end(&pursued) else {
+        panic!("путь поправили рукой");
+    };
+    assert_eq!(reason(&refusal), "job.target_changed");
+    assert_eq!(refusal.details["changed"], json!(["path"]));
     // Просит сам человек, заново — ищут.
     street.tracks_again(&object);
 }

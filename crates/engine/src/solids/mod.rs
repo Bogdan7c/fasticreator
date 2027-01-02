@@ -49,6 +49,7 @@ mod known;
 mod lattice;
 mod likeness;
 mod limp;
+mod listed;
 mod luggage;
 mod matter;
 mod needs;
@@ -71,17 +72,18 @@ mod works;
 pub use failure::on_purpose;
 pub(super) use films::Look;
 pub use films::Stock;
-pub use health::is_spoiling;
+pub use health::{is_replaced, is_spoiling};
 pub use known::ShownWorld;
 pub use luggage::{Aside, Copied, Luggage, LuggagePiece, NotRemoved, There};
 pub use needs::{Needing, Shared, Sorted};
 #[cfg(any(test, feature = "test-support"))]
 pub use paper::PaperPhysics;
-pub use recording::{FinalBodies, KeepFailure, KeptFile, Recording};
+pub use recording::{FinalBodies, KeepFailure, KeptFile, NotWhole, Recording};
 pub use shelf::{KeptShelf, folder_beside};
 pub use shelved::{DocumentPrint, MontagePhysics};
+pub(crate) use stage::absent_in;
 pub(super) use stage::{Posed, carrier_posture_at, line_posture_at, stage_of};
-pub use standing::{CountedOn, KeptStanding, KeptTrouble};
+pub use standing::{CountedOn, KeptStanding, KeptTrouble, TRIES};
 pub(super) use weather::{Weather, full::GRAVITY};
 pub use works::SolidsWorks;
 pub(crate) use works::Valve;
@@ -121,6 +123,8 @@ impl Units {
 }
 
 #[cfg(test)]
+pub(crate) mod awaited_tests;
+#[cfg(test)]
 mod basis_tests;
 #[cfg(test)]
 mod essence_tests;
@@ -147,6 +151,8 @@ mod needs_tests;
 #[cfg(test)]
 mod picture_tests;
 #[cfg(test)]
+mod replaced_tests;
+#[cfg(test)]
 mod shard_tests;
 #[cfg(test)]
 mod tape_tests;
@@ -154,5 +160,7 @@ mod tape_tests;
 mod tests;
 #[cfg(test)]
 mod together_tests;
+#[cfg(test)]
+mod trust_tests;
 #[cfg(test)]
 mod waves_tests;

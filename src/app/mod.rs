@@ -96,6 +96,7 @@ pub mod described;
 mod drawing_desk;
 mod effect_actions;
 mod effect_checks;
+mod effect_placing;
 mod effect_preview;
 mod effect_tiles;
 mod export_desk;
@@ -211,6 +212,7 @@ mod edit_operations;
 mod editor_actions;
 mod families;
 mod filmstrip;
+mod hand_wishes;
 mod history_steps;
 /// Окно как клиент документа: своё место и готовое чтение.
 mod window_controller;
@@ -237,6 +239,7 @@ use confirm::UnsavedAnswer;
 // Импортируем pipeline, который владеет последним RequestId preview.
 use crate::gpu_textures::GpuSession;
 use crate::ui::project_settings::{self, ProjectSettingsWindow};
+pub(crate) use close::Closing;
 use editor_actions::EditorActionRequest;
 pub(crate) use ending::Farewell;
 pub(crate) use seen_sign::{SightWatch, SignNumber};
@@ -269,6 +272,8 @@ use std::{
 
 pub struct EditorApp {
     close: close::CloseState,
+    /// Окно собирались закрыть, но то, чего ждали, сорвалось. Цикл событий об этом ещё не знает.
+    closing_is_called_off: bool,
     /// Последняя запись, если закроет окно система.
     last_work: ending::LastWork,
     /// Что осталось с прошлых запусков: о копиях и о пропавшем человеку ещё не сказали.
@@ -381,7 +386,7 @@ pub struct EditorApp {
     errands: Arc<Errands>,
     /// Что окно рассказывает о себе чужим программам.
     window_teller: window_desk::WindowTeller,
-    put_away: window_desk::PutAway,
+    is_put_away: bool,
     /// Что на экране и что слышно, для чужих программ.
     screen_teller: screen_desk::ScreenTeller,
     // Очередь импорта: выбранные файлы, которые ещё не стали источниками документа.
@@ -657,6 +662,7 @@ impl EditorApp {
         let beside = Beside::of(home.clone());
         let attention = Attention::new(exports.clone());
         attention.listens_to(services.playback.sounding());
+        attention.knows_reading(services.media.reading());
         let afresh = Afresh::default();
         let fonts = shelves_home.fonts_folder().map(std::path::Path::to_owned);
         let tools = Tools {
@@ -712,15 +718,17 @@ impl EditorApp {
         // Список коннекторов лежит рядом с настройками. До первого кадра дверь закрыта.
         let nobody = OwnerIs::AtTheWindow(Arc::new(|| ()));
         let door = DoorDesk::closed(&host, connectors_folder.as_deref(), nobody);
+        let controller = WindowController::new(host.clone(), home.clone())?;
+        let waker = controller.waker();
         // Файл проекта пишется настоящей атомарной записью, а путь выбирает системный диалог.
         let save = SaveFlow::new(
             &host,
             &home,
             Box::new(AtomicProjectWriter::new()),
             Box::new(SystemFilePicker::default()),
+            move || waker.wake(),
         )?;
         save.save_itself(workspace.settings().autosaving());
-        let controller = WindowController::new(host, home)?;
         engine_ports.known_models().tells(controller.waker());
         let window = controller.waker();
         engine_ports
@@ -753,6 +761,7 @@ impl EditorApp {
             screen_teller,
             keeper: None,
             close: close::CloseState::Open,
+            closing_is_called_off: false,
             last_work: ending::LastWork::of(
                 controller.host().clone(),
                 controller.home().clone(),
@@ -796,7 +805,7 @@ impl EditorApp {
             ),
             microphone: services.microphone,
             voice: None,
-            put_away: window_desk::PutAway::default(),
+            is_put_away: false,
             asked_voice: None,
             last_sign: SignNumber::default(),
             #[cfg(test)]
@@ -957,6 +966,7 @@ impl EditorApp {
             Next::New(_) => Vec::new(),
         };
         self.controller.replace_project(next, leaving.into())?;
+        self.set_voices_of_the_former_project_aside();
         self.save.is_settled(&self.controller, lost);
         // Всё, что человек выбрал и открыл, было в прежнем проекте.
         self.state.forget_project();
@@ -1046,7 +1056,8 @@ impl EditorApp {
     ) {
         // Заменяем поток целиком: выбор файла и исполнитель записи приходят из теста. Сам он не сохраняет, пока не попросят.
         let (host, home) = (self.controller.host(), self.controller.home());
-        self.save = SaveFlow::new(host, home, writer, picker).unwrap();
+        let waker = self.controller.waker();
+        self.save = SaveFlow::new(host, home, writer, picker, move || waker.wake()).unwrap();
         self.change_settings(|own| own.autosave = false);
     }
 
@@ -1116,10 +1127,10 @@ impl EditorApp {
     pub(crate) fn compose(&mut self, ui: &mut egui::Ui) {
         let _composing = crate::state::journal::composing();
         #[cfg(test)]
-        self.stand_gives_a_frame();
+        self.stand_gives_a_frame(ui.ctx());
         root::show(ui.ctx(), |root| self.compose_content(root));
         #[cfg(test)]
-        self.stand_takes_the_frame();
+        self.stand_takes_the_frame(ui.ctx());
     }
 
     // Только эта функция собирает UI; host и harness не дублируют её логику.
@@ -1156,11 +1167,6 @@ impl EditorApp {
         self.follow_exports();
         self.follow_black_box(ui.ctx());
         self.follow_picked_files();
-        // System close должен открыть modal в этом же кадре, а не после его отрисовки.
-        if ui.input(|input| input.viewport().close_requested()) {
-            self.request_close();
-            ui.ctx().send_viewport_cmd(ViewportCommand::CancelClose);
-        }
         if self.follow_close_approval(ui.ctx()) {
             return;
         }
@@ -1193,7 +1199,6 @@ impl EditorApp {
         self.follow_motion_sound();
         self.remember_key_panel();
         self.remember_notes();
-        self.follow_curve_requests();
         self.follow_compare(ui.ctx());
         self.follow_scopes(ui.ctx());
         self.follow_voice_cleaning();
@@ -1212,6 +1217,7 @@ impl EditorApp {
         self.forget_drafts(ui.ctx());
         // Собираем панели по плану компоновки: их размеры и видимость задаёт пользователь.
         layout::show_panels(self, ui);
+        self.refuse_unreadable_program();
         self.follow_mask_wish();
         self.catch_up_scopes(ui.ctx());
         // Видимые карточки библиотеки получают каждый свою миниатюру, а волны им слушает служба.
@@ -1252,6 +1258,7 @@ impl EditorApp {
         self.show_export_dialog(ui);
         // Вопрос о закрытии стоит выше окна экспорта, из которого его могли вызвать.
         self.show_export_close_question(ui);
+        self.show_works_close_question(ui);
         // Справка shortcuts тоже является modal и потому рисуется выше обычных панелей.
         self.show_shortcuts_dialog(ui);
         self.show_settings(ui);
@@ -1270,6 +1277,8 @@ impl EditorApp {
         self.state.forget_placed();
         self.settle_choice();
         self.end_choice_put_out_of_sight();
+        // Нажатое в этом кадре уходит исполнителю здесь же: следующего кадра у свёрнутого окна не будет.
+        self.send_off_hand_wishes(ui.ctx());
         // Запись могла начаться прямо сейчас: применяем её последствия в этом же кадре.
         self.flush_save_events();
         if let Some(left) = self.state.fade_notice(frame_time) {
@@ -1558,6 +1567,9 @@ impl EditorApp {
     fn carry_out_save_event(&mut self, event: SaveEvent) -> Result<(), Refusal> {
         // Текст готовим до переноса полей: он зависит от пути и числа недоступных источников.
         let text = notices::save_event_text(&event);
+        if let SaveEvent::OpenFailed { path, .. } = &event {
+            self.is_not_opened(path);
+        }
         // Часть событий меняет документ целиком.
         match event {
             // Прочитанный файл заменяет документ: он уже проверен целиком.
@@ -2187,23 +2199,10 @@ impl EditorApp {
 
     // Закрываем жест, который панель не подтвердила: подтверждение важнее зависшего предпросмотра.
     fn close_orphan_gesture(&mut self, ui: &egui::Ui) {
-        // Закрывать нечего, если жест уже подтверждён или отменён панелью.
-        if !self.controller.gesture_active() {
-            // Панель распорядилась жестом сама.
-            return;
-        }
-        // Crop — явная многокадровая transaction: её завершает только Apply, Cancel или Escape.
-        if self.state.canvas.mode() == crate::state::canvas::CanvasMode::Crop {
-            return;
-        }
-        // Окно потеряло фокус: отпускание кнопки мыши могло не дойти до панели.
-        // Мышь отпущена: подтверждения не было, значит объект жеста мог исчезнуть из кадра.
-        let (window_lost_focus, pointer_released) =
-            ui.input(|input| (!input.focused, !input.pointer.any_down()));
-        // Разбираем оба случая одним подтверждением: значение, до которого довели, остаётся.
-        if window_lost_focus || pointer_released {
-            // Подтверждаем жест: пользователь не теряет результат перетаскивания.
-            self.apply_actions(vec![EditorAction::CommitGesture]);
+        // Окно потеряло фокус — отпускание кнопки мыши могло не дойти до панели. Мышь отпущена, а панель жест не подтвердила — его предмет мог исчезнуть из кадра.
+        let is_abandoned = ui.input(|input| !input.focused || !input.pointer.any_down());
+        if is_abandoned {
+            self.finish_abandoned_drag();
         }
     }
 

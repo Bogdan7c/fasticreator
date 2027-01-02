@@ -33,6 +33,8 @@ pub struct SpeechState {
     pub writes: bool,
     /// Сколько раз записали.
     pub written: usize,
+    /// Падает ли слух, едва начав.
+    pub crashes: bool,
     /// Сколько раз садились слушать.
     pub sat_down: usize,
     /// Что происходит сразу после того, как прочли текст: так видно, что прочитанное врозь расходится.
@@ -55,6 +57,7 @@ impl Default for SpeechState {
             looks: 0,
             writes: false,
             written: 0,
+            crashes: false,
             sat_down: 0,
             after_look: None,
             turn: None,
@@ -156,6 +159,8 @@ impl SpeechListening for FakeSpeech {
         watch: &mut dyn FnMut(Sign) -> bool,
     ) -> bool {
         self.state().sat_down += 1;
+        let crashes = self.state().crashes;
+        assert!(!crashes, "так падает слух");
         let is_ours = || self.state().turn == Some(turn);
         let is_on_disk = || {
             let state = self.state();

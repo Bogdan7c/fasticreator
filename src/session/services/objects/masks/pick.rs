@@ -15,14 +15,16 @@ use crate::{
     model::{
         ids::{ClipId, MaskId},
         knowledge::Knowledge,
-        mask::{ClueSide, MaskObject, MaskOwner},
+        mask::{ClueSide, MaskObject, MaskOwner, ObjectEdge},
         project::{PictureSpot, Place, Project},
         time::Time,
     },
     session::works::{
         craft::{
-            About, Asking, Craft, Described, Edit, Inputs, Made, Occupation, Ordered, SignsOfLife,
+            About, Asking, Craft, Described, Edit, Inputs, Made, Occupation, Ordered, Replaced,
+            SignsOfLife,
         },
+        tools::Memory,
         underway::{Underway, left},
     },
 };
@@ -110,6 +112,8 @@ pub struct PickErrand {
     whose: ShownFor,
     still: Still,
     object: MaskObject,
+    /// Край, если его назвали.
+    edge: Option<ObjectEdge>,
     hint: Hint,
     step: i32,
     network: Model,
@@ -175,6 +179,7 @@ impl Craft for Pick {
         let spot = document.own_picture(clip, at, &frozen.knowledge);
         let spot = spot.ok_or_else(|| out_of_range("at"))?;
         let object = input.object(&document, (clip, whose, &spot), &around)?;
+        let edge = input.edge.map(|own| input::field(own, &around, "edge"));
         // Одни лишние точки предмета не называют, а слишком многих не удержать сети.
         let hint = hint_of(&object).ok_or_else(|| out_of_range("points"))?;
         let cutting = &asking.settings.objects.cutting;
@@ -185,6 +190,7 @@ impl Craft for Pick {
             whose,
             still: Still::of(&frozen.document, (spot.source, spot.moment), "clip")?,
             object,
+            edge: edge.transpose()?,
             hint,
             step: input.step,
             network: cutting.networks(asking.models)[0].clone(),
@@ -192,7 +198,10 @@ impl Craft for Pick {
         Ok(Ordered::about(frozen, errand))
     }
 
-    /// Картинка под точками и маска, которую поправляют: пока смотрели, точку могли добавить и рукой.
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &Memory, _: &Refusal) {}
+
+    /// Картинка под точками и место для маски. Кадр, на котором показывают, закрасили кистью — точки его уже не меняют.
     fn inputs(&self, errand: &PickErrand, document: &Project, knowledge: &Knowledge) -> Inputs {
         let source = errand.still.source();
         let picture = Footage::input(document, source);
@@ -202,15 +211,44 @@ impl Craft for Pick {
             let whose = match errand.whose {
                 ShownFor::New(owner) => {
                     clip.masks_of(owner)?;
-                    None
+                    false
                 }
-                ShownFor::Known(mask) => Some(clip.mask(mask)?.object()?.clone()),
+                ShownFor::Known(mask) => clip.mask(mask)?.object()?.is_shown_frame_fixed(),
             };
             let spot = seen.own_picture(errand.clip, errand.at, knowledge)?;
             let told = format!("{spot:?} {whose:?}");
             Some(("shown".to_owned(), print_of(&told)))
         });
         Inputs::of(picture.into_iter().chain(here)).with_files(document.media_source(source))
+    }
+
+    /// Прежний показ: пока смотрели, точку могли добавить и рукой. Закрашенные кадры и край не заменяют, и правке их найденное не мешает.
+    fn replaces(
+        &self,
+        errand: &PickErrand,
+        document: &Project,
+        knowledge: &Knowledge,
+    ) -> Vec<Replaced> {
+        let ShownFor::Known(mask) = errand.whose else {
+            return Vec::new();
+        };
+        let seen = document.seen_from(errand.place, knowledge).ok();
+        let own = seen.as_ref().and_then(|seen| seen.clip(errand.clip));
+        let own = own.and_then(|clip| clip.mask(mask)?.object());
+        let shown = own.map(|own| {
+            // Ломается здесь, когда у предмета появится новое поле: решать о нём надо самим.
+            let MaskObject {
+                shown_at,
+                frame,
+                clues,
+                reading,
+                edge,
+                fixes: _,
+            } = own;
+            let edge = errand.edge.map(|_| edge);
+            format!("{shown_at:?} {frame:?} {clues:?} {reading:?} {edge:?}")
+        });
+        vec![Replaced::of("object", &shown)]
     }
 
     fn make(&self, errand: &PickErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
@@ -220,7 +258,7 @@ impl Craft for Pick {
         let answer = errand.still.things(eye.as_mut(), question, underway)?;
         let picked = Picked::of(&answer, errand.step).ok_or_else(nothing_here)?;
         file.is_same()?;
-        let (clip, whose) = (errand.clip, errand.whose);
+        let (clip, whose, edge) = (errand.clip, errand.whose, errand.edge);
         let mut object = errand.object.clone();
         // У одной точки прочтений несколько, и взято это. Поправка прежнего выбора не меняет.
         object.reading = picked.reading.or(object.reading);
@@ -237,7 +275,7 @@ impl Craft for Pick {
             last_look: Box::new(move || file.is_same()),
             commands: Box::new(move |batch| {
                 let shown = batch.document()?.clip(clip).ok_or_else(left)?;
-                let edit = whose.edit(shown, object.clone());
+                let edit = whose.edit(shown, object.clone(), edge).ok_or_else(left)?;
                 let change = batch.take(EditorCommand::EditClipMask { clip, edit })?;
                 let mask = match (whose, change) {
                     (ShownFor::Known(mask), _) => mask,
@@ -314,7 +352,7 @@ impl PickInput {
             clue_at(spot, at, side).ok_or_else(|| nothing_here().in_field("points"))
         });
         let mut clues = clues.collect::<Result<Vec<_>, Refusal>>()?;
-        let mut object = match whose {
+        let object = match whose {
             ShownFor::New(_) => {
                 let frame = self.around.as_ref().map(|own| {
                     let from = input::field(own.from, around, "around")?;
@@ -338,9 +376,6 @@ impl PickInput {
                 refined(known, (spot, rate), clues).map_err(|why| not_refined(why, known))?
             }
         };
-        if let Some(edge) = self.edge {
-            object.edge = input::field(edge, around, "edge")?;
-        }
         Ok(object)
     }
 }

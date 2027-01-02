@@ -36,6 +36,7 @@ mod renewing;
 mod replacing;
 mod self_ordered;
 mod series;
+mod shelved;
 mod silence;
 mod sleepers;
 mod sound;
@@ -45,6 +46,7 @@ mod steady;
 mod switching;
 mod track_again;
 mod unfinished;
+mod unseen;
 mod voices;
 
 use super::{

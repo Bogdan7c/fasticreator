@@ -20,6 +20,8 @@ use crate::{
     },
     solids::Look,
 };
+use essence::{Essence, Words};
+use media_engine::stacks::Absent;
 use std::{collections::BTreeSet, ops::Range, sync::Arc};
 
 /// Считает миры. Отвечает сразу: сам расчёт идёт отдельно.
@@ -45,12 +47,15 @@ pub struct World {
     /// Графики, содержимое которых здесь падает вместе со всеми.
     pub(crate) companies: Vec<Company>,
     pub(crate) purpose: Purpose,
+    /// Чего не было, когда собирали тела: силуэт ещё вырезают, путь камеры ещё считают. Пусто — падение такое, каким и останется.
+    pub(crate) absent: BTreeSet<Absent>,
 }
 
 essence::essence! {
     struct World { frame, members, forces, links, joints, matters, rippled, companies }
     apart {
         purpose: "файл всегда чистовой",
+        absent: "в файл пишут, только когда на месте всё",
     }
 }
 
@@ -76,8 +81,9 @@ pub(crate) struct Member {
 }
 
 essence::essence! {
-    struct Member { clip, area, bare, part }
+    struct Member { clip, bare, part }
     apart {
+        area: "она бывает и от шрифтов компьютера; какой вышла, скажут собранные тела",
         look: "силуэт снимают с того же клипа, который назван рядом",
     }
 }
@@ -139,8 +145,20 @@ pub(crate) struct Bare {
     pub(crate) is_alive: bool,
 }
 
-essence::essence! {
-    struct Bare { plan, zoom, middle, is_alive }
+/// Куда и насколько крупно клип поставили ради съёмки, следует из рамки его картинки, а рамка — из шрифтов компьютера. Здесь говорят только о документе.
+impl Essence for Bare {
+    fn tell(&self, words: &mut Words<'_>) {
+        let Self {
+            plan,
+            zoom: _,
+            middle: _,
+            is_alive,
+        } = self;
+        words.open();
+        words.field("plan", &plan.unplaced());
+        words.field("is_alive", is_alive);
+        words.close();
+    }
 }
 
 impl Bare {
@@ -163,7 +181,11 @@ impl Bare {
         let moves = is_cut || matches!(clip.content(), ClipContent::Compound(_));
         Some(Self {
             // Голый клип не падает, поэтому и мира у него нет.
-            plan: Arc::new(PlaybackPlan::snapshot(&bare.project).ok()?),
+            plan: Arc::new(
+                PlaybackPlan::snapshot(&bare.project)
+                    .ok()?
+                    .with_drawn_files(),
+            ),
             zoom: bare.zoom,
             middle: area.center,
             is_alive: is_led && moves,
@@ -240,7 +262,7 @@ impl World {
     }
 
     /// Все, кто в мире есть. По ним деталь вошедшей графики узнаёт, что вокруг неё что-то поменялось.
-    pub(super) fn everyone(&self) -> Vec<PlaybackClip> {
+    pub(crate) fn everyone(&self) -> Vec<PlaybackClip> {
         let members = self.members.iter().map(|member| &member.clip);
         let lists = [
             &self.forces,
@@ -297,6 +319,7 @@ impl World {
             rippled: Vec::new(),
             companies: joined.iter().filter_map(Company::of).collect(),
             purpose: Purpose::Final,
+            absent: BTreeSet::new(),
         };
         for seat in &seats {
             world.add(seat);

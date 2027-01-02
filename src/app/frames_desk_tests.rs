@@ -8,12 +8,16 @@ use super::{
 };
 use crate::{
     cache_making::{CacheEvent, CacheTask, FramesTask, Stop, WeighTask, fake::FakeState},
+    editor::EditorCommand,
     engine::{
         ahead::frames::{FrameShelves, Readiness},
         cache_care::CacheUsage,
         frame_costs::{FrameCosts, SeenAs},
     },
-    model::time::{Time, TimeRange},
+    model::{
+        project::{ClipEdge, TrackKind},
+        time::{TICKS_PER_SECOND, Time, TimeRange},
+    },
     state::settings_window::SettingsPage,
     test_support::TempDir,
     workspace::RenderCacheSettings,
@@ -258,6 +262,15 @@ fn by_hand_renders_the_range_that_was_asked_for() {
     until(&mut bench.window, "конца работы", |window| {
         window.app().state.works.is_empty()
     });
+    // Просят то, что уже готово: рисовать нечего, но человеку отвечают.
+    let says = |bench: &Bench| {
+        let told = "This range is already rendered";
+        bench.window.harness.query_by_label_contains(told).is_some()
+    };
+    assert!(!says(&bench));
+    bench.window.press(Modifiers::CTRL, Key::Slash);
+    assert!(says(&bench));
+    bench.stays_with(1);
     // Выключенный кеш молча не притворяется, что работает.
     bench.set(|settings| settings.frames = FrameChoice::Off);
     bench.window.press(Modifiers::CTRL, Key::Slash);
@@ -304,6 +317,36 @@ fn a_minimized_window_still_gets_its_range() {
     });
     assert_eq!(parts.collect::<Vec<_>>(), [1, 2]);
     bench.shows(&[Readiness::Ready]);
+}
+
+/// Всё нарисовано, окно свернули, и тогда монтаж поправила программа: клип стал короче. Впрок рисуют уже новый его конец, и кадров окна для этого не нужно.
+#[test]
+fn an_edit_behind_a_minimized_window_is_rendered_ahead() {
+    let mut bench = Bench::new("frames-behind");
+    bench.set(|settings| settings.frames = FrameChoice::Everything);
+    for _ in 0..3 {
+        bench.finish();
+    }
+    bench.shows(&[Readiness::Ready]);
+    let end = Time::from_ticks(7 * TICKS_PER_SECOND);
+    let clip = bench.window.clips(TrackKind::Video)[0].id();
+    let command = EditorCommand::TrimClip {
+        clip,
+        edge: ClipEdge::End,
+        at: end,
+    };
+    bench.window.app().controller.apply(command).unwrap();
+    bench.window.wait_while_minimized("нового конца", |app| {
+        app.fake_cache_maker.state().started.len() > 3
+    });
+    let CacheTask::Frames(task) = bench.maker().started[3].clone() else {
+        panic!("ждали кадров");
+    };
+    assert_eq!(task.part, 2);
+    let plan = bench.window.app().engine_ports.ahead().frames.plan();
+    // Звук под картинкой остался прежней длины, и сам монтаж короче не стал.
+    let planned = plan.document().unwrap().clip(clip).unwrap();
+    assert_eq!(planned.end(), end);
 }
 
 /// Отрезку не хватило места, и просьба ждёт его без работы. Снимают её той же кнопкой, что и любую работу, и появившееся место её уже не будит.

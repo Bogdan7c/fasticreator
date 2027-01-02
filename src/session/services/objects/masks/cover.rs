@@ -195,12 +195,18 @@ impl Craft for Cover {
             }
         }
         films.names(now.open.project, named);
+        let seen = now.open.documents.iter();
+        let seen = seen.map(|frozen| (frozen.variant, frozen.revision));
+        films.has_named(now.open.project, seen);
         replaced.only(
             sources.into_iter(),
             now.settings.objects.files_checked_every,
         );
         wanted
     }
+
+    /// О плёнке, на которой упали, говорит она сама: её счёт кончается и тогда, когда рушится его поток.
+    fn will_not_retry(&self, _: &str, _: &Memory, _: &Refusal) {}
 
     /// Вход — сама накидка: где поверхность на каждом кадре и в каком файле.
     fn inputs(&self, errand: &CoverErrand, document: &Project, _: &Knowledge) -> Inputs {

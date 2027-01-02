@@ -28,7 +28,7 @@ use media_engine::{
 };
 use model_store::Presence;
 
-const MODELS: [&str; 2] = ["edgetam", "vitmatte-small-composition-1k"];
+pub(in crate::app) const MODELS: [&str; 2] = ["edgetam", "vitmatte-small-composition-1k"];
 
 /// Видеоклип выделен, сети на диске, под любой точкой — вещь и её часть.
 pub(in crate::app) fn ready() -> (Window, ClipId) {
@@ -544,18 +544,22 @@ fn an_object_found_late_does_not_take_the_choice_away() {
         let (mut window, clip) = ready();
         start_picking(&mut window);
         let at = middle(&window);
-        // Ответа ждут, пока плеер не постоит на кадре.
+        // Кадр всё ещё разглядывают: ответ придёт позже щелчка.
+        window.app().fake_objects.state().is_slow = true;
         for (corner, pressed) in [(at - side, true), (at + side, false)] {
             window.harness.event(Event::PointerMoved(corner));
             window.harness.step();
             press(&mut window, corner, pressed, Modifiers::NONE);
         }
-        assert_eq!(objects(&window, clip), vec![], "ответ пришёл сразу");
+        // Обведённое кладёт уже кадр отпускания: рамке смотреть не во что. Щелчок ждёт, что под ним разглядят.
+        let placed_at_once = usize::from(side != Vec2::ZERO);
+        assert_eq!(objects(&window, clip).len(), placed_at_once);
         let source = window.app().document().media_sources()[0].id();
         let card = CardKey::Source(source);
         if chooses {
             window.app().state.choose_card(card);
         }
+        window.app().fake_objects.state().is_slow = false;
         wait(&mut window);
         let found = objects(&window, clip);
         assert_eq!(found.len(), 1, "предмет не вырезан");

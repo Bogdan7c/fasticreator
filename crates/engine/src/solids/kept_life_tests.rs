@@ -90,7 +90,7 @@ impl<'a> Life<'a> {
     fn keeps(&self) {
         let shelf = &self.desk.stock.shelves.physics;
         let bodies = self.desk.bodies();
-        if let Some(kept) = bodies.kept_on(shelf)
+        if let Some(kept) = bodies.kept_on(shelf).unwrap()
             && kept.is_whole(&|| false).is_ok_and(|is_whole| is_whole)
         {
             return;

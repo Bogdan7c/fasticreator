@@ -69,7 +69,6 @@ impl EditorApp {
             context.request_repaint();
             return;
         }
-        self.follow_asked_voice(context);
         while let Some(Errand { wish, answer }) = self.errands.take() {
             let done = match wish {
                 Wish::Project { next, leaving } => {
@@ -78,9 +77,9 @@ impl EditorApp {
                     done
                 }
                 Wish::Window { wish, by } => {
-                    if let WindowWish::Record(record) = *wish {
+                    if let WindowWish::Record(_) = *wish {
                         // Ответят ей позже: когда человек увидит, что микрофон сейчас включат.
-                        self.announce_recording(record, by, answer, context);
+                        self.announce_recording(by, answer, context);
                         continue;
                     }
                     let done = self.fulfil(*wish, &by, context);
@@ -91,6 +90,8 @@ impl EditorApp {
             // Получив ответ, программа сразу прочитает снимок: сделанное обязано в нём уже быть.
             answer.give(done);
         }
+        // Включают микрофон последним: остальное, о чём успели попросить, могло это отменить.
+        self.follow_asked_voice(context);
     }
 
     /// Службам и чужим программам считают на видеокарте окна, по его полкам. Как считать, порт спросит у настроек сам, в миг просьбы.
@@ -279,7 +280,7 @@ impl EditorApp {
         }
     }
 
-    /// Добавляет папку к правам программы. Права, составленные по-своему, не трогает: ступенью их не выразить.
+    /// Добавляет папку к правам программы.
     pub(super) fn open_folder_to(&mut self, connector: &ConnectorId, folder: &Path) {
         let view = self.door.view();
         // Папки берут из только что прочитанного списка, а не из того, что был на странице до выбора.
@@ -288,29 +289,15 @@ impl EditorApp {
         let Some(known) = known.find(|known| known.connector.id == *connector) else {
             return;
         };
+        // Папка принадлежит программе, какими бы ни были её права: что она открывает, решает ядро.
         let folder = folder.display().to_string();
-        let with_folder = |mut folders: Vec<String>| {
-            if !folders.contains(&folder) {
-                folders.push(folder.clone());
-            }
-            folders
-        };
-        // У программы с ролью ступени нет: папку записывают на неё саму.
-        if known.connector.role.is_some() {
-            let folders = with_folder(known.connector.folders);
-            self.ask_door(DoorAction::SetFolders {
-                connector: connector.clone(),
-                folders,
-            });
-            return;
+        let mut folders = known.connector.folders;
+        if !folders.contains(&folder) {
+            folders.push(folder);
         }
-        let Some(mut access) = known.access else {
-            return;
-        };
-        access.folders = with_folder(std::mem::take(&mut access.folders));
-        self.ask_door(DoorAction::SetGrants {
+        self.ask_door(DoorAction::SetFolders {
             connector: connector.clone(),
-            grants: access.grants(),
+            folders,
         });
     }
 

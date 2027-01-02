@@ -5,12 +5,19 @@
 //!
 //! Билет у неё один на все попытки: до самого конца он говорит о нынешней, а между ними — «в очереди». Повторы кончаются вместе с делом: вышло, отказали, остановили, не стало ветки
 //! или проекта. Нужно ли дело ещё, решает служба: повтор для неё — обычная просьба.
-use super::{Early, Fate, Look, Ripeness, Scribe, Ticket, UNTIL_A_RING};
+//!
+//! Остаться в силе — значит посчитать заново, а не переписать более новое решение человека. Что именно работа заменит, она называет сама ([`Craft::replaces`]), и здесь помнят, каким это было
+//! при первой попытке. Поправили это, убрали или отменили — повтора не будет, сколько бы попыток ни прошло, и отказ говорит, что именно изменилось: `job.target_changed`.
+//!
+//! [`Craft::replaces`]: crate::session::works::craft::Craft::replaces
+use super::{Early, Fate, Look, Ripeness, Scribe, Terms, Ticket, UNTIL_A_RING};
 use crate::{
     editor::DocumentRevision, identity::SystemIdentities, model::identity::IdentitySource as _,
 };
-use kernel::View;
-use protocol::{Action, JobState, OperationId, Refusal, RefusalCode, Value, VariantId};
+use kernel::{Link, Session, View, replaced_among};
+use protocol::{
+    Action, InputVersions, JobState, OperationId, Refusal, RefusalCode, Value, VariantId,
+};
 use std::{
     sync::{Arc, OnceLock},
     time::{Duration, Instant},
@@ -19,6 +26,9 @@ use std::{
 /// Столько монтаж ветки стоит нетронутым, прежде чем просят снова. Не настройка: рука, которая тянет ползунок, меняет его чаще, и работа на каждый его шаг была бы брошена на полпути, а
 /// человек этой паузы не замечает.
 const CALM: Duration = Duration::from_millis(250);
+/// Дольше этого покоя не ждут: правки, которые идут без перерыва, — чужая программа двигает метки, рука так и не отпустила, — откладывали бы повтор вечно. Не настройка: при обычной
+/// работе монтаж успокаивается раньше, и срока никто не замечает, а при непрерывных правках повтор раз в несколько секунд не мешает ни им, ни дороже не обходится.
+const PATIENCE: Duration = Duration::from_secs(3);
 
 /// Чего просят, пока не выйдет.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,10 +91,12 @@ impl Verdict {
     }
 }
 
-/// Сколько монтаж уже стоит.
+/// Сколько монтаж уже стоит и сколько этого ждут.
 struct Calm {
     at: Option<DocumentRevision>,
     since: Instant,
+    /// Когда впервые спросили: отсюда считают названный срок.
+    asked_first: Option<Instant>,
 }
 
 impl Calm {
@@ -92,18 +104,22 @@ impl Calm {
         Self {
             at: None,
             since: Instant::now(),
+            asked_first: None,
         }
     }
 
-    /// Сколько ещё ждать. `None` — он успокоился.
+    /// Сколько ещё ждать. `None` — он успокоился, или ждали уже достаточно.
     fn left(&mut self, view: &View, now: Instant) -> Option<Duration> {
         let is_moving = self.at != Some(view.revision) || view.gesture.is_some();
         if is_moving {
             self.at = Some(view.revision);
             self.since = now;
         }
+        let first = *self.asked_first.get_or_insert(now);
         let stood = now.saturating_duration_since(self.since);
-        CALM.checked_sub(stood).filter(|left| !left.is_zero())
+        let calm = CALM.checked_sub(stood)?;
+        let patience = PATIENCE.checked_sub(now.saturating_duration_since(first))?;
+        Some(calm.min(patience)).filter(|left| !left.is_zero())
     }
 }
 
@@ -119,6 +135,8 @@ struct Repeats {
     action: Asked,
     pursuit: Pursuit,
     calm: Calm,
+    /// Что заменила бы самая первая работа, каким оно было тогда. Пусто — она ещё не кончилась.
+    over: Option<Vec<InputVersions>>,
 }
 
 impl Repeats {
@@ -128,6 +146,10 @@ impl Repeats {
             JobState::Outdated => {}
             state if state.is_over() => return Ripeness::NotNeeded,
             _ => return Ripeness::NotYet(UNTIL_A_RING),
+        }
+        if let Err(refusal) = self.remember_target(session, link) {
+            // Сверить повтор было бы не с чем, а вслепую он затёр бы сделанное рукой.
+            return Ripeness::Never(refusal);
         }
         let view = match session.view_in(link, self.pursuit.variant) {
             Ok(view) => view,
@@ -152,8 +174,26 @@ impl Repeats {
             // Передумали в этот самый миг и остановили ещё прежнюю.
             self.now.give_up(session, link);
         }
-        scribe.compose(in_hands, action, None);
+        let terms = Terms {
+            over: self.over.clone(),
+            ..Terms::default()
+        };
+        scribe.compose(in_hands, action, terms);
         Ripeness::NotYet(UNTIL_A_RING)
+    }
+
+    /// Запоминает, что заменила бы первая работа. У следующих спрашивать незачем: их приняли, только если это прежнее.
+    fn remember_target(&mut self, session: &Session, link: Link) -> Result<(), Refusal> {
+        if self.over.is_none() {
+            // Ждать здесь нечего: работы устарели, а значит, давно составлены.
+            let jobs = self.now.placed()?.jobs();
+            let replaced = jobs.map(|job| {
+                let job = session.job(link, job)?;
+                Ok(replaced_among(&job.versions))
+            });
+            self.over = Some(replaced.collect::<Result<_, Refusal>>()?);
+        }
+        Ok(())
     }
 
     /// Та же просьба, но о монтаже, каким он стал. `None` — назвать её нечем.
@@ -200,6 +240,7 @@ pub(super) fn begin(
         action,
         pursuit,
         calm: Calm::unknown(),
+        over: None,
     };
     let when = Box::new(move |scribe: &Scribe| repeats.look(scribe));
     Ok((ticket, Early::new(in_hands, view.project, when)))

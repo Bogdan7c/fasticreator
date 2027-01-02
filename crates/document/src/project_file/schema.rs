@@ -11,7 +11,6 @@ use super::keyframes::{AnimatedParameterFile, LegacyKeyframesFile, PathKeyFile, 
 use super::knobs::{KnobValueFile, KnobValuesFile};
 use super::labels::LabelsFile;
 use super::leads::LeadFile;
-use super::marks::WorkMarks;
 use super::masks::MaskFile;
 use super::motions::MotionFile;
 use super::music::{InstrumentFile, MusicFile, PatternFile, PerformanceFile};
@@ -24,6 +23,7 @@ use super::text::{TextDesignFile, TextPartFile, WordTimeFile};
 use super::tracking::{FollowFile, TrackedObjectFile};
 use super::variants::VariantsFile;
 use super::view::{PreviewQualityFile, ViewFile};
+use super::{label::CopyLabel, marks::WorkMarks};
 use crate::model::motion_blur::MotionBlur;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -34,7 +34,7 @@ pub const FORMAT_NAME: &str = "fasticreator-project";
 pub const FORMER_FORMAT_NAMES: [&str; 2] = ["fasticut-project", "opencut-project"];
 /// Версия, с которой пишется каждый файл; прочесть можно её и все прежние. Растёт, когда прежний
 /// редактор не прочёл бы новый файл или молча потерял бы его часть.
-pub const FORMAT_VERSION: u32 = 54;
+pub const FORMAT_VERSION: u32 = 55;
 // Расширение файла проекта.
 pub const FILE_EXTENSION: &str = "fcreator";
 // Прежние расширения остаются в фильтре открытия, новые файлы предлагаются только как .fcreator.
@@ -71,6 +71,9 @@ pub struct FileEnvelope {
     /// Какая работа сюда вошла. Лежит раньше самого проекта: её узнают, не читая всего файла.
     #[serde(default, skip_serializing_if = "WorkMarks::is_empty")]
     pub marks: WorkMarks,
+    /// Это копия работы, а не дом проекта. Лежит там же и по той же причине.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy: Option<CopyLabel>,
     // Описание документа.
     pub project: ProjectFile,
     /// Рабочие ветки. Их нет — нет и записи.
@@ -1122,6 +1125,7 @@ mod tests {
             identity: None,
             view: None,
             marks: WorkMarks::default(),
+            copy: None,
             variants: None,
             physics_left_at: Vec::new(),
             // Пустой документ с эталонными настройками.

@@ -73,6 +73,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
                 save: app.controller.save_state(),
                 // Почему в файл не записать, знает хозяин файла.
                 trouble: app.controller.home().trouble(),
+                is_homeless: app.controller.home().is_homeless(app.controller.host()),
                 // Путь файла проекта знает поток работы с файлом.
                 location: app.save.location(),
                 // Время последней записи приходит от успешной записи, а не от часов кадра.

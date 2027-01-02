@@ -241,3 +241,4 @@ variant.remove	ещё не сделано
 variant.rename	ещё не сделано
 voice.add_take	ещё не сделано
 voice.clean	нет пути в окне
+voice.set_aside	доказывают a_restored_recording_stays_with_the_project_it_was_for, a_restored_recording_nobody_took_is_offered_again

@@ -6,11 +6,10 @@
 //! До сдачи в документе лежит прежний путь: маска на нём может закрывать лицо, и без неё его увидят. Новый ложится вместо него одной правкой, привязанное при этом никто не трогает.
 use super::{
     claims::{Claim, Claims},
-    firsts::Firsts,
     footage::{Footage, Part, Witnessed, out_of_range, print_of},
     known_paths::{OwnPath, Seeker},
     networks::{Called, NetworkInput},
-    repair::{known_object, repairing},
+    repair::{PATH, known_object, repairing},
     seeking::Seeking,
 };
 use crate::{
@@ -28,8 +27,10 @@ use crate::{
     },
     session::works::{
         craft::{
-            About, Asking, Craft, Described, Edit, Inputs, Made, Occupation, Ordered, SignsOfLife,
+            About, Asking, Craft, Described, Edit, Inputs, Made, Occupation, Ordered, Replaced,
+            SignsOfLife,
         },
+        tools::Memory,
         underway::{Underway, left},
     },
 };
@@ -42,7 +43,7 @@ use operations::{
         ids::{Numbered as _, Ref},
     },
 };
-use protocol::{ActsOn, HistoryEffect, OperationId, Refusal, RefusalCode, Right, VariantId};
+use protocol::{ActsOn, HistoryEffect, Refusal, RefusalCode, Right, VariantId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, json};
@@ -63,9 +64,6 @@ pub struct TrackAgainInput {
     /// Нейросеть в помощь. Не названа — как просил человек в настройках.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     network: Option<NetworkInput>,
-    /// Ключ прежней такой же просьбы, которую повторяют, потому что она устарела. Путь с тех пор поправили — повтор не возьмут: поставленное рукой важнее найденного.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    repeats: Option<OperationId>,
 }
 
 impl TrackAgainInput {
@@ -76,7 +74,6 @@ impl TrackAgainInput {
             object: Ref::write(&object),
             within: None,
             network: None,
-            repeats: None,
         }
     }
 }
@@ -96,8 +93,6 @@ pub struct TrackAgainErrand {
 
 pub(super) struct TrackAgain {
     claims: Claims,
-    /// Отпечаток пути, какой он был, когда о нём попросили впервые.
-    paths: Firsts<u64>,
 }
 
 impl TrackAgain {
@@ -105,7 +100,6 @@ impl TrackAgain {
     pub fn sharing(claims: &Claims) -> Self {
         Self {
             claims: claims.clone(),
-            paths: Firsts::default(),
         }
     }
 }
@@ -137,7 +131,6 @@ impl Craft for TrackAgain {
                 reasons::TRACKING_MODEL_ABSENT,
                 reasons::TRACKING_REPAIRING,
                 reasons::TRACKING_FRAME_GONE,
-                reasons::TRACKING_PATH_CHANGED,
                 reasons::ENGINE_NOT_HERE,
                 reasons::ENGINE_FAILED,
             ],
@@ -158,7 +151,6 @@ impl Craft for TrackAgain {
         let around = Around::new(&frozen.document, &names, &frozen.knowledge);
         let object = input::field(input.object, &around, "object")?;
         let known = known_object(&frozen.document, object)?;
-        let path = self.path_asked_about(&frozen.document, object, (input.repeats, asking))?;
         let drawn_at = known.drawn_at();
         let footage = Footage::of(&frozen.document, known.source(), "object")?;
         let is_part_named = input.within.is_some();
@@ -182,7 +174,6 @@ impl Craft for TrackAgain {
         }
         // Последним: просьбе, которую не приняли, предмет ни к чему.
         let claim = self.claims.take((frozen.project, frozen.variant, object));
-        self.paths.remember(asking.asked, &path);
         let errand = TrackAgainErrand {
             object,
             sought,
@@ -196,16 +187,28 @@ impl Craft for TrackAgain {
         Ok(Ordered::about(frozen, errand))
     }
 
-    /// Вход — что решили искать и весь прежний путь: поправили рукой хоть один его кадр, и рукой поставленное важнее найденного.
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &Memory, _: &Refusal) {}
+
+    /// Вход — что решили искать.
     fn inputs(&self, errand: &TrackAgainErrand, document: &Project, _: &Knowledge) -> Inputs {
         let source = errand.sought.source;
-        let replaced = document.replaced_whole(errand.object);
-        let replaced = replaced.map(|own| ("replaced".to_owned(), print_of(&own)));
         let sought = errand.sought_by(document);
         let sought = sought.map(|own| ("sought".to_owned(), print_of(&own)));
         let own = Footage::input(document, source).into_iter();
-        let own = own.chain(sought).chain(replaced);
-        Inputs::of(own).with_files(document.media_source(source))
+        Inputs::of(own.chain(sought)).with_files(document.media_source(source))
+    }
+
+    /// Весь прежний путь: поправили рукой хоть один его кадр, и рукой поставленное важнее найденного.
+    fn replaces(
+        &self,
+        errand: &TrackAgainErrand,
+        document: &Project,
+        _: &Knowledge,
+    ) -> Vec<Replaced> {
+        let path = document.replaced_whole(errand.object);
+        let path = path.map(|own| Replaced::of(PATH, &own));
+        path.into_iter().collect()
     }
 
     fn make(&self, errand: &TrackAgainErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
@@ -220,27 +223,6 @@ impl Craft for TrackAgain {
     #[cfg(test)]
     fn trial(&self) -> crate::session::works::proof::Trial {
         super::trials::track_again()
-    }
-}
-
-impl TrackAgain {
-    /// Каким был весь путь, когда о нём попросили впервые. Повторяют просьбу по своей воле, а не по воле человека, поэтому поправленный им путь она не тронет.
-    fn path_asked_about(
-        &self,
-        document: &Project,
-        object: ObjectId,
-        (repeats, asking): (Option<OperationId>, &Asking<'_>),
-    ) -> Result<Arc<u64>, Refusal> {
-        let now = print_of(&document.replaced_whole(object));
-        let Some(former) = repeats else {
-            return Ok(Arc::new(now));
-        };
-        let first = self.paths.of(asking.asked, &former);
-        first.filter(|first| **first == now).ok_or_else(|| {
-            let refusal = Refusal::new(RefusalCode::Conflict);
-            let refusal = refusal.because(reasons::TRACKING_PATH_CHANGED);
-            refusal.with("object", object.name()).in_field("repeats")
-        })
     }
 }
 

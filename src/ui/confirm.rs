@@ -137,6 +137,40 @@ pub fn show_export_close(ui: &mut Ui, config: &AppConfig) -> Option<ExportCloseA
     )
 }
 
+/// Ответ на вопрос о закрытии окна, пока не кончилось заказанное.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorksCloseAnswer {
+    KeepWorking,
+    StopAndClose,
+}
+
+pub fn show_works_close(
+    ui: &mut Ui,
+    config: &AppConfig,
+    question: &str,
+) -> Option<WorksCloseAnswer> {
+    let texts = (notices::WORKS_CLOSE_TITLE, question, AskedAbout::FIXED);
+    ask(
+        ui,
+        config,
+        Id::new("close_during_works"),
+        texts,
+        &[
+            (
+                notices::WORKS_CLOSE_KEEP,
+                ButtonRole::Main,
+                WorksCloseAnswer::KeepWorking,
+            ),
+            (
+                notices::WORKS_CLOSE_STOP,
+                ButtonRole::Secondary,
+                WorksCloseAnswer::StopAndClose,
+            ),
+        ],
+        WorksCloseAnswer::KeepWorking,
+    )
+}
+
 /// Файл изменила другая программа. Главная кнопка — та, при которой не теряется ничья работа.
 pub fn show_changed_outside(ui: &mut Ui, config: &AppConfig) -> Option<FileChoice> {
     let texts = (
@@ -461,6 +495,16 @@ impl Answers for UnsavedAnswer {
 
 impl Answers for ExportCloseAnswer {}
 impl Answers for FileChoice {}
+
+impl Answers for WorksCloseAnswer {
+    fn leads_to(self) -> &'static [&'static str] {
+        match self {
+            Self::KeepWorking => &[],
+            Self::StopAndClose => &["job.cancel"],
+        }
+    }
+}
+
 impl Answers for HomelessAnswer {}
 impl Answers for CopyAnswer {}
 

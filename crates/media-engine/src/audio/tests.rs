@@ -123,6 +123,23 @@ fn clips_are_summed_with_volume_speed_and_fades() {
     close(heard[RATE], 0.2, 0.01);
 }
 
+/// Сумма внутри сведения не режется по полной шкале: шина между дорожками дробная, а ограничивает только выход проекта. Выход
+/// здесь приглушён вчетверо, чтобы лимитер не вмешался: срежь шина сумму раньше, наружу вышло бы вчетверо меньше полной шкалы.
+#[test]
+fn the_bus_keeps_what_rises_above_full_scale() {
+    let path = ramp("wav", "pcm_f32le");
+    let loud = |id| {
+        let mut clip = audio_clip(id, path.clone(), 0.0, 2.0, 4.0);
+        clip.style = Arc::new(FixedStyle(VisualStyle::default(), 4.0));
+        clip
+    };
+    let mut clips = with_clips(vec![loud(1), loud(2)]);
+    clips.master.gain = 0.25;
+    let heard = listen(&mut AudioMixer::new(), &clips, 0.0, 0.5);
+    // Исходник на четвёртой секунде даёт 0,4: вчетверо громче и два таких клипа — 3,2, а после выхода 0,8.
+    close(heard[0], 3.2 * 0.25, 1e-3);
+}
+
 #[test]
 fn backward_sound_is_sample_accurate_and_keeps_the_channels() {
     let path = media(

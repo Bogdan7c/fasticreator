@@ -13,7 +13,7 @@ use crate::{
     },
     test_support::TempDir,
 };
-use std::{fs, path::PathBuf};
+use std::{collections::HashSet, fs, path::PathBuf};
 
 const NEVER: &dyn Fn() -> bool = &|| false;
 
@@ -56,7 +56,10 @@ impl Yard {
 
     fn unneeded(&self, documents: &[&Project]) -> Vec<PathBuf> {
         let documents = documents.iter().copied().cloned().map(Held);
-        self.shelf().unneeded(documents, NEVER).unwrap().unwrap()
+        self.shelf()
+            .unneeded(documents, &HashSet::new(), NEVER)
+            .unwrap()
+            .unwrap()
     }
 }
 
@@ -89,7 +92,9 @@ fn a_file_is_needed_while_anyone_refers_to_it() {
     let empty = Project::new(Default::default());
     assert_eq!(yard.unneeded(&[&empty]).len(), 3);
     assert_eq!(
-        yard.shelf().unneeded([Held(empty)], &|| true).unwrap(),
+        yard.shelf()
+            .unneeded([Held(empty)], &HashSet::new(), &|| true)
+            .unwrap(),
         None
     );
 }
@@ -111,7 +116,7 @@ fn what_is_not_understood_stays() {
     let empty = Project::new(Default::default());
     assert_eq!(yard.unneeded(&[&empty]), Vec::<PathBuf>::new());
     // Но испорченный файл под этим именем монтажу мешает, и о нём знают.
-    assert_eq!(yard.shelf().spoiled_for(&before), [own]);
+    assert_eq!(yard.shelf().spoiled_for(&before).unwrap(), [own]);
     assert!(MontagePhysics::of_document(&empty).is_none());
 }
 
@@ -163,7 +168,7 @@ fn removing_tells_own_files_from_shared_ones() {
     assert_eq!(sorted.shared, shared(&own, 1));
     // Испорченный файл под этим же именем: у соседа со своим целым его не спросят, а у того, кто играет то же самое, — спросят.
     fs::write(&own, "spoiled").unwrap();
-    let spoiled = || shelf.spoiled_for(&montage);
+    let spoiled = || shelf.spoiled_for(&montage).unwrap();
     assert_eq!(spoiled(), std::slice::from_ref(&own));
     let sorted = shelf.sorted_for((&montage, &here), [&branch], spoiled());
     assert!(sorted.unwrap().free.contains(&own));

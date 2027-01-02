@@ -1,6 +1,7 @@
 //! Папка с физикой рядом с проектом: как называются файлы, какой подойдёт миру и чьи лежат рядом.
 //!
-//! Имя состоит из двух частей. Первая — отпечаток падения по документу, и по ней файл находят на любом компьютере. Вторая — чем и из чего его посчитали: решатель и собранные тела. Имя поэтому говорит о
+//! Имя состоит из двух частей. Первая — отпечаток падения по одному документу, и по ней файл находят на любом компьютере: ни шрифтов, ни размеров букв в ней нет. Вторая — чем и из чего его посчитали: решатель и
+//! собранные тела, какими они вышли здесь. Имя поэтому говорит о
 //! расчёте всё, и файл под ним не переписывают никогда: другой расчёт ложится рядом под своим.
 use super::{
     films::print_of_pictures,
@@ -35,7 +36,7 @@ pub struct KeptShelf {
 
 /// Какой по счёту состав у отпечатка. Число растёт, когда сам перечень слов становится другим: поле стали называть, перестали или назвали иначе. Тогда у всех людей закреплённая физика окажется
 /// «для прежнего вида», и посчитать её придётся заново, поэтому делают это только сознательно. Записанные образцы — `essence_tests`.
-const COMPOSITION: u32 = 1;
+const COMPOSITION: u32 = 2;
 
 /// Отпечаток падения по его словам. Черновик и чистовик различают не здесь: файл всегда чистовой.
 pub(super) fn key_of(world: &World) -> Key {
@@ -132,13 +133,16 @@ impl KeptShelf {
         self.health.is_spoiled(path) || is_unfit()
     }
 
-    /// Все файлы. О папке, которую не прочесть, говорят и дальше считают сами: показ из-за неё не встаёт.
-    pub(super) fn files(&self) -> Vec<PathBuf> {
-        let Some(folder) = &self.beside_project else {
-            return Vec::new();
-        };
-        files_in(folder).unwrap_or_else(|error| {
-            eprintln!("Папка {} не прочиталась: {error}", folder.display());
+    /// Все файлы. Папка не прочиталась — это беда, а не пустая папка.
+    pub(super) fn files(&self) -> io::Result<Vec<PathBuf>> {
+        let folder = self.beside_project.as_deref();
+        folder.map_or_else(|| Ok(Vec::new()), files_in)
+    }
+
+    /// То же глазами показа: из-за папки, которую не прочесть, он не встаёт, и физику считают сами. А человеку о ней скажет [`standing`](Self::standing).
+    pub(super) fn files_for_show(&self) -> Vec<PathBuf> {
+        self.files().unwrap_or_else(|error| {
+            eprintln!("Папка с физикой не прочиталась: {error}");
             Vec::new()
         })
     }
@@ -161,7 +165,7 @@ impl KeptShelf {
 
     /// Если рядом, похоже, лежит готовое, мир становится чистовым: закрепляют только чистовик. Подойдёт ли оно, узнают, когда соберут тела.
     pub(super) fn dress(&self, world: &mut World) {
-        let files = self.files();
+        let files = self.files_for_show();
         if files.is_empty() {
             return;
         }
@@ -181,7 +185,7 @@ impl KeptShelf {
         layout: &Layout,
         print_of: impl Fn(usize) -> u64,
     ) -> Option<Arc<KeptTape>> {
-        let files = self.files();
+        let files = self.files_for_show();
         if files.is_empty() {
             return None;
         }
@@ -207,10 +211,10 @@ impl KeptShelf {
         own.sort_by_key(|path| !begins_with(path, &whole));
         own.into_iter().find_map(|path| {
             let tape = self.tried(path)?;
-            if tape.is_of(&key, world, layout) {
+            if tape.is_of(&key, layout) {
                 return Some(tape);
             }
-            self.health.is_about_others(path, pictures);
+            self.health.is_about_others(path, tape.look(), pictures);
             None
         })
     }
@@ -236,12 +240,7 @@ impl KeptShelf {
             return None;
         }
         self.open(path)
-            .inspect_err(|error| {
-                eprintln!("Физика из {} не годится: {error}", path.display());
-                if is_spoiling(error) {
-                    self.health.is_spoiled_now(path);
-                }
-            })
+            .inspect_err(|error| eprintln!("Физика из {} не годится: {error}", path.display()))
             .ok()
     }
 }

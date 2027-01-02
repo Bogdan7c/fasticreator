@@ -159,7 +159,7 @@ pub(super) struct Draft {
     written: u64,
     /// Сколько из них обещает заголовок. Они точно на накопителе.
     confirmed: u64,
-    /// Размеры в заголовке целы. Их правка могла оборваться на полуслове.
+    /// Заголовок обещает ровно подтверждённое. Иначе бывает, когда его правка оборвалась на полуслове или файл обрезали уже после обещания.
     is_header_whole: bool,
     /// Сколько байт в него положили и сколько из них последним разом: по длине видно, что файл тронул кто-то ещё.
     bytes: u64,
@@ -229,6 +229,8 @@ impl Draft {
         let sound = sure.saturating_sub(u64::from(HEADER_BYTES)) / u64::from(SAMPLE_BYTES);
         let sound = if self.is_ours { sound } else { 0 };
         self.written = self.written.min(sound);
+        // Обещали больше, чем уцелело. Пока заголовок не поправлен, отдавать такой файл нельзя.
+        self.is_header_whole &= self.confirmed <= sound;
         self.confirmed = self.confirmed.min(sound);
         Broken::Spoiled(self.failure("another program has changed the file"))
     }
@@ -342,7 +344,7 @@ impl Draft {
         confirmed.map_err(|error| Broken::Confirm(self.failure(error)))
     }
 
-    /// Можно ли отдать файл как он есть. Оборванный на полуслове заголовок перед ответом пробуют дописать ещё раз.
+    /// Можно ли отдать файл как он есть. Неверный заголовок перед ответом пробуют написать ещё раз.
     pub(super) fn is_whole(&mut self) -> bool {
         self.is_ours && (self.is_header_whole || self.promise(self.confirmed).is_ok())
     }

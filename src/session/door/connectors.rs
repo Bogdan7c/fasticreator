@@ -3,14 +3,14 @@
 //!
 //! Не прочиталось — не разрешено: испорченный файл не пускает никого, и поверх него не пишут, пока владелец не разберётся.
 use super::{
-    access::Access,
+    access::{Access, Level},
     private_file,
     profiles::Profile,
     roles::{self, Places, RightChoice, Role, RoleId},
 };
 use channel::{Origin, Pass, SecretPrint};
 use kernel::{DiskFiles, Rights};
-use protocol::{ConnectorId, Decision, Grant, Right, Secret};
+use protocol::{ConnectorId, Decision, Grant, Right, Scope, Secret};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
@@ -387,16 +387,41 @@ impl Connectors {
         })
     }
 
-    /// Права целиком, какими их составили: ступенью или по-своему.
+    /// Ступень, выбранная на карточке: она заменяет все прежние строки, и запреты тоже, — это карточка и обещает. Срок и папки
+    /// принадлежат программе и ступенью не меняются: на выдачах названы те же.
+    pub fn choose_step(
+        &mut self,
+        id: &ConnectorId,
+        grants: Vec<Grant>,
+    ) -> Result<(), ConnectorsError> {
+        self.edit(id, |connector| {
+            connector.grants = grants;
+            connector.lost_with_folder.clear();
+            // У «No access» разрешающих строк нет, и срок программы взять не с чего: он остаётся прежним.
+            let mut grants = connector.grants.iter();
+            if grants.any(|grant| grant.decision != Decision::Deny) {
+                roles::remember_term(connector);
+            }
+            connector.decide_engineering_if_named();
+        })
+    }
+
+    /// Права целиком, какими их составили, без выбора ступени: прежние прямые запреты остаются.
     pub fn set_grants(
         &mut self,
         id: &ConnectorId,
         grants: Vec<Grant>,
     ) -> Result<(), ConnectorsError> {
         self.edit(id, |connector| {
+            let former = connector.folders.clone();
             connector.grants = keeping_denials(&connector.grants, grants);
             connector.lost_with_folder.clear();
             roles::remember_bounds(connector);
+            // Выдачи без единой папки о списке не говорят: папки принадлежат программе и остаются на карточке, пока их не уберут там же. При роли список и есть то, где действует её слово,
+            // поэтому без своих выдач на файлы он пустеет.
+            if connector.folders.is_empty() && connector.role.is_none() {
+                connector.folders = former;
+            }
             connector.decide_engineering_if_named();
         })
     }
@@ -407,7 +432,22 @@ impl Connectors {
         id: &ConnectorId,
         folders: Vec<String>,
     ) -> Result<(), ConnectorsError> {
-        self.edit(id, |connector| roles::move_to(connector, folders))
+        self.edit(id, |connector| {
+            let is_step = connector.role.is_none()
+                && Access::read(&roles::own(connector))
+                    .is_some_and(|own| own.level > Level::NoAccess);
+            let is_added = folders
+                .iter()
+                .any(|folder| !connector.folders.contains(folder));
+            roles::move_to(connector, folders);
+            // У ступени файлы идут вместе с нею: выключенное уборкой папки помнить незачем, добавленная папка открывает их заново, а убранная не открывает ничего.
+            if is_step {
+                connector.lost_with_folder.clear();
+                if is_added {
+                    open_unsaid_files(connector);
+                }
+            }
+        })
     }
 
     pub fn set_until(
@@ -485,16 +525,7 @@ impl Connectors {
             if let Some(role) = &role {
                 listing.role(role)?;
             }
-            let connector = listing.connector(id)?;
-            // Свои «да» и «спрашивай» перекрыли бы роль, а человек только что выбрал её. Запреты, срок и папки — его
-            // ограничения именно для этой программы, и роль их не снимает. Окно говорит об этом до нажатия.
-            if role.is_some() && connector.role != role {
-                connector
-                    .grants
-                    .retain(|grant| grant.decision == Decision::Deny);
-            }
-            connector.role = role;
-            connector.lost_with_folder.clear();
+            dress(listing.connector(id)?, role);
             Ok(())
         })
     }
@@ -561,10 +592,9 @@ impl Connectors {
         self.change(|listing| {
             listing.role(id)?;
             listing.roles.retain(|role| role.id != *id);
-            for connector in &mut listing.connectors {
-                if connector.role.as_ref() == Some(id) {
-                    connector.role = None;
-                }
+            let worn = listing.connectors.iter_mut();
+            for connector in worn.filter(|connector| connector.role.as_ref() == Some(id)) {
+                dress(connector, None);
             }
             Ok(())
         })
@@ -588,8 +618,40 @@ impl Connector {
     }
 }
 
-/// Новые выдачи вместе с прежними прямыми запретами. Смена ступени или срока запрет не снимает; переключатель отдельного
+/// Новые выдачи вместе с прежними прямыми запретами. Смена срока или папок запрет не снимает; переключатель отдельного
 /// права — снимает, ведь человек включил именно его.
+/// Надевает роль на коннектор или снимает её — одним кодом и когда снимают с одного, и когда роль удаляют у всех.
+fn dress(connector: &mut Connector, role: Option<RoleId>) {
+    // Свои «да» и «спрашивай» перекрыли бы роль, а человек только что выбрал её. Запреты, срок и папки — его ограничения именно для этой программы, и роль их не снимает. Окно говорит об этом до
+    // нажатия.
+    if role.is_some() && connector.role != role {
+        connector
+            .grants
+            .retain(|grant| grant.decision == Decision::Deny);
+    }
+    connector.role = role;
+    connector.lost_with_folder.clear();
+}
+
+/// Ступень без папок файловых выдач не заводит, поэтому добавленная папка открывает их здесь. То из чтения и записи, о чём у программы уже есть своя строка, — запрет, свои пределы — не трогают.
+fn open_unsaid_files(connector: &mut Connector) {
+    let scope = Scope {
+        folders: connector.folders.clone(),
+        ..Scope::default()
+    };
+    for right in [Right::ReadFiles, Right::WriteFiles] {
+        if !connector.grants.iter().any(|own| own.right == right) {
+            let scope = scope.clone();
+            let decision = Decision::Allow;
+            connector.grants.push(Grant {
+                right,
+                decision,
+                scope,
+            });
+        }
+    }
+}
+
 fn keeping_denials(former: &[Grant], grants: Vec<Grant>) -> Vec<Grant> {
     let named: BTreeSet<Right> = grants.iter().map(|grant| grant.right).collect();
     let is_kept = |old: &&Grant| {
@@ -710,7 +772,7 @@ fn read_list(bytes: &[u8]) -> Result<Listing, String> {
         }
     }
     // Прежний вид записи держал срок и папки на выдачах. Нынешний читают как записано: «папок нет» и «срока нет» в нём — тоже
-    // ответ владельца.
+    // ответ владельца, и выдачи на папки вне списка убирают.
     if file.version == WITHOUT_ROLES {
         for connector in &mut connectors {
             if connector.until.is_none() {
@@ -720,6 +782,9 @@ fn read_list(bytes: &[u8]) -> Result<Listing, String> {
                 roles::remember_folders(connector);
             }
         }
+    }
+    for connector in &mut connectors {
+        roles::drop_unseen_folders(connector);
     }
     Ok(Listing {
         connectors,

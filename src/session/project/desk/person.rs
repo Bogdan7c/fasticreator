@@ -1,5 +1,5 @@
 //! Тот, кто сидит за окном: что он видит и о чём его можно спросить.
-use super::super::{ChosenFile, Destination, NotBegun, Saving};
+use super::super::{ChosenFile, Destination, NextSave, NotBegun, Saving, Where};
 use crate::editor::{AutosaveScope, SaveState};
 use kernel::{Parting, View};
 use std::path::{Path, PathBuf};
@@ -17,6 +17,9 @@ pub trait Person {
 
     /// Начинает запись от его имени и с его взглядом.
     fn begin_save(&mut self, to: Destination) -> Result<Saving, NotBegun>;
+
+    /// То же, а начнётся она, когда кончится нынешняя.
+    fn save_next(&mut self, to: Where) -> NextSave;
 
     /// То же без его просьбы.
     fn begin_autosave(&mut self, scope: AutosaveScope) -> Option<Saving>;

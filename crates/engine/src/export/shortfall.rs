@@ -4,8 +4,9 @@
 use crate::{
     ahead::footage::{FootageKind, left_unimproved},
     helper_channel::Unimproved,
-    model::{project::Project, time::TimeRange},
+    model::{knowledge::Knowledge, media::MediaSource, project::Project, time::TimeRange},
     shelves::Shelves,
+    solids::MontagePhysics,
 };
 use document::file_stamp::ContentMark;
 use media_engine::{time::MediaRange, timeline::Timeline};
@@ -53,11 +54,16 @@ fn with_former_video(
     told
 }
 
-/// Тот же проект, где о каждом видео известно, что лежит в его файле прямо сейчас. Экспорт верит диску, а не тому, что успело узнать окно: подменить файл могли за миг до него. Ходит
-/// на диск, но только за видео, по которым что-то посчитано.
+/// Тот же проект, где о каждом файле известно, что лежит в нём прямо сейчас. Экспорт верит диску, а не тому, что успело узнать окно: подменить файл могли за миг до него. Ходит
+/// на диск, но только за видео, по которым что-то посчитано, и за картинками, по которым узнают форму падающего: с другой картинкой и падение другое.
 pub(super) fn with_contents_seen_now(mut project: Project) -> Project {
-    let sources = project.sources_with_works();
-    for source in sources {
+    // И вложенные монтажи: падают в них так же, а снаружи о них ничего не сказано.
+    let physics = MontagePhysics::everywhere(&project, &Knowledge::default());
+    // План, который не собрать, не нарисовать и файлу: об этом экспорт скажет сам.
+    let physics = physics.unwrap_or_default();
+    let forms = physics.iter().flat_map(|own| own.sources(&project));
+    let forms: Vec<_> = forms.map(MediaSource::id).collect();
+    for source in project.sources_with_works().into_iter().chain(forms) {
         let file = project
             .media_source(source)
             .and_then(|own| own.asset_path());
@@ -73,7 +79,12 @@ mod tests {
     use super::*;
     use crate::{
         editor::{EditorCommand, Rehearsal},
-        model::{knowledge::Knowledge, project::Place},
+        model::{
+            media::{MediaKind, MediaSourceSpec, MediaStreams},
+            physics::{Physics, PhysicsRole},
+            project::{ClipSpec, LinkPolicy, Place, Speed, TrackKind},
+        },
+        test_support::DirectEdits as _,
     };
     use crate::{
         model::{
@@ -82,6 +93,67 @@ mod tests {
         },
         test_support::TempDir,
     };
+
+    /// По картинке узнают форму падающего. Ни пути, ни вырезанного предмета на ней нет, но подменённую за миг до экспорта помощник всё равно замечает: упадёт она иначе. А картинку, которая просто стоит
+    /// в кадре, он не перечитывает.
+    #[test]
+    fn a_falling_picture_replaced_right_before_the_export_is_noticed() {
+        let folder = TempDir::new("export-former-picture");
+        let mut project = Project::new(Default::default());
+        let track = project.add_track(TrackKind::Video, "V1");
+        let [falling, still] = [("falling.png", 0.0), ("still.png", 2.0)].map(|(name, from)| {
+            let file = folder.file(name);
+            std::fs::write(&file, b"first picture").unwrap();
+            let streams = MediaStreams::only(MediaKind::Video);
+            let source = MediaSourceSpec::new(name, streams, seconds(60.0));
+            let source = source.with_path(file.to_str().unwrap()).into_still_image();
+            let media = project.add_source(source).unwrap();
+            project.sees_content(media, ContentMark::at(&file).unwrap());
+            let range = TimeRange::new(seconds(from), seconds(from + 2.0)).unwrap();
+            let clip = ClipSpec::media(name, media, range, Time::ZERO, Speed::NORMAL);
+            let clip = if name == "falling.png" {
+                clip.with_physics(Physics::new(PhysicsRole::Solid))
+            } else {
+                clip
+            };
+            project.add_clip(track, clip).unwrap();
+            std::fs::write(&file, b"other picture").unwrap();
+            media
+        });
+        let seen = with_contents_seen_now(project);
+        let is_replaced = |media| seen.media_source(media).unwrap().replaced_by().is_some();
+        assert!(is_replaced(falling));
+        assert!(!is_replaced(still));
+    }
+
+    /// Падают внутри графики, а открыт монтаж, где она просто лежит: он ролику и нужен. Подменённую картинку замечают и там, на любой глубине.
+    #[test]
+    fn a_picture_falling_inside_a_nested_montage_is_noticed_too() {
+        let folder = TempDir::new("export-former-nested");
+        let mut project = Project::new(Default::default());
+        let track = project.add_track(TrackKind::Video, "V1");
+        let file = folder.file("falling.png");
+        std::fs::write(&file, b"first picture").unwrap();
+        let streams = MediaStreams::only(MediaKind::Video);
+        let source = MediaSourceSpec::new("falling", streams, seconds(60.0));
+        let source = source.with_path(file.to_str().unwrap()).into_still_image();
+        let media = project.add_source(source).unwrap();
+        project.sees_content(media, ContentMark::at(&file).unwrap());
+        let range = TimeRange::new(seconds(0.0), seconds(2.0)).unwrap();
+        let clip = ClipSpec::media("falling", media, range, Time::ZERO, Speed::NORMAL);
+        let clip = clip.with_physics(Physics::new(PhysicsRole::Solid));
+        let mut inner = project.add_clip(track, clip).unwrap();
+        std::fs::write(&file, b"other picture").unwrap();
+        for depth in 1..=2 {
+            let links = LinkPolicy::IgnoreLinks;
+            let folded = project.fold_into_compound(&[inner], links);
+            inner = folded.unwrap().clips[0];
+            assert!(MontagePhysics::of_document(&project).is_none());
+            let seen = with_contents_seen_now(project.clone());
+            let is_replaced = seen.media_source(media).unwrap().replaced_by().is_some();
+            assert!(is_replaced, "глубина {depth}");
+        }
+    }
 
     /// Видео подменили за миг до экспорта, и окно об этом ещё не узнало: помощник видит это сам. Говорит он только о клипах, которые за предметом едут.
     #[test]

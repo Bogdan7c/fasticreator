@@ -9,7 +9,7 @@ use crate::{
         ahead::frames::WhichFrames, format_trials::Verdict, steady_making::fake::SteadyProgress,
     },
     model::{per_row::Whereabouts, steadiness::Steadiness},
-    session::services::ahead::{prepare::PREPARE, told::PROGRESS, turns::Obstacles},
+    session::services::ahead::{prepare::PREPARE, turns::Obstacles},
 };
 use media_engine::{
     films::{FilmFormat, FilmStyle},
@@ -18,7 +18,7 @@ use media_engine::{
 
 impl Lab {
     /// Монтаж, у клипа которого убирают тряску. Путь уже есть, а краёв для него нет ни одного: кусков их три.
-    fn shaking() -> (Self, Vec<EdgePart>) {
+    pub(super) fn shaking() -> (Self, Vec<EdgePart>) {
         let lab = Self::with_a_heavy_film();
         let clip = lab.bench.document().tracks()[0].clips()[0].id();
         let source = lab.folder.path().join("clip.mov");
@@ -41,7 +41,7 @@ impl Lab {
         (lab, parts.to_vec())
     }
 
-    fn lacking(&self) -> Vec<EdgePart> {
+    pub(super) fn lacking(&self) -> Vec<EdgePart> {
         self.bench.engine.objects().steady().lacking_edges()
     }
 
@@ -79,13 +79,13 @@ impl Lab {
     }
 
     fn told_of_edges(&self) -> Value {
-        let told = self.reads(PROGRESS).into_iter();
+        let told = self.counts_of_now().into_iter();
         let mut edges = told.filter(|line| line["what"] == "edges");
         edges.next().unwrap()
     }
 }
 
-fn task(part: &EdgePart, format: FilmFormat) -> CacheTask {
+pub(super) fn task(part: &EdgePart, format: FilmFormat) -> CacheTask {
     let style = FilmStyle {
         format,
         ..FilmStyle::default()
@@ -170,6 +170,24 @@ fn edges_of_a_rewritten_file_are_ordered_again() {
         lab.fails();
     }
     until("края нового файла", || orders() == 2);
+}
+
+/// Файл переписали, пока помощник возился с прежним, и прежнего он не осилил. К новому этот отказ не относится: тот же край делают ещё раз.
+#[test]
+fn a_late_refusal_says_nothing_of_the_new_file() {
+    let (lab, parts) = Lab::shaking();
+    let first = task(&parts[0], FilmFormat::Hevc);
+    lab.bench.orders(lab.bench.owner, PREPARE, json!({}));
+    assert_eq!(lab.waits_for(1), first);
+    lab.rewrites(&parts[0].source);
+    lab.fails();
+    assert_eq!(lab.waits_for(2), first);
+    let failed = || lab.known().edges.tally(&parts, &parts).failed;
+    assert_eq!(failed(), 0);
+    // А теперь не дался и новый.
+    lab.fails();
+    assert_eq!(lab.waits_for(3), task(&parts[1], FilmFormat::Hevc));
+    assert_eq!(failed(), 1);
 }
 
 /// Тряску убирать передумали: начатый кусок бросают. А просьба человека проверить форматы важнее и начатого, и ждущего.

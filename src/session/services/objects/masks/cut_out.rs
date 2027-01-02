@@ -241,6 +241,8 @@ impl Craft for CutOut {
         documents.sort_by_key(|frozen| frozen.variant != now.open.shown);
         let open: Vec<_> = documents.iter().map(|frozen| frozen.variant).collect();
         self.surveys.keep(&open);
+        let seen = now.open.documents.iter();
+        let seen = seen.map(|frozen| (frozen.variant, frozen.revision));
 
         let (mut named, mut wanted) = (Vec::new(), Vec::new());
         let mut known = HashSet::new();
@@ -275,6 +277,7 @@ impl Craft for CutOut {
             }
         }
         films.names(now.open.project, named);
+        films.has_named(now.open.project, seen);
         // Сортировка устойчивая: остальные остаются в порядке монтажа.
         wanted.sort_by_key(|(turn, ..)| *turn);
         wanted.retain(|(.., cut)| {
@@ -304,6 +307,9 @@ impl Craft for CutOut {
         });
         wanted.collect()
     }
+
+    /// О плёнке, на которой упали, говорит она сама: её счёт кончается и тогда, когда рушится его поток.
+    fn will_not_retry(&self, _: &str, _: &Memory, _: &Refusal) {}
 
     /// Вход — сама плёнка: предмет, сети и куски файла, которые показывают. Остальной монтаж вправе меняться.
     fn inputs(&self, errand: &CutOutErrand, document: &Project, _: &Knowledge) -> Inputs {
@@ -403,8 +409,8 @@ enum Turn {
     Ahead,
 }
 
-/// Тот же предмет, но сети названы папками на этом компьютере. Модель могли удалить мимо программы, поэтому смотрят на диск.
-fn with_folders(shown: &ShownTakes, underway: &Underway<'_>) -> Result<ShownTakes, Refusal> {
+/// Отказ, если сетей, которые вырезают предметы, на этом компьютере нет. `None` — они на месте.
+pub(in crate::session) fn cutting_models_absent(underway: &Underway<'_>) -> Option<Refusal> {
     let models = &underway.tools().models;
     let cutting = &underway.settings().objects.cutting;
     let networks = cutting.networks(models.known().catalogue());
@@ -412,11 +418,19 @@ fn with_folders(shown: &ShownTakes, underway: &Underway<'_>) -> Result<ShownTake
     let looked = networks
         .each_ref()
         .map(|model| (model, models.look_at(model)));
-    let missing = looked.iter().find(|(_, now)| *now != Presence::Ready);
-    if let Some((model, _)) = missing {
-        let refusal = absent(reasons::MASKS_MODEL_ABSENT, &networks, models.known());
-        return Err(refusal.with("model", model.id.as_str()));
+    let (model, _) = looked.iter().find(|(_, now)| *now != Presence::Ready)?;
+    let refusal = absent(reasons::MASKS_MODEL_ABSENT, &networks, models.known());
+    Some(refusal.with("model", model.id.as_str()))
+}
+
+/// Тот же предмет, но сети названы папками на этом компьютере. Модель могли удалить мимо программы, поэтому смотрят на диск.
+fn with_folders(shown: &ShownTakes, underway: &Underway<'_>) -> Result<ShownTakes, Refusal> {
+    if let Some(refusal) = cutting_models_absent(underway) {
+        return Err(refusal);
     }
+    let models = &underway.tools().models;
+    let cutting = &underway.settings().objects.cutting;
+    let networks = cutting.networks(models.known().catalogue());
     let [holder, edge] = networks.map(|model| models.known().folder(&model));
     Ok(ShownTakes {
         takes: shown.takes.each(|cutout| {

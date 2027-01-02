@@ -23,6 +23,9 @@ impl craft::Craft for Doubling {
         Ok(craft::Ordered::about(asking.frozen()?, ()))
     }
 
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &tools::Memory, _: &Refusal) {}
+
     fn inputs(&self, (): &(), _: &Project, _: &Knowledge) -> craft::Inputs {
         craft::Inputs::none("ей нечего читать")
     }
@@ -79,6 +82,9 @@ impl craft::Craft for Listening {
         Ok(craft::Ordered::about(frozen, track))
     }
 
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &tools::Memory, _: &Refusal) {}
+
     fn inputs(&self, track: &TrackId, document: &Project, _: &Knowledge) -> craft::Inputs {
         let track = document.track(*track);
         let volume = track.map(|track| track.mix().volume.db().to_bits());
@@ -121,6 +127,9 @@ impl craft::Craft for Stumbling {
         Ok(craft::Ordered::about(asking.frozen()?, ()))
     }
 
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &tools::Memory, _: &Refusal) {}
+
     fn inputs(&self, (): &(), _: &Project, _: &Knowledge) -> craft::Inputs {
         let is_counted = self.is_counted.load(std::sync::atomic::Ordering::SeqCst);
         assert!(!is_counted, "так падает сверка");
@@ -159,6 +168,9 @@ impl craft::Craft for Deaf {
     fn order(&self, _: Self::Input, asking: &Asking<'_>) -> Result<craft::Ordered<()>, Refusal> {
         Ok(craft::Ordered::about(asking.frozen()?, ()))
     }
+
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &tools::Memory, _: &Refusal) {}
 
     fn inputs(&self, (): &(), _: &Project, _: &Knowledge) -> craft::Inputs {
         craft::Inputs::none("ей нечего читать")
@@ -206,6 +218,9 @@ impl craft::Craft for Drawing {
         })
     }
 
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &tools::Memory, _: &Refusal) {}
+
     fn inputs(&self, track: &TrackId, document: &Project, known: &Knowledge) -> craft::Inputs {
         Listening.inputs(track, document, known)
     }
@@ -248,6 +263,9 @@ impl craft::Craft for Pondering {
         self.gate.pass();
         Ok(craft::Ordered::about(asking.frozen()?, ()))
     }
+
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &tools::Memory, _: &Refusal) {}
 
     fn inputs(&self, (): &(), _: &Project, _: &Knowledge) -> craft::Inputs {
         craft::Inputs::none("ей нечего читать")
@@ -382,6 +400,9 @@ impl craft::Craft for Filing {
         Ok(craft::Ordered::about(frozen, errand))
     }
 
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &tools::Memory, _: &Refusal) {}
+
     fn inputs(
         &self,
         errand: &FilingErrand,
@@ -474,6 +495,9 @@ impl craft::Craft for Teaching {
         Ok(craft::Ordered::about(frozen, errand))
     }
 
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &tools::Memory, _: &Refusal) {}
+
     fn inputs(
         &self,
         errand: &TeachingErrand,
@@ -526,6 +550,9 @@ impl craft::Craft for Lingering {
         Ok(craft::Ordered::about(asking.frozen()?, ()))
     }
 
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &tools::Memory, _: &Refusal) {}
+
     fn inputs(&self, (): &(), _: &Project, _: &Knowledge) -> craft::Inputs {
         craft::Inputs::none("ей нечего читать")
     }
@@ -577,6 +604,9 @@ impl craft::Craft for Helping {
     fn order(&self, _: Self::Input, asking: &Asking<'_>) -> Result<craft::Ordered<()>, Refusal> {
         Ok(craft::Ordered::about(asking.frozen()?, ()))
     }
+
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &tools::Memory, _: &Refusal) {}
 
     fn inputs(&self, (): &(), _: &Project, _: &Knowledge) -> craft::Inputs {
         craft::Inputs::none("ей нечего читать")
@@ -638,6 +668,9 @@ impl craft::Craft for Surveying {
         Ok(craft::Ordered::about(asking.frozen()?, markers.collect()))
     }
 
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &tools::Memory, _: &Refusal) {}
+
     fn inputs(&self, _: &Vec<usize>, _: &Project, _: &Knowledge) -> craft::Inputs {
         craft::Inputs::none("ей хватает того, что было в миг просьбы")
     }
@@ -693,6 +726,8 @@ pub struct Stock {
     /// Берётся за дело для самой новой ветки, а не для главной.
     pub is_for_newest: AtomicBool,
     pub asked: AtomicUsize,
+    /// Через сколько просит спросить её снова, ничего не дожидаясь. Просит один раз.
+    pub looks_again_in: Mutex<Option<Duration>>,
     /// Пока ворота закрыты, поток служб стоит у неё и до следующего круга не доходит.
     pub stalls: Mutex<Option<Gate>>,
     /// Сколько кругов дошло до неё. Готовые кадры впрок (`cache.prepare`) спрашивают в круге раньше.
@@ -765,6 +800,9 @@ impl craft::Craft for Stocking {
         } else {
             &films[0]
         };
+        if let Some(pause) = stock.looks_again_in.lock().unwrap().take() {
+            now.memory.attention.looks_again_in(pause);
+        }
         stock.asked.fetch_add(1, Ordering::SeqCst);
         stock.seen.store(film.revision.0, Ordering::SeqCst);
         assert!(!stock.is_cursed.load(Ordering::SeqCst), "так падает служба");
@@ -798,6 +836,9 @@ impl craft::Craft for Stocking {
         wanted.sort_by_key(|own| !own.overtakes);
         wanted
     }
+
+    /// Она подставная: о ней никто не спрашивает.
+    fn will_not_retry(&self, _: &str, _: &tools::Memory, _: &Refusal) {}
 
     fn inputs(&self, errand: &StockErrand, document: &Project, _: &Knowledge) -> craft::Inputs {
         let clip = document.clip(errand.clip);

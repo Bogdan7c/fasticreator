@@ -64,6 +64,26 @@ fn a_repeated_import_keeps_its_variant_and_its_particles() {
     assert_eq!(there.media_source(*media).unwrap().name(), "leaf.mp4");
 }
 
+/// Окно увидело, что просьба кончилась, и тут же пришла посторонняя новость: «готово» о самом файле откладывают до следующего кадра. Просьбу при этом не забывают, и карточка
+/// не остаётся читаться навсегда.
+#[test]
+fn news_between_two_looks_leaves_no_card_behind() {
+    let mut window = Window::new();
+    let cloud = snow(&mut window, 20);
+    window.app().fake_files.answer(FileAnswer::Read);
+    window.app().controller.brings_news_after_the_next_end();
+    window
+        .app()
+        .import_particle_picture(cloud, Path::new("/tmp/leaf.mp4"));
+    window.wait_for_files();
+    let controller = &window.app().controller;
+    assert!(
+        !controller.still_owes_that_news(),
+        "новость так и не пришла"
+    );
+    assert_eq!(cards(&mut window), 0);
+}
+
 /// Один файл нужен двум облакам, и от одной просьбы отказались. Вторая доходит до конца: у каждой своя карточка и своя работа.
 #[test]
 fn giving_up_one_file_leaves_the_same_file_of_another_alone() {

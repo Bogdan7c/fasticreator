@@ -15,7 +15,10 @@ use crate::model::{
     project::{Place, Project},
 };
 use document::editor::{Batch, CommandOutcome};
-use kernel::{Asked, Frozen, NotMade, Over, Reading, ReadingAsked, Warrant, WhileInHand, reasons};
+use kernel::{
+    AS_NEW, Asked, Frozen, NotMade, Over, REPLACED, Reading, ReadingAsked, Warrant, WhileInHand,
+    reasons,
+};
 use model_store::Catalogue;
 use protocol::{
     ActsOn, HistoryEffect, InputVersions, Priority, Refusal, RefusalCode, Revision, Right, Value,
@@ -25,6 +28,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Map;
 use std::{
+    hash::{DefaultHasher, Hash, Hasher as _},
     path::PathBuf,
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -426,6 +430,14 @@ impl Inputs {
         self
     }
 
+    /// Добавляет к входам то, что работа заменит: [`Craft::replaces`].
+    fn replacing(mut self, replaced: Vec<Replaced>) -> Self {
+        let named = replaced.into_iter();
+        let named = named.map(|own| (format!("{REPLACED}{}", own.name), own.print));
+        self.versions.extend(named);
+        self
+    }
+
     /// Результат ни от чего в документе не зависит. Причину называют вслух: «входов нет» и «забыл назвать» с виду одно и то же, а второе
     /// кладёт на монтаж посчитанное по прежнему.
     pub fn none(why: &'static str) -> Self {
@@ -448,6 +460,46 @@ impl Inputs {
     pub(super) fn into_parts(self) -> (InputVersions, SourceFiles) {
         (self.versions, self.files)
     }
+}
+
+/// То, что лежит в документе и что работа заменит своим.
+pub struct Replaced {
+    name: String,
+    print: u64,
+}
+
+impl Replaced {
+    /// `name` увидит заказчик, если это тем временем изменят: «path», «track:4». `now` — всё, что пропадёт, когда ляжет найденное.
+    pub fn of(name: impl Into<String>, now: &impl Hash) -> Self {
+        let mut hasher = DefaultHasher::new();
+        now.hash(&mut hasher);
+        let print = match hasher.finish() {
+            AS_NEW => !AS_NEW,
+            print => print,
+        };
+        Self {
+            name: name.into(),
+            print,
+        }
+    }
+
+    /// То, чего ещё никто не касался, каким оно и появляется в проекте.
+    pub fn as_new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            print: AS_NEW,
+        }
+    }
+}
+
+/// Все входы работы: и то, что она читает, и то, что заменит.
+pub(super) fn inputs_of<Own: Craft>(
+    own: &Own,
+    errand: &Own::Errand,
+    (document, knowledge): (&Project, &Knowledge),
+) -> Inputs {
+    let replaced = own.replaces(errand, document, knowledge);
+    own.inputs(errand, document, knowledge).replacing(replaced)
 }
 
 pub trait Craft: Send + Sync + 'static {
@@ -495,14 +547,40 @@ pub trait Craft: Send + Sync + 'static {
 
     /// Дело, за которое служба взялась сама, не вышло, и ключ его ряд запомнил: больше за него не возьмутся. Работа отказала, упала, зависла, или её остановил человек; сама она
     /// сказать об этом успевает не всегда. Служба, чья память отвечает «ещё идёт», обязана узнать об этом здесь: иначе её ждали бы вечно.
-    fn will_not_retry(&self, key: &str, memory: &Memory, why: &Refusal) {
-        let _ = (key, memory, why);
-    }
+    /// Умолчания у этого метода нет нарочно: забытый, он молча оставил бы просьбу ждать. Сказать нечего — служба так и пишет, и почему.
+    fn will_not_retry(&self, key: &str, memory: &Memory, why: &Refusal);
 
     /// Всё, от чего зависит результат: и в документе, и среди ответов других служб (`knowledge`). Зовут при заказе, по ходу дела и ещё раз
     /// перед приёмом. Хоть один вход стал другим, пропал или прибавился — работа кончается `outdated`, и не применяется ничего. Чего здесь
     /// нет, то менять можно, пока идёт расчёт. Умолчания у этого метода нет нарочно: [`Inputs::none`].
     fn inputs(&self, errand: &Self::Errand, document: &Project, knowledge: &Knowledge) -> Inputs;
+
+    /// Что из лежащего в документе эта работа заменит своим, каким бы оно ни было сейчас. Входами это становится само, называть второй раз не надо.
+    ///
+    /// Просьба, которая остаётся в силе ([`Clerk::pursue`](super::Clerk::pursue)), повторяется без человека. Поэтому поправленное, убранное или отменённое после неё повтор не тронет:
+    /// `job.target_changed`. Чужая правка рядом ему не мешает. Пусто — работа только добавляет.
+    fn replaces(
+        &self,
+        errand: &Self::Errand,
+        document: &Project,
+        knowledge: &Knowledge,
+    ) -> Vec<Replaced> {
+        let _ = (errand, document, knowledge);
+        Vec::new()
+    }
+
+    /// Отпечаток решения человека, которое работу не отменяет: найденное ложится вокруг него, а само оно остаётся, каким его приняли по ходу дела. Не вход: искать предмет минуты заново из-за
+    /// того, что титр сдвинули, незачем. Служба его читает, и молчать об этом нельзя: [`proof`](super::proof) проверяет, что итог его и правда не тронул. `None` — таких решений нет.
+    #[cfg(test)]
+    fn keeps(
+        &self,
+        errand: &Self::Errand,
+        document: &Project,
+        knowledge: &Knowledge,
+    ) -> Option<u64> {
+        let _ = (errand, document, knowledge);
+        None
+    }
 
     /// Сам расчёт, вместе с диском, видеокартой и планом монтажа. Зовут в потоке своего рода. Остановиться велят через [`Underway`], и что
     /// вернуть после этого, неважно.

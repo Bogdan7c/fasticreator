@@ -6,7 +6,7 @@ use crate::{
         solids::{
             CountedOn, DocumentPrint, FinalBodies, KeepFailure, KeptFile, KeptShelf, Recording,
         },
-        whole_montage::{AssemblyError, bodies_for_file},
+        whole_montage::{AssemblyError, ForFile, bodies_for_file},
     },
     model::{knowledge::Knowledge, project::Project},
     session::works::{
@@ -15,9 +15,11 @@ use crate::{
     },
 };
 use kernel::reasons;
-use media_engine::{error::EngineError, playback::Wake};
+use media_engine::{error::EngineError, playback::Wake, stacks::Absent};
 use protocol::{Refusal, RefusalCode};
 use std::{
+    collections::BTreeSet,
+    io,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -37,15 +39,23 @@ pub struct Montage<'a> {
 
 /// Находит и собирает тела монтажа. Досчитывает их [`Bodies::record`].
 pub type Recorder =
-    Arc<dyn Fn(Montage<'_>, &Underway<'_>) -> Result<Box<dyn Bodies>, Refusal> + Send + Sync>;
+    Arc<dyn Fn(Montage<'_>, &Underway<'_>) -> Result<Assembled, Refusal> + Send + Sync>;
+
+/// Что собралось.
+pub enum Assembled {
+    /// Всё, от чего зависит расчёт.
+    Whole(Box<dyn Bodies>),
+    /// Не хватает вот этого, и писать нечего: расчёт вышел бы другим.
+    NotYet(BTreeSet<Absent>),
+}
 
 /// Собранные тела монтажа, какими их увидит экспорт.
 pub trait Bodies {
     /// Куда на этой полке ложится их файл. `None` — такого места у полки нет.
     fn place_on(&self, shelf: &KeptShelf) -> Option<PathBuf>;
 
-    /// Лежащий там файл с этим самым падением. Цел ли он, ещё не проверено.
-    fn kept_on(&self, shelf: &KeptShelf) -> Option<KeptFile>;
+    /// Лежащий там файл с этим самым падением. Цел ли он, ещё не проверено. Отказ — диск не ответил, и есть ли он там, неизвестно.
+    fn kept_on(&self, shelf: &KeptShelf) -> io::Result<Option<KeptFile>>;
 
     /// Досчитывает и пишет в черновик. `did` — какая доля готова.
     fn record(
@@ -75,20 +85,20 @@ pub trait Bodies {
 pub fn by_the_works() -> Recorder {
     Arc::new(|montage, underway| {
         let kit = underway.kit()?;
-        let bodies = counted(montage, &kit, underway)?;
+        let bodies = match counted(montage, &kit, underway)? {
+            ForFile::Nobody => return Err(nothing_to_count()),
+            ForFile::NotYet(absent) => return Ok(Assembled::NotYet(absent)),
+            ForFile::Whole(bodies) => bodies,
+        };
         // Имени файла без собранных тел не узнать: силуэты картинок видны только расчёту.
         let assembling = bodies.assemble(wakes(underway));
         let assembled = wait_for(&assembling, underway, &mut |_| ())?;
         assembled.map_err(|failure| refusal_of(&failure, Path::new("тела")))?;
-        Ok(Box::new(ByTheWorks(bodies)))
+        Ok(Assembled::Whole(Box::new(ByTheWorks(bodies))))
     })
 }
 
-fn counted(
-    montage: Montage<'_>,
-    kit: &Kit,
-    underway: &Underway<'_>,
-) -> Result<FinalBodies, Refusal> {
+fn counted(montage: Montage<'_>, kit: &Kit, underway: &Underway<'_>) -> Result<ForFile, Refusal> {
     let bodies = bodies_for_file(
         (&kit.gpu, kit.shelves.clone()),
         &kit.physics()?,
@@ -96,7 +106,7 @@ fn counted(
         montage.print,
         underway.stop_flag().as_atomic(),
     );
-    let bodies = bodies.map_err(|error| match error {
+    bodies.map_err(|error| match error {
         AssemblyError::Unheard(EngineError::Cancelled) => left(),
         AssemblyError::Unheard(error) => input::engine_failed(&error),
         AssemblyError::Unreadable(_) => {
@@ -105,8 +115,7 @@ fn counted(
                 .because(reasons::ENGINE_FAILED)
                 .with("why", "unreadable_project")
         }
-    })?;
-    bodies.ok_or_else(nothing_to_count)
+    })
 }
 
 struct ByTheWorks(FinalBodies);
@@ -121,7 +130,7 @@ impl Bodies for ByTheWorks {
         self.0.place_on(shelf)
     }
 
-    fn kept_on(&self, shelf: &KeptShelf) -> Option<KeptFile> {
+    fn kept_on(&self, shelf: &KeptShelf) -> io::Result<Option<KeptFile>> {
         self.0.kept_on(shelf)
     }
 
@@ -199,15 +208,19 @@ pub mod fake {
     use super::*;
     use crate::{
         engine::{
+            mask_making::masks_shown,
             ports::Workshop,
             shelves::Shelves,
             solids::{PaperPhysics, folder_beside},
         },
         model::{
+            ids::ClipId,
             keyframe::{KeyframeParameter, StyleParameter},
+            mask::{ClueSide, MaskObject, MaskOwner, MaskTemplate, ObjectClue, ObjectEdge},
+            media::{MediaKind, MediaSourceSpec, MediaStreams},
             physics::{Physics, PhysicsKnob, PhysicsRole},
-            project::{ClipSpec, FrameEdit, Place as PlaceInProject, TrackKind},
-            settings::FrameAspectPreset,
+            project::{ClipSpec, FrameEdit, MaskEdit, Place as PlaceInProject, Speed, TrackKind},
+            settings::{FrameAspectPreset, FrameSize},
             time::{TICKS_PER_SECOND, Time, TimeRange},
         },
         session::{
@@ -218,13 +231,14 @@ pub mod fake {
     };
     use document::editor::{EditorCommand, PhysicsEdit, Rehearsal};
     use kernel::ProjectTurn;
+    use media_engine::{cutouts::put_film, test_support::range};
     use protocol::VariantId;
     use serde_json::Value;
     use std::{
         collections::HashMap,
         sync::{
             Mutex,
-            atomic::{AtomicBool, AtomicUsize, Ordering},
+            atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         },
     };
 
@@ -238,6 +252,10 @@ pub mod fake {
         is_slow: AtomicBool,
         /// Сколько раз дошли до половины.
         begun: AtomicUsize,
+        /// Чего телам не хватает.
+        absent: Mutex<BTreeSet<Absent>>,
+        /// Какими вышли силуэты.
+        outlines: AtomicU64,
         /// Проверка входов просит одно и то же снова и снова. Написанное забирают с места, чтобы писали заново, и помнят: под одним именем падение одно. `None` — файлы остаются лежать.
         taken: Option<Mutex<HashMap<PathBuf, Vec<u8>>>>,
     }
@@ -245,6 +263,16 @@ pub mod fake {
     impl Paper {
         pub fn waits(&self, is_slow: bool) {
             self.0.is_slow.store(is_slow, Ordering::SeqCst);
+        }
+
+        /// Дальше телам не хватает этого.
+        pub fn lacks(&self, absent: impl IntoIterator<Item = Absent>) {
+            *self.0.absent.lock().unwrap() = absent.into_iter().collect();
+        }
+
+        /// Предметы вырезали заново и чуть иначе: документ об этом молчит.
+        pub fn cuts_anew(&self) {
+            self.0.outlines.fetch_add(1, Ordering::SeqCst);
         }
 
         pub fn begun(&self) -> usize {
@@ -256,10 +284,16 @@ pub mod fake {
             Arc::new(move |montage, _| {
                 let physics = PaperPhysics::of(montage.document, montage.knowledge);
                 let physics = physics.map(|own| own.named(montage.print));
-                Ok(Box::new(OnPaper {
-                    physics: physics.ok_or_else(nothing_to_count)?,
+                let physics = physics.ok_or_else(nothing_to_count)?;
+                let physics = physics.outlined(paper.0.outlines.load(Ordering::SeqCst));
+                let absent = paper.0.absent.lock().unwrap().clone();
+                if !absent.is_empty() {
+                    return Ok(Assembled::NotYet(absent));
+                }
+                Ok(Assembled::Whole(Box::new(OnPaper {
+                    physics,
                     paper: paper.clone(),
-                }))
+                })))
             })
         }
     }
@@ -274,7 +308,7 @@ pub mod fake {
             self.physics.place_on(shelf)
         }
 
-        fn kept_on(&self, shelf: &KeptShelf) -> Option<KeptFile> {
+        fn kept_on(&self, shelf: &KeptShelf) -> io::Result<Option<KeptFile>> {
             self.physics.kept_on(shelf)
         }
 
@@ -408,6 +442,65 @@ pub mod fake {
         let stands = stands.with_physics(Physics::new(PhysicsRole::Obstacle));
         film.add_clip(ground, stands).unwrap();
         film
+    }
+
+    /// Сколько длится монтаж, где пол вырезан.
+    pub const FLOOR_SECONDS: f64 = 3.0;
+
+    fn whole_floor() -> TimeRange {
+        TimeRange::new(Time::ZERO, Time::try_from_secs_f64(FLOOR_SECONDS).unwrap()).unwrap()
+    }
+
+    /// Буква падает на пол, вырезанный из ролика. Кадров ролика никто не читает: форму пола даёт маска.
+    pub fn falling_on_a_cut_out(folder: &TempDir) -> (Project, ClipId) {
+        let mut film = Project::new(Default::default());
+        let letters = film.add_track(TrackKind::Text, "T1");
+        let letter = ClipSpec::text("Буква", "o", whole_floor());
+        let letter = letter.with_physics(Physics::new(PhysicsRole::Solid));
+        film.add_clip(letters, letter).unwrap();
+        let file = folder.file("floor.mp4");
+        std::fs::write(&file, "видео").unwrap();
+        let streams = MediaStreams::only(MediaKind::Video);
+        let length = Time::from_ticks(TICKS_PER_SECOND * 20);
+        let spec = MediaSourceSpec::new("floor.mp4", streams, length)
+            .with_video_frame_size(FrameSize::new(1920, 1080).unwrap())
+            .with_path(file.to_str().unwrap());
+        let media = film.add_source(spec).unwrap();
+        let videos = film.add_track(TrackKind::Video, "V1");
+        let floor = ClipSpec::media("Пол", media, whole_floor(), Time::ZERO, Speed::NORMAL);
+        let floor = floor.with_physics(Physics::new(PhysicsRole::Obstacle));
+        let floor = film.add_clip(videos, floor).unwrap();
+        let object = MaskObject {
+            shown_at: Time::ZERO,
+            frame: Some([0.0, 0.75, 1.0, 1.0]),
+            clues: vec![ObjectClue {
+                at: [0.5, 0.9],
+                side: ClueSide::Object,
+            }],
+            reading: None,
+            edge: ObjectEdge::Soft,
+            fixes: Vec::new(),
+        };
+        let cut_out = MaskEdit::Add {
+            owner: MaskOwner::Clip,
+            template: MaskTemplate::cut_out(object),
+        };
+        film.edit_clip_mask(floor, cut_out).unwrap();
+        (film, floor)
+    }
+
+    /// Кладёт на полку маску пола на этом куске ролика: пол — нижняя четверть кадра. Называют её так же, как назвал бы расчёт.
+    pub fn cuts_floor(film: &Project, shelves: &Shelves, from: f64, until: f64) {
+        let known = Knowledge::default();
+        let shown = masks_shown(film, &known, &Default::default(), &shelves.recipe);
+        let all = shown.unwrap().cutouts;
+        assert!(!all.is_empty());
+        for shown in all {
+            let takes = shown
+                .takes
+                .each(|cutout| cutout.shelf = shelves.cutouts.clone());
+            put_film(&takes, range(from, until), |_, y| y > 0.75).unwrap();
+        }
     }
 
     /// То же падение, но упругость поправлена, сосед назван, у прозрачности есть ключ, а у проекта — второй формат кадра.

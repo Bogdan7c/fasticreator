@@ -409,7 +409,13 @@ fn a_saved_curve_is_worn_by_another_key_and_can_be_deleted() {
     field.type_text("Snappy");
     drop(fields);
     window.settle();
-    window.click("Save");
+    // Нажали и тут же свернули: на полку кривая ложится без единого кадра. Руки полок в живой программе заводят при запуске.
+    window.app().keep_shelves().unwrap();
+    window.click_and_minimize("Save");
+    let list = folder.path().join("config/curves.json");
+    window.wait_while_minimized("кривой на полке", |_| {
+        std::fs::read_to_string(&list).is_ok_and(|kept| kept.contains("Snappy"))
+    });
     window.settle();
     let mut restarted = Window::with_shelves(shelves());
     restarted.settle();

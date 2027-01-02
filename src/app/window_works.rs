@@ -5,7 +5,7 @@
 //!
 //! О конце чужих работ окну рассказывает ядро, и рассказать может дважды или с опозданием. Поэтому столам достаётся только готовое и только из
 //! открытого проекта ([`WindowController::take_done_works`]), а другой дороги к нему нет.
-use super::WindowController;
+use super::{CutShort, WindowController};
 use crate::{
     identity::SystemIdentities,
     model::{identity::IdentitySource as _, ids::ClipId, ids::MediaId},
@@ -30,6 +30,12 @@ pub struct DoneWork {
     pub told: Value,
     /// Ветка, для которой считали. `None` — до проекта ей дела не было.
     pub variant: Option<VariantId>,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Проверка ждёт: сразу после ближайшего «кончилась» окну приходит посторонняя новость.
+    static NEWS_AFTER_AN_END: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Имя новой операции окна. Каждое новое: повторов у окна не бывает.
@@ -140,7 +146,29 @@ impl WindowController {
 
     /// Как дела у просьбы и у работы, которая из неё вышла.
     pub fn work_state(&self, work: &Ticket) -> JobState {
-        self.as_seen(work.state(&self.session, self.link))
+        let state = self.as_seen(work.state(&self.session, self.link));
+        #[cfg(test)]
+        if state.is_over() && NEWS_AFTER_AN_END.replace(false) {
+            self.ear.waker().wake();
+        }
+        state
+    }
+
+    /// Чужие новости приходят когда угодно, и между двумя взглядами одного кадра тоже. Проверке нужен именно такой миг.
+    #[cfg(test)]
+    pub fn brings_news_after_the_next_end(&self) {
+        NEWS_AFTER_AN_END.set(true);
+    }
+
+    /// Та новость ещё не приходила.
+    #[cfg(test)]
+    pub fn still_owes_that_news(&self) -> bool {
+        NEWS_AFTER_AN_END.get()
+    }
+
+    /// Вышло ли у неё. Спрашивают само ядро: окну её итог может быть ещё не виден.
+    pub fn has_done(&self, work: &Ticket) -> bool {
+        matches!(work.state(&self.session, self.link), JobState::Done { .. })
     }
 
     /// Как дела у работы заказа с этим местом.
@@ -175,6 +203,12 @@ impl WindowController {
         let look = |ticket: &Ticket| ticket.look(&self.session, self.link);
         self.wanted
             .awaited(works, self.link.client(), look, name_of)
+    }
+
+    /// Просьбы окна, которые закрытие оборвало бы без следа.
+    pub fn works_cut_short_by_closing(&self, works: &Works) -> Vec<CutShort> {
+        let state_of = |ticket: &Ticket| ticket.state(&self.session, self.link);
+        self.wanted.cut_short_by_closing(works, state_of)
     }
 
     /// Человек нажал Stop в общей полосе. Узнаёт об этом и тот стол, который работу заказал: она кончится отменой.
@@ -284,6 +318,12 @@ impl WindowController {
     #[cfg(test)]
     pub fn holds_works(&self, is_held: bool) {
         self.clerk.holds(is_held);
+    }
+
+    /// О чём окно просило после стольких просьб.
+    #[cfg(test)]
+    pub fn asked_after(&self, times: u64) -> Vec<String> {
+        self.wanted.asked_after(times)
     }
 
     /// Сколько раз окно о чём-нибудь просило.

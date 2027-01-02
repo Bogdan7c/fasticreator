@@ -146,22 +146,11 @@ pub(super) fn started<'scope>(
     hand.spawn_scoped(scope, work).expect("поток обхода")
 }
 
-/// Столько раз берутся за одно место обхода. Работу окна ждут до срока, а диск под чужой нагрузкой отвечает и позже: второй раз окно открывают заново.
-const ATTEMPTS: usize = 2;
-
-/// Обходит одно место. Упало оба раза — место назовут, а остальное обойдут: одно сломанное состояние не должно стоить целого обхода.
-pub(super) fn survive(found: &Mutex<Found>, place: &str, walk: impl Fn()) {
-    let falls = (0..ATTEMPTS).map_while(|_| catch_unwind(AssertUnwindSafe(&walk)).err());
-    let falls = falls.count();
-    if falls == 0 {
-        return;
+/// Обходит одно место. Упало — место назовут, а остальное обойдут: одно сломанное состояние не должно стоить целого обхода.
+pub(super) fn survive(found: &Mutex<Found>, place: &str, walk: impl FnOnce()) {
+    if catch_unwind(AssertUnwindSafe(walk)).is_err() {
+        found.lock().unwrap().fallen.insert(place.to_owned());
     }
-    let mut found = found.lock().unwrap();
-    let list = match falls < ATTEMPTS {
-        true => &mut found.stumbled,
-        false => &mut found.fallen,
-    };
-    list.insert(place.to_owned());
 }
 
 pub(super) struct Explorer<'a> {

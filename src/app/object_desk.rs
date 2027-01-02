@@ -170,7 +170,7 @@ impl EditorApp {
         })
     }
 
-    fn search_under_hand(&mut self, context: &egui::Context) {
+    pub(super) fn search_under_hand(&mut self, context: &egui::Context) {
         if self.is_aiming() {
             return;
         }
@@ -374,7 +374,10 @@ impl EditorApp {
         let Some(shown) = self.controller.document().clip(target.clip) else {
             return;
         };
-        let edit = whose.edit(shown, object);
+        // Край здесь не выбирают: у него своя ручка.
+        let Some(edit) = whose.edit(shown, object, None) else {
+            return;
+        };
         self.objects.asked = None;
         let clip = target.clip;
         let command = EditorCommand::EditClipMask { clip, edit };

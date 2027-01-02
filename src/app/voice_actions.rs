@@ -78,8 +78,15 @@ impl EditorApp {
             folders,
             rules: settings.rules(),
         };
+        if let StartedBy::Program { held, .. } = &begun.started_by {
+            held.is_starting();
+        }
         let run = self.microphone.start(order, cutoff);
         let voice = VoiceRecording::new(run, begun);
+        self.window_teller.desk().listens(voice.light());
+        if let StartedBy::Program { held, .. } = voice.started_by() {
+            held.listens(voice.light());
+        }
         self.state.voice = Some(voice.view());
         self.voice = Some(voice);
     }
@@ -238,6 +245,14 @@ impl EditorApp {
     }
 
     pub(super) fn follow_voice_recording(&mut self, context: &Context) {
+        // Микрофон закрыл уже его собственный поток, осталось разложить сказанное.
+        if self
+            .voice
+            .as_ref()
+            .is_some_and(|voice| voice.started_by().is_stopped())
+        {
+            self.wind_up_voice_recording();
+        }
         if self
             .voice
             .as_ref()

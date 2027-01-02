@@ -1,5 +1,6 @@
 //! Bounded ApplicationHandler из pinned app_shell: startup, resize, compose, submit.
 //! egui-winit переводит ввод один раз; app разрешает close лишь после save/drain.
+use super::closing::{ClosingDeed, ClosingWatch};
 use super::desktop_theme::DesktopTheme;
 use super::wayland_drop::{DroppedPath, WaylandDrop};
 use super::wheel::WheelGesture;
@@ -9,7 +10,7 @@ use super::{
     gpu::{DrawOutcome, Renderer, UiFrame},
 };
 use crate::{
-    app::{EditorApp, Farewell, SightWatch},
+    app::{Closing, EditorApp, Farewell, SightWatch},
     ending::Stop,
     gpu_textures::GpuSession,
     shelves::ShelvesHome,
@@ -35,7 +36,7 @@ use winit::{
     event::WindowEvent,
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy},
     platform::run_on_demand::EventLoopExtRunOnDemand,
-    window::{Window, WindowId},
+    window::{UserAttentionType, Window, WindowId},
 };
 
 /// Просьба к циклу окна из другого потока.
@@ -80,6 +81,11 @@ struct WindowRuntime {
     drop_policy: DroppedFramePolicy,
     /// Закрывает прокрутку, о конце которой система не сообщила.
     wheel: WheelGesture,
+    closing: ClosingWatch,
+    /// Позвали ли человека и откликнулся ли он: на X11 зов сам не гаснет.
+    awaits_person: bool,
+    /// Когда посмотреть, как идёт закрытие.
+    closing_looks_at: Option<Instant>,
     /// Увидел ли человек подпись, без которой микрофон не включают.
     sight: SightWatch<gpu::PresentTicket>,
 }
@@ -171,6 +177,9 @@ impl WindowRuntime {
                 settings.max_consecutive_surface_failures,
             ),
             wheel: WheelGesture::new(settings.wheel_quiet_time),
+            closing: ClosingWatch::default(),
+            awaits_person: false,
+            closing_looks_at: None,
             sight: SightWatch::default(),
         })
     }
@@ -240,17 +249,40 @@ impl WindowRuntime {
 
     /// Ближайший момент, когда циклу событий пора проснуться самому.
     fn next_wake(&self) -> Option<Instant> {
-        [self.repaint_at, self.wheel.closes_at()]
-            .into_iter()
-            .flatten()
-            .min()
+        let wakes = [
+            self.repaint_at,
+            self.wheel.closes_at(),
+            self.closing_looks_at,
+        ];
+        wakes.into_iter().flatten().min()
     }
 
     /// Показывает окно человеку: у него спрашивают то, чего без него не решить.
+    ///
+    /// Развернуть само себя окно на Wayland не вправе: этого нет в протоколе. Там остаётся позвать человека, и панель задач выделяет окно, пока его не откроют.
     fn call_the_person(&mut self) {
-        self.window.set_minimized(false);
-        self.window.focus_window();
+        if !self.window.has_focus() {
+            self.window.set_minimized(false);
+            self.window.focus_window();
+            self.window
+                .request_user_attention(Some(UserAttentionType::Critical));
+            self.awaits_person = true;
+        }
         self.repaint_by(Instant::now());
+    }
+
+    /// Что делать с просьбой закрыть окно. `true` — пора выходить.
+    fn follow_closing(&mut self, editor: &EditorApp, closing: Closing) -> bool {
+        let again = editor.looks_at_closing_in(closing);
+        self.closing_looks_at = again.and_then(|pace| Instant::now().checked_add(pace));
+        match self.closing.follow(closing) {
+            ClosingDeed::Nothing => false,
+            ClosingDeed::CallThePerson => {
+                self.call_the_person();
+                false
+            }
+            ClosingDeed::Exit => true,
+        }
     }
 
     /// Оставляет ближайший из сроков перерисовки.
@@ -350,7 +382,8 @@ impl WindowRuntime {
             DrawOutcome::Queued => {
                 editor.frame_is_queued();
                 if let Some(frame) = self.renderer.accepted() {
-                    self.sight.accepted(frame, editor.unseen_sign());
+                    let sign = editor.unseen_sign(&self.context);
+                    self.sight.accepted(frame, sign);
                 }
                 self.drop_policy.on_submitted();
                 editor.window_reached_screen();
@@ -457,6 +490,14 @@ impl NativeHost {
     }
 }
 
+/// После этого события рука до окна не дотянется: его ушли в другое или убрали с экрана. Сворачивание на Wayland видно только по потере фокуса.
+const fn takes_hand_away(event: &WindowEvent) -> bool {
+    matches!(
+        event,
+        WindowEvent::Focused(false) | WindowEvent::Occluded(true)
+    )
+}
+
 impl ApplicationHandler<Call> for NativeHost {
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
         // Обычный выход: всё, что живёт на соединении окна, закрываем здесь. Выход по ошибке
@@ -518,21 +559,36 @@ impl ApplicationHandler<Call> for NativeHost {
             return;
         }
         let response = runtime.input.on_window_event(&runtime.window, &event);
+        // У свёрнутого окна кадров нет, и панель отпускания кнопки уже не увидит: перетаскивание кончают по самому событию.
+        if takes_hand_away(&event)
+            && let Some(editor) = &mut self.editor
+        {
+            editor.finish_abandoned_drag();
+        }
         if let WindowEvent::MouseWheel { phase, .. } = &event {
             runtime.wheel.on_wheel(*phase, Instant::now());
         }
         match event {
-            WindowEvent::CloseRequested => {
-                // System close проходит через compose/SaveFlow, никогда напрямую exit.
-                runtime
-                    .input
-                    .egui_input_mut()
-                    .viewports
-                    .entry(egui::ViewportId::ROOT)
-                    .or_default()
-                    .events
-                    .push(egui::ViewportEvent::Close);
-                runtime.window.request_redraw();
+            // Решает редактор, и кадра он не ждёт: свёрнутому окну его не дадут.
+            WindowEvent::CloseRequested => match &mut self.editor {
+                Some(editor) => {
+                    let closing = editor.close_is_asked();
+                    runtime.closing.is_asked_again();
+                    if runtime.follow_closing(editor, closing) {
+                        event_loop.exit();
+                    }
+                    runtime.window.request_redraw();
+                }
+                // Редактор так и не появился: беречь нечего.
+                None => event_loop.exit(),
+            },
+            WindowEvent::Focused(true) => {
+                if std::mem::take(&mut runtime.awaits_person) {
+                    runtime.window.request_user_attention(None);
+                }
+                if response.repaint {
+                    runtime.window.request_redraw();
+                }
             }
             // Окно снова видно: пропущенные кадры ждали именно этого.
             WindowEvent::Occluded(false) => runtime.window.request_redraw(),
@@ -562,8 +618,12 @@ impl ApplicationHandler<Call> for NativeHost {
         runtime.follow_file_drop();
         runtime.follow_desktop_theme();
         runtime.close_quiet_wheel();
-        if let Some(editor) = &self.editor {
+        if let Some(editor) = &mut self.editor {
             runtime.follow_microphone(editor);
+            let closing = editor.follow_closing();
+            if runtime.follow_closing(editor, closing) {
+                event_loop.exit();
+            }
         }
         if runtime
             .repaint_at
@@ -577,5 +637,19 @@ impl ApplicationHandler<Call> for NativeHost {
                 .next_wake()
                 .map_or(ControlFlow::Wait, ControlFlow::WaitUntil),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{WindowEvent, takes_hand_away};
+
+    #[test]
+    fn losing_the_window_ends_a_drag_and_coming_back_does_not() {
+        assert!(takes_hand_away(&WindowEvent::Focused(false)));
+        assert!(takes_hand_away(&WindowEvent::Occluded(true)));
+        assert!(!takes_hand_away(&WindowEvent::Focused(true)));
+        assert!(!takes_hand_away(&WindowEvent::Occluded(false)));
+        assert!(!takes_hand_away(&WindowEvent::CloseRequested));
     }
 }

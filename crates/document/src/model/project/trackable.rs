@@ -1,6 +1,8 @@
 //! Поиск предмета на монтаже: на каком клипе его обвели, где эта рамка на картинке файла и какую
 //! часть файла смотреть. И обратно: где найденный предмет в кадре проекта.
-use super::{Clip, ClipMotion, ClipSights, Follower, PictureSpot, Project, sights::ShownPicture};
+use super::{
+    Clip, ClipMotion, ClipSights, Follower, PictureSpot, Project, Track, sights::ShownPicture,
+};
 use crate::model::{
     ids::{ClipId, MediaId, ObjectId},
     knowledge::Knowledge,
@@ -45,6 +47,35 @@ impl TrackFor {
 pub struct DrawnBox {
     pub center: MaskVector,
     pub size: MaskVector,
+}
+
+/// Какой из клипов с одним и тем же видео показывает предмет. Спрашивают здесь и едущие за предметом, и починка пути: показывать его на разных копиях ролика им нельзя.
+pub(super) struct Showing<'a> {
+    /// Клип, на котором предмет показали.
+    shown_on: Option<ClipId>,
+    /// Его дорожка: на ней же стоят и его половины после разреза. Пусто — клипа больше нет, и решает близость.
+    home: Option<&'a Track>,
+}
+
+impl<'a> Showing<'a> {
+    pub(super) fn of(tracks: &'a [Track], object: &TrackedObject) -> Self {
+        let shown_on = object.shown_on();
+        let shows = |track: &&Track| {
+            let own = shown_on.and_then(|clip| track.clip(clip));
+            own.is_some_and(|own| own.media_source() == Some(object.source()))
+        };
+        let home = tracks.iter().find(shows);
+        Self { shown_on, home }
+    }
+
+    /// Меньше — вернее: сам клип, его соседи по дорожке, остальные. Между равными решает тот, кто спросил.
+    pub(super) fn rank(&self, clip: ClipId) -> u8 {
+        match self.home {
+            Some(_) if self.shown_on == Some(clip) => 0,
+            Some(home) if home.clip(clip).is_some() => 1,
+            _ => 2,
+        }
+    }
 }
 
 /// Что и где искать.
@@ -169,18 +200,21 @@ impl Project {
 
     /// Клип, на котором предмет видно рядом с выделенным: он сам или ближайшее по времени видео.
     pub fn host_near(&self, clip: ClipId, object: ObjectId, at: Time) -> Option<&Clip> {
-        let source = self.objects.get(object)?.source();
+        let known = self.objects.get(object)?;
+        let source = known.source();
         let own = self.clip(clip)?;
         if own.media_source() == Some(source) && self.is_trackable(own) {
             return Some(own);
         }
         let others = self.clips_to_track(TrackFor::Follower(Follower::Clip(clip)));
+        let showing = Showing::of(self.tracks(), known);
         others
             .into_iter()
             .filter(|clip| clip.media_source() == Some(source))
             .min_by_key(|clip| {
                 let before = clip.start().ticks() - at.ticks();
-                before.max(at.ticks() - clip.end().ticks() + 1).max(0)
+                let away = before.max(at.ticks() - clip.end().ticks() + 1).max(0);
+                (away, showing.rank(clip.id()))
             })
     }
 

@@ -146,6 +146,11 @@ impl ObjectSearch {
         })
     }
 
+    /// Щёлкнули или обвели, а выбор ещё не забрали.
+    pub const fn is_choosing(&self) -> bool {
+        self.is_picked || self.drawn.is_some()
+    }
+
     /// Искать нечем или кадр не разглядеть: ждать ответа незачем.
     pub const fn give_up(&mut self) {
         self.is_picked = false;

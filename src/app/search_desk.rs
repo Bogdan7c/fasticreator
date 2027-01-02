@@ -38,6 +38,7 @@ pub(super) const NO_FILE: &str = "The file of this clip is missing.";
 const CHANGED_MEANWHILE: &str = "This part of the path has changed meanwhile, so it was left alone. Press Track again to look for it anew.";
 const OTHER_VIDEO: &str = "The file holds another video now, so the tracking has stopped. Press Track here to look for the object in it, from the same box.";
 const FOLLOWER_LEFT: &str = "The object is tracked, but there is nothing to attach to it anymore.";
+const FOLLOWER_CUT: &str = "The object is tracked, but the clip was cut meanwhile, so no part of it follows. Select a part and choose the object in Follow.";
 
 /// Что ищут и ради чего.
 #[derive(Debug, Clone)]
@@ -136,11 +137,15 @@ impl SearchDesk {
 }
 
 impl EditorApp {
-    /// Раз в кадр: заказывает обведённое, обновляет ход поисков и показывает найденное.
-    pub(super) fn follow_searches(&mut self) {
+    /// Заказывает поиск того, что обвели рамкой.
+    pub(super) fn search_drawn_box(&mut self) {
         if let Some((subject, drawn)) = self.state.track_tool.take_drawn() {
             self.search_in_box(subject, drawn);
         }
+    }
+
+    /// Раз в кадр: обновляет ход поисков и показывает найденное.
+    pub(super) fn follow_searches(&mut self) {
         self.stop_undone_drops();
         let version = self.engine_ports.objects().paths().version();
         let has_news = std::mem::replace(&mut self.searches.seen, version) != version;
@@ -319,6 +324,7 @@ impl EditorApp {
         });
         let input = SearchInput::of(place, &Sought::from(&quest.place), quest.called);
         let input = input.on_surface(quest.surface).leading(followed);
+        let input = input.shown_on(quest.place.clip);
         let pursuit = Pursuit {
             variant: seat.variant,
             former: Former::NamedIn(REPEATS),
@@ -352,7 +358,9 @@ impl EditorApp {
             seen_from,
             at: followed.at,
             place: TrackPlace {
-                clip: host.map_or(followed.who.clip(), |spot| spot.clip),
+                clip: (read.shown_on)
+                    .or(host.map(|spot| spot.clip))
+                    .unwrap_or_else(|| followed.who.clip()),
                 source: read.sought.source,
                 drawn_at: read.sought.drawn_at,
                 outline: read.sought.outline,
@@ -441,7 +449,10 @@ impl EditorApp {
             });
         }
         if found.is_attached == Some(false) {
-            self.state.notify(FOLLOWER_LEFT);
+            let document = self.controller.read_near(quest.seen_from);
+            let is_cut = document.is_ok_and(|document| !quest.has_lost_follower(&document));
+            let said = if is_cut { FOLLOWER_CUT } else { FOLLOWER_LEFT };
+            self.state.notify(said);
         }
     }
 
@@ -562,10 +573,8 @@ impl EditorApp {
         let path = known.path().clone();
         let input = TrackAgainInput::of(variant, known.id());
         // Просили найти путь по тому, что в файле теперь: подменят его ещё раз — ищут в самом новом. Поправленный рукой путь служба при этом не тронет.
-        let pursuit = Pursuit {
-            variant,
-            former: Former::NamedIn(REPEATS),
-        };
+        let former = Former::Unnamed;
+        let pursuit = Pursuit { variant, former };
         let work = self.controller.pursue(TRACK_AGAIN, &input, pursuit);
         let number = self.searches.next_number();
         self.await_search(number, work, wish, Some(path));
@@ -602,7 +611,7 @@ impl EditorApp {
 /// Отказала ли служба потому, что путь с тех пор поправили рукой или предмет убрали.
 fn is_left_to_hand(refusal: &Refusal) -> bool {
     let reason = refusal.reason.as_deref();
-    reason == Some(reasons::TRACKING_PATH_CHANGED) || reason == Some(TRACKED_OBJECT_NOT_FOUND)
+    reason == Some(reasons::JOB_TARGET_CHANGED) || reason == Some(TRACKED_OBJECT_NOT_FOUND)
 }
 
 /// Отказала ли служба потому, что в файле уже не то видео.

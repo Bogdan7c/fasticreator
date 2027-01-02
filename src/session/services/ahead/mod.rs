@@ -9,10 +9,12 @@
 //! | [`making`] | Как это делают: одно дело и всё, чего не хватает монтажу |
 //! | [`edges`] | Края кадров: сколько их нужно и что не вышло |
 //! | [`pieces`] | Одно дело: задание помощнику и имя, под которым его помнят |
+//! | [`shelf_news`] | Полку пополнили, свой помощник или экспорт: кому об этом знать |
 //! | [`told`] | Чтения `cache.progress`, `cache.clips` и `cache.frames` |
 //! | [`range`] | Кадры отрезка, о котором попросили |
 //! | [`pace`], [`stopwatch`] | Сколько ждать прибавления деталей |
 //! | [`turns`] | Чья очередь к помощнику кеша и что мешает готовить впрок |
+//! | [`unseen`] | Монтаж, которого окно не показало: его собирают для планов сами |
 //! | [`films`] | Что известно о записи плёнок кеша |
 //! | [`physics`] | Физика файлом: `physics.keep`, `physics.forget`, `physics.move` и чтение `physics.kept` |
 //! | [`helper`] | Помощник кеша: когда ему начинать, когда замереть и когда уйти |
@@ -33,10 +35,12 @@ pub mod pieces;
 pub mod postponed;
 pub mod prepare;
 pub mod range;
+pub mod shelf_news;
 pub mod stopwatch;
 pub mod told;
 pub mod tries;
 pub mod turns;
+pub mod unseen;
 
 use crate::session::works::of_project::{OfProject, Turned};
 use crate::{
@@ -57,8 +61,17 @@ use protocol::{Place, Refusal};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
 };
+use unseen::Assembling;
+
+fn edition_in(replaced: &HashMap<PathBuf, u64>, piece: &pieces::Piece) -> u64 {
+    let times = piece.file().and_then(|file| replaced.get(file));
+    times.copied().unwrap_or_default()
+}
 
 pub(super) fn all() -> Vec<Served> {
     let urgent = turns::Urgent::default();
@@ -126,7 +139,17 @@ pub struct KnownAhead {
     opened: Arc<Mutex<OfProject>>,
     /// Сколько раз переписали каждый файл, пока программа открыта.
     replaced: Arc<Mutex<HashMap<PathBuf, u64>>>,
+    /// Сколько раз на полку приходило то, из чего рисуют кадры файлов.
+    arrivals: Arc<AtomicU64>,
+    /// Кто показывает монтаж планам прямо сейчас.
+    showing: Arc<Mutex<()>>,
 }
+
+/// Право показать планам монтаж: [`KnownAhead::showing`].
+#[must_use]
+pub struct Showing<'a>(
+    #[expect(dead_code, reason = "нужно не значение, а то, что оно живо")] MutexGuard<'a, ()>,
+);
 
 impl KnownAhead {
     fn new(proxies: KnownProxies, frames: KnownFrames) -> Self {
@@ -143,7 +166,14 @@ impl KnownAhead {
             postponed: postponed::Postponed::default(),
             opened: Arc::default(),
             replaced: Arc::default(),
+            arrivals: Arc::default(),
+            showing: Arc::default(),
         }
+    }
+
+    /// Показать планам монтаж вправе один за раз: окно или служба вместо него. Держат ответ, пока не показали всем планам: иначе у одних остался бы монтаж одного, а у других — другого.
+    pub fn showing(&self) -> Showing<'_> {
+        Showing(self.showing.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     /// Открыт этот проект. Планы и неудачи прежнего забывают: его монтаж ничего больше не просит, а причину неудачи могли и устранить. Говорят об этом и окно, раньше чем показать
@@ -158,6 +188,7 @@ impl KnownAhead {
             self.frames.forget_project();
             self.postponed.forget();
             self.physics.forget_project();
+            self.preparing.forget_project();
         }
     }
 
@@ -211,10 +242,34 @@ impl KnownAhead {
 
     /// Под каким именем помнят дело. По переписанному файлу оно другое: прежнее сделали или бросили, а за это ещё не брались.
     fn key_of(&self, piece: &pieces::Piece) -> String {
-        let times = piece
-            .file()
-            .and_then(|file| self.replaced().get(file).copied());
-        times.map_or_else(|| piece.key(), |times| format!("{times}@{}", piece.key()))
+        match self.edition_of(piece) {
+            0 => piece.key(),
+            times => format!("{times}@{}", piece.key()),
+        }
+    }
+
+    /// Которая это версия файла, из которого делают дело: сколько раз его переписали при открытой программе.
+    fn edition_of(&self, piece: &pieces::Piece) -> u64 {
+        edition_in(&self.replaced(), piece)
+    }
+
+    /// Рассказывает о неудаче, если файл дела с тех пор не переписали: к новому она не относится. `edition` — по какой версии работали.
+    fn fails_with(&self, piece: &pieces::Piece, edition: u64, tell: impl FnOnce()) {
+        // Под этим замком версия и меняется, а прежние неудачи забывают сразу после: запоздать с рассказом не выйдет.
+        let replaced = self.replaced();
+        if edition_in(&replaced, piece) == edition {
+            tell();
+        }
+    }
+
+    /// На полку легло то, из чего рисуют кадры файлов.
+    fn has_arrived(&self) {
+        self.arrivals.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// Сколько раз такое было. Число выросло — того, чего не хватало, может уже и хватать.
+    fn arrivals(&self) -> u64 {
+        self.arrivals.load(Ordering::Acquire)
     }
 
     /// С этой полки убрали лишнее: увиденному на ней больше не верят. Неудачи помнят дальше: места от них не убыло. Читает папку.
@@ -257,6 +312,8 @@ pub struct Makers {
     pub judging: Judging,
     pub making: Making,
     pub recorder: Recorder,
+    /// Кто соберёт монтаж, пока окно свёрнуто.
+    pub assembling: Assembling,
 }
 
 impl Makers {
@@ -266,6 +323,7 @@ impl Makers {
             judging: judging_by_helpers(),
             making: Arc::new(|task, helper, minder, say| helper.make(task, minder, say)),
             recorder: physics::recorder::by_the_works(),
+            assembling: unseen::by_the_workshop(),
         }
     }
 }
@@ -277,6 +335,7 @@ pub struct Ahead {
     pub(super) making: Making,
     /// Кто считает физику и пишет её в файл.
     pub(super) recorder: Recorder,
+    pub(super) assembling: Assembling,
     /// Чья папка рядом с проектом и на что он ссылается.
     pub(super) place: Arc<dyn Homestead>,
     /// Как запись в кеш расходится с его очисткой.
@@ -301,11 +360,13 @@ impl Ahead {
             judging,
             making,
             recorder,
+            assembling,
         } = makers;
         Self {
             judging,
             making,
             recorder,
+            assembling,
             place,
             gates: gates.clone(),
             known,

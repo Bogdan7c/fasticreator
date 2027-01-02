@@ -125,3 +125,41 @@ fn a_recording_is_handed_over_to_be_thrown_away() {
     assert!(discard(&path, &sign(), refuses).is_err() && path.exists());
     fs::remove_dir_all(home).unwrap();
 }
+
+/// Возвращённую запись никто не взял: её снова считают незаконченной, и находят её под соседним номером, если прежний занят. Чужой файл под похожим именем не трогают.
+#[test]
+fn only_our_own_recording_is_set_aside() {
+    let home = scratch("set-aside");
+    let restored = restore(&leave_unfinished(&home, 2)).unwrap();
+    assert_eq!(unfinished_in(&home).unwrap(), []);
+    let sound = fs::read(&restored).unwrap();
+    let aside = set_aside(&restored).unwrap();
+    assert_eq!(aside, home.join("Voice 1 (unfinished).wav"));
+    assert!(!restored.exists());
+    assert_eq!(fs::read(&aside).unwrap(), sound);
+    let found = unfinished_in(&home).unwrap();
+    assert_eq!((found.len(), &found[0].path), (1, &aside));
+    assert_eq!(
+        set_aside(&aside).unwrap(),
+        aside,
+        "второй раз менять нечего"
+    );
+
+    // Пока её не было, рабочее имя заняла другая.
+    let restored = restore(&aside).unwrap();
+    let other = leave_unfinished(&home, 1);
+    assert_eq!(
+        set_aside(&restored).unwrap(),
+        home.join("Voice 2 (unfinished).wav")
+    );
+    assert!(other.exists());
+
+    let foreign = home.join("Voice 7.wav");
+    fs::write(&foreign, [1; 90]).unwrap();
+    let named_otherwise = home.join("Interview.wav");
+    fs::write(&named_otherwise, wav::header(8000, 0)).unwrap();
+    for file in [&foreign, &named_otherwise] {
+        assert!(set_aside(file).is_err() && file.exists());
+    }
+    fs::remove_dir_all(home).unwrap();
+}

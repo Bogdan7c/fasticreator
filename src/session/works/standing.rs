@@ -130,7 +130,7 @@ impl Watch {
             self.ask_all(&host);
             drop(host);
             std::thread::sleep((began.elapsed() * RESTS).min(RESTS_AT_MOST));
-            ear.wait_for_news(ASLEEP);
+            ear.wait_for_news(memory.attention.sleeps_for(ASLEEP));
         }
     }
 

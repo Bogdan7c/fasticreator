@@ -70,6 +70,12 @@ pub(in crate::app) fn titled() -> (Window, ClipId) {
 }
 
 pub(in crate::app) fn drag(window: &mut Window, from: Pos2, by: Vec2) {
+    drag_and_minimize(window, from, by);
+    window.settle();
+}
+
+/// То же перетаскивание, но последний его кадр — тот, где отпустили кнопку.
+fn drag_and_minimize(window: &mut Window, from: Pos2, by: Vec2) {
     let button = |window: &mut Window, pos, pressed| {
         window.harness.event(Event::PointerButton {
             pos,
@@ -87,7 +93,6 @@ pub(in crate::app) fn drag(window: &mut Window, from: Pos2, by: Vec2) {
         window.harness.step();
     }
     button(window, from + by, false);
-    window.settle();
 }
 
 pub(in crate::app) const NOTHING: &str = "Nothing";
@@ -219,6 +224,19 @@ fn title_x(window: &Window, title: ClipId, at: f64) -> f32 {
     title.shown_style_at(seconds(at), &sights).pos_x
 }
 
+/// Рамку отпустили и тут же свернули окно: поиск заказан тем же кадром.
+#[test]
+fn a_box_drawn_by_the_last_frame_is_searched() {
+    let (mut window, _) = opened();
+    window.click("Track an object");
+    let frame = window.harness.get_by_label("Object on the frame").rect();
+    let size = Vec2::new(80.0, 40.0);
+    drag_and_minimize(&mut window, frame.center() - size / 2.0, size);
+    window.wait_while_minimized("заказа поиска", |app| {
+        !app.fake_tracker.state().orders.is_empty()
+    });
+}
+
 #[test]
 fn an_object_is_boxed_searched_and_becomes_one_undo() {
     let (mut window, clip) = opened();
@@ -301,6 +319,33 @@ fn a_title_is_attached_to_an_object_boxed_on_the_video_under_it() {
         objects(&window).is_empty(),
         "предмет и привязка — одна отмена"
     );
+}
+
+/// Пока искали предмет для титра, титр разрезали. Одной половине путь не отдают, иначе другая молча осталась бы стоять: предмет найден, не едет ни одна, и человеку сказано, что делать.
+#[test]
+fn a_title_cut_during_the_search_is_not_half_attached() {
+    let (mut window, title) = titled();
+    choose(&mut window, NOTHING, "Track an object…");
+    draw_box(&mut window);
+    window
+        .app()
+        .apply_command(crate::editor::EditorCommand::SplitClips {
+            clips: vec![title],
+            at: seconds(3.0),
+            links: crate::model::project::LinkPolicy::IgnoreLinks,
+        });
+    finish(&mut window);
+    assert_eq!(objects(&window).len(), 1);
+    let titles = window.clips(TrackKind::Text);
+    assert_eq!(titles.len(), 2);
+    assert!(titles.iter().all(|clip| clip.follow().is_none()));
+    let said = window.app().state.last_notice.clone().unwrap();
+    assert!(said.contains("the clip was cut meanwhile"), "{said}");
+    // Показывали на видео под титром: за этой его копией и поедут.
+    let video = window.video(0);
+    let object = objects(&window)[0].0;
+    let objects = window.app().document().tracked_objects();
+    assert_eq!(objects.get(object).unwrap().shown_on(), Some(video));
 }
 
 #[test]

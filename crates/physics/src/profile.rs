@@ -59,6 +59,12 @@ impl Profile {
         }
     }
 
+    /// Такая же форма, но середина у неё на предмете вот здесь.
+    #[must_use]
+    pub const fn standing_at(self, middle: [f32; 2]) -> Self {
+        Self { middle, ..self }
+    }
+
     pub fn numbers(&self) -> [f32; Self::LENGTH] {
         let mut numbers = [0.0; Self::LENGTH];
         let own = self.reach.iter().chain(&self.spread).chain(&self.middle);
@@ -81,8 +87,13 @@ impl Profile {
         own
     }
 
+    /// Где середина стоит на самом предмете.
+    pub const fn middle(&self) -> [f32; 2] {
+        self.middle
+    }
+
     /// Самое дальнее, докуда форма достаёт.
-    fn size(&self) -> f32 {
+    pub fn size(&self) -> f32 {
         self.reach.iter().copied().fold(0.0, f32::max)
     }
 

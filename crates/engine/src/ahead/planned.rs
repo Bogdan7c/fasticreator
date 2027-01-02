@@ -52,6 +52,8 @@ struct Kept<P: Planning> {
     /// О чём спросило окно. `None` — монтажа на экране нет.
     asked: Option<P::Question>,
     plan: Arc<P::Plan>,
+    /// На какой вопрос окна он отвечает.
+    answers: Option<P::Question>,
     calls: Vec<Wake>,
     /// Пока его держат, поток планов окну не отвечает: проверка застаёт пересчёт посередине не по везению.
     #[cfg(any(test, feature = "test-support"))]
@@ -78,6 +80,7 @@ impl<P: Planning> Planned<P> {
             fresh: Arc::new(fresh),
             asked: None,
             plan: Arc::default(),
+            answers: None,
             calls: Vec::new(),
             #[cfg(any(test, feature = "test-support"))]
             gate: Arc::default(),
@@ -115,6 +118,21 @@ impl<P: Planning> Planned<P> {
     /// Последний составленный план, о каком бы монтаже ни спрашивали.
     pub fn plan(&self) -> Arc<P::Plan> {
         Arc::clone(&self.kept().plan)
+    }
+
+    /// О том ли монтаже последний план, который на экране. Пока считают новый, план ещё о прежнем, и за нынешний его не выдают. Экрана нет — спорить не с кем.
+    pub fn is_of_shown(&self) -> bool {
+        let kept = self.kept();
+        let asked = kept.asked.as_ref();
+        asked.is_none_or(|asked| {
+            let answered = kept.answers.as_ref();
+            answered.is_some_and(|answered| P::is_about(asked, answered))
+        })
+    }
+
+    /// На какой вопрос отвечает последний план, который на экране. `None` — ни на какой ещё.
+    pub fn answered(&self) -> Option<P::Question> {
+        self.kept().answers.clone()
     }
 
     /// План монтажа на экране, если его уже досчитали. За новое берутся только по такому: в прежнем стоит и то, что с тех пор сделали.
@@ -190,7 +208,7 @@ impl<P: Planning> Planned<P> {
     /// Открыли другой проект: прежний монтаж ничего больше не просит.
     pub fn forget(&self) {
         let mut kept = self.kept();
-        kept.asked = None;
+        (kept.asked, kept.answers) = (None, None);
         kept.plan = Arc::default();
     }
 
@@ -294,6 +312,9 @@ fn answer_the_window<P: Planning>(planning: &mut P, kept: &Mutex<Kept<P>>, heard
         };
         if !is_about_shown {
             return;
+        }
+        if plan.is_some() {
+            kept.answers = question;
         }
         let plan = plan.filter(|plan| *kept.plan != *plan);
         // О мелочи, которая плана не изменила, рассказывать нечего.

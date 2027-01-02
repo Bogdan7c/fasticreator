@@ -18,6 +18,7 @@ use crate::{
     model::{knowledge::Knowledge, project::Project},
     session::works::{
         craft::{About, Asking, Craft, Described, Inputs, Made, Ordered, SignsOfLife},
+        tools::Memory,
         underway::Underway,
     },
 };
@@ -78,6 +79,9 @@ impl Craft for Try {
         Ok(beside_projects(errand, Priority::Interactive))
     }
 
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &Memory, _: &Refusal) {}
+
     fn inputs(&self, _: &TryErrand, _: &Project, _: &Knowledge) -> Inputs {
         Inputs::none("итог зависит от кодера и видеокарты, а не от проекта")
     }
@@ -90,6 +94,11 @@ impl Craft for Try {
         let task = CacheTask::Check {
             recipe: recipe.clone(),
         };
+        // Ответ на диске — только от этой самой пробы. Не убрать прежнего — не отличить и нынешнего.
+        recipe_check::forget().map_err(|error| {
+            eprintln!("Прежний ответ пробы не убрать: {error}");
+            trial_broke(&EngineRefusal::NotWritten.into())
+        })?;
         let mut say = |done| underway.report_in_loop(done);
         let mut helper = Helper::default();
         let made = helper::make(underway, &mut helper, &task, Pace::ASKED, &(), &mut say)?;

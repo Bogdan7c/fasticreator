@@ -17,7 +17,7 @@ use std::{
     process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
-        mpsc::{Receiver, Sender, channel},
+        mpsc::{Receiver, Sender, TryRecvError, channel},
     },
     time::{Duration, Instant},
 };
@@ -96,6 +96,8 @@ impl ExportRunner for HelperProcess {
             events,
             cancel_patience: self.cancel_patience,
             kill_at: None,
+            is_over: false,
+            orphaned: None,
         }))
     }
 }
@@ -173,6 +175,39 @@ struct HelperRun {
     events: Receiver<RunEvent>,
     cancel_patience: Duration,
     kill_at: Option<Instant>,
+    /// Последнее слово о работе уже отдано: закрытый канал после него — обычный конец следящего потока.
+    is_over: bool,
+    /// Итог, который скажем сами, когда помощник выйдет: следящий поток умер, не сказав своего.
+    orphaned: Option<RunEvent>,
+}
+
+impl HelperRun {
+    /// Канал событий закрыт. Если итога так и не было, ждать его больше не от кого: помощника просят уйти (закрытый канал к нему), не ушедшего добивают, и только тогда называют итог —
+    /// следующему экспорту нужна та же видеокарта.
+    fn end_without_a_watcher(&mut self) -> Option<RunEvent> {
+        if self.is_over {
+            return None;
+        }
+        // Решается один раз и до нашей собственной отмены: просил ли остановиться тот, кто заказывал.
+        let is_cancelled = self.link.is_cancelled();
+        let verdict = self.orphaned.get_or_insert_with(|| {
+            if is_cancelled {
+                return RunEvent::Cancelled;
+            }
+            let reason =
+                "The editor lost contact with the exporter. Check whether the file was written.";
+            RunEvent::Failed(reason.to_owned().into())
+        });
+        let verdict = verdict.clone();
+        self.cancel_within(self.cancel_patience);
+        // Ошибка ожидания значит, что следить уже не за кем.
+        let is_running = matches!(lock(&self.link.child).try_wait(), Ok(None));
+        if is_running {
+            return None;
+        }
+        self.is_over = true;
+        Some(verdict)
+    }
 }
 
 impl ExportRun for HelperRun {
@@ -184,7 +219,14 @@ impl ExportRun for HelperRun {
                 eprintln!("export: помощник не остановлен: {error}");
             }
         }
-        self.events.try_recv().ok()
+        match self.events.try_recv() {
+            Ok(event) => {
+                self.is_over |= event.is_last();
+                Some(event)
+            }
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => self.end_without_a_watcher(),
+        }
     }
 
     fn cancel(&mut self) {
@@ -236,6 +278,7 @@ impl Watch {
                 Ok(HelperMessage::Draft(told)) => draft = self.find(told),
                 Ok(HelperMessage::Unimproved(clips)) => self.report(RunEvent::Unimproved(clips)),
                 Ok(HelperMessage::ReadyToPlace) => self.report(RunEvent::ReadyToPlace),
+                Ok(HelperMessage::Shelved(own)) => self.report(RunEvent::Shelved(own)),
                 Ok(message) => {
                     last = Some(message);
                     break;
@@ -255,6 +298,7 @@ impl Watch {
                 HelperMessage::Progress(_)
                 | HelperMessage::Draft(_)
                 | HelperMessage::Unimproved(_)
+                | HelperMessage::Shelved(_)
                 | HelperMessage::ReadyToPlace
                 | HelperMessage::Skipped(_)
                 | HelperMessage::Rests(_),

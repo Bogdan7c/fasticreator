@@ -1,7 +1,17 @@
 //! Просьбы, которые остаются в силе: вход поменяли посреди работы, и её делают заново, хотя за ней никто не смотрит.
 use super::{
     early::{Customer, DRAW, until},
+    track_again::led,
     *,
+};
+use crate::{
+    model::{
+        ids::ClipId,
+        media::MediaKind,
+        project::{ClipSpec, MediaPlace, NewTrackPlace, Speed, TrackingEdit},
+        time::TimeRange,
+    },
+    session::services::objects::search::SEARCH,
 };
 use protocol::VariantId;
 
@@ -9,6 +19,8 @@ use protocol::VariantId;
 const CALM: Duration = Duration::from_millis(250);
 /// За это время повтор обязан был бы начаться.
 const LONG_ENOUGH: Duration = Duration::from_millis(700);
+/// Названный срок повтора — три секунды. Столько ждут с запасом на занятую машину.
+const WELL_PAST_PATIENCE: Duration = Duration::from_secs(30);
 
 const IN_MAIN: Pursuit = Pursuit {
     variant: VariantId::MAIN,
@@ -32,11 +44,36 @@ impl Customer<'_> {
     }
 }
 
+/// Номер работы, которая стоит за билетом: служба берётся за дело раньше, чем он его узнаёт.
+fn placed_job(ticket: &Ticket) -> JobId {
+    until("номера работы", || ticket.job().is_some());
+    ticket.job().unwrap()
+}
+
 fn louder(bench: &Bench, db: f64) {
     bench.person(EditorCommand::SetTrackState {
         track: bench.track,
         state: TrackState::Volume(Volume::from_db(db)),
     });
+}
+
+/// Двигает ровность голоса. Ответ — клип, на котором он звучит.
+fn evens(bench: &Bench, percent: f32) -> ClipId {
+    let document = bench.document();
+    let voice = &document.track(bench.track).unwrap().clips()[0];
+    let care = voice.voice_care().with_evenness(percent);
+    let clip = voice.id();
+    bench.person(EditorCommand::SetClipVoiceCare { clip, care });
+    clip
+}
+
+/// Правит сам монтаж: на новой дорожке звучит ещё один клип. Общая громкость от этого другая, а ползунков никто не трогал.
+fn adds_a_clip(bench: &Bench) {
+    let range = TimeRange::new(Time::ZERO, Time::try_from_secs_f64(12.0).unwrap()).unwrap();
+    let (stream, speed) = (MediaKind::Audio, Speed::NORMAL);
+    let spec = ClipSpec::media_stream("more", bench.media, stream, range, Time::ZERO, speed);
+    let place = MediaPlace::NewTrack(NewTrackPlace::Bottom);
+    bench.person(EditorCommand::InsertMedia { spec, place });
 }
 
 /// Громкость дорожки поменяли, пока служба работала. Дело делают заново, билет всё это время один, и кончается он удачей. Обычная просьба, как и просьба чужой программы, кончилась бы
@@ -47,7 +84,7 @@ fn the_same_is_asked_again_about_the_present_montage() {
     let customer = Customer::of(&bench);
     let pursued = customer.stands_on(DRAW, json!({}));
     bench.draws.wait_for_work();
-    let first = pursued.job().unwrap();
+    let first = placed_job(&pursued);
     louder(&bench, -3.0);
     bench.draws.open();
     until("конца первой", || {
@@ -70,7 +107,7 @@ fn what_comes_out_is_about_the_montage_of_now() {
     bench.host.refuse_edits(NoEdits::Ending);
     let pursued = customer.stands_on(balance::BALANCE, podcast());
     until("работы", || pursued.is_placed());
-    louder(&bench, -12.0);
+    adds_a_clip(&bench);
     bench.host.accept_edits(NoEdits::Ending);
     let before = bench.host.revision().0;
     let end = customer.end_without_a_slip(&pursued);
@@ -78,10 +115,124 @@ fn what_comes_out_is_about_the_montage_of_now() {
     assert_eq!(bench.host.revision().0, before + 1);
 
     let afresh = Bench::new();
-    louder(&afresh, -12.0);
+    adds_a_clip(&afresh);
     let job = afresh.orders(afresh.owner, balance::BALANCE, podcast());
     afresh.ended(job);
     assert!((bench.master() - afresh.master()).abs() < 1e-9);
+    let plain = Bench::new();
+    let job = plain.orders(plain.owner, balance::BALANCE, podcast());
+    plain.ended(job);
+    assert!((bench.master() - plain.master()).abs() > 1.0, "о прежнем");
+}
+
+/// Остаться в силе — значит посчитать заново, а не переписать то, что решили позже. Добавили клип — баланс ждут уже для нового монтажа, и громкости новой дорожки никто ещё не решал. А общий выход
+/// или дорожку, которые он ставит, поставили рукой — повтора нет, сколько бы их ни было до того, ничего не меняется, и отказ называет, что именно. Вернули на место — это тоже решение.
+#[test]
+fn what_a_hand_has_set_since_is_never_written_over() {
+    let cases = [
+        ("output", -7.0),
+        ("track", -12.0),
+        ("track", 0.0),
+        ("clip", 40.0),
+        ("clip", 0.0),
+    ];
+    for (what, value) in cases {
+        let bench = Bench::new();
+        match what {
+            "track" => louder(&bench, -3.0),
+            "clip" => drop(evens(&bench, 70.0)),
+            _ => {}
+        }
+        let customer = Customer::of(&bench);
+        bench.host.refuse_edits(NoEdits::Ending);
+        let pursued = customer.stands_on(balance::BALANCE, podcast());
+        until("работы", || pursued.is_placed());
+        let first = pursued.job();
+        adds_a_clip(&bench);
+        until("повтора", || {
+            pursued.is_placed() && pursued.job() != first
+        });
+        let changed = match what {
+            "track" => {
+                louder(&bench, value);
+                format!("track:{}", bench.track.value())
+            }
+            "clip" => format!("clip:{}", evens(&bench, value as f32).value()),
+            _ => {
+                let document = bench.document();
+                let before = document.project_settings();
+                let audio = before.audio().with_master(Volume::from_db(value));
+                let edits = before.with_audio(audio).edits_since(before);
+                bench.person(EditorCommand::EditProjectSettings { edits });
+                what.to_owned()
+            }
+        };
+        let by_hand = bench.document();
+        bench.host.accept_edits(NoEdits::Ending);
+        let JobState::Failed { refusal } = customer.end_without_a_slip(&pursued) else {
+            panic!("{what}, {value}: переписали поставленное рукой");
+        };
+        assert_eq!(reason(&refusal), "job.target_changed");
+        assert_eq!(refusal.details["changed"], json!([changed]));
+        assert!(bench.document() == by_hand, "{what}, {value}");
+    }
+}
+
+/// Пока искали предмет, за которым поедет титр, титр привязали рукой к другому. Это сделали позже: титр остаётся при своей привязке, а лишнего предмета в проекте нет. Так же и чужой программе:
+/// её работа кончается `outdated`, ничего не тронув.
+#[test]
+fn a_title_tied_by_hand_meanwhile_keeps_its_tie() {
+    for is_program in [false, true] {
+        let (street, _) = led();
+        let title = street.title;
+        let tie = |follow| {
+            let clip = title;
+            let seen_at = Time::ZERO;
+            street
+                .bench
+                .person(EditorCommand::EditTracking(TrackingEdit::Follow {
+                    clip,
+                    follow,
+                    seen_at,
+                }));
+        };
+        let tied_to = || {
+            *street
+                .bench
+                .document()
+                .clip(title)
+                .unwrap()
+                .follow()
+                .unwrap()
+        };
+        let by_hand = tied_to();
+        tie(None);
+        let customer = Customer::of(&street.bench);
+        street.bench.host.refuse_edits(NoEdits::Ending);
+        let pursued = if is_program {
+            let job = street.searches(street.leading_title());
+            Ticket::of_tests(Some(job))
+        } else {
+            let pursued = customer.stands_on(SEARCH, street.leading_title());
+            until("поиска", || !street.orders().is_empty());
+            pursued
+        };
+        street.finds(240, Some(Ok(())));
+        // Найденное ждёт, пока разрешат править.
+        until("найденного", || street.orders().is_empty());
+        tie(Some(by_hand));
+        street.bench.host.accept_edits(NoEdits::Ending);
+        match customer.end(&pursued) {
+            JobState::Failed { refusal } if !is_program => {
+                assert_eq!(reason(&refusal), "job.target_changed");
+                assert_eq!(refusal.details["changed"], json!(["follow"]));
+            }
+            JobState::Outdated if is_program => {}
+            end => panic!("{is_program}: {end:?}"),
+        }
+        assert_eq!(tied_to(), by_hand);
+        assert_eq!(street.objects().len(), 1, "{is_program}");
+    }
 }
 
 /// Человек тянет ползунок: на каждый его шаг просить заново незачем. Отпустил — просят один раз.
@@ -122,6 +273,35 @@ fn drags_without_a_stop() -> bool {
     is_steady
 }
 
+/// Постороннее правят без перерыва, чаще, чем длится покой: другая программа ставит метки. Устаревшую работу всё равно делают заново — её откладывают не дольше названного
+/// срока, — и итог ложится, не дожидаясь, пока метки перестанут ставить.
+#[test]
+fn edits_without_a_pause_do_not_put_the_repeat_off_forever() {
+    let bench = Bench::new();
+    let customer = Customer::of(&bench);
+    let pursued = customer.stands_on(DRAW, json!({}));
+    bench.draws.wait_for_work();
+    let first = placed_job(&pursued);
+    louder(&bench, -3.0);
+    let mut milliseconds = 0;
+    let mut marks = || {
+        milliseconds += 40;
+        let at = Time::try_from_secs_f64(f64::from(milliseconds) / 1_000.0).unwrap();
+        bench.person(EditorCommand::AddMarker { at });
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    marks();
+    bench.draws.open();
+    let until_then = Instant::now() + WELL_PAST_PATIENCE;
+    while !customer.state(&pursued).is_over() {
+        assert!(Instant::now() < until_then, "повтора так и не было");
+        marks();
+    }
+    let end = customer.state(&pursued);
+    assert!(matches!(end, JobState::Done { .. }), "{end:?}");
+    assert_ne!(pursued.job(), Some(first));
+}
+
 /// Передумали между попытками или открыли другой проект: повтора не будет, и просьба говорит почему.
 #[test]
 fn nothing_is_repeated_when_there_is_no_more_need() {
@@ -130,7 +310,7 @@ fn nothing_is_repeated_when_there_is_no_more_need() {
         let customer = Customer::of(&bench);
         let pursued = customer.stands_on(DRAW, json!({}));
         bench.draws.wait_for_work();
-        let first = pursued.job().unwrap();
+        let first = placed_job(&pursued);
         louder(&bench, -3.0);
         bench.draws.open();
         until("конца первой", || {
@@ -169,9 +349,9 @@ fn it_is_repeated_about_its_own_variant_and_ends_with_it() {
         let pursued = Pursuit { variant, ..IN_MAIN };
         let pursued = customer.clerk.pursue(action, pursued);
         until("работы", || pursued.is_placed());
-        let first = pursued.job().unwrap();
+        let first = placed_job(&pursued);
         bench.goes_to(variant);
-        louder(&bench, -12.0);
+        adds_a_clip(&bench);
         bench.goes_to(VariantId::MAIN);
         bench.host.accept_edits(NoEdits::Ending);
         until("конца первой", || {

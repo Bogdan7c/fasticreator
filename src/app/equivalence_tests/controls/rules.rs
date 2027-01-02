@@ -153,7 +153,6 @@ fn what_was_skipped_is_counted() {
 /// Упавшее место обход не останавливает, поэтому о нём говорят здесь.
 #[test]
 fn the_walk_falls_nowhere() {
-    println!("обошлось со второго раза: {:?}", FOUND.stumbled);
     assert!(FOUND.fallen.is_empty(), "{:?}", FOUND.fallen);
 }
 

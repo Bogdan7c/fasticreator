@@ -7,7 +7,7 @@
 //! больше не смотрят.
 use super::{
     super::{
-        firsts::{First, Firsts},
+        firsts::{First, Firsts, Stood},
         footage::{Footage, Witnessed, print_of},
         masks::showing::{clue_at, shown},
         search::{Followed, SearchInput, Subject},
@@ -23,10 +23,10 @@ use crate::{
     editor::{DocumentChange, EditorCommand},
     engine::{laid_area, models::chosen, object_tracking::Sought, ports::input},
     model::{
-        ids::{ClipId, EffectId, MaskId},
+        ids::{ClipId, EffectId, MaskId, MediaId},
         knowledge::Knowledge,
         mask::{ClueSide, MaskOwner, MaskTemplate, MaskVector},
-        project::{ClipContent, Follower, MaskEdit, PictureSpot, Place, Project, TrackFor},
+        project::{Clip, ClipContent, Follower, MaskEdit, PictureSpot, Place, Project, TrackFor},
         time::Time,
         tracking::WhenHidden,
     },
@@ -35,19 +35,24 @@ use crate::{
             About, Asking, Craft, Described, Edit, Inputs, Made, Occupation, Ordered, PriorEdit,
             SignsOfLife,
         },
+        tools::Memory,
         underway::{Underway, left},
     },
 };
+use document::file_stamp::ContentMark;
 use kernel::{WhileInHand, reasons};
 use media_engine::cutouts::{Clue, Hint, Side};
 use model_store::Model;
 use operations::{
     Fault,
-    reasons::{CLIP_NOT_FOUND, EFFECT_NOT_FOUND, TRACK_LOCKED, VALUE_OUT_OF_RANGE},
+    reasons::{
+        CLIP_NOT_FOUND, EFFECT_NOT_FOUND, FOLLOW_REJECTED, TRACK_LOCKED, VALUE_OUT_OF_RANGE,
+    },
     wire::{
         Around, Wire as _,
         amounts::FramePoint,
         ids::{Numbered as _, Ref},
+        media::ContentMark as WireMark,
         time::Moment,
         tracking as wire,
     },
@@ -56,7 +61,10 @@ use protocol::{ActsOn, HistoryEffect, OperationId, Refusal, RefusalCode, Right, 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, json};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::{
+    path::Path,
+    sync::{Arc, Mutex, PoisonError},
+};
 
 pub const ATTACH: &str = "tracking.attach";
 
@@ -90,6 +98,12 @@ pub enum Stance {
 #[serde(deny_unknown_fields)]
 pub struct Seen {
     subject: Subject,
+    /// Файл, на картинке которого это увидели.
+    media: Ref<MediaId>,
+    /// Какой его кадр смотрели. Под точкой теперь другой файл или другой кадр — найденному не верят и смотрят заново.
+    moment: Moment,
+    /// Каким тогда было содержимое файла: `content` из чтения медиа. Ещё не известно — не присылайте `seen` вовсе: неизвестный файл за прежний не считают.
+    content: WireMark,
     /// Углы на картинке файла, в долях её ширины от середины.
     corners: wire::Corners,
     /// Какое из прочтений сети это было. Нужно, только чтобы вырезать по предмету эффект.
@@ -196,7 +210,7 @@ pub struct Aimed {
     pub at: Time,
     pub point: MaskVector,
     pub to: Wished,
-    pub seen: Option<Target>,
+    pub seen: Option<(Target, SeenOn)>,
     pub stance: Option<Stance>,
     pub completes: Option<PriorEdit>,
 }
@@ -214,8 +228,11 @@ impl AttachInput {
             at: Moment::write(&aimed.at),
             point: FramePoint::write(&aimed.point),
             to: aimed.to,
-            seen: aimed.seen.map(|own| Seen {
+            seen: aimed.seen.map(|(own, on)| Seen {
                 subject: own.subject,
+                media: Ref::write(&on.source),
+                moment: Moment::write(&on.moment),
+                content: WireMark::write(&on.content),
                 corners: wire::Corners::write(&own.on_picture),
                 reading: own.reading,
             }),
@@ -223,6 +240,33 @@ impl AttachInput {
             completes: aimed.completes,
             repeats: None,
         }
+    }
+}
+
+/// Картинка, на которой увидели цель.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SeenOn {
+    source: MediaId,
+    /// Кадр файла.
+    moment: Time,
+    /// Содержимое файла.
+    content: ContentMark,
+}
+
+impl SeenOn {
+    /// Та, что под точкой в этом документе. `None` — каким файл был, ещё не узнали: сказать потом, тот ли он, будет нельзя.
+    pub fn under(document: &Project, spot: &PictureSpot) -> Option<Self> {
+        let source = document.media_source(spot.source)?;
+        Some(Self {
+            source: spot.source,
+            moment: spot.moment,
+            content: source.content_mark()?,
+        })
+    }
+
+    /// Лежит ли в файле то самое содержимое. Проект подмены на диске не замечает. Диск молчит — это не «да»: посмотрят заново, и почему файл не открылся, скажет тот, кто его откроет. Ходит на диск.
+    fn is_in(&self, file: &Path) -> bool {
+        self.content.is_in(file) == Some(true)
     }
 }
 
@@ -275,15 +319,19 @@ pub struct AttachErrand {
     at: Time,
     point: MaskVector,
     to: Wished,
-    seen: Option<Target>,
+    /// Что под точкой, и где это увидели. `None` — на кадр ещё предстоит посмотреть.
+    seen: Option<(Target, SeenOn)>,
+    /// Как встать. Не сказано — решает содержимое клипа.
     stance: Option<Stance>,
+    /// Клип тем временем поставили рукой: он остаётся там, а за целью едет оттуда.
+    keeps_place: bool,
     completes: Option<PriorEdit>,
     spot: PictureSpot,
     still: Still,
     networks: Networks,
 }
 
-pub(in super::super) struct AttachDropped(pub Firsts<First>);
+pub(in super::super) struct AttachDropped(pub Firsts);
 
 /// Под точкой ничего нет.
 fn nothing_here(to: Wished) -> Refusal {
@@ -314,6 +362,7 @@ impl Craft for AttachDropped {
                 EFFECT_NOT_FOUND,
                 VALUE_OUT_OF_RANGE,
                 TRACK_LOCKED,
+                FOLLOW_REJECTED,
                 reasons::TRACKING_CLIP_CUT,
                 operations::reasons::MEDIA_HAS_NO_PICTURE,
                 reasons::TRACKING_NOTHING_HERE,
@@ -367,25 +416,46 @@ impl Craft for AttachDropped {
         let point = input::field(input.point, &around, "point")?;
         let seen = input.seen.map(|own| {
             let on_picture = input::field(own.corners, &around, "seen.corners")?;
-            Ok::<_, Refusal>(Target {
+            let target = Target {
                 subject: own.subject,
                 on_picture,
                 reading: own.reading,
-            })
+            };
+            let on = SeenOn {
+                source: input::field(own.media, &around, "seen.media")?,
+                moment: input::field(own.moment, &around, "seen.moment")?,
+                content: input::field(own.content, &around, "seen.content")?,
+            };
+            Ok::<_, Refusal>((target, on))
         });
+        let seen = seen.transpose()?;
         let spot = dropped.spot_under(&document, (at, point), &frozen.knowledge);
         let spot = spot.ok_or_else(|| nothing_here(input.to).in_field("at"))?;
+        if effect_of(dropped).is_none() {
+            // Отказала бы в этом и вторая работа, но клип к тому времени уже стоял бы на новом месте.
+            let may_follow = document.may_follow(clip, spot.source);
+            may_follow.map_err(|_| {
+                let refusal = Refusal::new(RefusalCode::NotAllowedHere);
+                refusal.because(FOLLOW_REJECTED).in_field("clip")
+            })?;
+        }
         let still = Still::of(&frozen.document, (spot.source, spot.moment), "at")?;
+        // Под точкой уже другая картинка — цель на ней ищут заново: прежняя осталась на прежней.
+        let under = SeenOn::under(&frozen.document, &spot);
+        let seen = seen.filter(|(_, on)| Some(*on) == under);
         let asked = asking.asked;
         let former = input.repeats.as_ref();
         // О такой просьбе забыли — эта начинает сначала: сверять ей почти нечего, смотрят здесь на один кадр.
         let first = former.and_then(|former| self.0.of(asked, former));
         let first = first.unwrap_or_else(|| {
             let uncut = Uncut::of(&document, clip);
-            Arc::new(First::about(still.file().to_owned(), uncut))
+            let stood = document.clip(clip).map(Stood::of);
+            Arc::new(First::about(still.file().to_owned(), uncut).standing(stood))
         });
         // Разрежут — ставить возле цели нечего.
         first.check_uncut(&frozen.document)?;
+        // Место, выбранное рукой после броска, важнее найденного.
+        let keeps_place = document.clip(clip).is_some_and(|own| first.is_moved(own));
         self.0.remember(asked, &first);
         let choices = &asking.settings.objects;
         let catalogue = asking.models;
@@ -398,8 +468,9 @@ impl Craft for AttachDropped {
             at,
             point,
             to: input.to,
-            seen: seen.transpose()?,
+            seen,
             stance: input.stance,
+            keeps_place,
             completes: input.completes,
             spot,
             still,
@@ -412,12 +483,23 @@ impl Craft for AttachDropped {
         Ok(Ordered::about(frozen, errand))
     }
 
-    /// Картинка под точкой и то, что поставили. Вид самого клипа не вход: куда он встанет, считают по документу, в который правка выйдет.
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &Memory, _: &Refusal) {}
+
+    /// Картинка под точкой и то, что поставили. Из вида самого клипа вход — только место, и то если его меняют: переставили рукой — решили позже броска.
     fn inputs(&self, errand: &AttachErrand, document: &Project, knowledge: &Knowledge) -> Inputs {
         let seen = document.seen_from(errand.place, knowledge).ok();
         let uncut = errand.first.uncut();
         let is_cut = uncut.is_some_and(|own| own.is_cut(document));
         let here = seen.filter(|seen| !is_cut && errand.dropped.is_here(seen));
+        let stands = here.as_ref().and_then(|seen| match errand.dropped {
+            Dropped::Clip(clip) => {
+                let own = seen.clip(clip);
+                let own = own.filter(|own| errand.is_to_move(seen, own))?;
+                Some(("stands".to_owned(), Stood::of(own).print()))
+            }
+            Dropped::Effect { .. } => None,
+        });
         let spot = here.and_then(|seen| {
             let under = (errand.at, errand.point);
             errand.dropped.spot_under(&seen, under, knowledge)
@@ -425,13 +507,16 @@ impl Craft for AttachDropped {
         let source = errand.spot.source;
         let picture = Footage::input(document, source);
         let spot = spot.map(|spot| ("spot".to_owned(), print_of(&format!("{spot:?}"))));
-        Inputs::of(picture.into_iter().chain(spot)).with_files(document.media_source(source))
+        let own = picture.into_iter().chain(spot).chain(stands);
+        Inputs::of(own).with_files(document.media_source(source))
     }
 
     fn make(&self, errand: &AttachErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
         let file = errand.still.witnessed();
-        let target = match errand.seen {
-            Some(target) => target,
+        let seen = errand.seen;
+        let seen = seen.filter(|(_, on)| on.is_in(errand.still.file()));
+        let target = match seen {
+            Some((target, _)) => target,
             None => errand.look(underway)?,
         };
         errand.first.found_in(errand.still.file());
@@ -465,6 +550,13 @@ fn stance_of(document: &Project, content: &ClipContent) -> Stance {
 }
 
 impl AttachErrand {
+    /// Меняют ли клипу место. Стоит он там, где отпустили, — и переставлять его можно сколько угодно.
+    fn is_to_move(&self, document: &Project, own: &Clip) -> bool {
+        let stance = self.stance;
+        let stance = stance.unwrap_or_else(|| stance_of(document, own.content()));
+        !self.keeps_place && stance != Stance::Stays
+    }
+
     /// Смотрит на кадр.
     fn look(&self, underway: &Underway<'_>) -> Result<Target, Refusal> {
         let choices = &underway.settings().objects.aiming;
@@ -539,6 +631,8 @@ impl AttachErrand {
             under: (self.at, self.point),
             to: self.to,
             stance: self.stance,
+            keeps_place: self.keeps_place,
+            first: Arc::clone(&self.first),
             completes: self.completes,
             operation: self.operation.clone(),
             target,
@@ -573,7 +667,11 @@ struct Attaching {
     whose: (VariantId, Place),
     under: (Time, MaskVector),
     to: Wished,
+    /// Как встать. Не сказано — решает содержимое клипа.
     stance: Option<Stance>,
+    /// Клип тем временем поставили рукой: он остаётся там, а за целью едет оттуда.
+    keeps_place: bool,
+    first: Arc<First>,
     completes: Option<PriorEdit>,
     operation: OperationId,
     target: Target,
@@ -613,6 +711,7 @@ impl Attaching {
             Some(Follower::Mask { mask, .. }) => Some(mask.name()),
             _ => None,
         };
+        self.first.lays(is_changed, self.completes);
         // Предмет для эффекта вырезает другая служба, и пути ему не нужно.
         let is_cut_out = mask.is_some() && self.target.subject == Subject::Object;
         let follower = follower.filter(|_| !is_cut_out);
@@ -646,7 +745,7 @@ impl Attaching {
         }?;
         let (at, dropped) = self.under;
         let frame = document.settings().frame_size();
-        let own = document.clip(clip)?;
+        let own = document.clip(clip).filter(|_| !self.keeps_place)?;
         let style = own.style();
         let area = laid_area(document, clip, at, knowledge)?;
         let stance = self.stance;
@@ -691,7 +790,7 @@ impl Attaching {
         };
         let (at, _) = self.under;
         let input = SearchInput::of(self.whose, &Sought::from(&place), self.target.subject);
-        let input = input.repeating(self.operation.clone());
+        let input = input.repeating(self.operation.clone()).shown_on(spot.clip);
         Some(input.on_surface(surface).leading(Some(Followed {
             who: follower,
             at,

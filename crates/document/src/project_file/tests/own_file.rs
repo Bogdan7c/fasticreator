@@ -523,12 +523,36 @@ fn a_file_opened_again_here_is_not_removed() {
     let locks = Locks::default();
     let (_, ours) = OwnFile::read(&path, &locks).unwrap();
     let (_, again) = OwnFile::read(&path, &locks).unwrap();
-    assert_eq!(ours.remove(), Removal::NotOurs);
+    assert_eq!(ours.remove(&|| true), Removal::NotOurs);
     assert!(path.exists());
     assert_eq!(again.trouble(), None);
     assert!(again.is_as_we_left());
     drop(again);
-    assert_eq!(ours.remove(), Removal::Removed);
+    assert_eq!(ours.remove(&|| true), Removal::Removed);
+}
+
+/// Последнее слово — за тем, кто знает, нужен ли файл: спрашивают его, когда файл уже держат. А подменят файл, пока он думает, — это уже не тот файл, и убирать его нельзя.
+#[test]
+fn the_last_question_is_asked_with_the_file_in_hand() {
+    let folder = TempDir::new("own-file-last-word");
+    let path = written(&folder, &film(1));
+    let ours = opened(&path);
+    let other = Locks::default();
+    let is_ours = || OwnFile::read(&path, &other).unwrap().1.trouble().is_some();
+    assert_eq!(ours.remove(&|| false), Removal::StillNeeded);
+    assert_eq!(markers_in(&path), 1);
+    assert!(is_ours(), "остался, а его отпустили");
+    ours.let_go();
+    assert_eq!(ours.remove(&|| false), Removal::StillNeeded);
+    assert!(!is_ours(), "не держали — и не держат");
+    let asks = || {
+        let taken = OwnFile::read(&path, &other).unwrap().1;
+        assert!(taken.trouble().is_some(), "файл отпустили раньше времени");
+        fs::write(&path, "someone's work").unwrap();
+        true
+    };
+    assert_eq!(ours.remove(&asks), Removal::NotOurs);
+    assert_eq!(fs::read(&path).unwrap(), b"someone's work");
 }
 
 /// Убирают только своё: то самое, что оставили, и пока его никто не открыл.
@@ -540,17 +564,17 @@ fn only_our_own_untouched_file_is_removed() {
     save(&ours, &film(1)).unwrap();
     ours.let_go();
     let reader = opened(&path);
-    assert_eq!(ours.remove(), Removal::NotOurs, "его открыли");
+    assert_eq!(ours.remove(&|| true), Removal::NotOurs, "его открыли");
     assert!(path.exists());
     save(&reader, &film(2)).unwrap();
     drop(reader);
-    assert_eq!(ours.remove(), Removal::NotOurs, "его поправили");
+    assert_eq!(ours.remove(&|| true), Removal::NotOurs, "его поправили");
     assert_eq!(markers_in(&path), 2);
     let ours = opened(&path);
-    assert_eq!(ours.remove(), Removal::Removed);
+    assert_eq!(ours.remove(&|| true), Removal::Removed);
     assert!(folder.entries().is_empty(), "{:?}", folder.entries());
     // В своём же файле может лежать и то, чего мы никогда не видели.
     fs::write(&path, "someone's work").unwrap();
-    assert_eq!(place(&path).remove(), Removal::NotOurs);
+    assert_eq!(place(&path).remove(&|| true), Removal::NotOurs);
     assert!(path.exists());
 }

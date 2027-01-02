@@ -44,6 +44,8 @@ pub fn raise_counter(
         identity,
         view,
         marks,
+        // Счёт пишут в файл проекта, а он не копия.
+        copy: _,
         physics_left_at,
         is_current_version,
     } = decoded;

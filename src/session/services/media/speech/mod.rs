@@ -323,9 +323,15 @@ impl Craft for Transcribe {
             let (talk, on_behalf) = (run.talk, run.on_behalf);
             let cause = Cause::Ahead(on_behalf.clone());
             let order = move || Ordered::ahead(shown, ListenErrand { talk, cause });
-            Wanted::new(format!("{talk:?}"), order).on_behalf(on_behalf)
+            Wanted::new(key_of(talk), order).on_behalf(on_behalf)
         });
         wanted.into_iter().collect()
+    }
+
+    /// Заход мог упасть и ничего не сказать, а о ходе речи спрашивают всегда.
+    fn will_not_retry(&self, key: &str, memory: &Memory, why: &Refusal) {
+        let is_own = |talk: Talk| key_of(talk) == key;
+        memory.media.speech.is_given_up(is_own, why);
     }
 
     fn inputs(&self, _: &ListenErrand, _: &Project, _: &Knowledge) -> Inputs {
@@ -379,6 +385,11 @@ impl Craft for Transcribe {
     fn trial(&self) -> crate::session::works::proof::Trial {
         super::fake::trial_of_speech()
     }
+}
+
+/// Имя захода: у каждого слова свой.
+fn key_of(talk: Talk) -> String {
+    format!("{talk:?}")
 }
 
 /// Смотрит на файлы источников: какими они лежат на месте сейчас и каких там нет.
@@ -459,6 +470,9 @@ impl Craft for StopListening {
         let talk = Talk::of(asking.asked.project, asking.number);
         Ok(Ordered::about(asking.frozen()?, talk))
     }
+
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &Memory, _: &Refusal) {}
 
     fn inputs(&self, _: &Talk, _: &Project, _: &Knowledge) -> Inputs {
         Inputs::none("монтажа она не касается")

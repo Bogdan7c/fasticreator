@@ -330,7 +330,21 @@ pub(crate) fn recording_started_by(name: &str) -> String {
 /// Программа просила записать голос, а на экране этого никто не видел.
 pub(crate) fn recording_unseen(name: &str) -> String {
     format!(
-        "{name} asked to record your voice while this window was out of sight. The microphone stayed off."
+        "{name} asked to record your voice, but you could not have seen it. The microphone stayed off."
+    )
+}
+
+/// Драйвер не говорит, что стало с кадром.
+pub(crate) fn recording_unconfirmed(name: &str) -> String {
+    format!(
+        "{name} asked to record your voice. This video driver does not confirm what is on the screen, so programs cannot turn on the microphone here. You can still record it yourself."
+    )
+}
+
+/// Имя программы не поместилось на плашке записи.
+pub(crate) fn recording_name_hidden(name: &str) -> String {
+    format!(
+        "{name} asked to record your voice, but its name does not fit in the player. The microphone stayed off. Make the window larger or give the program a shorter name."
     )
 }
 
@@ -558,10 +572,18 @@ pub fn save_event_text(
             // Причина отказа словами.
             write_error_text(error)
         )),
-        // Вторая запись того же документа не начинается.
-        SaveEvent::AlreadySaving => Some("Saving is already in progress.".to_string()),
         // Писать нечего: документ совпадает с файлом.
         SaveEvent::NothingToSave => Some("No changes to save.".to_string()),
+        SaveEvent::SavingStopped => Some(
+            "This window can no longer save: the editor itself failed. Your work is still open \
+             here."
+                .to_string(),
+        ),
+        SaveEvent::StillWriting => Some(
+            "The disk is still busy with the previous save. Your latest changes will be saved \
+             right after it."
+                .to_string(),
+        ),
         // Записать прямо сейчас нельзя.
         SaveEvent::SaveUnavailable => {
             Some("The project file cannot be written right now.".to_string())
@@ -656,6 +678,21 @@ pub const EXPORT_CLOSE_QUESTION: &str =
     "If you close the window now, the video file will not be finished.";
 pub const EXPORT_CLOSE_KEEP: &str = "Keep Exporting";
 pub const EXPORT_CLOSE_STOP: &str = "Stop and Close";
+
+// Вопрос о закрытии окна, пока не кончилось заказанное.
+pub const WORKS_CLOSE_TITLE: &str = "Not finished yet";
+pub const WORKS_CLOSE_KEEP: &str = "Keep Working";
+pub const WORKS_CLOSE_STOP: &str = "Stop and Close";
+/// Просьба к личной полке — не работа службы, и своего слова у неё нет.
+pub const WRITING_TO_SHELVES: &str = "Saving to your library";
+
+/// `doing` — чем заняты работы, которых ждут.
+pub fn works_close_question(doing: &[&str]) -> String {
+    format!(
+        "{}. The window will close by itself when this is done. If you stop it now, its result is lost.",
+        doing.join(", ")
+    )
+}
 
 /// Для частиц выбрали рисунок, а он ввозится графикой.
 pub const DRAWING_FOR_PARTICLES: &str =

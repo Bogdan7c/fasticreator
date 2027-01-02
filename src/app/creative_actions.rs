@@ -2,6 +2,7 @@
 
 use super::EditorApp;
 use super::aim_effect::DroppedTable;
+use super::effect_placing::Placing;
 use super::file_dialogs::FilePurpose;
 use super::shelf_desk::Awaited;
 use crate::editor::{EditorAction, EditorCommand, PhysicsEdit};
@@ -16,7 +17,6 @@ use crate::model::effects::EffectTarget;
 use crate::model::ids::EffectId;
 use crate::model::ids::{ClipId, TrackId};
 use crate::model::knowledge::Knowledge;
-use crate::model::lut::{LutSettings, fitting_input};
 use crate::model::mask::MaskVector;
 use crate::model::motion::{Edge, MotionKind};
 use crate::model::physics::{Physics, PhysicsKnob, PhysicsRole, Pieces};
@@ -39,6 +39,7 @@ use std::sync::Arc;
 /// Куда кладут эффект из библиотеки.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EffectDestination {
+    /// Клипы, о которых просят. Первым — тот, на который бросили: его ручки откроются.
     Clips(Vec<ClipId>),
     /// Отдельный слой; `pointed` — дорожка, на которую его отпустили.
     Layer {
@@ -222,7 +223,7 @@ impl EditorApp {
             }
             CreativeDrop::OnClip { entry, clip, at } => match entry {
                 CreativeEntry::Effect { .. } | CreativeEntry::LutFile | CreativeEntry::Lut(_) => {
-                    self.put_effect(entry, EffectDestination::Clips(vec![clip]));
+                    self.put_effect(entry, self.drop_destination(clip));
                 }
                 CreativeEntry::Transition(id) => {
                     if let Some(effect) = self.library_effect(id) {
@@ -272,7 +273,7 @@ impl EditorApp {
 
     fn put_library_effect(&mut self, id: Id, destination: EffectDestination) -> Option<EffectId> {
         let effect = self.library_effect(id)?;
-        self.add_effect_to(destination, EffectKind::from(&effect))
+        self.add_effect_to(destination, Placing::Effect(EffectKind::from(&effect)))
     }
 
     /// Эффект по имени плитки. О пропаже говорит сам: папку могли удалить, пока плитку несли.
@@ -287,7 +288,7 @@ impl EditorApp {
     #[cfg(test)]
     pub(super) fn add_effect_to_selection(&mut self, kind: EffectKind) {
         let destination = self.selected_destination();
-        self.add_effect_to(destination, kind);
+        self.add_effect_to(destination, Placing::Effect(kind));
     }
 
     /// Кладёт эффект слоем в текущий момент, даже если выделен клип.
@@ -356,12 +357,13 @@ impl EditorApp {
     fn add_effect_to(
         &mut self,
         destination: EffectDestination,
-        kind: EffectKind,
+        placing: Placing,
     ) -> Option<EffectId> {
         match destination {
-            EffectDestination::Clips(clips) => self.add_effect(&clips, kind),
+            EffectDestination::Clips(clips) => self.add_effect(&clips, &placing),
             EffectDestination::Layer { range, pointed } => {
-                self.add_layer(kind, range, pointed);
+                // Слой видит уже готовую картинку.
+                self.add_layer(placing.kind_on(SourceColor::AsRecorded), range, pointed);
                 None
             }
         }
@@ -398,23 +400,13 @@ impl EditorApp {
             EffectListRequest::AddFolder { clip, content } => {
                 self.open_added(EditorCommand::AddEffectFolder { clip, content }, clip);
             }
+            EffectListRequest::ShowAllSelected => {
+                self.state.effect_choice.widen();
+            }
             EffectListRequest::OpenLibrary => {
                 self.state.library.select_tab(LibraryTab::Effects);
             }
         }
-    }
-
-    fn add_effect(&mut self, selected: &[ClipId], kind: EffectKind) -> Option<EffectId> {
-        let target = kind.target().unwrap_or(EffectTarget::Picture);
-        let Some(clip) = self.controller.document().effect_receiver(selected, target) else {
-            self.state.notify(match (selected.is_empty(), target) {
-                (true, _) => "Select a clip first.",
-                (false, EffectTarget::Picture) => "This clip has no picture.",
-                (false, EffectTarget::Sound) => "This clip has no sound.",
-            });
-            return None;
-        };
-        self.place_effect(clip, kind, EffectPlacement::Last)
     }
 
     /// Ставит эффект на клип и открывает его в инспекторе. `None` — клип его не принял.
@@ -433,7 +425,7 @@ impl EditorApp {
     }
 
     /// Выполняет команду и открывает эффект, который она добавила на `clip`.
-    fn open_added(&mut self, command: EditorCommand, clip: ClipId) -> Option<EffectId> {
+    pub(super) fn open_added(&mut self, command: EditorCommand, clip: ClipId) -> Option<EffectId> {
         let created: Vec<_> = self.changed_by(command)?.created().collect();
         let known = self.controller.document().clip(clip)?;
         let mut effects = known.effects().instances().iter().map(EffectInstance::id);
@@ -474,13 +466,7 @@ impl EditorApp {
         destination: EffectDestination,
         table: Arc<Lut>,
     ) -> Option<EffectId> {
-        let source = match &destination {
-            EffectDestination::Clips(clips) => self.color_of(clips),
-            // Слой видит уже готовую картинку.
-            EffectDestination::Layer { .. } => SourceColor::AsRecorded,
-        };
-        let input = fitting_input(&table, source);
-        self.add_effect_to(destination, EffectKind::Lut(LutSettings::new(table, input)))
+        self.add_effect_to(destination, Placing::Table(table))
     }
 
     /// Таблица из папки пользователя: по щелчку она ложится туда же, куда и эффект.
@@ -502,16 +488,6 @@ impl EditorApp {
             Some(file) => self.ask_for_table(destination, file, dropped),
             None => self.state.notify(notices::LUT_IS_GONE),
         }
-    }
-
-    /// Чем снят тот из клипов, который получит эффект.
-    pub(super) fn color_of(&self, clips: &[ClipId]) -> SourceColor {
-        let document = self.controller.document();
-        document
-            .effect_receiver(clips, EffectTarget::Picture)
-            .and_then(|clip| document.clip(clip)?.media_source())
-            .and_then(|media| document.media_source(media))
-            .map_or(SourceColor::AsRecorded, |source| source.color())
     }
 
     pub(super) fn add_library_transition(&mut self, id: Id) {

@@ -26,8 +26,10 @@ use crate::{
     },
     session::works::{
         craft::{
-            About, Asking, Craft, Described, Edit, Inputs, Made, Occupation, Ordered, SignsOfLife,
+            About, Asking, Craft, Described, Edit, Inputs, Made, Occupation, Ordered, Replaced,
+            SignsOfLife,
         },
+        tools::Memory,
         underway::{Underway, left},
     },
 };
@@ -116,6 +118,9 @@ pub(super) fn repairing(busy: Option<JobId>) -> Refusal {
         None => refusal,
     }
 }
+
+/// Так в отказе зовётся путь предмета, который заменили бы: `job.target_changed`.
+pub(super) const PATH: &str = "path";
 
 pub(super) struct Repair {
     claims: Claims,
@@ -209,16 +214,23 @@ impl Craft for Repair {
         Ok(Ordered::about(frozen, errand))
     }
 
-    /// Вход — не весь путь: что по нему решили искать и каждый кадр, который найденное заменит.
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &Memory, _: &Refusal) {}
+
+    /// Вход — не весь путь, а что по нему решили искать.
     fn inputs(&self, errand: &RepairErrand, document: &Project, _: &Knowledge) -> Inputs {
         let source = errand.repair.source;
         let repair = document.track_repair(&errand.spot);
         let repair = repair.map(|own| ("repair".to_owned(), print_of(&format!("{own:?}"))));
-        let replaced = document.replaced_by(&errand.repair);
-        let replaced = replaced.map(|own| ("replaced".to_owned(), print_of(&own)));
         let own = Footage::input(document, source).into_iter();
-        let own = own.chain(repair).chain(replaced);
-        Inputs::of(own).with_files(document.media_source(source))
+        Inputs::of(own.chain(repair)).with_files(document.media_source(source))
+    }
+
+    /// Каждый кадр, который найденное заменит.
+    fn replaces(&self, errand: &RepairErrand, document: &Project, _: &Knowledge) -> Vec<Replaced> {
+        let path = document.replaced_by(&errand.repair);
+        let path = path.map(|own| Replaced::of(PATH, &own));
+        path.into_iter().collect()
     }
 
     fn make(&self, errand: &RepairErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {

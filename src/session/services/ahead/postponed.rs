@@ -29,11 +29,14 @@ pub const WAITING: &str = "cache.waiting";
 /// Сколько просьб помнить. Не настройка: это предел памяти, до него доходит только программа, которая просит, не читая ответов.
 const KEPT_AT_MOST: usize = 64;
 
+/// Так начинаются ключи дел, за которые берутся по этим просьбам.
+const KEY: &str = "range:";
+
 /// Чего не хватило.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lack {
-    /// Места в кеше.
-    Room,
+    /// Места в кеше. Число — сколько раз к тому мигу пришло то, из чего рисуют: недостающее делает и экспорт, и тогда места уже не нужно.
+    Room(u64),
     /// Масок или накидок: их прямо сейчас делает другая служба. Число — сколько их было, когда хватились.
     Masks([u64; 2]),
 }
@@ -42,7 +45,7 @@ impl Lack {
     /// Имя для программ.
     pub const fn name(self) -> &'static str {
         match self {
-            Self::Room => "room",
+            Self::Room(_) => "room",
             Self::Masks(_) => "masks",
         }
     }
@@ -246,6 +249,13 @@ impl Postponed {
         requests.all.len() < before
     }
 
+    /// Дело с этим ключом не вышло, и сама служба за него больше не возьмётся: работа могла упасть и ничего о просьбе не сказать. Который это был раз, неважно. Ответ — было ли это делом просьбы.
+    pub(super) fn is_lost(&self, key: &str) -> bool {
+        let number = key.strip_prefix(KEY).and_then(|own| own.split_once(':'));
+        let number = number.and_then(|(number, _)| number.parse().ok());
+        number.is_some_and(|number| self.is_over(number))
+    }
+
     pub(super) fn forget(&self) {
         self.requests().all.clear();
     }
@@ -261,7 +271,7 @@ impl Postponed {
         due.map(|own| Due {
             number: own.number,
             variant: own.request.variant,
-            key: format!("range:{}:{}", own.number, own.tries),
+            key: format!("{KEY}{}:{}", own.number, own.tries),
             on_behalf: Asker::on_behalf(own.askers.iter()),
         })
         .collect()
@@ -320,6 +330,9 @@ impl Craft for Forget {
             priority: Priority::Interactive,
         })
     }
+
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &Memory, _: &Refusal) {}
 
     fn inputs(
         &self,
@@ -433,12 +446,27 @@ mod tests {
     fn a_request_lives_until_it_is_done_or_taken_back() {
         let postponed = Postponed::default();
         let first = postponed
-            .waits(Waiting::New(Asker::Owner), request("3s"), Lack::Room, None)
+            .waits(
+                Waiting::New(Asker::Owner),
+                request("3s"),
+                Lack::Room(0),
+                None,
+            )
             .unwrap();
-        let again = postponed.waits(Waiting::New(Asker::Owner), request("3s"), Lack::Room, None);
+        let again = postponed.waits(
+            Waiting::New(Asker::Owner),
+            request("3s"),
+            Lack::Room(0),
+            None,
+        );
         assert_eq!(again, Some(first), "о том же самом второй раз не помнят");
         let second = postponed
-            .waits(Waiting::New(Asker::Owner), request("6s"), Lack::Room, None)
+            .waits(
+                Waiting::New(Asker::Owner),
+                request("6s"),
+                Lack::Room(0),
+                None,
+            )
             .unwrap();
         assert_eq!(keys(&postponed, false), Vec::<String>::new());
         let due = keys(&postponed, true);
@@ -451,11 +479,11 @@ mod tests {
             [due[0].clone()],
             "взялись — не бросают"
         );
-        postponed.waits(Waiting::Again(first), request("3s"), Lack::Room, None);
+        postponed.waits(Waiting::Again(first), request("3s"), Lack::Room(0), None);
         assert_ne!(keys(&postponed, true)[0], due[0]);
 
         assert!(postponed.is_over(first) && !postponed.is_over(first));
-        let late = postponed.waits(Waiting::Again(first), request("3s"), Lack::Room, None);
+        let late = postponed.waits(Waiting::Again(first), request("3s"), Lack::Room(0), None);
         assert_eq!(late, None, "её уже сняли");
         assert!(postponed.starts(first).is_none());
         let left: Vec<u64> = postponed.listed().iter().map(|own| own.number).collect();
@@ -472,7 +500,7 @@ mod tests {
             postponed.waits(
                 Waiting::New(Asker::Owner),
                 request(&format!("{second}s")),
-                Lack::Room,
+                Lack::Room(0),
                 None,
             )
         };

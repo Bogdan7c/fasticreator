@@ -113,10 +113,8 @@ pub(super) struct Found {
     pub(super) twins: BTreeMap<Kind, String>,
     /// У кого по правой кнопке не открылось ничего.
     pub(super) without_menu: BTreeSet<Kind>,
-    /// Места, где обход упал и со второго раза.
+    /// Места, где обход упал.
     pub(super) fallen: BTreeSet<String>,
-    /// Места, которые обошлись со второго раза.
-    pub(super) stumbled: BTreeSet<String>,
     /// Строки длинных списков, до которых не дошли: список и сколько их в нём.
     pub(super) skipped_rows: BTreeMap<String, usize>,
     /// Меню, в которые не зашли: они глубже, чем обход заходит.

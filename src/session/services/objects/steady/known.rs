@@ -10,10 +10,11 @@ use crate::{
     engine::{
         cache_gate::CacheGates,
         cache_kind::CacheKind,
-        steady_making::{PrintedAsk, SteadyAsk, path_in},
+        steady_making::{PrintedAsk, SteadyAsk, path_in, picture_of},
     },
     model::{
-        knowledge::Knowledge,
+        knowledge::{Knowledge, Told},
+        project::Project,
         steadiness::{SteadyPicture, SteadyQuestion},
     },
 };
@@ -108,6 +109,15 @@ struct Answer {
     /// Который это раз: края приходят и после новой попытки.
     turn: u64,
     is_outdated: bool,
+}
+
+/// О чём не успели сказать.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Lost {
+    /// Как движется камера в ролике.
+    Motion(Print),
+    /// Каким путём её вести.
+    Answer(Print),
 }
 
 /// Как идёт одна просьба.
@@ -288,6 +298,71 @@ impl KnownSteady {
             told_at: Instant::now(),
             known: self.clone(),
         }
+    }
+
+    /// За такое дело сами больше не возьмутся, а сказать, чем оно кончилось, оно не успело: упало или зависло. Клип ждал бы его вечно, поэтому ответ есть и здесь: не вышло. Ответили
+    /// тем временем по просьбе — верят тому.
+    pub(super) fn is_given_up(&self, lost: Lost, why: EngineError) {
+        let era = self.era();
+        match lost {
+            Lost::Motion(motion) if !self.is_measured(motion) => {
+                let known = Known {
+                    era,
+                    outcome: Some(why),
+                };
+                self.state().motions.insert(motion, known);
+            }
+            Lost::Answer(ask) if self.fresh(ask).is_none() => {
+                let turn = self.turn_of(ask);
+                let outcome = Answer {
+                    outcome: Err(why),
+                    lacks: Vec::new(),
+                    turn,
+                    is_outdated: false,
+                };
+                self.state().answers.insert(ask, Known { era, outcome });
+            }
+            Lost::Motion(_) | Lost::Answer(_) => {}
+        }
+    }
+
+    /// Ответы документа вместе с теми, которые служба узнала позже. Так работа, которая взяла монтаж до ответа, дожидается его сама.
+    pub fn learned(&self, document: &Project, knowledge: &Knowledge) -> Knowledge {
+        let asks = SteadyAsk::all_of(document);
+        if asks.is_empty() {
+            return knowledge.clone();
+        }
+        let own = knowledge.steady_pictures();
+        let told = asks.into_iter().map(PrintedAsk::from).map(|ask| {
+            let fresh = match own.settled(ask.question()) {
+                Some(_) => None,
+                None => self.fresh(ask.print()),
+            };
+            let told = match fresh {
+                // Не вышло — тоже ответ: клип показывают, как он снят.
+                Some(outcome) => Told::Exact(outcome.ok().map(picture_of)),
+                None => own.told(ask.question()),
+            };
+            (ask.question().clone(), told)
+        });
+        knowledge.with_steady_pictures(told.collect())
+    }
+
+    /// Сколько готово у первого пути камеры, которого документ ещё ждёт. `None` — ответили на все просьбы.
+    pub fn coming(&self, document: &Project, knowledge: &Knowledge) -> Option<f32> {
+        let asks = SteadyAsk::all_of(document).into_iter();
+        let waiting = asks.map(PrintedAsk::from).filter_map(|ask| {
+            if self.fresh(ask.print()).is_some() {
+                return None;
+            }
+            match self.state_of(&ask, knowledge) {
+                SteadyState::Queued => Some(0.0),
+                SteadyState::Working(share) => Some(share),
+                SteadyState::Ready(_) | SteadyState::Failed(_) => None,
+            }
+        });
+        // Тот, что уже считают, раньше ждущих: его доля растёт.
+        waiting.reduce(f32::max)
     }
 
     /// Как идёт эта просьба. Ответы на них лежат в самом документе, а сюда смотрят за ходом и за причиной отказа.

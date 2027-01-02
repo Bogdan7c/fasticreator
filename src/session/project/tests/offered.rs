@@ -27,11 +27,6 @@ fn with_a_copy() -> (Desk, LastSave, PathBuf) {
     (desk, last, copy)
 }
 
-fn note_of(copy: &Path) -> PathBuf {
-    let name = copy.file_name().unwrap().to_str().unwrap();
-    copy.with_file_name(format!(".{name}.note"))
-}
-
 fn offered(home: &ProjectHome) -> Vec<PathBuf> {
     let copies = home.left_over().0.copies.into_iter();
     copies.map(|found| found.copy.path).collect()
@@ -45,63 +40,32 @@ fn until(what: &str, is_so: impl Fn() -> bool) {
     }
 }
 
-/// Новая копия легла, а записка о ней — нет: найти её будет не по чему. Сбережённой такая не считается, и прежнюю, видимую, не убирают.
+/// Обычный проект среди копий: человек положил его туда сам. О нём не спрашивают и его не убирают, сколько бы ни лежал.
 #[test]
-fn a_copy_without_its_note_replaces_nothing() {
-    let (desk, mut last, first) = with_a_copy();
-    // Там, где встанет записка о следующей, уже стоит папка.
-    let next = desk.folder.file(COPIES).join("Untitled 2.fcreator");
-    fs::create_dir_all(note_of(&next).join("inside")).unwrap();
-    desk.mark(2.0);
-    let kept = last.keep(PATIENCE, &|| false);
-    desk.home.let_go();
-    let seen = offered(&desk.home);
-    assert!(!seen.is_empty(), "не предложат ничего, а сказали {kept:?}");
-    match kept {
-        Ok(Kept::Aside { copy, .. }) => assert_eq!(seen[0], copy),
-        Ok(Kept::InFile) => panic!("файла у проекта нет"),
-        Err(_) => {
-            assert_eq!(seen, [first]);
-            assert!(!next.exists(), "о ней никто не узнает");
-        }
-    }
-}
-
-/// Записка пропала, а проект в личной папке лежит. Его всё равно предлагают. Открыли — это обычный проект: о нём больше не спрашивают и его не
-/// убирают, куда бы работу потом ни записали.
-#[test]
-fn a_project_among_the_copies_is_offered_even_without_a_note() {
+fn an_ordinary_project_among_the_copies_is_left_alone() {
     let (desk, _, copy) = with_a_copy();
-    fs::remove_file(note_of(&copy)).unwrap();
+    let own = copy.with_file_name("own.fcreator");
+    fs::copy(&copy, &own).unwrap();
     desk.home.let_go();
     assert_eq!(offered(&desk.home), std::slice::from_ref(&copy));
-    let marks = desk.markers();
-    let wanted = desk.home.left_over().0.copies.remove(0).copy;
-    let next = Next::File(Box::new(desk.home.read(wanted).unwrap()));
-    let parting = desk.host.parting_with_all();
-    desk.home.replace(&desk.host, next, parting).unwrap();
-    assert_eq!(desk.markers(), marks);
-    desk.mark(9.0);
     desk.act(SAVE_AS, json!({ "path": desk.file("film.fcreator") }))
         .unwrap();
     desk.home.let_go();
-    assert_eq!(markers_in(&copy), marks, "обычный проект не убирают");
-    assert!(offered(&desk.home).is_empty(), "о нём уже знают");
+    assert!(offered(&desk.home).is_empty());
+    assert!(own.exists() && !copy.exists());
 }
 
-/// Личная папка, в которой одну записку не дочитать, и копия во временной.
+/// Личная папка, в которой одну копию не дочитать, и целая копия во временной.
 fn beside_a_hung_folder(desk: &Desk) -> (SlowFile, PathBuf) {
     let [own, shared] = ["own", "shared"].map(|name| desk.file(name));
     fs::create_dir_all(own.join(COPIES)).unwrap();
     fs::create_dir(&shared).unwrap();
     let hung = own.join(COPIES).join("film.fcreator");
-    fs::write(&hung, "").unwrap();
     let places = |own| SafePlaces::of(own, [shared.clone()]).that_live(Lifetime::Lasting);
     let work = Work::of(&desk.host, &desk.home);
     let copy = places(None).keep_calmly(work).unwrap();
     desk.home.keep_copies_in(places(Some(own)));
-    let note = SlowFile::at(note_of(&hung), b"{}".to_vec());
-    (note, copy.path().to_owned())
+    (SlowFile::at(hung, b"{}".to_vec()), copy.path().to_owned())
 }
 
 /// Одна папка зависла. Копии из остальных находят и окно, и программа, и служба после перезапуска.
@@ -163,6 +127,25 @@ fn a_program_is_told_about_silent_places() {
     assert!(!newest().details.contains_key("silent_places"));
 }
 
+/// Место ответило, а копия в нём не читается. Программе это говорят тем же числом: «копий нет» было бы неправдой.
+#[test]
+fn a_program_is_told_about_unread_copies() {
+    let desk = Desk::of_service();
+    let places = SafePlaces::within(desk.folder.path());
+    desk.home.keep_copies_in(places.clone());
+    desk.mark(1.0);
+    let copy = desk.copy_is_due().unwrap();
+    desk.home.let_go();
+    let whole = fs::read(&copy).unwrap();
+    fs::write(&copy, &whole[..60]).unwrap();
+    let next = Desk::of_service();
+    next.home.keep_copies_in(places);
+    let newest = || next.act_as(next.owner, OPEN, json!({ "copy": "newest" }));
+    assert_eq!(newest().unwrap_err().details["silent_places"], 1);
+    fs::write(&copy, whole).unwrap();
+    assert_eq!(newest().unwrap().get("silent_places"), None);
+}
+
 /// Диск под первым местом завис, и копия легла во второе. Первый проснулся и дописал ту же работу: она уже сбережена, и вторую такую же он
 /// забирает. Иначе о ней никто бы не помнил, и её предлагали бы после любой новой записи.
 #[test]
@@ -185,9 +168,7 @@ fn a_copy_that_came_late_is_taken_back() {
     assert!(!aside.copy().path().starts_with(&own));
     gate.opens();
     let first = own.join(COPIES).join("Untitled.fcreator");
-    until("порядка", || {
-        !first.exists() && !note_of(&first).exists()
-    });
+    until("порядка", || !first.exists());
     desk.home.let_go();
     assert_eq!(offered(&desk.home), [aside.copy().path()]);
 }
@@ -240,21 +221,15 @@ impl Gate {
 }
 
 /// Копия, какой её оставил бы сбой: убрать её не успели.
-struct Survivor(Vec<(PathBuf, Vec<u8>)>);
+pub(super) struct Survivor(PathBuf, Vec<u8>);
 
 impl Survivor {
-    fn of(copy: &Path) -> Self {
-        let both = [copy.to_owned(), note_of(copy)];
-        Self(
-            both.map(|file| (file.clone(), fs::read(file).unwrap()))
-                .into(),
-        )
+    pub(super) fn of(copy: &Path) -> Self {
+        Self(copy.to_owned(), fs::read(copy).unwrap())
     }
 
-    fn is_still_there(&self) {
-        for (file, inside) in &self.0 {
-            fs::write(file, inside).unwrap();
-        }
+    pub(super) fn is_still_there(&self) {
+        fs::write(&self.0, &self.1).unwrap();
     }
 }
 
@@ -269,15 +244,19 @@ fn a_copy_that_is_wholly_in_its_file_is_not_offered() {
         desk.home
             .keep_copies_in(SafePlaces::within(desk.folder.path()));
         desk.mark(1.0);
-        let aside = desk.home.put_aside(Work::of(&desk.host, &desk.home));
-        let copy = aside.unwrap().copy().path().to_owned();
-        let survivor = Survivor::of(&copy);
-        if !is_in_file {
+        let copy = match is_in_file {
+            true => {
+                let aside = desk.home.put_aside(Work::of(&desk.host, &desk.home));
+                aside.unwrap().copy().path().to_owned()
+            }
             // Копию оставили на потом, а файл открыли заново и ушли от него в другую сторону.
-            let again = Next::File(Box::new(desk.home.read(film.clone()).unwrap()));
-            let parting = desk.host.parting_with_all();
-            desk.home.replace(&desk.host, again, parting).unwrap();
-        }
+            false => {
+                let again = json!({ "path": film, "unsaved": "keep_copy" });
+                let opened = desk.act(OPEN, again).unwrap();
+                PathBuf::from(opened["kept_copy"].as_str().unwrap())
+            }
+        };
+        let survivor = Survivor::of(&copy);
         desk.mark(2.0);
         desk.act(SAVE, json!({})).unwrap();
         survivor.is_still_there();
@@ -290,7 +269,31 @@ fn a_copy_that_is_wholly_in_its_file_is_not_offered() {
     }
 }
 
-/// Закрытая папка: записку о копии в ней не переписать.
+/// Вся работа копии в файле, но отвечает его диск не сразу. Прибирают без человека и ждут дольше, чем при поиске: иначе о лишней копии спрашивали бы при каждом запуске.
+#[test]
+fn a_spare_copy_goes_even_when_its_file_answers_slowly() {
+    let desk = Desk::of_service();
+    let film = desk.file("film.fcreator");
+    desk.act(SAVE_AS, json!({ "path": film })).unwrap();
+    desk.home
+        .keep_copies_in(SafePlaces::within(desk.folder.path()));
+    desk.mark(1.0);
+    let copy = desk.copy_is_due().unwrap();
+    let survivor = Survivor::of(&copy);
+    desk.act(SAVE, Value::Null).unwrap();
+    survivor.is_still_there();
+    desk.home.let_go();
+    let places = desk.home.safe_places().that_answer(|_| {
+        std::thread::sleep(Duration::from_millis(400));
+        Lifetime::Lasting
+    });
+    desk.home.keep_copies_in(places.clone());
+    assert!(offered(&desk.home).is_empty());
+    places.wait_until_tidied();
+    assert!(!copy.exists());
+}
+
+/// Закрытая папка: убрать из неё копию нельзя.
 struct ClosedFolder {
     desk: Desk,
     last: LastSave,
@@ -326,7 +329,7 @@ impl ClosedFolder {
     /// Человек увидел её в папке.
     fn is_told(&self) {
         self.desk.home.let_go();
-        let shown = self.desk.home.left_over().0.copies.remove(0).copy;
+        let shown = self.desk.home.left_over().0.copies.remove(0);
         self.desk.home.is_told_about(&shown);
         assert!(offered(&self.desk.home).is_empty());
     }
@@ -339,8 +342,7 @@ impl ClosedFolder {
     }
 }
 
-/// Пометить, что человек о копии знает или от неё отказался, рядом с ней нельзя. Помнят об этом в другом месте, и второй раз не спрашивают. Копии не
-/// стало — не стало и этой памяти.
+/// Человек о копии знает или от неё отказался, а папка её закрыта. Ответ помнят в другом месте, и второй раз не спрашивают. Копии не стало — не стало и этой памяти.
 #[test]
 fn a_closed_folder_does_not_ask_the_same_again() {
     for is_discarded in [false, true] {
@@ -354,7 +356,7 @@ fn a_closed_folder_does_not_ask_the_same_again() {
         assert_eq!(closed.remembered_elsewhere(), 1);
         closed.allows(0o700);
         fs::remove_file(&closed.copy).unwrap();
-        assert!(offered(&closed.desk.home).is_empty());
+        assert!(closed.desk.home.safe_places().untold(&[]).is_empty());
         assert_eq!(closed.remembered_elsewhere(), 0, "о чём помнят?");
     }
 }

@@ -99,10 +99,11 @@ impl AimTool {
         self.hand = hand;
     }
 
-    /// Ни в руке, ни в полёте ничего нет: найденное больше не нужно.
+    /// В руке ничего нет: найденное больше не нужно. Отпущенное и ещё не поставленное остаётся — его заберут после панелей.
     pub fn rest(&mut self) {
         *self = Self {
             prefers_surfaces: self.prefers_surfaces,
+            released: self.released,
             ..Self::default()
         };
     }

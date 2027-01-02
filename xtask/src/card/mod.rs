@@ -14,7 +14,7 @@
 //! | `run` | Сам прогон и итог |
 
 mod machine;
-mod plan;
+pub mod plan;
 mod run;
 
 use crate::{mutants::target_directory, suites, unverified};

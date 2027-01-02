@@ -34,6 +34,7 @@ mod masks;
 mod matte;
 mod matter;
 mod motion_blur;
+mod narrowed_row;
 mod network;
 mod object_fixes;
 mod object_mask;
@@ -81,7 +82,7 @@ mod tracks;
 pub(crate) use applies_to::effect_removal;
 pub use effect_list::EffectListRequest;
 pub use effect_presets::PresetRequest;
-pub use live_preview::{LivePreview, OtherVariant, PreviewPlace};
+pub use live_preview::{LivePreview, OtherVariant};
 pub use masks::MaskRequest;
 pub(super) use open_correction::{OpenCorrection, with_open_correction};
 pub use titles::{FontTarget, TitleRequest};
@@ -289,7 +290,8 @@ pub fn show(
             .with_policies(GapPolicy::of_magnet(state.timeline.main_magnet), links)
             .with_curves(&state.curves)
             .with_sound(&state.motion_sound)
-            .with_recording(&state.recording);
+            .with_recording(&state.recording)
+            .with_narrowed(state.effect_choice.narrowed(state.selection()));
     // Секции возвращают намерения, а не меняют Project во время рисования.
     let transitions = transitions::TransitionContext {
         document: project,

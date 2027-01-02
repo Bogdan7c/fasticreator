@@ -80,6 +80,11 @@ impl ShelfDesk {
         self.version
     }
 
+    /// Ждут ли ещё ответа хозяина.
+    pub(super) fn is_waiting(&self) -> bool {
+        !self.waiting.is_empty()
+    }
+
     /// Проект сменился: номера в нём другие, и ответ прежнему его больше не касается.
     pub(super) fn forget_project(&mut self) {
         for awaited in self.waiting.values_mut() {
@@ -258,6 +263,7 @@ impl EditorApp {
             Err(why) => {
                 #[cfg(test)]
                 super::reached::note_refused_by_shelf(&why);
+                self.call_off_closing();
                 let text = match awaited {
                     Awaited::Template(_) => notices::template_not_saved(&why),
                     Awaited::RenamedTemplate => notices::template_not_changed(&why),

@@ -19,15 +19,25 @@ use crate::{
         steady_making::fake::FakeSteadyMaking,
     },
     export::ExportJobId,
+    media::Reading,
+    model::per_row::Whereabouts,
     session::services::{
-        ahead::{Ahead, KnownAhead, Makers, Making, physics::place::NoHome, turns::Obstacles},
+        ahead::{
+            Ahead, KnownAhead, Makers, Making,
+            physics::place::NoHome,
+            told::PROGRESS,
+            turns::{Answers, Obstacles},
+            unseen::Assembling,
+        },
         media::cache::CacheShelf,
         objects::{ObjectMeans, Objects},
     },
     workspace::ProxySettings,
 };
+use kernel::Frozen;
 use media_engine::{proxies::ProxyShelf, stacks::StackShelf};
 use protocol::Place;
+use std::path::Path;
 
 const CARD: &str = "test card";
 
@@ -68,29 +78,72 @@ pub(super) struct Lab {
     pub gates: CacheGates,
     /// Кто убирает тряску: он и говорит, каких краёв не хватает.
     pub steady: FakeSteadyMaking,
+    /// Кто собирает монтаж, которого окно не показало.
+    pub assemblies: Assemblies,
+    /// Читает ли окно файлы ради миниатюр и лент.
+    pub reading: Reading,
     /// Таблица форматов: у окна и у служб она одна.
     trials: FormatTrials,
 }
 
+/// Монтаж собирают по-настоящему, но без видеокарты.
+#[derive(Clone, Default)]
+pub(super) struct Assemblies {
+    times: Arc<AtomicUsize>,
+    pub fails: Arc<AtomicBool>,
+    /// Ворота, у которых стоит сборка. Нет — она идёт сразу.
+    pub gate: Arc<Mutex<Option<Gate>>>,
+}
+
+impl Assemblies {
+    /// Сколько раз его собирали.
+    pub fn times(&self) -> usize {
+        self.times.load(Ordering::Acquire)
+    }
+
+    fn assembling(&self) -> Assembling {
+        let (own, real) = (self.clone(), fake::assembling());
+        Arc::new(move |frozen, place, underway| {
+            own.times.fetch_add(1, Ordering::AcqRel);
+            let gate = own.gate.lock().unwrap().clone();
+            gate.iter().for_each(Gate::pass);
+            if own.fails.load(Ordering::Acquire) {
+                return Err(Refusal::new(RefusalCode::Failed));
+            }
+            real(frozen, place, underway)
+        })
+    }
+}
+
+/// Словам окна верят дольше, чем длится проверка: проснуться по сроку тогда нельзя.
+const SPEAKS: Duration = PATIENCE.saturating_mul(10);
+
 impl Lab {
     pub fn new() -> Self {
         let maker = FakeMaker::default();
-        Self::making_by(maker.clone(), fake::making(&maker))
+        Self::made_of(maker.clone(), fake::making(&maker), SPEAKS)
+    }
+
+    /// То же, но окно, едва показав монтаж, свернули: верят ему всего столько.
+    pub fn trusting(trust: Duration) -> Self {
+        let maker = FakeMaker::default();
+        Self::made_of(maker.clone(), fake::making(&maker), trust)
     }
 
     /// То же, но плёнки пишет вот этот.
     pub fn with_making(making: Making) -> Self {
-        Self::making_by(FakeMaker::default(), making)
+        Self::made_of(FakeMaker::default(), making, SPEAKS)
     }
 
-    fn making_by(maker: FakeMaker, making: Making) -> Self {
+    fn made_of(maker: FakeMaker, making: Making, trust: Duration) -> Self {
         let folder = TempDir::new("cache-lab");
         let exports = FakeRunner::default();
         let care = CacheCare::of(folder.path().join("cache"));
         let gates = care.gates().clone();
         let desk = ExportDesk::new(Box::new(exports.clone()), 1, gates.clone());
-        // Проснуться по сроку здесь нельзя: словам окна верят дольше, чем длится проверка.
-        let attention = attention::Attention::trusting(desk.clone(), PATIENCE * 10);
+        let attention = attention::Attention::trusting(desk.clone(), trust);
+        let (assemblies, reading) = (Assemblies::default(), Reading::default());
+        attention.knows_reading(reading.clone());
         let trials = FormatTrials::within(folder.path().join("trials"), CARD);
         let proxies = {
             let (trials, paces) = (trials.clone(), folder.path().join("paces"));
@@ -131,6 +184,7 @@ impl Lab {
             });
             let makers = Makers {
                 making,
+                assembling: assemblies.assembling(),
                 ..fake::makers()
             };
             let known = (proxies, frames);
@@ -148,6 +202,8 @@ impl Lab {
             shelves,
             gates,
             steady,
+            assemblies,
+            reading,
             trials,
         }
     }
@@ -161,15 +217,15 @@ impl Lab {
         known.films.learn(&self.trials);
         // Как и окно: сперва говорят, какой проект открыт, потом показывают монтаж.
         known.opens(self.bench.host.everywhere().project);
+        let answers = Answers::of(&self.opened().knowledge);
+        known.preparing.has_shown(answers);
         let rules = self.bench.chosen.lock().unwrap().proxies.clone();
         known.proxies.seek(Some(&montage), &rules);
         let format = self.trials_of_helper().best();
         let document = self.bench.document();
         let seen = Some((&montage, &document));
         known.footage.seek(seen, &self.shelves, format);
-        let everywhere = self.bench.host.everywhere();
-        let mut open = everywhere.documents.into_iter();
-        let frozen = open.find(|own| own.variant == everywhere.shown).unwrap();
+        let frozen = self.opened();
         let seen = OnScreen {
             montage: &montage,
             document: &frozen.document,
@@ -186,6 +242,14 @@ impl Lab {
         let rules = self.bench.chosen.lock().unwrap().ahead;
         let style = rules.style(&self.trials_of_helper());
         known.frames.seek(Some(seen), &rules, style);
+    }
+
+    /// Открытый монтаж, каким его знает ядро.
+    pub fn opened(&self) -> Frozen {
+        let everywhere = self.bench.host.everywhere();
+        let mut open = everywhere.documents.into_iter();
+        let shown = open.find(|own| own.variant == everywhere.shown);
+        shown.unwrap()
     }
 
     /// Какие кадры монтажа готовить впрок.
@@ -271,6 +335,34 @@ impl Lab {
             },
             other => panic!("ждали страницу: {other:?}"),
         }
+    }
+
+    /// Числа чтения `cache.progress` о нынешнем монтаже: каждая строка так о себе и говорит.
+    pub fn counts_of_now(&self) -> Vec<Value> {
+        let rows = self.reads(PROGRESS).into_iter();
+        let rows = rows.map(|mut row| {
+            let montage = row.as_object_mut().unwrap().remove("montage").unwrap();
+            assert_eq!(montage["is_current"], json!(true), "{montage}");
+            row
+        });
+        rows.collect()
+    }
+
+    /// Файл переписывают мимо программы. Ждут, пока об этом узнает документ.
+    pub fn rewrites(&self, file: &Path) {
+        let revisions = || {
+            let document = self.bench.document();
+            let sources = document.media_sources().iter();
+            let revisions = sources.map(|source| source.content_key().revision());
+            revisions.collect::<Vec<_>>()
+        };
+        let before = revisions();
+        let pages = self.bench.engine.pages();
+        until("первого взгляда", || {
+            matches!(pages.whereabouts(file), Whereabouts::At(_))
+        });
+        std::fs::write(file, "another film").unwrap();
+        until("новости о файле", || revisions() != before);
     }
 
     pub fn orders_a_video(&self) -> ExportJobId {

@@ -23,8 +23,10 @@ use crate::{
     },
     session::works::{
         craft::{
-            About, Asking, Craft, Described, Edit, Inputs, Made, Occupation, Ordered, SignsOfLife,
+            About, Asking, Craft, Described, Edit, Inputs, Made, Occupation, Ordered, Replaced,
+            SignsOfLife,
         },
+        tools::Memory,
         underway::{Underway, left},
     },
 };
@@ -294,6 +296,9 @@ impl Craft for Match {
         Ok(Ordered::about(frozen, errand))
     }
 
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &Memory, _: &Refusal) {}
+
     /// Всё, что видно в этом монтаже: план стоит на том, что под ним, и отличить чужую правку от своей, не собирая кадра, нельзя. Громкость и речь ему не мешают.
     fn inputs(&self, errand: &MatchErrand, document: &Project, knowledge: &Knowledge) -> Inputs {
         let seen = document.seen_from(errand.place, knowledge).ok();
@@ -307,6 +312,19 @@ impl Craft for Match {
         let sources = document.media_sources().iter();
         let sources = sources.filter(|source| files.contains(&source.id()));
         Inputs::of([("picture".to_owned(), print)]).with_files(sources)
+    }
+
+    /// Прежняя подгонка этого клипа: новая встаёт на её место. Её поправили рукой, убрали или отменили — решили это позже просьбы.
+    fn replaces(&self, errand: &MatchErrand, document: &Project, _: &Knowledge) -> Vec<Replaced> {
+        let mut clips = document.clips_everywhere();
+        let clip = clips.find(|clip| clip.id() == errand.shot.clip);
+        let own = clip.and_then(|clip| {
+            let former = earlier_match(clip)?;
+            let mut effects = clip.effects().instances().iter();
+            effects.find(|own| own.id() == former)
+        });
+        let own = own.map(|own| format!("{:?} {:?}", own.id(), own.kind()));
+        vec![Replaced::of("correction", &own)]
     }
 
     fn make(&self, errand: &MatchErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {

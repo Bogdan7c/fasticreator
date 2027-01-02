@@ -36,7 +36,7 @@ use parting::{Question, Waiting};
 use protocol::Refusal;
 use std::{
     path::{Path, PathBuf},
-    sync::mpsc::{Receiver, channel},
+    sync::mpsc::{Receiver, TryRecvError, channel},
 };
 use trouble::Stuck;
 
@@ -47,12 +47,12 @@ pub struct ProjectDesk {
     location: Option<PathBuf>,
     /// Место, которое человек выбрал ещё не записанному проекту, каким окно видело его в последний раз. Хозяин у него тот же.
     chosen: Option<ChosenFile>,
-    /// Место выбрали, пока шла другая запись: эта начнётся сразу после неё.
-    late: Option<ChosenFile>,
     /// Пишет файл и считает срок автосохранения.
     scribe: Scribe,
     /// Что писарь рассказал с прошлого кадра.
     told: Receiver<Told>,
+    /// Писаря больше нет: рассказывать о записи некому, и начинать новую нельзя.
+    has_no_scribe: bool,
     /// Вопрос о несохранённых правках.
     question: Option<Question>,
     /// Вопрос о файле, в который не записать.
@@ -79,18 +79,23 @@ impl ProjectDesk {
         host: &Host,
         home: &ProjectHome,
         writer: Box<dyn ProjectWriter>,
+        wake: impl Fn() + Send + 'static,
     ) -> std::io::Result<Self> {
         let (tell, told) = channel();
-        // Окно закрылось — рассказывать некому.
-        let tell = move |news| drop(tell.send(news));
+        let tell = move |news| {
+            // Окно закрылось — рассказывать некому.
+            drop(tell.send(news));
+            // Неподвижное окно кадров не рисует, и без этого новость ждала бы мыши.
+            wake();
+        };
         Ok(Self {
             scribe: Scribe::start(host.clone(), home.clone(), writer, tell)?,
             host: host.clone(),
             home: home.clone(),
             location: None,
             chosen: None,
-            late: None,
             told,
+            has_no_scribe: false,
             question: None,
             stuck: None,
             to_take: None,
@@ -144,6 +149,12 @@ impl ProjectDesk {
         self.scribe.copy_is_due();
     }
 
+    /// Писаря не стало, хотя его об этом не просили.
+    #[cfg(test)]
+    pub fn scribe_vanishes(&self) {
+        self.scribe.vanishes();
+    }
+
     /// Срок автосохранения вышел: ждать настоящего проверкам некогда.
     #[cfg(test)]
     pub fn time_is_up(&self) {
@@ -152,15 +163,12 @@ impl ProjectDesk {
 
     /// Пишут ли сейчас что-нибудь и рассказано ли, чем это кончилось.
     pub fn is_writing(&self) -> bool {
-        self.scribe.is_busy()
+        !self.has_no_scribe && self.scribe.is_busy()
     }
 
     /// Нужен ли окну следующий кадр: дело ещё не кончено, а ждёт оно не человека.
     pub fn is_waiting(&self) -> bool {
-        self.after_write.is_some()
-            || self.late.is_some()
-            || self.is_writing()
-            || self.reader.is_reading()
+        self.after_write.is_some() || self.is_writing() || self.reader.is_reading()
     }
 
     /// Открывает проект, который человек выберет в диалоге.
@@ -193,6 +201,14 @@ impl ProjectDesk {
         self.request(PendingIntent::CloseWindow, person, events);
     }
 
+    /// Просили ли закрыть окно: ждут записи, ответа человека или того, кто заберёт разрешение.
+    pub fn is_closing(&self) -> bool {
+        let asked = self.question.map(|own| own.intent);
+        let waiting = self.after_write.map(|own| own.intent);
+        let stuck = self.stuck.as_ref().and_then(|own| own.intent);
+        self.close_approved || [asked, waiting, stuck].contains(&Some(PendingIntent::CloseWindow))
+    }
+
     /// Разрешение закрыть окно. Выдаётся один раз.
     pub fn take_close_approval(&mut self) -> bool {
         std::mem::take(&mut self.close_approved)
@@ -202,7 +218,15 @@ impl ProjectDesk {
     pub fn pump(&mut self, person: &mut dyn Person, events: &mut Vec<SaveEvent>) {
         // Спрашивают раньше, чем читают: у свободного писаря рассказано уже всё.
         let is_writing = self.is_writing();
-        while let Ok(told) = self.told.try_recv() {
+        loop {
+            let told = match self.told.try_recv() {
+                Ok(told) => told,
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    self.lose_the_scribe(events);
+                    break;
+                }
+            };
             person.look();
             self.chosen = self.home.chosen();
             match told {
@@ -210,11 +234,15 @@ impl ProjectDesk {
                 Told::Stuck(spot, trouble, reason) => self.is_stuck(spot, trouble, reason),
                 Told::PutAside(aside) => self.follow_put_aside(aside, events),
                 Told::NotSafe(why) => events.push(SaveEvent::NoSafetyCopy { why }),
+                // Строка в шапке уйдёт сама: окно для этого и разбудили.
+                Told::SafeAgain => {}
+                Told::AllInFile(path) => events.push(SaveEvent::saved_for_person(path)),
+                Told::NotNext(why) => self.has_not_begun(why, person, events),
+                Told::StillWriting => events.push(SaveEvent::StillWriting),
             }
         }
         if !is_writing {
             self.follow_home(events);
-            self.write_late(person, events);
             self.follow_waiting(person, events);
         }
         self.drop_settled_question(person, events);
@@ -237,7 +265,7 @@ impl ProjectDesk {
     fn follow_choice(&mut self, person: &mut dyn Person, events: &mut Vec<SaveEvent>) {
         match person.take_choice() {
             None => {}
-            Some(Choice::Place(chosen)) => self.write_to_chosen(chosen, person, events),
+            Some(Choice::Place(chosen)) => self.write_to_chosen(chosen, person),
             // Отказ выбрать файл не равен согласию потерять правки.
             Some(Choice::NoPlace) => self.return_to_question(),
             Some(Choice::Project(path)) => {
@@ -276,7 +304,6 @@ impl ProjectDesk {
         self.location = self.home.path();
         self.reader.is_not_needed(&self.home);
         self.chosen = None;
-        self.late = None;
         self.stuck = None;
         self.to_take = None;
         self.parted_at = None;

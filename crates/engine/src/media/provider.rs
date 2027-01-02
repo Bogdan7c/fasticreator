@@ -7,6 +7,11 @@
 #[cfg(any(test, feature = "test-support"))]
 use std::time::Duration;
 
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
+
 // Импортируем таблицу возможностей исполнителя.
 use super::capability::MediaCapabilities;
 // Импортируем события и причину отмены.
@@ -61,6 +66,32 @@ impl MediaClock {
     }
 }
 
+/// Читает ли исполнитель файлы прямо сейчас. Спрашивают из любого потока: окно могли свернуть, и ответов оно не заберёт, а видеокарта уже свободна.
+#[derive(Debug, Clone, Default)]
+pub struct Reading(Arc<AtomicUsize>);
+
+impl Reading {
+    pub fn is_going_on(&self) -> bool {
+        self.0.load(Ordering::Acquire) > 0
+    }
+
+    /// Просьбу отдали исполнителю. Держат ответ, пока она у него.
+    pub fn begins(&self) -> BeingRead {
+        self.0.fetch_add(1, Ordering::AcqRel);
+        BeingRead(self.clone())
+    }
+}
+
+/// Просьба, с которой исполнитель ещё не кончил.
+#[derive(Debug)]
+pub struct BeingRead(Reading);
+
+impl Drop for BeingRead {
+    fn drop(&mut self) {
+        self.0.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 // Исполнитель запросов медиасервиса.
 // Все методы обязаны возвращаться быстро: интерфейс не ждёт медиаработы, он только подаёт
 // запросы и забирает готовое.
@@ -70,6 +101,11 @@ pub trait MediaProvider {
 
     // Принимаем запрос и начинаем работу: вызов не ждёт результата.
     fn submit(&mut self, request: &MediaRequest, now: MediaClock);
+
+    /// Занят ли он чтением. Подставной файлов не читает.
+    fn reading(&self) -> Reading {
+        Reading::default()
+    }
 
     // Забираем готовые события, не дожидаясь новых: вызов не блокирует кадр интерфейса.
     fn drain(&mut self, now: MediaClock, out: &mut Vec<MediaEvent>);

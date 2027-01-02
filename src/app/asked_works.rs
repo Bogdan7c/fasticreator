@@ -10,6 +10,7 @@ use crate::session::works::Ticket;
 use kernel::ProjectTurn;
 use protocol::JobState;
 use serde::Serialize;
+use std::path::PathBuf;
 
 /// Просьба, которая ещё не кончилась.
 #[derive(Debug)]
@@ -29,10 +30,21 @@ pub(super) enum AskedFor {
     OtherFile(OtherFile),
     /// Незаконченных записей голоса.
     UnfinishedVoices,
-    /// Вернуть одну из них. Здесь — просьба ввезти её следом.
-    RestoredVoice(Ticket),
+    /// Вернуть одну из них.
+    RestoredVoice(RestoredVoice),
+    /// Отложить возвращённую для проекта, который уже закрыли.
+    VoiceSetAside,
     /// Убрать её в корзину.
     DiscardedVoice,
+}
+
+/// Запись голоса, которую возвращают.
+#[derive(Debug)]
+pub(super) struct RestoredVoice {
+    /// Где она лежала, когда о ней спросили.
+    pub(super) found: PathBuf,
+    /// Просьба ввезти её следом.
+    pub(super) import: Ticket,
 }
 
 /// Чем кончилась просьба.
@@ -62,7 +74,7 @@ impl EditorApp {
     pub(super) fn follow_asked_works(&mut self) {
         for mut asked in std::mem::take(&mut self.asked_works) {
             let state = self.controller.work_state(&asked.work);
-            let is_over = state.is_over();
+            let mut is_over = state.is_over();
             let is_same_project = asked.project == self.controller.project_turn();
             if let AskedFor::Files(files) = &mut asked.what {
                 let left = files.left(is_over).into_iter();
@@ -79,6 +91,9 @@ impl EditorApp {
                     };
                     self.follow_file(files, at, ending);
                 }
+                // Взгляд на файл мог разойтись со взглядом на всю просьбу: между ними пришла новость, и «готово» о файле
+                // отложено до следующего кадра. Забыть просьбу раньше, чем сказано о каждом, значит оставить карточку навсегда.
+                is_over &= files.is_all_told();
             }
             if !is_over {
                 self.asked_works.push(asked);
@@ -95,7 +110,8 @@ impl EditorApp {
                 AskedFor::Files(_) => {}
                 AskedFor::Room => self.end_clearing(ending.state),
                 AskedFor::UnfinishedVoices => self.end_voice_search(ending),
-                AskedFor::RestoredVoice(import) => self.end_voice_restoring(import, ending),
+                AskedFor::RestoredVoice(voice) => self.end_voice_restoring(voice, ending),
+                AskedFor::VoiceSetAside => self.end_voice_setting_aside(&ending),
                 AskedFor::DiscardedVoice => self.end_voice_discarding(&ending),
             }
         }

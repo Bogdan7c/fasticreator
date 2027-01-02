@@ -7,7 +7,7 @@ use crate::{
     },
     model::ids::ClipId,
     session::works::Ticket,
-    widgets::deed::{ONE_OF_THEM, UNDER_PLAYHEAD},
+    widgets::deed::{ONE_OF_THEM, UNDER_PLAYHEAD, WHO_CAN},
 };
 use protocol::{JobState, ObjectId};
 use std::{
@@ -245,7 +245,7 @@ impl Proof {
             made.partition(|own| own.name.starts_with(SETTINGS));
         let wrong = astray_settings(&settings, control);
         let wrong = wrong.or_else(|| other_knob(&edits, control));
-        wrong.or_else(|| astray_edits(&edits, control))
+        wrong.or_else(|| astray_edits(&edits, control, self.is_told))
     }
 }
 
@@ -262,7 +262,8 @@ fn other_knob(made: &[&Made], control: &Control) -> Option<String> {
     let [knob] = control.about.first()?.as_slice() else {
         return None;
     };
-    let is_mark = knob == UNDER_PLAYHEAD || knob == ONE_OF_THEM || knob.contains(':');
+    let is_mark =
+        [UNDER_PLAYHEAD, ONE_OF_THEM, WHO_CAN].contains(&knob.as_str()) || knob.contains(':');
     let is_named = made.iter().any(|own| own.words.contains(knob));
     (!is_mark && !made.is_empty() && !is_named).then(|| {
         let told: Vec<_> = made.iter().map(|own| (&own.name, &own.words)).collect();
@@ -270,8 +271,9 @@ fn other_knob(made: &[&Made], control: &Control) -> Option<String> {
     })
 }
 
-/// У правки сверяют ближний круг, в котором есть предметы того же вида: кнопка эффекта правит этот эффект, а ползунок нескольких клипов — каждый из них.
-fn astray_edits(made: &[&Made], control: &Control) -> Option<String> {
+/// У правки сверяют ближний круг, в котором есть предметы того же вида: кнопка эффекта правит этот эффект, а ползунок нескольких клипов — каждый из них. `is_told` — окно
+/// при этом что-то сказало.
+fn astray_edits(made: &[&Made], control: &Control, is_told: bool) -> Option<String> {
     let done: BTreeSet<&String> = made.iter().flat_map(|own| own.objects()).collect();
     let kinds: BTreeSet<&str> = done.iter().filter_map(|word| kind_of(word)).collect();
     if kinds.is_empty() {
@@ -289,6 +291,15 @@ fn astray_edits(made: &[&Made], control: &Control) -> Option<String> {
     let all = control.about.iter().flatten();
     let takes_what_is_shown = all.clone().any(|own| own == UNDER_PLAYHEAD);
     let takes_one = all.clone().any(|own| own == ONE_OF_THEM);
+    let takes_able = all.clone().any(|own| own == WHO_CAN);
+    // Сделанное мимо всех названных. Сосед на склейке и пара со звуком — не лишние.
+    let is_beside = |own: &[&String]| {
+        let is_one = |made: &&&Made| own.iter().any(|whom| made.is_about(whom));
+        let kind = own.first().and_then(|whom| kind_of(whom));
+        let is_alike = |made: &&&Made| made.objects().any(|whom| kind_of(whom) == kind);
+        let mut beside = made.iter().filter(is_alike).filter(|made| !is_one(made));
+        beside.next().is_some()
+    };
     match own {
         // Не выделено ничего: кого взяли под курсором времени, заранее не сказать.
         None if takes_what_is_shown => None,
@@ -296,13 +307,10 @@ fn astray_edits(made: &[&Made], control: &Control) -> Option<String> {
             "о {kinds:?} не сказано ничего, а сделано {}",
             told()
         )),
-        // Один из названных, но не мимо всех. Сосед на склейке и пара со звуком — не лишние.
-        Some(own) if takes_one => {
-            let is_one = |made: &&&Made| own.iter().any(|whom| made.is_about(whom));
-            let named = made.iter().filter(|own| own.objects().next().is_some());
-            let beside = named.clone().filter(|made| !is_one(made)).count();
-            (beside > 0).then(|| format!("стоит на {own:?}, а сделано мимо: {}", told()))
+        Some(own) if is_beside(&own) && !takes_what_is_shown => {
+            Some(format!("стоит на {own:?}, а сделано и мимо: {}", told()))
         }
+        Some(_) if takes_one => None,
         // Из выделенного берут то, что под курсором. Лишнего быть не должно.
         Some(own) if takes_what_is_shown => {
             let is_named = |whom: &&String| own.contains(whom);
@@ -313,7 +321,9 @@ fn astray_edits(made: &[&Made], control: &Control) -> Option<String> {
         Some(own) => {
             let is_done = |whom: &&String| made.iter().any(|own| own.is_about(whom));
             let missed: Vec<&String> = own.into_iter().filter(|whom| !is_done(whom)).collect();
-            (!missed.is_empty()).then(|| format!("стоит на {missed:?}, а сделано {}", told()))
+            let is_excused = takes_able && is_told;
+            let is_wrong = !missed.is_empty() && !is_excused;
+            is_wrong.then(|| format!("стоит на {missed:?}, а сделано {}", told()))
         }
     }
 }
@@ -386,6 +396,33 @@ mod tests {
         let on = |clip| proof(vec![made("effect.add", &[clip], Verdict::Done)], 1);
         assert_eq!(on("clip:2").astray(&tile), None);
         assert!(on("clip:3").astray(&tile).is_some(), "мимо выделенных");
+    }
+
+    #[test]
+    fn who_was_passed_over_is_told_about() {
+        let tile = Control::imagined(&["effect.add"], &[&[WHO_CAN, "clip:1", "clip:2"]]);
+        let on = |clips: &[&str], is_told| {
+            let made = clips
+                .iter()
+                .map(|own| made("effect.add", &[own], Verdict::Done));
+            let proof = Proof {
+                is_told,
+                ..proof(made.collect(), 1)
+            };
+            proof.astray(&tile)
+        };
+        assert_eq!(on(&["clip:1", "clip:2"], false), None);
+        assert_eq!(on(&["clip:1"], true), None, "обошло и сказало");
+        assert!(on(&["clip:1"], false).is_some(), "обошло молча");
+        assert!(on(&["clip:1", "clip:2", "clip:3"], true).is_some());
+    }
+
+    #[test]
+    fn a_control_that_edits_a_stranger_too_is_caught() {
+        let own = Control::imagined(&["clip.set_look"], &[&["clip:1"]]);
+        let look = |clip| made("clip.set_look", &[clip], Verdict::Done);
+        let both = proof(vec![look("clip:1"), look("clip:2")], 1);
+        assert!(both.astray(&own).is_some(), "и чужой клип");
     }
 
     #[test]

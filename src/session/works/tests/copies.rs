@@ -31,7 +31,11 @@ impl Lab {
 
     /// Монтаж из этих файлов, один за другим.
     fn with_films(files: &[(&str, f64)]) -> Self {
-        let lab = Self::new();
+        Self::new().holding(files)
+    }
+
+    pub(super) fn holding(self, files: &[(&str, f64)]) -> Self {
+        let lab = self;
         let mut film = Project::new(Default::default());
         let track = film.add_track(TrackKind::Video, "V1");
         let mut start = Time::ZERO;
@@ -56,7 +60,7 @@ impl Lab {
     }
 
     /// Помощник померил файл: кадр разбирают почти столько же, сколько он виден.
-    fn weighs(&self, number: usize) {
+    pub(super) fn weighs(&self, number: usize) {
         let CacheTask::WeighFile { source, .. } = self.waits_for(number) else {
             panic!("ждали замера");
         };
@@ -120,7 +124,7 @@ fn a_program_prepares_the_montage_to_the_end() {
     let proxies = told.last().unwrap();
     let numbers = ["ready", "missing", "unmeasured"].map(|name| proxies[name].as_u64().unwrap());
     assert_eq!(numbers, [2, 0, 0]);
-    assert_eq!(lab.reads(PROGRESS)[..told.len()], told);
+    assert_eq!(lab.counts_of_now()[..told.len()], told);
     let trial = CacheTask::Trial {
         format: FilmFormat::Hevc,
     };

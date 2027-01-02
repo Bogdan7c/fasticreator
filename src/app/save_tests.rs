@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
 // Импортируем egui-типы: кадр рисуется без окна, а закрытие окна приходит событием.
-use egui::{Context, ViewportCommand, ViewportEvent, ViewportId};
+use egui::{Context, ViewportCommand, ViewportId};
 
 // Импортируем всё из родительского модуля приложения.
 use super::*;
@@ -46,8 +46,10 @@ mod asked;
 mod branding;
 mod close;
 mod consent;
+mod fallen;
 mod foreign;
 mod identity;
+mod in_turn;
 mod kept_view;
 mod killed;
 mod last_copy;
@@ -58,6 +60,7 @@ mod offered;
 mod opening;
 mod recent;
 mod safety;
+mod unread;
 mod unseen;
 mod variants;
 mod while_typing;
@@ -114,7 +117,7 @@ impl FilePicker for ScriptedPicker {
 }
 
 // Собираем приложение с подставным выбором файла и заданным исполнителем записи.
-fn app_with_files(
+pub(super) fn app_with_files(
     // Путь, который вернёт выбор открытия.
     open: Option<PathBuf>,
     // Путь, который вернёт выбор сохранения.
@@ -294,9 +297,9 @@ fn a_failed_first_write_is_repeated_into_the_chosen_file() {
     assert_eq!(app.save.location(), Some(&*path));
 }
 
-// Проверяем, что запись во время идущей записи не начинается второй раз.
+// Проверяем, что просьба сохранить во время идущей записи дожидается её, а второй раз то же самое не пишут.
 #[test]
-fn second_save_while_saving_is_refused() {
+fn a_second_save_waits_for_the_first() {
     // Готовим временный каталог и путь файла проекта.
     let directory = TempDir::new("second-save");
     // Путь файла проекта.
@@ -313,17 +316,14 @@ fn second_save_while_saving_is_refused() {
     app.apply_file_choice(FileMenuChoice::Save);
     // Запись идёт: владелец документа ещё не получил ответа.
     assert!(app.controller.save_in_progress());
-    // Вторая просьба сохранить не начинается поверх первой.
+    // Вторая просьба сохранить поверх первой не начинается.
     app.apply_file_choice(FileMenuChoice::Save);
-    // Служебная полоса объясняет отказ словами.
-    assert_eq!(
-        app.state.last_notice.as_deref(),
-        Some("Saving is already in progress.")
-    );
+    assert!(app.controller.save_in_progress());
     // Дожидаемся окончания записи.
     wait_for_save(&mut app);
-    // Документ записан.
+    // Документ записан, и сказано это один раз и без отказов.
     assert_eq!(app.controller.save_state(), SaveState::Saved);
+    assert_eq!(app.state.last_notice.as_deref(), Some("Project saved."));
 }
 
 // Проверяем, что правка во время записи не становится сохранённой.
@@ -561,9 +561,9 @@ fn close_waits_for_the_answer() {
     // Готовим кадр с просьбой закрыть окно от системы.
     let context = Context::default();
     // Первый кадр: просьба закрытия приходит событием окна.
-    let output = run_frame_output(&context, &mut app, close_request_input(0.0));
+    let output = close_from_system(&context, &mut app, 0.0);
     // Закрытие отменено: приложение сначала спрашивает пользователя.
-    assert!(viewport_commands(&output).contains(&ViewportCommand::CancelClose));
+    assert!(!app.close_is_confirmed());
     // Окно закрывать не разрешено.
     assert!(!viewport_commands(&output).contains(&ViewportCommand::Close));
     // Вопрос задан.
@@ -584,7 +584,7 @@ fn clean_close_does_not_ask() {
     // Кадр с просьбой закрыть окно.
     let context = Context::default();
     // Приложение не спрашивает: терять нечего.
-    let output = run_frame_output(&context, &mut app, close_request_input(0.0));
+    let output = close_from_system(&context, &mut app, 0.0);
     // Вопроса нет.
     assert_eq!(app.save_flow().question(), None);
     // Приложение просит закрыть окно.
@@ -596,22 +596,10 @@ fn clean_close_does_not_ask() {
     assert!(viewport_commands(&final_output).contains(&ViewportCommand::Close));
 }
 
-// Собираем ввод кадра с просьбой закрыть окно.
-fn close_request_input(
-    // Время кадра в секундах.
-    time: f64,
-) -> egui::RawInput {
-    // Начинаем с обычного ввода кадра.
-    let mut input = raw_input(Vec::new(), time);
-    // Добавляем окну событие закрытия: так система сообщает о нажатии крестика.
-    input
-        .viewports
-        .entry(ViewportId::ROOT)
-        .or_default()
-        .events
-        .push(ViewportEvent::Close);
-    // Отдаём готовый ввод.
-    input
+// Просьба закрыть окно от системы и кадр после неё: просьбу принимают раньше кадра.
+fn close_from_system(context: &Context, app: &mut EditorApp, time: f64) -> egui::FullOutput {
+    app.request_close();
+    run_frame_output(context, app, raw_input(Vec::new(), time))
 }
 
 // Собираем команды, которые приложение отправило окну за кадр.

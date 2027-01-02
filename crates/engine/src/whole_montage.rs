@@ -21,17 +21,21 @@ use crate::{
     plan::{MontagePlan, PlaybackPlan, Purpose, SnapshotError, track::PlaybackClip},
     project_file::unresolved_sources,
     shelves::{Shelves, steady_shelf},
-    solids::{DocumentPrint, FinalBodies, SolidsWorks, Stock},
+    solids::{DocumentPrint, FinalBodies, NotWhole, SolidsWorks, Stock},
     steady_making::known_paths,
     timeline::{build_timeline, build_timeline_in},
 };
 use media_engine::{
     Gpu,
     error::EngineError,
+    stacks::Absent,
     time::{Frames, MediaRange},
     timeline::Timeline,
 };
-use std::{collections::HashSet, sync::atomic::AtomicBool};
+use std::{
+    collections::{BTreeSet, HashSet},
+    sync::atomic::AtomicBool,
+};
 use trace::Causes;
 
 /// Что собрать.
@@ -139,7 +143,16 @@ impl Settled {
     }
 }
 
-/// Тела монтажа, какими их увидит экспорт. Ни картинки, ни звука для этого не собирают. `None` — в монтаже никто не падает. `document` — отпечаток того же падения по одному документу: `project` здесь
+/// Что собралось для файла рядом с проектом.
+pub enum ForFile {
+    /// В монтаже никто не падает.
+    Nobody,
+    /// Не хватает вот этого: с ним падение будет другим, и писать пока нечего.
+    NotYet(BTreeSet<Absent>),
+    Whole(FinalBodies),
+}
+
+/// Тела монтажа, какими их увидит экспорт. Ни картинки, ни звука для этого не собирают. `document` — отпечаток того же падения по одному документу: `project` здесь
 /// уже под звуком, и по нему этого отпечатка не узнать.
 pub fn bodies_for_file(
     (gpu, shelves): (&Gpu, Shelves),
@@ -147,7 +160,7 @@ pub fn bodies_for_file(
     (project, knowledge): (Project, &Knowledge),
     document: DocumentPrint,
     cancel: &AtomicBool,
-) -> Result<Option<FinalBodies>, AssemblyError> {
+) -> Result<ForFile, AssemblyError> {
     let settled = Settled::of((gpu, shelves), project, knowledge, cancel)?;
     let stock = Stock {
         offline: settled.offline,
@@ -157,8 +170,14 @@ pub fn bodies_for_file(
     };
     let worlds = Some(solids.maker(stock));
     let plan = PlaybackPlan::snapshot_with(&settled.project, &settled.knowledge, worlds)?;
-    let bodies = plan.bodies();
-    Ok(bodies.and_then(|own| FinalBodies::of(solids, &own, document)))
+    let Some(bodies) = plan.bodies() else {
+        return Ok(ForFile::Nobody);
+    };
+    Ok(match FinalBodies::of(solids, &bodies, document) {
+        Ok(Some(bodies)) => ForFile::Whole(bodies),
+        Ok(None) => ForFile::Nobody,
+        Err(NotWhole(absent)) => ForFile::NotYet(absent),
+    })
 }
 
 impl WholeMontage {

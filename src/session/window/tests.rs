@@ -131,13 +131,12 @@ fn readiness_is_judged_by_the_last_picture() {
         WindowBusy::VoiceRecording,
     ] {
         desk.tell(standing(Some(doing)));
+        // Чью запись останавливают, узнают у неё самой.
+        assert_eq!(reason(STOP_RECORDING), None, "{doing:?}");
         for action in [PLAY, PAUSE, SEEK, RECORD] {
             assert_eq!(reason(action), busy, "{action} {doing:?}");
         }
         assert_eq!(reason(POINT), None, "{doing:?}");
-        // Остановить запись вправе тот, кто её начал, а кто это, знает только окно.
-        let of_voice = doing == WindowBusy::VoiceRecording;
-        assert_eq!(reason(STOP_RECORDING), busy.clone().filter(|_| !of_voice));
     }
     desk.tell(standing(None));
     assert_eq!(reason(PLAY), None);
@@ -247,11 +246,12 @@ fn a_wish_nobody_took_is_taken_back() {
 #[test]
 fn a_wish_in_sight_is_begun_or_refused_but_never_both() {
     let errands = Errands::for_tests(Duration::from_secs(60));
-    let within = Duration::from_millis(50);
-    let ask = || {
+    let ask_for = |within| {
         let wish = WindowWish::Record(RecordVoice::default());
         errands.ask_window_in_sight(wish, asker(), within)
     };
+    // Столько хватит и занятой машине, чтобы взяться за просьбу раньше, чем её заберут назад.
+    let ask = || ask_for(Duration::from_secs(2));
     let take = || {
         let until = Instant::now() + Duration::from_secs(60);
         loop {
@@ -269,13 +269,21 @@ fn a_wish_in_sight_is_begun_or_refused_but_never_both() {
         );
     };
     // Никто её не взял, или взял и не успел.
-    hidden(ask());
+    hidden(ask_for(Duration::from_millis(50)));
     assert_eq!(errands.waiting(), 0);
     std::thread::scope(|scope| {
         let asking = scope.spawn(ask);
         let answer = take();
         hidden(asking.join().unwrap());
         assert!(answer.is_given_up() && !answer.begin(), "поздно");
+    });
+    // Окно назвало, что мешает: выйдет срок — скажут это, а не общее «не видно».
+    std::thread::scope(|scope| {
+        let asking = scope.spawn(ask);
+        let answer = take();
+        answer.is_held_up_by(Some(busy_with(WindowBusy::Question)));
+        let refusal = asking.join().unwrap().unwrap_err();
+        assert_eq!(refusal.reason.as_deref(), Some(reasons::WINDOW_BUSY));
     });
     std::thread::scope(|scope| {
         let asking = scope.spawn(|| {
@@ -286,4 +294,48 @@ fn a_wish_in_sight_is_begun_or_refused_but_never_both() {
         answer.give(Ok(()));
         assert_eq!(asking.join().unwrap(), Ok(()));
     });
+}
+
+/// Устройство велели закрыть, а оно не отпускает. «Остановлено» программе не говорят: её всё ещё слушают. Отпустило — ответ другой, и ни окна, ни его кадра для этого не было.
+#[test]
+fn a_device_that_does_not_let_go_is_not_called_stopped() {
+    let desk = Arc::<WindowDesk>::default();
+    desk.tell(standing(Some(WindowBusy::VoiceRecording)));
+    let errands = Arc::new(Errands::for_tests(Duration::from_millis(50)));
+    let port = WindowPort::new(desk.clone(), errands.clone(), Box::new(|| Duration::ZERO));
+    let Asker {
+        client,
+        operation,
+        project,
+        ..
+    } = asker();
+    let asked = Asked {
+        client,
+        operation,
+        project,
+        variant: VariantId::MAIN,
+        frozen: Vec::new(),
+        remembered: None,
+        files: Vec::new(),
+        rights: Vec::new(),
+        warrant: None,
+        jobs_at_most: 1,
+    };
+    let own = asked.client;
+    let held = HeldVoice::by(asked.operation.clone(), move |client| client == own);
+    desk.holds_voice(&held);
+    let is_on = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let light = Arc::clone(&is_on);
+    held.listens(Arc::new(move || {
+        light.load(std::sync::atomic::Ordering::SeqCst)
+    }));
+    let stops = || port.perform(&asked, STOP_RECORDING, &Value::Null);
+    assert_eq!(
+        stops().map(drop),
+        Err(busy_with(WindowBusy::VoiceRecording))
+    );
+    assert!(held.is_stopped());
+    is_on.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert!(stops().is_ok());
+    assert_eq!(errands.waiting(), 0, "окна об этом не просят");
 }

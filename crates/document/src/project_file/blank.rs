@@ -70,6 +70,7 @@ pub fn blank(document: &Project) -> Result<Blanked, WriteError> {
         identity: None,
         view: None,
         marks: WorkMarks::default(),
+        copy: None,
         project: project_file(document, None),
         variants: None,
         physics_left_at: Vec::new(),

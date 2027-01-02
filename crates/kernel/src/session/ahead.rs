@@ -9,7 +9,7 @@ use crate::{
     rights::Warrant,
 };
 use document::model::knowledge::Question;
-use protocol::{ClientId, JobId, Refusal, VariantId};
+use protocol::{ClientId, ConnectorId, JobId, Refusal, VariantId};
 
 /// Кто заказал работу: хозяин окна останавливает и чужое, программа — только своё.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,6 +71,11 @@ impl Host {
     /// Разрешение, на котором идёт эта работа: им продолжают дело, начатое по просьбе клиента. `None` — права под ней уже нет.
     pub fn warrant_of(&self, run: &JobRun) -> Option<Warrant> {
         self.0.within(|inside, now| inside.hub.warrant_of(run, now))
+    }
+
+    /// Через какой коннектор пришёл этот клиент: соединений у одной программы бывает несколько. `None` — это хозяин, или такого не было.
+    pub fn connector_of(&self, client: ClientId) -> Option<ConnectorId> {
+        self.0.within(|inside, _| inside.hub.connector_of(client))
     }
 
     /// Чем кончилось разрешение дела: право отобрали или вышел срок. `None` — оно в силе.
