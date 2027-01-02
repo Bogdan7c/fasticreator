@@ -59,6 +59,7 @@ mod zones_canvas;
 // Импортируем базовую раскладку, геометрию, ввод и текстуру egui.
 use crate::model::effects::EffectTarget;
 use crate::model::knowledge::KnownProject;
+use crate::ui::editor_request::EditorActionRequest;
 use crate::ui::inspector::subjects_of;
 use crate::widgets::deed::{self, LeadsTo as _};
 use egui::{
