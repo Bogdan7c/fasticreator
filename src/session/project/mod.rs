@@ -14,6 +14,7 @@
 //! | `aside` | Работа, которой не место в своём файле: куда её откладывают и что осталось от прошлых запусков |
 //! | `proof` | Единственное место, где решают, что копия больше не нужна |
 //! | `tidying` | Уборка лишних копий и файлов, из которых проект ушёл: только по доказательству и не в потоке окна |
+//! | `checking` | «Сохранено» значит «на диске сейчас лежит наша работа»: в файл смотрят, прежде чем сказать, что терять нечего |
 //! | `silent` | Запись, которой диск не отвечает: как от неё отступаются |
 //! | `scribe` | Поток, который пишет по просьбе и по сроку: у окна и у службы один и тот же |
 //! | `names` | Как называется файл проекта, куда ведёт его имя и что с ним разрешили сделать |
@@ -26,6 +27,7 @@
 mod aside;
 mod beside;
 mod changing;
+mod checking;
 mod copies;
 mod described;
 mod desk;
@@ -52,6 +54,7 @@ pub mod trial;
 
 pub use aside::{Leaving, Left, NotSafe, PutAside};
 pub use beside::Beside;
+pub use checking::StillThere;
 pub use copies::{BesideItsFile, KeptCopy, NotKept, Work};
 pub use desk::{
     Choice, FileChoice, Opening, PendingIntent, Person, ProjectDesk, Replacement, SaveEvent,

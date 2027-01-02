@@ -7,7 +7,7 @@ use crate::{
     session::project::{FileChoice, SafePlaces},
     ui::confirm::{CopyAnswer, HomelessAnswer},
 };
-use document::disk::watched::Watched;
+use document::disk::watched::{Watched, unwatched};
 use std::{
     fmt::Write as _,
     path::Path,
@@ -69,6 +69,8 @@ pub struct Stage {
     declined: usize,
     told: String,
     broken: Option<String>,
+    /// Тронула ли файлы чужая рука раньше, чем окно стали закрывать.
+    was_met_before_closing: bool,
 }
 
 fn theirs() -> Vec<u8> {
@@ -78,7 +80,8 @@ fn theirs() -> Vec<u8> {
 }
 
 fn work_at(path: &Path) -> Option<usize> {
-    Some(load_document(path).ok()?.document.markers().len())
+    let loaded = unwatched(|| load_document(path));
+    Some(loaded.ok()?.document.markers().len())
 }
 
 impl Stage {
@@ -130,6 +133,7 @@ impl Stage {
             declined: 0,
             told: String::new(),
             broken: None,
+            was_met_before_closing: false,
         };
         stage.app = Some(stage.window());
         if has_file {
@@ -296,27 +300,40 @@ impl Stage {
     }
 
     fn saves(&mut self) {
+        self.presses_save();
+        if !self.is_it_saved() && self.is_swapped() {
+            // Файл подменили между последним взглядом и ответом: этого не увидел бы никто. А во второй раз увидеть обязаны.
+            self.presses_save();
+            if !self.is_it_saved() {
+                self.breaks("сказано «сохранено», а в файле чужое");
+            }
+        }
+    }
+
+    fn presses_save(&mut self) {
         self.acts("Ctrl+S", |app| {
             app.apply_file_choice(FileMenuChoice::Save);
         });
         self.settles();
-        self.is_it_saved();
     }
 
-    /// Сказано «сохранено» — значит, в файле эта работа и лежит.
-    fn is_it_saved(&mut self) {
+    /// Сказано «сохранено» — значит, в файле эта работа и лежит. `false` — сказано, а её там нет.
+    fn is_it_saved(&mut self) -> bool {
         let is_told = self.acts("смотрит, сохранено ли", |app| {
             app.controller.look();
             app.controller.save_state() == SaveState::Saved
         });
-        if is_told == Some(true) {
-            let lies = work_at(&self.film);
-            if lies == Some(self.work) {
-                self.promised = self.work;
-            } else if !self.is_swapped() {
-                self.breaks(format!("сказано «сохранено», а в файле {lies:?}"));
-            }
+        if is_told != Some(true) {
+            return true;
         }
+        let lies = work_at(&self.film);
+        let is_there = lies == Some(self.work);
+        if is_there {
+            self.promised = self.work;
+        } else if !self.is_swapped() {
+            self.breaks(format!("сказано «сохранено», а в файле {lies:?}"));
+        }
+        is_there
     }
 
     /// Вышел срок страховочной копии. О том, что её нет нигде, программа говорит сама.
@@ -335,6 +352,7 @@ impl Stage {
 
     /// Закрывает окно и отвечает на всё, о чём спросят.
     fn closes(&mut self, about_work: UnsavedAnswer) {
+        self.was_met_before_closing = self.trial.has_met();
         let Some(mut closing) = self.acts("закрывает окно", EditorApp::close_is_asked)
         else {
             return;
@@ -366,6 +384,10 @@ impl Stage {
             };
         }
         let _ = writeln!(self.told, "окно закрылось");
+        let is_kept = self.best_on_disk() >= self.work || self.declined >= self.work;
+        if self.was_met_before_closing && !is_kept {
+            self.breaks("окно закрылось молча, а работы нигде нет");
+        }
         if self.declined < self.work {
             self.promised = self.work;
         }
@@ -525,6 +547,28 @@ impl Stage {
         works.filter_map(|path| work_at(&path)).max().unwrap_or(0)
     }
 
+    /// Самое позднее из того, что оставила на диске чужая рука.
+    fn best_left_by_others(&self) -> usize {
+        let aside = TempDir::new("every-fault-seen");
+        let path = aside.file("seen.fcreator");
+        let films = self.trial.left_by_others().into_iter();
+        let works = films.filter(|film| *film != theirs()).filter_map(|film| {
+            fs::write(&path, film).unwrap();
+            work_at(&path)
+        });
+        works.max().unwrap_or(0)
+    }
+
+    /// Лежит ли на диске записка с ответом человека.
+    fn has_an_answer(&self) -> bool {
+        let notes = fs::read_dir(self.folder.file("own/Unsaved projects"));
+        let mut notes = notes
+            .into_iter()
+            .flatten()
+            .map(|entry| entry.unwrap().path());
+        notes.any(|note| note.extension().is_some_and(|kind| kind == "answer"))
+    }
+
     fn app_is_gone(&mut self) {
         self.trial.ends();
         self.places.wait_for_late_copies();
@@ -568,9 +612,13 @@ impl Stage {
             .is_some_and(|plan| matches!(plan.fault, Fault::Spoilt(_)));
         let required = match self.is_swapped() || spoilt {
             // Чужая рука могла забрать и последнее: судят по тому, что от неё осталось.
-            true => self.best_on_disk(),
+            true => self.best_on_disk().max(self.best_left_by_others()),
             false => self.promised.max(self.best_on_disk()),
         };
+        if self.plan.is_some() && !self.has_an_answer() {
+            // Отказ записать не успели или не дали: спросить ещё раз — не потеря, а промолчать нельзя.
+            self.declined = 0;
+        }
         for launch in 1..=2 {
             let mut app = self.window();
             let until = Instant::now() + ANSWERS_WITHIN;
@@ -596,7 +644,7 @@ impl Stage {
                 .chain(in_file)
                 .max()
                 .unwrap_or(0);
-            if best < required.saturating_sub(0) && !(required <= self.declined) {
+            if best < required && required > self.declined {
                 self.broken = Some(format!("пропала работа {required}: осталась {best}"));
                 return;
             }

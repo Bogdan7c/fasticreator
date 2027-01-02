@@ -133,6 +133,7 @@ pub(crate) fn write_error_text(
             "the file is written, but the disk reported an error and may lose it".to_string()
         }
         WriteError::NoLongerWanted { .. } => "the disk answered too late".to_string(),
+        WriteError::PlaceIsGone { .. } => "the disk it was on is not connected".to_string(),
     }
 }
 

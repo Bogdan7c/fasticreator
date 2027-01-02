@@ -5,6 +5,7 @@
 //! просил, поэтому о ней не говорят, отказ её не повторяют, а файл, который успела поменять другая программа, не трогают.
 use super::{
     PendingIntent, Person, ProjectDesk, SaveEvent,
+    checking::Checking,
     parting::{Consents, Waiting},
 };
 use crate::{
@@ -73,6 +74,7 @@ impl ProjectDesk {
             return;
         }
         self.to_take = None;
+        self.give_up_checking();
         events.push(SaveEvent::SavingStopped);
         self.return_to_question();
     }
@@ -88,11 +90,8 @@ impl ProjectDesk {
             return;
         }
         if person.save_state() == SaveState::Saved && !self.home.has_unkept_view() {
-            // Человеку записывать нечего, а счёт номеров в файле мог и отстать.
-            if self.has_file() && person.view().has_unkept_numbers {
-                self.start_write(person, events, Purpose::Counter);
-            }
-            events.push(SaveEvent::NothingToSave);
+            // Записывать нечего, если она и правда там лежит.
+            self.check(Checking::ToSave);
             return;
         }
         if self.has_file() {

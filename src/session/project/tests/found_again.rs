@@ -1,7 +1,11 @@
 //! Сберечь мало: следующий запуск обязан копию найти, а спрашивая о ней — сказать, чего не узнал. Негде запомнить место, не прочёлся ответ, молчит файл — каждому своё имя.
 use super::{offered::Survivor, *};
-use crate::session::project::{Doubt, Step, slow_file::SlowFile};
-use document::atomic_file::faults::folder_fails;
+use crate::session::project::{
+    Doubt, Step,
+    slow_file::SlowFile,
+    trial::{self, Fault, Plan, Trial},
+};
+use document::{atomic_file::faults::folder_fails, disk::Op};
 use std::{fs, io::ErrorKind, os::unix::fs::PermissionsExt as _};
 
 const COPIES: &str = "Unsaved projects";
@@ -182,8 +186,8 @@ fn a_file_that_is_closed_to_us_leaves_a_doubt() {
     assert_eq!((copies, unknown), (vec![(copy, doubt)], 1));
 }
 
-/// Безымянный проект сохранили впервые, и программу убили раньше, чем она успела прибрать и запомнить новое место. Недавние проекты человек помнить запретил. Старого поверх сохранённого не
-/// предлагают: куда работу записывали, известно и так.
+/// Безымянный проект сохранили впервые, и программу убили в тот же миг, как файл встал на место: ни прибрать, ни запомнить она ничего не успела. Недавние проекты человек помнить запретил. Старого
+/// поверх сохранённого всё равно не предлагают: куда работу записывали, известно заранее.
 #[test]
 fn a_new_place_is_known_before_anything_is_written_there() {
     let desk = Desk::of_service();
@@ -191,25 +195,55 @@ fn a_new_place_is_known_before_anything_is_written_there() {
     desk.home.keep_copies_in(places.clone());
     desk.mark(1.0);
     let copy = desk.copy_is_due().unwrap();
-    let survivor = Survivor::of(&copy);
     desk.mark(2.0);
+    let marks = desk.markers();
     let film = desk.file("film.fcreator");
-    desk.act(SAVE_AS, json!({ "path": film })).unwrap();
-    survivor.is_still_there();
+    let killed = Plan {
+        at: trial::Place::first(Op::Rename, "film.fcreator"),
+        fault: Fault::KilledAfter,
+    };
+    let (trial, guard) = Trial::over(desk.folder.path(), (film.clone(), Vec::new()), Some(killed));
+    desk.act(SAVE_AS, json!({ "path": film })).unwrap_err();
+    assert!(trial.is_over());
+    drop(guard);
     desk.home.let_go();
+    assert!(film.exists() && copy.exists(), "убили не в тот миг");
+    assert_eq!(markers_in(&film), marks);
     let notes = || {
         let all = fs::read_dir(desk.folder.path().join(COPIES)).unwrap();
         let names = all.map(|entry| entry.unwrap().file_name().into_string().unwrap());
         names.filter(|name| name.ends_with(".saved-to")).count()
     };
     assert_eq!(notes(), 1);
-    assert!(places.untold_now(&[]).is_empty(), "предложили старое");
+    let survivor = Survivor::of(&copy);
+    assert!(places.untold(&[]).is_empty(), "предложили старое");
     assert!(!copy.exists(), "и прибрали лишнее");
     assert_eq!(notes(), 0, "записка своё отслужила");
     // А пропади сам файл — записка ничего не прячет.
     survivor.is_still_there();
     fs::remove_file(film).unwrap();
-    assert_eq!(places.untold_now(&[]), [copy]);
+    assert_eq!(places.untold(&[]), [copy]);
+}
+
+/// Прежнюю копию убрать не дали: её папку закрыли. Ни прежней, ни новой это не касается: о последней работе спросят.
+#[test]
+fn a_copy_that_cannot_be_removed_hides_nothing() {
+    let desk = Desk::of_service();
+    let [own, shared] = folders(&desk, ["own", "shared"]);
+    let places = SafePlaces::of(Some(own.clone()), [shared]).that_live(Lifetime::Lasting);
+    desk.home.keep_copies_in(places.clone());
+    desk.mark(1.0);
+    let first = desk.copy_is_due().unwrap();
+    allow(&own.join(COPIES), 0o500);
+    desk.mark(2.0);
+    let marks = desk.markers();
+    let second = desk.copy_is_due().unwrap();
+    assert!(first.exists() && !second.starts_with(&own));
+    desk.act(NEW, json!({ "unsaved": "keep_copy" })).unwrap();
+    desk.home.let_go();
+    allow(&own.join(COPIES), 0o700);
+    assert_eq!(places.untold(&[]), std::slice::from_ref(&second));
+    assert_eq!(markers_in(&second), marks);
 }
 
 /// Записка о новом месте ложится раньше файла: сорвалась запись или нет, на работу она не влияет.

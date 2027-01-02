@@ -29,6 +29,17 @@ pub struct Place {
     nth: usize,
 }
 
+impl Place {
+    /// Первое такое обращение к этому файлу. `file` — путь от папки проверки.
+    pub fn first(op: Op, file: &str) -> Self {
+        Self {
+            op,
+            file: file.to_owned(),
+            nth: 1,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fault {
     /// Диск отказал.
@@ -66,6 +77,8 @@ struct State {
     is_over: bool,
     /// Что вернётся после обрыва питания: имя и то, что под ним лежало.
     undone: Vec<(PathBuf, Option<Vec<u8>>)>,
+    /// Проекты и копии, какими их оставила чужая рука: подменила один файл или испортила.
+    left_by_others: Vec<Vec<u8>>,
     /// Записанное, но не сброшенное: после обрыва под этим именем пусто.
     unsynced: BTreeSet<PathBuf>,
 }
@@ -129,6 +142,11 @@ impl Trial {
     /// Дошло ли до обращения, которое собирались сломать.
     pub fn has_met(&self) -> bool {
         self.state().has_met
+    }
+
+    /// Что лежало на диске сразу после чужой руки: этому пропадать уже не с чего.
+    pub fn left_by_others(&self) -> Vec<Vec<u8>> {
+        self.state().left_by_others.clone()
     }
 
     /// Кончилась ли программа.
@@ -226,12 +244,16 @@ impl Watches for Trial {
                 // Чужая программа своё на диск сбросила.
                 state.undone.retain(|(path, _)| path != film);
                 fs::write(film, theirs).unwrap();
+                state.left_by_others = films_under(&self.root);
             }
             Fault::Silent => {
                 self.waits_until_over(state);
                 return Err(no_more());
             }
-            Fault::Spoilt(field) => spoil(touch.path, field),
+            Fault::Spoilt(field) => {
+                spoil(touch.path, field);
+                state.left_by_others = films_under(&self.root);
+            }
         }
         remember(&mut state, touch);
         Ok(())
@@ -266,6 +288,8 @@ const EIO: i32 = 5;
 /// Запоминает, что вернётся после обрыва питания. Зовут раньше самого дела: прежнее ещё на месте.
 fn remember(state: &mut State, touch: &Touch<'_>) {
     let former = match touch.op {
+        // Занятое имя не займут: терять здесь нечего.
+        Op::Create if touch.path.exists() => return,
         Op::Create => None,
         Op::Rename => fs::read(touch.path).ok(),
         _ => return,
@@ -294,6 +318,22 @@ fn took_effect(state: &mut State, touch: &Touch<'_>) {
         }
         _ => {}
     }
+}
+
+/// Содержимое всех проектов и копий под папкой.
+fn films_under(folder: &Path) -> Vec<Vec<u8>> {
+    let mut films = Vec::new();
+    let Ok(entries) = fs::read_dir(folder) else {
+        return films;
+    };
+    for path in entries.map(|entry| entry.unwrap().path()) {
+        if path.is_dir() {
+            films.extend(films_under(&path));
+        } else if path.extension().is_some_and(|kind| kind == "fcreator") {
+            films.extend(fs::read(&path));
+        }
+    }
+    films
 }
 
 /// Имя файла без того, что в каждом прогоне своё: номеров процесса, отпечатков пути и отметок работы.

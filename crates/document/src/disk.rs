@@ -195,6 +195,7 @@ impl Deref for File {
 pub mod watched {
     use super::Touch;
     use std::{
+        cell::Cell,
         io,
         path::{Path, PathBuf},
         sync::{Arc, PoisonError, RwLock},
@@ -211,6 +212,19 @@ pub mod watched {
     type All = Vec<(PathBuf, Arc<dyn Watches>)>;
 
     static ALL: RwLock<All> = RwLock::new(Vec::new());
+
+    thread_local! {
+        /// Смотрит ли этот поток мимо сторожа.
+        static IS_ASIDE: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// Смотрит на диск глазами самой проверки: сторож этого не видит и не ломает.
+    pub fn unwatched<T>(look: impl FnOnce() -> T) -> T {
+        IS_ASIDE.set(true);
+        let seen = look();
+        IS_ASIDE.set(false);
+        seen
+    }
 
     /// Пока это живо, сторож на месте.
     #[derive(Debug)]
@@ -230,6 +244,31 @@ pub mod watched {
         }
     }
 
+    static ANOTHER_DISK: RwLock<Vec<PathBuf>> = RwLock::new(Vec::new());
+
+    /// Пока это живо, папка будто бы на другом диске: на месте отключённого осталась пустая точка подключения.
+    #[derive(Debug)]
+    pub struct AnotherDisk(PathBuf);
+
+    pub fn pretend_another_disk(folder: &Path) -> AnotherDisk {
+        let mut all = ANOTHER_DISK.write().unwrap_or_else(PoisonError::into_inner);
+        all.push(folder.to_owned());
+        AnotherDisk(folder.to_owned())
+    }
+
+    impl Drop for AnotherDisk {
+        fn drop(&mut self) {
+            let mut all = ANOTHER_DISK.write().unwrap_or_else(PoisonError::into_inner);
+            all.retain(|folder| *folder != self.0);
+        }
+    }
+
+    /// Говорят ли, что эта папка теперь на другом диске.
+    pub fn is_on_another_disk(folder: &Path) -> bool {
+        let all = ANOTHER_DISK.read().unwrap_or_else(PoisonError::into_inner);
+        all.iter().any(|other| other == folder)
+    }
+
     pub(super) fn passes<T>(
         touch: Touch<'_>,
         act: impl FnOnce() -> io::Result<T>,
@@ -239,6 +278,7 @@ pub mod watched {
             let found = all
                 .iter()
                 .find(|(folder, _)| touch.path.starts_with(folder));
+            let found = found.filter(|_| !IS_ASIDE.get());
             found.map(|(_, guard)| guard.clone())
         };
         let Some(guard) = guard else {

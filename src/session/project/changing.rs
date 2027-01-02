@@ -5,6 +5,7 @@ use super::{
     Leaving, LeftCopy, NotKept, PLACE_ANSWERS_WITHIN, ProjectActions, Unsaved, Wanted, Work, busy,
     described::{NewInput, OpenInput, Source, why_not_kept, why_not_read},
     desk::{Verdict, blank, judge},
+    has_nothing_to_lose,
     home::Next,
     not_here, project_replaced, real,
 };
@@ -78,6 +79,11 @@ impl ProjectActions {
     /// просьбу ни повторяли.
     fn way_out(&self, asked: &Asked, unsaved: Unsaved) -> Result<WayOut, Refusal> {
         let host = self.host()?;
+        if has_nothing_to_lose(host.file_state()) {
+            // Терять нечего, если работа и правда лежит в файле. Нет её там — о ней спросят, как о любой несохранённой.
+            self.home
+                .is_in_its_file(&host, asked.project, &|| PLACE_ANSWERS_WITHIN);
+        }
         let look = || {
             let now = host.work_version();
             (now, judge(host.file_state().into(), now, unsaved))

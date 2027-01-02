@@ -128,7 +128,9 @@ impl ProjectDesk {
     ///
     /// Зовут, когда события файла применены: замена проекта, которая их ждала, уже случилась. `is_choosing` — открыт ли выбор файла.
     pub fn follow_clients(&self, is_choosing: bool) {
-        let waits_for_disk = self.after_write.is_some() && !is_choosing || self.reader.is_reading();
+        let waits_for_disk = self.after_write.is_some() && !is_choosing
+            || self.reader.is_reading()
+            || self.checked_to_leave().is_some();
         let is_asked_again = self.question.is_some() && self.has_refused_to_save;
         if waits_for_disk || is_asked_again || self.close_approved {
             self.host.refuse_edits(NoEdits::Parting);
@@ -146,6 +148,7 @@ impl ProjectDesk {
     ) {
         // Человек уже хочет другого: то, что открывали до этого или собирались открыть, больше не нужно.
         self.to_take = None;
+        self.checking = None;
         self.stop_opening(events);
         self.host.refuse_edits(NoEdits::Parting);
         // Чужая правка могла выйти после прошлого взгляда окна: решать по нему — значит потерять её молча.
@@ -154,7 +157,7 @@ impl ProjectDesk {
         let in_file = InFile::from(person.save_state());
         match judge(in_file, person.view().work, allowed) {
             Verdict::NothingToLose | Verdict::Agreed => {
-                self.finish_with_project(intent, person, events);
+                self.check_before_leaving(intent, person, events);
             }
             // Спрашивать рано: возможно, терять уже нечего.
             Verdict::Wait => {

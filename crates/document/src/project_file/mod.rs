@@ -93,7 +93,9 @@ pub use error::{LoadError, WriteError};
 pub use label::{CopyLabel, FileSays, Head, PreparedCopy, Unread, file_covers, file_says};
 pub use locks::Locks;
 pub use marks::{Opening, WorkMark, WorkMarks};
-pub use own_file::{Consent, FileTrouble, NotStored, OwnFile, Removal, WriteRight, real_place};
+pub use own_file::{
+    Consent, FileTrouble, LiesThere, NotStored, OwnFile, Removal, WriteRight, real_place,
+};
 pub use print::{FilePrint, Found as FoundFile};
 // Отдаём наружу чтение проекта с диска.
 pub use read::{LoadedProject, LostFile, load_document, unresolved_sources};

@@ -20,6 +20,7 @@ use patience::{Leaves, Watch};
 use super::{
     PLACE_ANSWERS_WITHIN,
     aside::{NotSafe, PutAside},
+    checking::StillThere,
     copies::{NotKept, Work},
     home::{ProjectHome, Reached, whole},
     in_time::{LOOKS_EVERY, within},
@@ -69,6 +70,8 @@ pub enum Told {
     AllInFile(PathBuf),
     /// Просьба дождалась своей очереди, а запись не началась.
     NotNext(NotNext),
+    /// Посмотрели, лежит ли работа в своём файле.
+    FileChecked(StillThere),
     /// Диск под файлом молчит дольше положенного. Работа тем временем сбережена, и сказано где.
     DiskIsSilent(SilentDisk),
 }
@@ -92,6 +95,8 @@ enum Job {
     SaveNext(Box<NextSave>),
     /// Человек спрашивает, что с файлом.
     LookAgain,
+    /// Прежде чем сказать «сохранять нечего» или расстаться с проектом, смотрят, лежит ли работа в файле.
+    CheckFile,
     /// Человек расстаётся со своей работой, но просит её не терять.
     PutAside,
     /// Человек включил автосохранение, выключил или поменял срок.
@@ -170,6 +175,12 @@ impl Scribe {
     pub fn look_again(&self) {
         self.unfinished.fetch_add(1, Ordering::AcqRel);
         self.send(Job::LookAgain);
+    }
+
+    /// Смотрит, лежит ли работа в своём файле на самом деле, и рассказывает ([`Told::FileChecked`]).
+    pub fn check_file(&self) {
+        self.unfinished.fetch_add(1, Ordering::AcqRel);
+        self.send(Job::CheckFile);
     }
 
     /// Кладёт нынешнюю работу копией в сторону и рассказывает, где она.
@@ -341,6 +352,12 @@ impl Desk {
                     }
                     self.has_told();
                 }
+                Ok(Job::CheckFile) => {
+                    self.deed = Some(Deed::CheckFile);
+                    let there = self.check_file();
+                    (self.tell)(Told::FileChecked(there));
+                    self.has_told();
+                }
                 Ok(Job::PutAside) => {
                     self.deed = Some(Deed::PutAside);
                     let work = Work::of(&self.host, &self.home);
@@ -501,6 +518,19 @@ impl Desk {
             |_| Instant::now() >= until,
         );
         seen.unwrap_or_else(|| self.home.known_trouble())
+    }
+
+    /// Лежит ли работа в файле. Диск не ответил вовремя — не лежит: не узнать — это не «да».
+    fn check_file(&mut self) -> StillThere {
+        let (about, until) = (
+            self.home.turn(),
+            Instant::now() + self.home.writes_end_within(),
+        );
+        let seen = self.by_hand(
+            move |hand| hand.home.looks_into_its_file(&hand.host, about),
+            |_| Instant::now() >= until,
+        );
+        seen.unwrap_or_else(|| self.home.has_left_its_file(&self.host, about))
     }
 
     /// Пишет файл и говорит, лёг ли он.

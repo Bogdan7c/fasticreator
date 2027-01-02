@@ -8,7 +8,7 @@
 use super::{
     CounterError, InFile, LoadError, LoadedProject, PreparedFile, ProjectWriter, SavedFile,
     WriteError,
-    atomic::{Over, put},
+    atomic::{DiskNumber, Over, put},
     load_document,
     locks::Locks,
     print::{FilePrint, Found},
@@ -84,6 +84,23 @@ impl NotStored {
     }
 }
 
+/// Что лежит на месте файла прямо сейчас.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LiesThere {
+    /// То, что мы в нём оставили.
+    Ours,
+    /// Своего там ещё не оставляли.
+    NothingYet,
+    /// Чужое.
+    Theirs(FilePrint),
+    /// Файла нет, а папка его на месте.
+    Gone,
+    /// Нет и самой папки, или она теперь на другом диске: тот, где проект жил, отключили.
+    PlaceIsGone,
+    /// Диск не ответил.
+    Unknown(ErrorKind),
+}
+
 /// Чем кончилось, когда файл хотели убрать.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Removal {
@@ -112,6 +129,8 @@ struct State {
     left: Option<FilePrint>,
     /// Чужое на месте нашего.
     foreign: Option<FilePrint>,
+    /// Диск, на котором мы его оставили. `None` — его не узнать.
+    disk: Option<DiskNumber>,
 }
 
 #[derive(Debug, Clone)]
@@ -151,14 +170,16 @@ impl OwnFile {
         // Файла нет — запирать нечего. Почему, скажет само чтение.
         let guard = path.is_file().then(|| Guard::of(&real_place(path), locks));
         let loaded = load_document(path)?;
+        let real = real_place(path);
         let own = Self {
-            real: real_place(path),
             locks: locks.clone(),
             state: Mutex::new(State {
                 guard: guard.unwrap_or(Guard::None),
                 left: Some(loaded.print),
                 foreign: None,
+                disk: DiskNumber::under(&real),
             }),
+            real,
         };
         Ok((loaded, own))
     }
@@ -177,6 +198,7 @@ impl OwnFile {
                 guard: Guard::None,
                 left: None,
                 foreign: None,
+                disk: None,
             }),
         }
     }
@@ -210,6 +232,27 @@ impl OwnFile {
     /// Что мы в файле прочли или записали последним. Диска не касается.
     pub fn left(&self) -> Option<FilePrint> {
         self.state().left
+    }
+
+    /// Смотрит, что лежит на месте файла. Чужое запоминает: писать сюда после этого нельзя, пока человек не решит.
+    pub fn lies_there(&self) -> LiesThere {
+        let (left, disk) = {
+            let state = self.state();
+            (state.left, state.disk)
+        };
+        let Some(left) = left else {
+            return LiesThere::NothingYet;
+        };
+        match FilePrint::on_disk(&self.real) {
+            Ok(Some(found)) if found == left => LiesThere::Ours,
+            Ok(Some(found)) => {
+                self.state().foreign = Some(found);
+                LiesThere::Theirs(found)
+            }
+            Ok(None) if disk.is_none_or(|disk| disk.is_under(&self.real)) => LiesThere::Gone,
+            Ok(None) => LiesThere::PlaceIsGone,
+            Err(error) => LiesThere::Unknown(error.kind()),
+        }
     }
 
     /// На месте ли файл и то ли в нём, что мы оставили.
@@ -307,13 +350,11 @@ impl OwnFile {
         self.hold()?;
         let over = match consent {
             // В своём файле за это время могла лечь и своя запись: спрашивать о ней не о чем.
-            Consent::Seen(_) if self.is_as_we_left() => {
-                self.state().left.map_or(Over::Nothing, Over::Known)
-            }
+            Consent::Seen(_) if self.is_as_we_left() => self.over_our_own(),
             Consent::Seen(seen) => Over::Known(seen),
             Consent::FreePlace => Over::Nothing,
             // Своего там ещё не было — значит, и заменять нечего.
-            Consent::OwnWork => self.state().left.map_or(Over::Nothing, Over::Known),
+            Consent::OwnWork => self.over_our_own(),
         };
         let saved = put(file.bytes(), &self.real, over, writer);
         match &saved {
@@ -344,13 +385,23 @@ impl OwnFile {
         Ok(self.now_holds(&saved.map_err(NotStored::Counter)?))
     }
 
+    /// Свою же прежнюю запись и на том же диске.
+    fn over_our_own(&self) -> Over {
+        let state = self.state();
+        state
+            .left
+            .map_or(Over::Nothing, |left| Over::Ours(left, state.disk))
+    }
+
     fn now_holds(&self, saved: &SavedFile) -> SystemTime {
         self.now_lies_here(saved.print);
         saved.written_at
     }
 
     fn now_lies_here(&self, print: FilePrint) {
+        let disk = DiskNumber::under(&self.real);
         let mut state = self.state();
+        state.disk = disk;
         state.left = Some(print);
         state.foreign = None;
     }

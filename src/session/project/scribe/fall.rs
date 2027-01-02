@@ -19,6 +19,7 @@ pub(super) enum Deed {
     /// Сохранить, когда кончится чужая запись: своя ещё не началась.
     SaveNext,
     PutAside,
+    CheckFile,
     /// Узнать, что с файлом, или сохранить самому. Ответа об этом не ждёт никто: ждут только, когда писарь освободится.
     Look,
 }
@@ -52,6 +53,11 @@ impl Desk {
             Deed::PutAside => {
                 let why = NotKept::Disk(ErrorKind::Other);
                 (self.tell)(Told::PutAside(Err(why)));
+            }
+            Deed::CheckFile => {
+                // Не узнали — значит, не видели.
+                let there = self.home.has_left_its_file(&self.host, self.home.turn());
+                (self.tell)(Told::FileChecked(there));
             }
             Deed::Look => {}
         }

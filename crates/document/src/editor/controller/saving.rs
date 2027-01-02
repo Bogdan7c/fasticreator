@@ -38,6 +38,17 @@ impl EditorController {
         is_known.then(|| self.savepoint.is_dirty())
     }
 
+    /// На диске увидели, что в файле этой работы больше нет. Ответ — было ли это новостью.
+    pub const fn work_left_its_file(&mut self) -> bool {
+        self.savepoint.leaves_its_file()
+    }
+
+    /// В файле снова то, что в нём оставили.
+    pub fn work_is_back_in_its_file(&mut self) {
+        self.savepoint.returns_to_its_file(&self.confirmed);
+        self.finish_chores();
+    }
+
     /// Документ, который лежит в файле. `None` — файла ещё нет.
     pub fn document_in_file(&self) -> Option<&Arc<Project>> {
         self.savepoint.in_file()

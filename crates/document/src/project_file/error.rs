@@ -149,6 +149,8 @@ pub enum WriteError {
     },
     /// Пока диск не отвечал, от этой записи отступились. Файл прежний.
     NoLongerWanted { path: PathBuf },
+    /// Файла нет, а папка его теперь на другом диске: тот, где проект жил, отключили. Новый лёг бы мимо него.
+    PlaceIsGone { path: PathBuf },
 }
 
 impl WriteError {

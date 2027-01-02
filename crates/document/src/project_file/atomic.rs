@@ -42,6 +42,8 @@ pub enum Over {
     /// Только то, что оставили там сами. Файла нет вовсе — его пишут заново: ничьей работы это не затрёт, а своя, которую
     /// человек считает сохранённой, без файла осталась бы в одной памяти.
     Known(FilePrint),
+    /// То же, но писать заново можно только на тот же диск. Тот, где файл жил, могли и отключить: на месте папки тогда пустая точка подключения, и новый файл лёг бы мимо него.
+    Ours(FilePrint, Option<DiskNumber>),
     /// То же, но файла нет вовсе — и не нужно: ради того, что пишут, пропавший файл не заводят.
     Present(FilePrint),
     /// Ничего: место должно быть свободно.
@@ -54,6 +56,14 @@ impl Over {
         match self {
             Self::Anything => Ok(()),
             Self::Known(known) => match look(path, known)? {
+                Lies::Known | Lies::Gone => Ok(()),
+            },
+            Self::Ours(known, disk) => match look(path, known)? {
+                Lies::Gone if disk.is_some_and(|disk| !disk.is_under(path)) => {
+                    Err(WriteError::PlaceIsGone {
+                        path: path.to_owned(),
+                    })
+                }
                 Lies::Known | Lies::Gone => Ok(()),
             },
             Self::Present(known) => match look(path, known)? {
@@ -87,6 +97,36 @@ impl From<Over> for Grounds<'static> {
     /// Передумать некому: ждёт тот, кто и просил.
     fn from(over: Over) -> Self {
         Self::new(over, &|| true)
+    }
+}
+
+/// Диск, на котором лежит папка файла. Сверяют его только в пределах одного запуска: после перезагрузки номера другие.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DiskNumber(u64);
+
+impl DiskNumber {
+    /// `None` — папки нет или система номера не говорит.
+    pub fn under(file: &Path) -> Option<Self> {
+        let folder = file.parent()?;
+        #[cfg(any(test, feature = "test-support"))]
+        if disk::watched::is_on_another_disk(folder) {
+            return Some(Self(u64::MAX));
+        }
+        #[cfg(unix)]
+        return {
+            use std::os::unix::fs::MetadataExt as _;
+            disk::metadata(folder).ok().map(|folder| Self(folder.dev()))
+        };
+        #[cfg(not(unix))]
+        disk::exists(folder)
+            .ok()
+            .filter(|is_there| *is_there)
+            .map(|_| Self(0))
+    }
+
+    /// Он ли под этим файлом и сейчас. Не узнать — не он.
+    pub fn is_under(self, file: &Path) -> bool {
+        Self::under(file) == Some(self)
     }
 }
 

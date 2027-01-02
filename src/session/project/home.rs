@@ -24,8 +24,8 @@ use crate::{
     editor::{AutosaveScope, SaveTarget},
     model::{project::Project, window_view::WindowView},
     project_file::{
-        AtomicProjectWriter, Consent, FilePrint, FileTrouble, LoadError, Locks, OwnFile,
-        ProjectWriter, WorkMarks,
+        AtomicProjectWriter, Consent, FilePrint, FileTrouble, LoadError, Locks, NotStored, OwnFile,
+        ProjectWriter, WorkMarks, WriteError,
     },
     saving::{Autosaving, SafetyCopies},
     session::services::ahead::physics::known::KnownPhysics,
@@ -629,7 +629,14 @@ impl ProjectHome {
         let number = self.0.queue.next_number();
         // Файл держит замолчавшая запись: о беде известно то же, что и раньше.
         let trouble = match self.0.queue.take(real, number, self.writes_end_within()) {
-            Ok(_turn) => own.file.look_again(),
+            Ok(_turn) => {
+                let trouble = own.file.look_again();
+                if trouble.is_none() && own.file.is_as_we_left() {
+                    // Чужую запись отменили: своя снова на месте.
+                    host.work_is_back_in_its_file();
+                }
+                trouble
+            }
             Err(Silent) => own.file.trouble(),
         };
         self.tell_trouble(host);
@@ -799,6 +806,12 @@ impl ProjectHome {
             Err(StoreError::NotStored(why))
                 if place.is_in(&saving.file) && !saving.is_counter() =>
             {
+                if why.trouble().is_some()
+                    || matches!(why, NotStored::File(WriteError::PlaceIsGone { .. }))
+                {
+                    // На месте файла чужое, или его диск отключили: прежней нашей записи там тоже больше нет.
+                    host.work_left_its_file();
+                }
                 // Беда с диском — тоже ответ на вопрос, почему файл отстал.
                 let reason = why.trouble().map_or(reasons::FILE_NOT_WRITTEN, reason_of);
                 host.tell_file_trouble(Some(reason));
@@ -924,8 +937,12 @@ impl Place {
             .is_some_and(|own| Arc::ptr_eq(&own.file, file))
     }
 
-    fn tell_trouble(&self, host: &Host) {
+    pub(super) fn tell_trouble(&self, host: &Host) {
         let trouble = self.own.as_ref().and_then(|own| own.file.trouble());
+        if matches!(trouble, Some(FileTrouble::ChangedOutside { .. })) {
+            // Чужое на месте файла — это и есть «нашей работы в нём нет», кто бы это ни увидел.
+            host.work_left_its_file();
+        }
         host.tell_file_trouble(trouble.map(reason_of));
     }
 }

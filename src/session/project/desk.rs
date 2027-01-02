@@ -8,6 +8,7 @@
 //! - пишет файл писарь ([`Scribe`]), и он же считает срок автосохранения: кадров окна для этого не нужно;
 //! - проект меняется целиком: файл прочитан и проверен раньше, чем закрыт прежний;
 //! - расстаются ровно с той работой, с которой человек согласился: вышла ещё одна правка — о ней спросят снова.
+mod checking;
 mod judge;
 mod opening;
 mod parting;
@@ -16,6 +17,7 @@ mod told;
 mod trouble;
 mod writing;
 
+use checking::Checking;
 pub use judge::Unsaved;
 pub(super) use judge::{InFile, Verdict, judge};
 pub use opening::Opening;
@@ -67,6 +69,8 @@ pub struct ProjectDesk {
     stuck: Option<Stuck>,
     /// Файл с чужой версией, который откроют, когда своя ляжет копией в сторону.
     to_take: Option<PathBuf>,
+    /// Что сделают, когда узнают, лежит ли работа в своём файле.
+    checking: Option<Checking>,
     /// Действие, которое ждёт конца записи.
     after_write: Option<Waiting>,
     /// Проект, который откроют, когда несохранённое будет в безопасности. `None` — файл спросят у человека.
@@ -116,6 +120,7 @@ impl ProjectDesk {
             question: None,
             stuck: None,
             to_take: None,
+            checking: None,
             after_write: None,
             to_open: None,
             reader: Reader::default(),
@@ -189,6 +194,7 @@ impl ProjectDesk {
     /// Нужен ли окну следующий кадр: дело ещё не кончено, а ждёт оно не человека.
     pub fn is_waiting(&self) -> bool {
         self.after_write.is_some()
+            || self.checking.is_some()
             || self.is_writing()
             || self.reader.is_reading()
             || self.parted_copy.is_some()
@@ -218,7 +224,7 @@ impl ProjectDesk {
     pub fn close(&mut self, person: &mut dyn Person, events: &mut Vec<SaveEvent>) {
         // Просьба повторилась, пока пишут перед закрытием: второй вопрос оставил бы после отказа скрытое дело.
         let waiting = self.after_write.map(|waiting| waiting.intent);
-        if waiting == Some(PendingIntent::CloseWindow) {
+        if [waiting, self.checked_to_leave()].contains(&Some(PendingIntent::CloseWindow)) {
             return;
         }
         self.request(PendingIntent::CloseWindow, person, events);
@@ -229,7 +235,9 @@ impl ProjectDesk {
         let asked = self.question.map(|own| own.intent);
         let waiting = self.after_write.map(|own| own.intent);
         let stuck = self.stuck.as_ref().and_then(|own| own.intent);
-        self.close_approved || [asked, waiting, stuck].contains(&Some(PendingIntent::CloseWindow))
+        let checked = self.checked_to_leave();
+        self.close_approved
+            || [asked, waiting, stuck, checked].contains(&Some(PendingIntent::CloseWindow))
     }
 
     /// Разрешение закрыть окно. Выдаётся один раз.
@@ -269,6 +277,7 @@ impl ProjectDesk {
                 Told::AllInFile(path) => events.push(SaveEvent::saved_for_person(path)),
                 Told::NotNext(why) => self.has_not_begun(why, person, events),
                 Told::DiskIsSilent(silent) => self.is_silent(silent, events),
+                Told::FileChecked(there) => self.follow_checked(there, person, events),
             }
         }
         if !is_writing {
@@ -341,6 +350,7 @@ impl ProjectDesk {
         self.chosen = None;
         self.stuck = None;
         self.to_take = None;
+        self.checking = None;
         self.parted_at = None;
         self.leaves_its_copies = false;
         self.is_disk_silent = false;

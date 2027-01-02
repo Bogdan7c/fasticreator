@@ -178,6 +178,17 @@ impl LastSave {
         };
         let (host, home) = (self.host.clone(), self.home.clone());
         if has_nothing_to_lose(self.host.file_state()) {
+            // «Сохранено» — это о файле, а не о памяти: пока проект был открыт, его могли подменить и удалить.
+            let (seen_by, kept_by) = (home.clone(), host.clone());
+            let about = host.project_turn();
+            let seen = in_time(&is_over, move || {
+                seen_by.looks_into_its_file(&kept_by, about)
+            });
+            if seen.is_none() {
+                home.has_left_its_file(&host, about);
+            }
+        }
+        if has_nothing_to_lose(self.host.file_state()) {
             if may_write {
                 // Работа человека в файле; остаться мог один счёт номеров, и без него ничего не пропадёт.
                 let _ = in_time(&is_over, move || count(&host, &home));

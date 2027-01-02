@@ -278,6 +278,7 @@ pub(super) fn why_not_written(error: &WriteError) -> String {
             format!("written, but the disk did not confirm it: {kind}")
         }
         WriteError::NoLongerWanted { .. } => "the disk answered too late".to_owned(),
+        WriteError::PlaceIsGone { .. } => "the disk it was on is not connected".to_owned(),
     }
 }
 
