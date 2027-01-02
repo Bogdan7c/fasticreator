@@ -38,11 +38,17 @@ pub use witness::{JournalQuestion, NoAnswer, ToldIncident, When, Witness, subjec
 use desk::{Answer, Desk, Job};
 use incident::Told;
 use kernel::Host;
+use media_engine::playback::Wake;
 use papers::Papers;
 use recorder::{
     Correction, FlightRecorder, Folders, FragmentInfo, FragmentState, PinRefused, Ports, Settled,
 };
-use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{Arc, mpsc::TryRecvError},
+    time::Duration,
+};
 use trace::{JobId, Limits, Recorder, Window};
 
 /// Что вышло из просьб об отчёте.
@@ -78,6 +84,10 @@ pub struct BlackBox {
     /// Что лежало перед программой в миг каждой беды.
     papers: Papers,
 }
+
+/// Почему отчёта не будет, если собирать его стало некому.
+const GONE: &str =
+    "the part of the editor that makes reports has stopped. Restart the editor and try again.";
 
 struct Live {
     flight: Arc<FlightRecorder>,
@@ -347,7 +357,18 @@ impl BlackBox {
 
     fn ask(&mut self, job: Job) {
         if let Some(live) = &mut self.live {
-            live.is_busy = live.desk.ask(job);
+            live.is_busy = true;
+            // Не взяли — отказом ответит [`poll`](Self::poll), как и тому, чью просьбу взяли, но не доделали.
+            if !live.desk.ask(job) {
+                live.desk.tells_it_is_gone();
+            }
+        }
+    }
+
+    /// Кого будить, когда происшествие разобрали, а отчёт собрали или записали: [`poll`](Self::poll) зовут только тогда.
+    pub fn wakes(&self, wake: Wake) {
+        if let Some(live) = &self.live {
+            live.desk.wakes(wake);
         }
     }
 
@@ -360,7 +381,19 @@ impl BlackBox {
     pub fn poll(&mut self) -> Option<ReportNews> {
         let live = self.live.as_mut()?;
         let mut news = None;
-        while let Ok(answer) = live.desk.answers.try_recv() {
+        loop {
+            let answer = match live.desk.answers.try_recv() {
+                Ok(answer) => answer,
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    // Потока больше нет, и отчёта, которого ждут, тоже не будет.
+                    if std::mem::take(&mut live.is_busy) {
+                        let why = ReportRefusal::Failed(GONE.to_owned());
+                        news = Some(ReportNews::Refused(why, None));
+                    }
+                    break;
+                }
+            };
             let about_report = match answer {
                 Answer::Read(read) => {
                     live.told.extend(read);

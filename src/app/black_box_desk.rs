@@ -63,8 +63,8 @@ impl ReportDesk {
 }
 
 impl EditorApp {
-    /// Забирает готовое у чёрного ящика: итог записи отчёта виден и после закрытия настроек.
-    pub(super) fn follow_black_box(&mut self, context: &egui::Context) {
+    /// Забирает готовое у чёрного ящика: итог записи отчёта виден и после закрытия настроек. Будит окно сам ящик.
+    pub(super) fn follow_black_box(&mut self) {
         // Диалог ответил вне кадра настроек: его папка идёт общим входом здесь.
         if let Some(folder) = self.picked_diagnostics_folder.take() {
             self.change_settings(|own| own.black_box.disk.folder = Some(folder));
@@ -73,9 +73,6 @@ impl EditorApp {
             self.hear_about_report(news);
         }
         self.state.is_recording_deeply = self.black_box.is_recording_deeply();
-        if self.black_box.is_busy_with_report() {
-            context.request_repaint_after(self.config.background.diagnostics_interval);
-        }
     }
 
     fn hear_about_report(&mut self, news: ReportNews) {

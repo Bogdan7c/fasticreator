@@ -1,32 +1,26 @@
 //! Событие OS close → настоящий UI вопрос → file worker → playback drain → Close.
 use super::*;
+use crate::app::asleep::OnDemand;
 use crate::app::close::CloseState;
 use crate::saving::Autosaving;
 use crate::state::player::TransportAction;
 use std::sync::mpsc::{self, Receiver, Sender};
 
+/// Ждёт, пока окно закроется. Руки у него больше нет: кадры рисуют, только когда оно о них просит.
 pub(super) fn wait_for_close(
     context: &Context,
     app: &mut EditorApp,
     start: f64,
 ) -> egui::FullOutput {
-    for step in 0..100 {
-        let output = run_frame_output(
-            context,
-            app,
-            raw_input(Vec::new(), start + step as f64 * 0.01),
-        );
+    let mut frames = OnDemand::of(context, app, start);
+    loop {
+        let output = frames.next(app, "закрытия, которое решено");
         if viewport_commands(&output).contains(&ViewportCommand::Close) {
             assert_eq!(app.close, CloseState::Complete);
             assert!(app.frames.current().is_none());
             return output;
         }
-        assert!(
-            output.viewport_output[&ViewportId::ROOT].repaint_delay
-                <= app.config.background.poll_interval
-        );
     }
-    panic!("confirmed close did not physically drain playback");
 }
 
 fn frame(context: &Context, app: &mut EditorApp, time: f64) -> egui::FullOutput {
@@ -122,18 +116,12 @@ fn failed_close_save_returns_the_question_and_retry_writes_before_shutdown() {
     start_playing(&context, &mut app);
     edit_document(&mut app, 1.0);
     close_from_system(&context, &mut app, 0.2);
-    let mut output = answer_button(&context, &mut app, "Save", 0.3);
-    for step in 0..SAVE_WAIT_STEPS {
+    let output = answer_button(&context, &mut app, "Save", 0.3);
+    assert!(!viewport_commands(&output).contains(&ViewportCommand::Close));
+    let mut frames = OnDemand::of(&context, &mut app, 0.4);
+    while app.controller.save_state() != SaveState::SaveFailed {
+        let output = frames.next(&mut app, "отказа записи");
         assert!(!viewport_commands(&output).contains(&ViewportCommand::Close));
-        if app.controller.save_state() == SaveState::SaveFailed {
-            break;
-        }
-        assert!(
-            output.viewport_output[&ViewportId::ROOT].repaint_delay
-                <= app.config.background.poll_interval
-        );
-        std::thread::sleep(Duration::from_millis(1));
-        output = frame(&context, &mut app, 0.4 + step as f64 * 0.001);
     }
     assert_eq!(app.controller.save_state(), SaveState::SaveFailed);
     assert_eq!(app.save.question(), Some(PendingIntent::CloseWindow));
@@ -141,19 +129,7 @@ fn failed_close_save_returns_the_question_and_retry_writes_before_shutdown() {
     assert!(app.state.player.is_playing());
     assert!(!path.exists());
     app.apply_unsaved_answer(UnsavedAnswer::Save);
-    // Отсутствие внешнего input: только запрошенные кадры прогоняют настоящий file worker.
-    for step in 0..SAVE_WAIT_STEPS {
-        output = frame(&context, &mut app, 3.0 + step as f64 * 0.001);
-        if viewport_commands(&output).contains(&ViewportCommand::Close) {
-            break;
-        }
-        assert!(
-            output.viewport_output[&ViewportId::ROOT].repaint_delay
-                <= app.config.background.poll_interval
-        );
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    assert!(viewport_commands(&output).contains(&ViewportCommand::Close));
+    wait_for_close(&context, &mut app, 3.0);
     assert_eq!(load_document(&path).unwrap().document, *app.document());
     assert!(app.frames.current().is_none());
 }

@@ -205,6 +205,7 @@ mod voice_actions;
 mod voice_cleaning;
 mod voice_recording;
 mod voice_takes;
+mod waking;
 // Общий маршрут кнопок, shortcut-ов и context menu к существующим владельцам состояния.
 mod cache_desk;
 mod edit_operations;
@@ -526,36 +527,14 @@ impl EditorApp {
         app.data_folder = crate::font_shelf::data_folder();
         app.keep_copies_in(SafePlaces::usual());
         let host = app.controller.host().clone();
-        let ear = app.controller.another_ear();
-        let ear = ear.map_err(|refusal| anyhow::anyhow!(notices::core_refusal_text(&refusal)))?;
-        app.door.wake_by({
-            let wake = wake.clone();
-            move || wake()
-        });
-        app.errands.wake_by({
-            let wake = wake.clone();
-            move || wake()
-        });
-        app.workspace.home().followed_by({
-            let wake = wake.clone();
-            move |_| wake()
-        });
-        app.shelves.home().followed_by({
-            let wake = wake.clone();
-            move |_| wake()
-        });
+        app.is_woken_by(&wake)?;
         app.keep_settings()?;
         app.keep_shelves()?;
         app.engine_ports.follow(&app.black_box);
         app.black_box.watch_project(&host);
         let facts = crate::workspace::facts_for_report(app.workspace.settings());
         app.black_box.describe_settings(facts);
-        app.black_box.captures().attach_window({
-            let wake = wake.clone();
-            move || wake()
-        });
         app.engine_ports.carry_exports(&host, OwnerReads::TheList)?;
-        app.keeper = Some(Keeper::start(host, ear, move || wake())?);
         if let Some(path) = request.project_path {
             // Событие разберёт первый кадр окна — тем же путём, что и выбор в диалоге.
             app.save
@@ -725,7 +704,7 @@ impl EditorApp {
             &home,
             Box::new(AtomicProjectWriter::new()),
             Box::new(SystemFilePicker::default()),
-            move || waker.wake(),
+            Arc::new(move || waker.wake()),
         )?;
         save.save_itself(workspace.settings().autosaving());
         engine_ports.known_models().tells(controller.waker());
@@ -1056,7 +1035,8 @@ impl EditorApp {
         // Заменяем поток целиком: выбор файла и исполнитель записи приходят из теста. Сам он не сохраняет, пока не попросят.
         let (host, home) = (self.controller.host(), self.controller.home());
         let waker = self.controller.waker();
-        self.save = SaveFlow::new(host, home, writer, picker, move || waker.wake()).unwrap();
+        let wake = Arc::new(move || waker.wake());
+        self.save = SaveFlow::new(host, home, writer, picker, wake).unwrap();
         self.change_settings(|own| own.autosave = false);
     }
 
@@ -1152,6 +1132,7 @@ impl EditorApp {
         self.workspace.apply_scale(ui.ctx(), &self.config.layout);
         // Прокачиваем медиасервис до панелей: свежий кадр этого кадра смогут нарисовать (шаг 13).
         self.follow_others();
+        let was_hand_busy = self.controller.gesture_active();
         self.follow_ended_works();
         self.follow_door(ui.ctx());
         self.follow_variants(ui.ctx());
@@ -1164,7 +1145,7 @@ impl EditorApp {
         self.follow_left_over();
         // Что вышло из просьбы об экспорте и о чём пора сказать. Двигает его не кадр.
         self.follow_exports();
-        self.follow_black_box(ui.ctx());
+        self.follow_black_box();
         self.follow_picked_files();
         if self.follow_close_approval(ui.ctx()) {
             return;
@@ -1224,28 +1205,16 @@ impl EditorApp {
         // Порядок обязателен именно такой: запросы подаются по той видимой части, которую панель
         // нарисовала в этом же кадре. Поэтому прокрутка библиотеки сразу меняет набор работы,
         // а не ждёт следующего кадра; бюджет кадра и снятие ушедших из вида запросов живут там же.
-        let library_work = self.sync_library_media();
+        let has_more_to_ask = self.sync_library_media();
         self.seek_sounds();
         self.sync_filmstrips();
-        // Пока provider не ответил, egui продолжает качать media clock без busy loop.
+        // Ответов не ждут по часам: о готовой миниатюре и о кадре под плейхедом окну скажет тот, кто их нарисовал.
+        //
         // Панели могут запустить transport после pump_playback: следующий кадр
         // нужен уже здесь, иначе native окно останется ждать внешнего ввода.
-        if self.playback.is_running() {
+        if self.playback.is_running() || has_more_to_ask {
             // Плейхед и кадр меняются вместе с обновлением экрана.
             ui.ctx().request_repaint();
-        } else if self.playback.awaits_frame() {
-            // Готовый кадр сам разбудит окно; этот срок — страховка.
-            ui.ctx()
-                .request_repaint_after(self.config.background.poll_interval);
-        }
-        if self.library_media.has_pending()
-            || self.filmstrips.has_pending()
-            // Свежая работа этого кадра тоже требует следующего: иначе очередь встала бы.
-            || library_work
-        {
-            // Кадр мока приходит быстро, а реальный provider не требует постоянной перерисовки.
-            ui.ctx()
-                .request_repaint_after(self.config.background.poll_interval);
         }
         // Поверх панелей показываем вопрос о несохранённых правках, если он есть.
         self.show_unsaved_question(ui);
@@ -1283,13 +1252,13 @@ impl EditorApp {
         if let Some(left) = self.state.fade_notice(frame_time) {
             ui.ctx().request_repaint_after(left);
         }
-        // Результат file worker должен дойти до UI без нового пользовательского ввода.
-        if self.controller.save_in_progress()
-            || self.controller.is_counting()
-            || self.save.is_waiting()
-        {
-            ui.ctx()
-                .request_repaint_after(self.config.background.poll_interval);
+        // Ответы полок и дописанные дубли ждали, пока рука отпустит проект, а разбирают их в начале кадра.
+        if was_hand_busy && !self.controller.gesture_active() {
+            ui.ctx().request_repaint();
+        }
+        // Конца записи и чтения кадр не ждёт: о нём скажет тот, кто пишет и читает. А отказ заменить проект сам начинает новое дело, и его разбирают следующим кадром.
+        if !self.save_events.is_empty() {
+            ui.ctx().request_repaint();
         }
         // Панели этого кадра уже сделали всё, о чём их просили: чужим программам рассказывают о том, что вышло.
         self.tell_window(ui.ctx());
@@ -2498,6 +2467,9 @@ mod panel_geometry_tests;
 #[cfg(test)]
 mod icon_sheet_tests;
 // Окно, которое закрывает система: настоящий соседний процесс и настоящий сигнал.
+/// Окно, которое рисует, только когда его попросили.
+#[cfg(test)]
+mod asleep;
 #[cfg(test)]
 mod ending_tests;
 #[cfg(test)]

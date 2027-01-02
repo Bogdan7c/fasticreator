@@ -1,7 +1,7 @@
 //! Системные диалоги выбора файла, которые не останавливают окно.
 //!
 //! Диалог рисует рабочий стол, и отвечает он тогда, когда выберет человек. Поэтому его ждёт
-//! отдельный поток, а окно каждый кадр спрашивает `take_answer`. Одновременно открыт один
+//! отдельный поток, а окно под ним спит, и будит его ответ. Одновременно открыт один
 //! диалог: второй вопрос, заданный поверх первого, не задаётся.
 
 use crate::model::ids::ClipId;
@@ -18,10 +18,11 @@ use crate::model::ids::{CompoundId, MediaId, TableId};
 use crate::ui::inspector::FontTarget;
 use crate::workspace::storage::make_corner_in;
 use crate::{
-    engine::ports::exports::FileView,
+    engine::{answering::Answering, ports::exports::FileView},
     session::{project::ChosenFile, works::FileSeen},
 };
 use effect_catalog::EffectFiles;
+use media_engine::playback::Wake;
 use property::Id;
 
 /// Для чего спрашивают файл. Возвращается вместе с ответом: к этому времени
@@ -139,14 +140,23 @@ impl Picked {
 pub struct FileDialogs {
     picker: Arc<dyn FilePicker>,
     open: Option<OpenDialog>,
+    wake: Wake,
 }
 
 impl FileDialogs {
-    pub fn new(picker: Box<dyn FilePicker>) -> Self {
+    /// `wake` зовут, когда диалог кончился: пока человек в нём, окно под ним спит.
+    pub fn new(picker: Box<dyn FilePicker>, wake: Wake) -> Self {
         Self {
             picker: Arc::from(picker),
             open: None,
+            wake,
         }
+    }
+
+    /// Дальше диалоги показывает он. Открытый прежним уже не нужен.
+    pub fn use_picker(&mut self, picker: Box<dyn FilePicker>) {
+        self.picker = Arc::from(picker);
+        self.open = None;
     }
 
     pub fn is_open(&self) -> bool {
@@ -161,10 +171,9 @@ impl FileDialogs {
         let (reply, answer) = channel();
         let picker = Arc::clone(&self.picker);
         let question = purpose.clone();
-        let show = move || {
-            // Получателя уже нет, если от диалога отказались в самом редакторе.
-            let _ = reply.send(Picked::at_once(picker.as_ref(), &question));
-        };
+        let answering = Answering::new(reply, self.wake.clone());
+        // Получателя уже нет, если от диалога отказались в самом редакторе.
+        let show = move || answering.answer(Picked::at_once(picker.as_ref(), &question));
         if self.picker.waits_for_human() {
             let started = std::thread::Builder::new()
                 .name("file-dialog".to_owned())
@@ -218,6 +227,8 @@ impl FileDialogs {
         if let Some(dialog) = &mut self.open {
             // Новый канал без отправителя: `take_answer` увидит закрытый диалог.
             dialog.answer = channel().1;
+            // Отказ разбирают там же, где ответ, а на этом кадре там уже были.
+            (self.wake)();
         }
     }
 }
@@ -295,7 +306,7 @@ mod tests {
     fn slow_dialogs() -> (std::sync::mpsc::Sender<Vec<PathBuf>>, FileDialogs) {
         let (human, answers) = channel();
         let picker = SlowPicker(Mutex::new(answers));
-        (human, FileDialogs::new(Box::new(picker)))
+        (human, FileDialogs::new(Box::new(picker), Arc::new(|| {})))
     }
 
     fn wait_answer(dialogs: &mut FileDialogs) -> FileAnswer {

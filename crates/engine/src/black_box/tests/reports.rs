@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     black_box::{
-        ReportDraft, ReportRefusal, SettingFact,
+        ReportDraft, ReportNews, ReportRefusal, SettingFact,
         checking::{check_report, told},
         words,
     },
@@ -19,7 +19,11 @@ use document::{
 };
 use kernel::{Host, Opened};
 use recorder::{Cancel, Choice, FragmentId, FragmentState, Package, PieceKind, Sensitivity};
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::Path,
+    sync::{Arc, mpsc},
+};
 
 /// Чёрный ящик над настоящей сессией с проектом, где слова человека легко узнать.
 struct Desk {
@@ -306,4 +310,39 @@ fn fingerprints_go_out_with_a_warning_and_never_to_a_program() {
     let by_program = everything(&desk.save(&draft, "by a program"));
     assert!(!by_program.contains("sha256_of_ends"));
     assert!(by_program.contains("700000"), "размер файла пропал");
+}
+
+/// Отчёт готовят в стороне, а окно спит. Будит его ответ, каким бы он ни был, и то, что отвечать стало некому: «готовлю» иначе стояло бы вечно.
+#[test]
+fn an_answer_about_a_report_wakes_the_one_who_waits() {
+    let journal = Recorder::new(settings().rings()).unwrap();
+    let mut black_box = BlackBox::on(journal, settings());
+    let (wake, woken) = mpsc::channel();
+    black_box.wakes(Arc::new(move || {
+        // Ящик закрывают и после проверки.
+        let _ = wake.send(());
+    }));
+    for is_gone in [false, true] {
+        if is_gone {
+            let live = black_box.live.as_mut().unwrap();
+            live.desk.close(PATIENCE);
+        }
+        while woken.try_recv().is_ok() {}
+        // Такого момента нет, и это тоже ответ.
+        black_box.prepare_report(FragmentId(u64::MAX), String::new());
+        assert!(black_box.is_busy_with_report());
+        let news = loop {
+            woken
+                .recv_timeout(PATIENCE)
+                .expect("ответ есть, а не разбудили");
+            if let Some(news) = black_box.poll() {
+                break news;
+            }
+        };
+        let ReportNews::Refused(why, None) = news else {
+            panic!("отчёта тут быть не может");
+        };
+        assert_eq!(matches!(why, ReportRefusal::Failed(_)), is_gone, "{why:?}");
+        assert!(!black_box.is_busy_with_report());
+    }
 }

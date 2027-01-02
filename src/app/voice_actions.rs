@@ -260,7 +260,7 @@ impl EditorApp {
         {
             self.halt_voice_without_right();
         }
-        self.follow_leaving_voices(context);
+        self.follow_leaving_voices();
         self.advance_voice(context);
         self.state.microphone_is_open = self.is_microphone_open();
     }

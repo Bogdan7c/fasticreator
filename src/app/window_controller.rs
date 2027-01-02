@@ -284,10 +284,12 @@ impl WindowController {
         self.sight.gesture.is_some()
     }
 
+    #[cfg(test)]
     pub fn save_in_progress(&self) -> bool {
         self.sight.is_writing
     }
 
+    #[cfg(test)]
     pub fn is_counting(&self) -> bool {
         self.sight.is_counting
     }

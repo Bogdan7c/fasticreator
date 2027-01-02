@@ -1,11 +1,7 @@
 //! Закрытие свёрнутого окна: кадров система ему не даёт, и здесь их нет ни одного, пока окно не позвало человека.
 use super::{CloseState, Closing};
 use crate::{
-    app::{
-        EditorApp,
-        creative_actions::EffectDestination,
-        editing_tests::{PATIENCE, Window},
-    },
+    app::{EditorApp, asleep::Calls, creative_actions::EffectDestination, editing_tests::Window},
     model::{creative::EffectKind, project::Project},
     project_file::{AtomicProjectWriter, load_document, save_document},
     saving::Autosaving,
@@ -15,13 +11,10 @@ use crate::{
 };
 use egui_kittest::kittest::Queryable as _;
 use media_engine::recording::{leave_unfinished, restore};
-use std::{
-    path::{Path, PathBuf},
-    time::Instant,
-};
+use std::path::{Path, PathBuf};
 
 /// Окно с проектом, который уже лежит в файле и сохраняет себя сам: вопросов о правках оно не задаёт.
-fn opened(folder: &TempDir) -> (Window, PathBuf) {
+fn opened(folder: &TempDir) -> (Window, PathBuf, Calls) {
     let film = folder.file("film.fcreator");
     let empty = Project::new(Default::default());
     save_document(&empty, &film, &AtomicProjectWriter::new()).unwrap();
@@ -38,21 +31,14 @@ fn opened(folder: &TempDir) -> (Window, PathBuf) {
     window.wait_until("проекта", |window| {
         window.app().save.location() == Some(&*film)
     });
-    (window, film)
+    let calls = Calls::to(window.app());
+    (window, film, calls)
 }
 
 /// Ведёт закрытие, как цикл событий, которому система не даёт кадров.
-fn closes_unseen(app: &mut EditorApp) {
-    waits_unseen(app, Closing::Done);
+fn closes_unseen(app: &mut EditorApp, calls: &Calls) {
+    calls.close_up_to(app, Closing::Done);
     assert!(app.close_is_confirmed());
-}
-
-fn waits_unseen(app: &mut EditorApp, wanted: Closing) {
-    let deadline = Instant::now() + PATIENCE;
-    while app.follow_closing() != wanted {
-        assert!(Instant::now() < deadline, "так и нет: {wanted:?}");
-        std::thread::sleep(app.config.background.poll_interval);
-    }
 }
 
 fn sound_in(folder: &TempDir) -> PathBuf {
@@ -73,21 +59,21 @@ fn sounds_in(film: &Path) -> usize {
 #[test]
 fn a_minimized_window_closes_without_a_single_frame() {
     let folder = TempDir::new("close-unseen");
-    let (mut window, film) = opened(&folder);
+    let (mut window, film, _) = opened(&folder);
     let app = window.app();
     // Терять нечего: окно закрывается в ответ на саму просьбу.
     assert_eq!(app.close_is_asked(), Closing::Done);
     assert_eq!(app.close_is_asked(), Closing::Done, "просьба повторилась");
 
     // Правку автосохранение допишет, и человека для этого звать незачем.
-    let (mut window, _) = opened(&folder);
+    let (mut window, _, calls) = opened(&folder);
     let app = window.app();
     app.import_files(&[sound_in(&folder)]);
     window.wait_for_files();
     let app = window.app();
     assert_eq!(sounds(app.document()), 1);
     assert_ne!(app.close_is_asked(), Closing::PersonDecides);
-    closes_unseen(app);
+    closes_unseen(app, &calls);
     assert_eq!(sounds_in(&film), 1);
 }
 
@@ -95,7 +81,7 @@ fn a_minimized_window_closes_without_a_single_frame() {
 #[test]
 fn a_question_calls_the_person_and_the_answer_needs_no_frames() {
     let folder = TempDir::new("close-question-unseen");
-    let (mut window, film) = opened(&folder);
+    let (mut window, film, calls) = opened(&folder);
     let app = window.app();
     app.save.save_itself(Autosaving {
         is_on: false,
@@ -113,7 +99,28 @@ fn a_question_calls_the_person_and_the_answer_needs_no_frames() {
     assert_eq!(window.app().close_is_asked(), Closing::PersonDecides);
     window.settle();
     window.click("Save");
-    closes_unseen(window.app());
+    closes_unseen(window.app(), &calls);
+    assert_eq!(sounds_in(&film), 1);
+}
+
+/// Вопрос решился без человека: автосохранение включили, и проект записан. Окно закрывается само, хотя кадров ему не дают.
+#[test]
+fn a_question_that_settles_itself_needs_no_frames() {
+    let folder = TempDir::new("close-settled-unseen");
+    let (mut window, film, calls) = opened(&folder);
+    let app = window.app();
+    let autosaving = app.controller.home().autosaving();
+    app.save.save_itself(Autosaving {
+        is_on: false,
+        ..autosaving
+    });
+    app.import_files(&[sound_in(&folder)]);
+    window.wait_for_files();
+    let app = window.app();
+    assert_eq!(app.close_is_asked(), Closing::PersonDecides);
+    app.save.save_itself(autosaving);
+    app.save.time_is_up();
+    closes_unseen(app, &calls);
     assert_eq!(sounds_in(&film), 1);
 }
 
@@ -121,7 +128,7 @@ fn a_question_calls_the_person_and_the_answer_needs_no_frames() {
 #[test]
 fn what_was_ordered_is_done_before_the_window_closes() {
     let folder = TempDir::new("close-works");
-    let (mut window, film) = opened(&folder);
+    let (mut window, film, calls) = opened(&folder);
     let app = window.app();
     app.controller.holds_works(true);
     app.import_files(&[sound_in(&folder)]);
@@ -132,7 +139,7 @@ fn what_was_ordered_is_done_before_the_window_closes() {
         "просьба повторилась"
     );
     app.controller.holds_works(false);
-    closes_unseen(app);
+    closes_unseen(app, &calls);
     assert_eq!(sounds_in(&film), 1);
 }
 
@@ -141,12 +148,12 @@ fn what_was_ordered_is_done_before_the_window_closes() {
 fn a_long_work_is_named_and_the_person_decides() {
     for closes in [false, true] {
         let folder = TempDir::new("close-long-work");
-        let (mut window, film) = opened(&folder);
+        let (mut window, film, calls) = opened(&folder);
         let app = window.app();
         app.controller.holds_works(true);
         app.import_files(&[sound_in(&folder)]);
         assert_eq!(app.close_is_asked(), Closing::Underway);
-        waits_unseen(app, Closing::PersonDecides);
+        calls.close_up_to(app, Closing::PersonDecides);
         window.settle();
         window.harness.get_by_label_contains("Adding files.");
         window.click(match closes {
@@ -155,7 +162,7 @@ fn a_long_work_is_named_and_the_person_decides() {
         });
         window.app().controller.holds_works(false);
         if closes {
-            closes_unseen(window.app());
+            closes_unseen(window.app(), &calls);
             assert_eq!(sounds_in(&film), 0);
         } else {
             assert_eq!(window.app().follow_closing(), Closing::NotAsked);
@@ -170,13 +177,13 @@ fn a_long_work_is_named_and_the_person_decides() {
 #[test]
 fn a_work_that_fails_calls_the_closing_off() {
     let folder = TempDir::new("close-failed-work");
-    let (mut window, _) = opened(&folder);
+    let (mut window, _, calls) = opened(&folder);
     let app = window.app();
     app.controller.holds_works(true);
     app.save_subtitles(&folder.file("nowhere/words.srt"), None);
     assert_eq!(app.close_is_asked(), Closing::Underway);
     app.controller.holds_works(false);
-    waits_unseen(app, Closing::PersonDecides);
+    calls.close_up_to(app, Closing::PersonDecides);
     assert_eq!(app.follow_closing(), Closing::NotAsked);
     assert_eq!(app.close, CloseState::Open);
     window.settle();

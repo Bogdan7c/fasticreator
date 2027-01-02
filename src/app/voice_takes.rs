@@ -14,7 +14,6 @@ use crate::{
     },
     ui::notices,
 };
-use egui::Context;
 use kernel::reasons;
 use media_engine::{
     error::EngineError,
@@ -24,11 +23,7 @@ use protocol::{ObjectId, Refusal, RefusalCode, window::VoiceRecordingEnd};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    time::Duration,
 };
-
-/// Как часто спрашивать о файле, который дописывается уже без окна. Не настройка: диска этот вопрос не касается.
-const ASKED_EVERY: Duration = Duration::from_millis(50);
 
 /// Которая это запись по счёту с запуска окна.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -88,12 +83,8 @@ impl EditorApp {
         }
     }
 
-    /// Записи, которых окно не дождалось: файл дописался — дубль встаёт на место, как встал бы и сразу.
-    pub(super) fn follow_leaving_voices(&mut self, context: &Context) {
-        if self.leaving_voices.is_empty() {
-            return;
-        }
-        context.request_repaint_after(ASKED_EVERY);
+    /// Записи, которых окно не дождалось: файл дописался — дубль встаёт на место, как встал бы и сразу. Окно будит сама запись: и когда закрыт микрофон, и когда дописан файл.
+    pub(super) fn follow_leaving_voices(&mut self) {
         // Отменённой место не нужно: её держат ради микрофона, и жест ей не помеха.
         let is_gone = |voice: &VoiceRecording| voice.is_cancelled() && !voice.is_microphone_open();
         self.leaving_voices.retain(|voice| !is_gone(voice));

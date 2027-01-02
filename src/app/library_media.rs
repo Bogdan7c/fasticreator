@@ -299,7 +299,8 @@ impl LibraryMediaPresentation {
         true
     }
 
-    // Есть ли принятый request, для которого окну нужно продолжать прокачивать media service.
+    // Есть ли принятый request, на который ещё не ответили.
+    #[cfg(test)]
     pub(crate) fn has_pending(&self) -> bool {
         // Любая запись ждёт terminal event в следующем UI-кадре.
         !self.pending.is_empty()
@@ -438,12 +439,11 @@ impl EditorApp {
     /// по этому признаку окно просит следующий кадр.
     pub(super) fn sync_library_media(&mut self) -> bool {
         let wanted = self.wanted_library_media();
-        let mut worked = self.retire_library_requests(&wanted.iter().copied().collect());
-        let missing: Vec<_> = wanted
-            .into_iter()
-            .filter(|wanted| self.library_media.needs_thumbnail(*wanted))
-            .take(LIBRARY_MEDIA_REQUESTS_PER_FRAME)
-            .collect();
+        self.retire_library_requests(&wanted.iter().copied().collect());
+        let mut missing = wanted;
+        missing.retain(|wanted| self.library_media.needs_thumbnail(*wanted));
+        let has_more_to_ask = missing.len() > LIBRARY_MEDIA_REQUESTS_PER_FRAME;
+        missing.truncate(LIBRARY_MEDIA_REQUESTS_PER_FRAME);
         for wanted in missing {
             let Some(intent) = self.library_intent(wanted) else {
                 continue;
@@ -451,15 +451,14 @@ impl EditorApp {
             match self.media.submit(intent, self.media_clock) {
                 Ok(request) => {
                     self.library_media.pending.insert(request, wanted);
-                    worked = true;
                 }
-                // Временная перегрузка: следующий кадр повторит просьбу.
-                Err(SubmitError::QueueFull { .. }) => {}
+                // Место освободит ответ на одну из прежних просьб, и он же разбудит окно: просить каждый кадр незачем.
+                Err(SubmitError::QueueFull { .. }) => return false,
                 // Повторять бесполезно: карточка честно скажет, что картинки нет.
                 Err(SubmitError::Unsupported(_)) => self.library_media.mark_unavailable(wanted),
             }
         }
-        worked
+        has_more_to_ask
     }
 
     /// Миниатюры, нужные этому кадру, в порядке показа карточек.
@@ -490,12 +489,11 @@ impl EditorApp {
         })
     }
 
-    /// Отменяет запросы, которых нет среди нужных. `true` — что-то действительно отменено.
-    fn retire_library_requests(&mut self, wanted: &HashSet<PictureKey>) -> bool {
+    /// Отменяет запросы, которых нет среди нужных.
+    fn retire_library_requests(&mut self, wanted: &HashSet<PictureKey>) {
         let mut requests = core::mem::take(&mut self.offscreen_library_requests);
         self.library_media
             .requests_outside_view(wanted, &mut requests);
-        let mut retired = false;
         for request in requests.drain(..) {
             // Отказ в отмене значит, что ответ уже в пути: его примем как обычно.
             if self
@@ -504,11 +502,9 @@ impl EditorApp {
                 .is_ok()
             {
                 self.library_media.discard_request(request);
-                retired = true;
             }
         }
         self.offscreen_library_requests = requests;
-        retired
     }
 
     // Применяем FrameReady библиотеки или возвращаем frame его другому owner без копирования.

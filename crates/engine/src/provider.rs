@@ -4,6 +4,7 @@
 //! спросил.
 use crate::model::source_color::SourceColor;
 use crate::{
+    answering::Answering,
     media::{
         CancelReason, FramePicture, MediaClock, MediaEvent, MediaFailure, MediaIntent, MediaPath,
         Reading, RequestId, ResolvedMediaSource, SourceReport,
@@ -28,6 +29,7 @@ use media_engine::{
 };
 use std::{
     collections::HashMap,
+    panic::{AssertUnwindSafe, catch_unwind},
     path::Path,
     sync::{
         Arc,
@@ -63,21 +65,44 @@ pub struct EngineMediaProvider {
     active: HashMap<RequestId, Arc<AtomicBool>>,
     /// Ответы, готовые без работы потоков: отмены и немедленные отказы.
     immediate: Vec<MediaEvent>,
+    wake: Wake,
 }
 
 impl EngineMediaProvider {
     pub fn new(gpu: Gpu, wake: Wake) -> std::io::Result<Self> {
+        Self::served_by(wake, move |jobs, replies| {
+            run_thumbnails(&jobs, replies, &gpu);
+        })
+    }
+
+    fn served_by(
+        wake: Wake,
+        work: impl FnOnce(mpsc::Receiver<Job>, &Replies) + Send + 'static,
+    ) -> std::io::Result<Self> {
         let (reply, results) = mpsc::channel();
-        let replies = Replies { reply, wake };
+        let replies = Replies(Answering::new(reply, wake.clone()));
         Ok(Self {
-            thumbnails: spawn("fasticreator-thumbnails", replies, move |jobs, replies| {
-                run_thumbnails(&jobs, replies, &gpu);
-            })?,
+            thumbnails: spawn("fasticreator-thumbnails", replies, work)?,
             results,
             reading: Reading::default(),
             active: HashMap::new(),
             immediate: Vec::new(),
+            wake,
         })
+    }
+
+    /// Отвечает сам, без потока. Спросили об этом посреди кадра, а ответы этот кадр уже разобрал.
+    fn answer_at_once(&mut self, event: MediaEvent) {
+        self.immediate.push(event);
+        (self.wake)();
+    }
+}
+
+/// Ответить на просьбу больше некому.
+const fn unavailable(request: RequestId) -> MediaEvent {
+    MediaEvent::Failed {
+        request,
+        error: MediaFailure::ProviderUnavailable,
     }
 }
 
@@ -98,10 +123,7 @@ impl MediaProvider for EngineMediaProvider {
             self.active.insert(request.id(), cancelled);
         } else {
             // Поток завершился из-за паники: её текст уже в stderr.
-            self.immediate.push(MediaEvent::Failed {
-                request: request.id(),
-                error: MediaFailure::ProviderUnavailable,
-            });
+            self.answer_at_once(unavailable(request.id()));
         }
     }
 
@@ -111,10 +133,21 @@ impl MediaProvider for EngineMediaProvider {
 
     fn drain(&mut self, _now: MediaClock, out: &mut Vec<MediaEvent>) {
         out.append(&mut self.immediate);
-        for event in self.results.try_iter() {
-            // Ответ отменённого запроса опоздал: об отмене уже сообщено.
-            if self.active.remove(&event.request()).is_some() {
-                out.push(event);
+        loop {
+            match self.results.try_recv() {
+                Ok(event) => {
+                    // Ответ отменённого запроса опоздал: об отмене уже сообщено.
+                    if self.active.remove(&event.request()).is_some() {
+                        out.push(event);
+                    }
+                }
+                Err(mpsc::TryRecvError::Empty) => return,
+                // Потока больше нет. Всё, за что он взялся, ждало бы вечно.
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    let left = self.active.drain();
+                    out.extend(left.map(|(request, _)| unavailable(request)));
+                    return;
+                }
             }
         }
     }
@@ -122,8 +155,7 @@ impl MediaProvider for EngineMediaProvider {
     fn cancel(&mut self, request: RequestId, reason: CancelReason, _now: MediaClock) {
         if let Some(cancelled) = self.active.remove(&request) {
             cancelled.store(true, Ordering::Relaxed);
-            self.immediate
-                .push(MediaEvent::Cancelled { request, reason });
+            self.answer_at_once(MediaEvent::Cancelled { request, reason });
         }
     }
 }
@@ -137,18 +169,32 @@ impl Drop for EngineMediaProvider {
     }
 }
 
-/// Обратный путь к интерфейсу: ответ и просьба перерисовать окно.
-#[derive(Clone)]
-struct Replies {
-    reply: mpsc::Sender<MediaEvent>,
-    wake: Wake,
+/// Обратный путь к интерфейсу.
+struct Replies(Answering<MediaEvent>);
+
+/// Чем кончилась работа для того, кто её делал.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ended {
+    /// Чем бы она ни кончилась, её начали и довели до ответа.
+    Whole,
+    /// Паникой: тому, чем её делали, больше нельзя верить.
+    Fallen,
 }
 
 impl Replies {
-    fn answer(&self, job: &Job, outcome: Outcome) {
+    /// Отвечает тем, что вышло из работы. Упала — это тоже ответ: из-за одного файла остальные картинки не пропадают до перезапуска.
+    fn answer(&self, job: &Job, work: impl FnOnce() -> Outcome) -> Ended {
+        let Ok(outcome) = catch_unwind(AssertUnwindSafe(work)) else {
+            // О самой панике уже сказали терминал и чёрный ящик.
+            self.0.answer(MediaEvent::Failed {
+                request: job.request,
+                error: MediaFailure::DecodeFailed,
+            });
+            return Ended::Fallen;
+        };
         let event = match outcome {
             Ok(event) => event,
-            Err(EngineError::Cancelled) => return,
+            Err(EngineError::Cancelled) => return Ended::Whole,
             Err(error) => {
                 // Интерфейс показывает короткую причину, подробности FFmpeg — в журнале.
                 eprintln!("Media request failed: {error}");
@@ -161,10 +207,8 @@ impl Replies {
                 }
             }
         };
-        // Получателя нет только при закрытии приложения.
-        if self.reply.send(event).is_ok() {
-            (self.wake)();
-        }
+        self.0.answer(event);
+        Ended::Whole
     }
 }
 
@@ -270,9 +314,15 @@ fn run_thumbnails(jobs: &mpsc::Receiver<Job>, replies: &Replies, gpu: &Gpu) {
         match next {
             Ok(job) => {
                 are_files_open = true;
-                let renderer = renderer
-                    .get_or_insert_with(|| FrameRenderer::new(gpu.clone(), RenderPace::Offline));
-                replies.answer(&job, thumbnail(&job, renderer));
+                let ended = replies.answer(&job, || {
+                    let renderer = renderer.get_or_insert_with(|| {
+                        FrameRenderer::new(gpu.clone(), RenderPace::Offline)
+                    });
+                    thumbnail(&job, renderer)
+                });
+                if ended == Ended::Fallen {
+                    renderer = None;
+                }
             }
             // Простой: закрываем файлы, чтобы не держать декодеры зря.
             Err(mpsc::RecvTimeoutError::Timeout) => {
