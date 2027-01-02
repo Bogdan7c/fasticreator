@@ -52,10 +52,7 @@ fn whatever_one_call_to_the_disk_does_the_words_are_in_a_named_file() {
     for mishap in [Mishap::Refuses, Mishap::Hangs, Mishap::Lies] {
         let tried = through_every_call(|number| {
             let note = format!("{mishap:?} на обращении {number}");
-            let disk = BadDisk {
-                calls: Calls::breaking(number, mishap),
-                ..BadDisk::default()
-            };
+            let disk = BadDisk::with(Calls::breaking(number, mishap));
             let mut bench = Bench::on(disk, &format!("call-{mishap:?}-{number}"), rules(SOON));
             speaks(&mut bench);
             let phase = bench.ends();
@@ -115,7 +112,7 @@ fn whenever_the_program_dies_what_the_disk_confirmed_comes_back() {
         }
         for folder in ["usual", "rescued"].map(|name| remains.join(name)) {
             for own in unfinished_in(&folder).unwrap() {
-                let restored = restore(&own.path, &own.sign).unwrap();
+                let restored = restore(&own.path, &own.sign, &|_| false).unwrap();
                 assert!(matches!(restored, OfShown::Done(_)), "{note}");
             }
         }

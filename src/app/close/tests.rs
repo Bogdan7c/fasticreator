@@ -57,9 +57,9 @@ pub(in crate::app) fn waits_unseen(app: &mut EditorApp, wanted: Closing) {
 
 fn sound_in(folder: &TempDir) -> PathBuf {
     let cut_off = leave_unfinished(&folder.file("sounds"), 1);
-    match restore(&cut_off, &sign_of(&cut_off)).unwrap() {
+    match restore(&cut_off, &sign_of(&cut_off), &|_| false).unwrap() {
         OfShown::Done(restored) => restored,
-        OfShown::AnotherIsThere => unreachable!("её и показывали"),
+        other => unreachable!("{other:?}"),
     }
 }
 

@@ -9,6 +9,7 @@ use super::{
 };
 use crate::{
     app::Farewell,
+    desktop::FolderAnswer,
     session::project::{Lifetime, SafePlaces},
     ui::{
         confirm::{CopyAnswer, HomelessAnswer},
@@ -515,11 +516,17 @@ fn only_what_was_shown_is_told() {
         next.keep_copies_in(places.clone());
         // Просьбу приняли, а проводника на самом деле нет: об этом узнают только потом.
         next.folder_opener = match is_opened {
-            true => |_, on_shown| {
-                on_shown();
+            true => |_, on_answer| {
+                on_answer(FolderAnswer::Shown);
                 Ok(())
             },
-            false => |_, _| Ok(()),
+            false => |_, on_answer| {
+                // Запустился и кончил ошибкой.
+                use std::os::unix::process::ExitStatusExt as _;
+                let status = std::process::ExitStatus::from_raw(3 << 8);
+                on_answer(FolderAnswer::Refused(status));
+                Ok(())
+            },
         };
         next.answer_copy_question(CopyAnswer::ShowInFolder);
         let left = places.untold(&recent);

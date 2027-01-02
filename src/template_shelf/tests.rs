@@ -168,6 +168,25 @@ fn a_new_edition_replaces_the_file() {
     assert_eq!(std::fs::read(&path).unwrap(), b"someone else's work");
 }
 
+/// Пока новое издание писали, файл сменили другой рукой. Взгляд до записи этого не застал, а второй стоит вплотную к переезду: чужое остаётся, и черновика рядом нет.
+#[test]
+fn a_template_replaced_while_the_new_edition_was_written_stays() {
+    use super::store::{Over, put_whole};
+    use document::file_stamp::FileStamp;
+    use std::io::{Error, ErrorKind, Write as _};
+    let folder = TempDir::new("template-late-edition");
+    let path = folder.file("Plate.fcreatortemplate");
+    std::fs::write(&path, b"former edition").unwrap();
+    let seen = FileStamp::at(&path).unwrap();
+    let put = put_whole::<Error>(&path, Over::Same(seen), |target| {
+        std::fs::write(&path, b"someone else's work")?;
+        target.write_all(b"new edition")
+    });
+    assert_eq!(put.unwrap_err().kind(), ErrorKind::AlreadyExists);
+    assert_eq!(std::fs::read(&path).unwrap(), b"someone else's work");
+    assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
+}
+
 /// Ту же графику сохранили после посторонних правок проекта: издание прежнее, и обновлять по нему нечего.
 #[test]
 fn the_same_graphic_is_the_same_edition() {

@@ -24,9 +24,8 @@ pub enum Mishap {
     Lies,
 }
 
-/// Можно ли верить ответу.
+/// Можно ли верить ответу. Кому соврать нечем, на это не смотрит.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[must_use = "о неправде знает только этот ответ"]
 pub enum Told {
     Truth,
     Lie,

@@ -182,7 +182,22 @@ impl Craft for Fetch {
 
     #[cfg(test)]
     fn trial(&self) -> crate::session::works::proof::Trial {
-        crate::session::works::proof::Trial::Beside
+        {
+            use crate::{
+                engine::models::{ModelLibrary as _, fake::FakeModels},
+                session::works::{
+                    ModelShelf,
+                    proof::{Stage, midst::Files},
+                },
+            };
+            let models = FakeModels::default();
+            models.brings_at_once();
+            let wanted = models.catalogue().tracking[0].clone();
+            let trial = Stage::beside(json!(FetchInput::of([&wanted])), |stage| {
+                stage.tools.models = ModelShelf::new(std::sync::Arc::new(models));
+            });
+            trial.reading(Files::None("скачивает модели в папку программы"))
+        }
     }
 }
 

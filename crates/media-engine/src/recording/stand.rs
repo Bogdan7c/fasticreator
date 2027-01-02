@@ -62,6 +62,14 @@ pub struct BadDisk {
 }
 
 impl BadDisk {
+    /// Беда у одного из обращений.
+    pub fn with(calls: Calls) -> Self {
+        Self {
+            calls,
+            ..Self::default()
+        }
+    }
+
     pub fn trouble(&self) -> MutexGuard<'_, Trouble> {
         self.trouble.0.lock().unwrap()
     }

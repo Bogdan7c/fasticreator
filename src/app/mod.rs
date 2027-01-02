@@ -109,6 +109,7 @@ mod black_box_tests;
 mod cache_stand;
 mod file_dialogs;
 mod file_requests;
+mod folders_shown;
 #[cfg(test)]
 mod neighbour_export_tests;
 #[cfg(test)]
@@ -372,6 +373,8 @@ pub struct EditorApp {
     lut_reading: Option<effect_preview::LutReading>,
     /// Показывает папку в проводнике. Подменяется в тестах: окон они не открывают.
     folder_opener: crate::desktop::OpensFolder,
+    /// Отказы проводника, о которых ещё не сказали.
+    folder_news: folders_shown::FolderNews,
     /// Папка программы: в ней лежат записи несохранённых проектов.
     data_folder: Option<std::path::PathBuf>,
     config: AppConfig,
@@ -640,7 +643,7 @@ impl EditorApp {
         let name = config.copy.project_name.clone();
         let connectors_folder = settings_home.folder();
         // Настройки прочитаны до сборки интерфейса: панели строятся по ним.
-        let workspace = Workspace::new(settings_home);
+        let mut workspace = Workspace::new(settings_home);
         let history = workspace.settings().history.limits();
         let black_box = BlackBox::absent(black_box_desk::recorder_settings(
             &workspace.settings().black_box,
@@ -729,6 +732,8 @@ impl EditorApp {
         )?;
         save.save_itself(workspace.settings().autosaving());
         engine_ports.known_models().tells(controller.waker());
+        let window = controller.waker();
+        workspace.watch_recent(move || window.wake());
         let window = controller.waker();
         engine_ports
             .ahead()
@@ -855,6 +860,7 @@ impl EditorApp {
             samples: services.samples,
             pictures: services.pictures.clone(),
             folder_opener: crate::desktop::open_folder,
+            folder_news: Default::default(),
             data_folder: None,
             // Конфиг темы, геометрии и подписей.
             config,
@@ -1193,6 +1199,7 @@ impl EditorApp {
         self.follow_drawings();
         self.follow_tables();
         self.follow_shelves();
+        self.follow_folders();
         self.follow_rows(ui.ctx());
         self.follow_effect_tiles(ui.ctx());
         self.follow_motion_sound();

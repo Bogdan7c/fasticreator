@@ -86,6 +86,46 @@ fn a_recent_project_is_opened_from_the_menu_with_the_unsaved_question() {
     assert_eq!(app.workspace.recent_projects(), [first, second]);
 }
 
+/// Ждёт, пока меню `Open recent` перестанет показывать этот проект. Диск отвечает не кадру окна, а наблюдателю, и тесту остаётся дождаться его ответа.
+fn wait_until_not_offered(app: &mut EditorApp, window: &mut Window, label: &str) {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while window.shown(app, label).is_some() {
+        assert!(std::time::Instant::now() < until, "«{label}» так и висит");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// Диск о файле молчит — проект в меню виден: «не ответили» не значит «нет». Ответил, что файла нет, — пропадает.
+#[test]
+fn a_project_the_disk_is_silent_about_stays_in_the_menu() {
+    let directory = TempDir::new("recent-silent");
+    let (first, second) = (
+        directory.file("alpha.fcreator"),
+        directory.file("beta.fcreator"),
+    );
+    let mut app = app_with_two_projects(&first, &second);
+    app.workspace.clear_recent_projects();
+    // Каждый взгляд на диск отныне висит, пока его не отпустят.
+    let silence = Arc::new((std::sync::Mutex::new(true), std::sync::Condvar::new()));
+    let held = Arc::clone(&silence);
+    app.workspace.recent_watch().before_look(move |_| {
+        let (is_silent, woken) = &*held;
+        let is_silent = is_silent.lock().unwrap();
+        drop(woken.wait_while(is_silent, |is_silent| *is_silent).unwrap());
+    });
+    fs::remove_file(&first).expect("файл удаляется");
+    app.workspace.remember_project(&first);
+    app.workspace.remember_project(&second);
+    let mut window = Window::default();
+
+    window.click(&mut app, &["File", "Open recent"]);
+    assert!(window.shown(&mut app, "alpha").is_some());
+
+    *silence.0.lock().unwrap() = false;
+    silence.1.notify_all();
+    wait_until_not_offered(&mut app, &mut window, "alpha");
+}
+
 #[test]
 fn missing_files_are_not_offered_and_the_list_can_be_cleared() {
     let directory = TempDir::new("recent-missing");
@@ -103,7 +143,7 @@ fn missing_files_are_not_offered_and_the_list_can_be_cleared() {
 
     window.click(&mut app, &["File", "Open recent"]);
     assert!(window.shown(&mut app, "gamma").is_some());
-    assert!(window.shown(&mut app, "alpha").is_none());
+    wait_until_not_offered(&mut app, &mut window, "alpha");
     // Имя открытого проекта стоит в шапке, а в списке его нет: открывать его ещё раз незачем.
     let output = window.frame(&mut app, Vec::new());
     let shown = output.shapes.iter().filter(

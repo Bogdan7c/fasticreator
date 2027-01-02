@@ -482,7 +482,8 @@ fn services() -> Vec<Act> {
             name: "voice.set_aside",
             input: |_, scene| {
                 let file = leave_unfinished(&scene.out(VOICES), 1);
-                let OfShown::Done(restored) = restore(&file, &sign_of(&file)).unwrap() else {
+                let OfShown::Done(restored) = restore(&file, &sign_of(&file), &|_| false).unwrap()
+                else {
                     unreachable!("её и показывали");
                 };
                 json!({ "file": restored })
