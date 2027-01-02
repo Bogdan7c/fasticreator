@@ -405,6 +405,11 @@ fn a_wrong_export_is_refused_before_it_is_ordered() {
         why(json!({ "path": "/tmp/film.mp4" })),
         reasons::OUTSIDE_FOLDERS
     );
+    // Кадра, которого в проекте нет, молча основным не заменяют.
+    let gone = json!({ "path": film("film.mp4"), "frame": "format-999" });
+    let refused = program.act("no frame", "export.video", gone).unwrap_err();
+    assert_eq!(refused.code, RefusalCode::NotFound);
+    assert_eq!(refused.field.as_deref(), Some("frame"));
     assert!(bench.runner.script().started.is_empty());
     assert_eq!(program.situation().jobs, []);
     program

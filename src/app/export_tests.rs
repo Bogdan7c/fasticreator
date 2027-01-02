@@ -428,6 +428,24 @@ fn a_double_press_is_one_export() {
     assert!(!stage.sees("already being exported"));
 }
 
+/// Формат кадра удалили, пока окно открыто: ничего не заказывают и не выводят вместо него основной, а говорят словами.
+#[test]
+fn a_deleted_frame_format_is_refused_with_words() {
+    let mut stage = Stage::new();
+    let montage = stage.app.document().clone();
+    let mut film = request_of(&montage, stage.file());
+    film.frame = property::Id::new("format-999");
+    assert!(film.frame.is_some());
+    stage.app.start_export(vec![film]);
+    stage.app.waits_for_exports();
+    assert!(stage.sees("The chosen frame format no longer exists"));
+    assert_eq!(stage.started(), 0);
+    assert!(stage.app.exports.queue().jobs().is_empty());
+    // Следующее нажатие берёт кадры, которые есть.
+    stage.press("Export video");
+    assert_eq!(stage.started(), 1);
+}
+
 /// Видео из середины набора отменили, пока оно ждало. Строка остаётся, соседи идут дальше, а повтор ставит его в конец.
 #[test]
 fn a_waiting_video_is_cancelled_and_repeated() {

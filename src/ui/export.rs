@@ -207,6 +207,12 @@ impl ExportUiState {
         self.refuse_because(refusal_text(error));
     }
 
+    /// Выбранного формата кадра в проекте больше нет: не начинают ничего, а список кадров собирают заново, чтобы человек выбрал.
+    pub fn refuse_gone_frame(&mut self, project: &Project) {
+        self.draft.drop_gone_frames(project);
+        self.refuse_because(FRAME_IS_GONE.to_owned());
+    }
+
     /// Экспорт не начат по причине, которой форма не знает: её слова уже подобраны.
     pub fn refuse_because(&mut self, text: String) {
         self.refusal = Some(text);
@@ -220,6 +226,9 @@ impl ExportUiState {
         self.question = None;
     }
 }
+
+const FRAME_IS_GONE: &str =
+    "The chosen frame format no longer exists. Check the frames and export again.";
 
 /// Намерения окна экспорта и его списка задач.
 #[derive(Debug, Clone, PartialEq)]
