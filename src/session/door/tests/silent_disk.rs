@@ -217,6 +217,8 @@ fn a_silent_folder_holds_no_click_and_no_start() {
     program.does(DoorAction::Disconnect(id.clone()));
     assert!(mark(&client, "3s").is_err(), "отключённая правит");
     assert!(program.connect(&granted.helper).is_err());
+    // И закрытие молчащего диска не ждёт.
+    in_a_frame("закрытие", || drop(program));
     granted.disk.answers_again();
 }
 

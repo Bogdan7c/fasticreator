@@ -444,3 +444,17 @@ fn a_click_that_names_two_rights_is_one_write() {
     let rights = program.rights_in_the_core(&helper);
     assert!(!has(&rights, Right::ReadSettings) && !has(&rights, Right::ChangeSettings));
 }
+
+/// Щёлкнули и тут же закрыли: принятое дописывается без единого кадра.
+#[test]
+fn an_accepted_click_is_written_though_the_window_closes_at_once() {
+    let folder = TempDir::new("door-click-close");
+    let program = Program::over(&folder);
+    let (helper, _) = program.add("Helper", Level::Edit);
+    let _answer = program
+        .desk
+        .ask(DoorAction::Disconnect(helper.clone()), None);
+    drop(program);
+    let program = Program::over(&folder);
+    assert!(!program.seen(&helper).connector.is_on);
+}
