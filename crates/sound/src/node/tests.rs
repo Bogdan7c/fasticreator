@@ -102,6 +102,17 @@ fn wrong_descriptions_say_what_and_where() {
     }
 }
 
+/// Узел не выбирает точность и не объявляет себя «только живым»: промолчать и посчитать по-своему было бы хуже отказа.
+#[test]
+fn a_node_cannot_ask_for_another_precision_or_for_live_only() {
+    for field in ["precision = \"double\"", "offline = false"] {
+        let told = refusal(&effect(field, ""));
+        let name = field.split(' ').next().unwrap();
+        assert!(told.contains(name), "{told}");
+    }
+    read(&effect("", "")).unwrap();
+}
+
 #[test]
 fn any_change_makes_another_node() {
     let original = read(&effect("", "")).unwrap();

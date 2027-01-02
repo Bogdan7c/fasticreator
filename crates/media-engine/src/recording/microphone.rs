@@ -40,17 +40,12 @@ where
     T: SizedSample,
     f32: FromSample<T>,
 {
-    let mut feed: Feed = maker.feed(config.sample_rate, config.channels);
+    let feed = maker.feed(config.sample_rate, config.channels);
     let gauge = maker.gauge.clone();
     device
         .build_input_stream(
             config,
-            move |input: &[T], info: &cpal::InputCallbackInfo| {
-                let timestamp = info.timestamp();
-                let age = timestamp.callback.duration_since(timestamp.capture);
-                let now = Instant::now();
-                feed.accept(input, now.checked_sub(age).unwrap_or(now));
-            },
+            heard(feed),
             move |error| match error.kind() {
                 // Карта продолжит сама, а пропавшее место займёт тишина.
                 cpal::ErrorKind::Xrun => gauge.note_skip(),
@@ -61,4 +56,22 @@ where
             None, // timeout: ждать открытия сколько нужно
         )
         .map_err(failure)
+}
+
+/// Вызов звуковой карты с куском звука. Карта называет, когда этот кусок прозвучал и когда она зовёт программу: разница и
+/// есть задержка микрофона. На столько раньше нынешнего мига стоит первый отсчёт куска — иначе весь дубль лёг бы на монтаж
+/// позже картинки.
+pub(super) fn heard<T>(
+    mut feed: Feed,
+) -> impl FnMut(&[T], &cpal::InputCallbackInfo) + Send + 'static
+where
+    T: SizedSample,
+    f32: FromSample<T>,
+{
+    move |input, info| {
+        let timestamp = info.timestamp();
+        let age = timestamp.callback.duration_since(timestamp.capture);
+        let now = Instant::now();
+        feed.accept(input, now.checked_sub(age).unwrap_or(now));
+    }
 }
