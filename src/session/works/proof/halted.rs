@@ -1,7 +1,9 @@
 //! Та же самая служба, но её работу держат посередине: за это время проверка меняет мир.
 //!
-//! Держат у самого исполнителя, вокруг [`Craft::make`], поэтому ни службе, ни образцу знать об этом не надо, и новая служба встаёт сюда сама. Без просьбы она здесь за дело не берётся:
-//! проверяют ту работу, которую заказали.
+//! Держат у самого исполнителя, вокруг [`Craft::make`], на каждом его обращении к [`Underway`] и у последнего слова перед необратимым шагом, поэтому службе знать об этом не надо, и новая встаёт сюда
+//! сама. Без просьбы она здесь за дело не берётся, если её об этом не попросили ([`Halt::lets_it_begin`]): проверяют ту работу, которую заказали.
+//!
+//! У тех же ворот исполнитель может и упасть ([`Halt::breaks`]).
 use super::super::{
     craft::{Asking, Craft, Described, Inputs, Made, Ordered, Replaced, Telling, Wanted, Yields},
     fake::Gate,
@@ -14,15 +16,37 @@ use super::super::{
 use crate::model::{knowledge::Knowledge, project::Project};
 use kernel::{Over, Reading, ReadingAsked};
 use protocol::{JobId, Refusal, VariantId};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::{
+    cell::Cell,
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+};
 
 /// Где именно стоит работа.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Moment {
     /// За неё уже взялись, а считать ещё не начали: всё, что она знает, снято в миг просьбы.
     Begun,
+    /// Служба обратилась к [`Underway`] в который-то раз, считая с единицы: дело в разгаре.
+    Step(usize),
+    /// В который-то раз прозвучало последнее слово: диск ответил на всё, и дальше сам необратимый шаг.
+    LastWord(usize),
     /// Всё посчитано и готово, но ещё не сдано: позади последнее ожидание самой службы.
     Ready,
+    /// Готовое отдают ядру. Его решение последнее: принять или нет.
+    HandIn,
+    /// Нигде: такую работу никто не держит.
+    Nowhere,
+}
+
+/// Мимо чего проходит исполнитель.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Passing {
+    Step,
+    LastWord,
+    HandIn,
 }
 
 /// Ворота одной работы и счёт всех. Копия — те же самые.
@@ -34,6 +58,16 @@ struct Standing {
     gate: Gate,
     /// За какие заказанные работы брались, по порядку.
     made: Mutex<Vec<JobId>>,
+    steps: AtomicUsize,
+    last_words: AtomicUsize,
+    is_handed_in: AtomicBool,
+    /// Берётся ли она за дело и сама.
+    takes_itself: AtomicBool,
+    /// Спросили ли её, чего ей не хватает, и ответила ли она сама, а не умолчание.
+    is_asked: AtomicBool,
+    has_own: AtomicBool,
+    /// Упадёт ли исполнитель у ворот.
+    is_broken: AtomicBool,
 }
 
 impl Halt {
@@ -42,17 +76,55 @@ impl Halt {
             at,
             gate: Gate::default(),
             made: Mutex::default(),
+            steps: AtomicUsize::new(0),
+            last_words: AtomicUsize::new(0),
+            is_handed_in: AtomicBool::new(false),
+            takes_itself: AtomicBool::new(false),
+            is_asked: AtomicBool::new(false),
+            has_own: AtomicBool::new(false),
+            is_broken: AtomicBool::new(false),
         }))
     }
 
-    /// Ждёт, пока работа встанет.
-    pub fn wait_for_work(&self) {
-        self.0.gate.wait_for_work();
+    /// Стоит ли уже работа.
+    pub fn is_reached(&self) -> bool {
+        self.0.gate.is_reached()
+    }
+
+    /// Отныне служба берётся за дело и сама, как в программе.
+    pub fn lets_it_begin(&self) {
+        self.0.takes_itself.store(true, Ordering::SeqCst);
     }
 
     /// Отпускает её. Следующие уже не стоят.
     pub fn open(&self) {
         self.0.gate.open();
+    }
+
+    /// Бывает ли, что эта служба берётся за дело сама. `None` — её об этом ещё не спрашивали.
+    pub fn begins_itself(&self) -> Option<bool> {
+        let is_asked = self.0.is_asked.load(Ordering::SeqCst);
+        is_asked.then(|| self.0.has_own.load(Ordering::SeqCst))
+    }
+
+    /// Тот, кто стоит у ворот, упадёт, как только их откроют. И всякий, кто придёт сюда после.
+    pub fn breaks(&self) {
+        self.0.is_broken.store(true, Ordering::SeqCst);
+    }
+
+    /// Сколько раз служба обращалась к первой своей работе.
+    pub fn steps(&self) -> usize {
+        self.0.steps.load(Ordering::SeqCst)
+    }
+
+    /// Сколько раз спрашивали последнее слово.
+    pub fn last_words(&self) -> usize {
+        self.0.last_words.load(Ordering::SeqCst)
+    }
+
+    /// Отдавали ли ядру готовое.
+    pub fn is_handed_in(&self) -> bool {
+        self.0.is_handed_in.load(Ordering::SeqCst)
     }
 
     /// Работы, за которые брались. Одна и та же дважды — её исполнили дважды.
@@ -62,11 +134,40 @@ impl Halt {
     }
 
     fn stands(&self, at: Moment) {
-        if self.0.at == at {
-            self.0.gate.pass();
+        if self.0.at != at {
+            return;
         }
+        self.0.gate.pass();
+        assert!(!self.0.is_broken.load(Ordering::SeqCst), "{FALL}");
+    }
+
+    /// Обращения считают только у первой работы. Без просьбы служба берётся за дела подряд, и место с тем же номером нашлось бы у соседнего, а смотрят здесь за этим.
+    fn sees(&self, passing: Passing, job: JobId) {
+        let counted = |count: &AtomicUsize| count.fetch_add(1, Ordering::SeqCst) + 1;
+        self.stands(match passing {
+            Passing::Step if self.made().first() != Some(&job) => return,
+            Passing::Step => Moment::Step(counted(&self.0.steps)),
+            Passing::LastWord => Moment::LastWord(counted(&self.0.last_words)),
+            Passing::HandIn => {
+                self.0.is_handed_in.store(true, Ordering::SeqCst);
+                Moment::HandIn
+            }
+        });
     }
 }
+
+thread_local! {
+    /// Ответило ли за службу умолчание [`Craft::wanted`].
+    static IS_ANSWERED_BY_DEFAULT: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Зовёт умолчание [`Craft::wanted`]: своего у службы нет, и сама она за дело не берётся никогда.
+pub fn never_begins_itself() {
+    IS_ANSWERED_BY_DEFAULT.set(true);
+}
+
+/// Слова паники, которую устроила проверка: в потоке ошибок их отличают от настоящей.
+const FALL: &str = "исполнитель упал: так задумала проверка";
 
 /// Ставит службу к воротам.
 pub(in crate::session::works) type Halting = Box<dyn Fn(&Halt) -> Arc<dyn Service> + Send + Sync>;
@@ -115,9 +216,23 @@ impl<Own: Craft> Craft for Halted<Own> {
         self.own.0.yields()
     }
 
-    /// Сама за дело не берётся: своя работа, пришедшая рядом с заказанной, смешала бы счёт правок и шагов отмены.
-    fn wanted<'a>(&'a self, _: &Situation<'a>) -> Vec<Wanted<'a, Self::Errand>> {
-        Vec::new()
+    /// Сама за дело берётся, только если об этом проверка: своя работа, пришедшая рядом с заказанной, смешала бы счёт правок и шагов отмены.
+    fn wanted<'a>(&'a self, now: &Situation<'a>) -> Vec<Wanted<'a, Self::Errand>> {
+        match self.halt.0.takes_itself.load(Ordering::SeqCst) {
+            true => {
+                IS_ANSWERED_BY_DEFAULT.set(false);
+                let wanted = self.own.0.wanted(now);
+                let has_own = !IS_ANSWERED_BY_DEFAULT.get();
+                self.halt.0.has_own.store(has_own, Ordering::SeqCst);
+                self.halt.0.is_asked.store(true, Ordering::SeqCst);
+                wanted
+            }
+            false => Vec::new(),
+        }
+    }
+
+    fn passes(&self, passing: Passing, job: JobId) {
+        self.halt.sees(passing, job);
     }
 
     fn will_not_retry(&self, key: &str, memory: &Memory, why: &Refusal) {
@@ -183,7 +298,8 @@ fn every_method_is_handed_on() {
         .lines()
         .filter_map(|line| line.strip_prefix("    fn "));
     let names = methods.map(|line| line.split(['(', '<']).next().unwrap());
-    let names: Vec<_> = names.filter(|name| *name != "wanted").collect();
+    // Об этом спрашивают сами ворота, и у службы своего ответа нет.
+    let names: Vec<_> = names.filter(|name| *name != "passes").collect();
     assert!(names.len() > 8, "{names:?}");
     for name in names {
         let call = format!("self.own.0.{name}(");

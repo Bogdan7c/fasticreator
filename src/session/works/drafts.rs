@@ -46,8 +46,8 @@ impl Ready {
         Self(Box::new(draft))
     }
 
-    pub(super) fn publish(self) -> Result<Placed, Refusal> {
-        self.0.publish()
+    pub(super) fn publish(self, last_word: &LastWord<'_>) -> Result<Placed, NotPublished> {
+        self.0.publish(last_word)
     }
 
     #[cfg(test)]
@@ -61,6 +61,9 @@ impl Ready {
     }
 }
 
+/// Последний вопрос ядру: ждут ли готовое до сих пор. Задают его вплотную к переезду, когда у диска спросили уже всё: пока тот думал, просьбу могли снять, а право отозвать. Сам он диска не касается.
+pub(super) type LastWord<'a> = dyn Fn() -> Result<(), NotPublished> + Sync + 'a;
+
 /// То же изнутри.
 pub(super) trait Draft: Send {
     /// [`Ready::place`].
@@ -69,8 +72,8 @@ pub(super) trait Draft: Send {
     }
 
     /// Даёт готовому его имя. Зовут один раз, вне замка и только с разрешения ядра. Обратно этого уже не взять, поэтому здесь один переезд, а всё
-    /// долгое — раньше.
-    fn publish(self: Box<Self>) -> Result<Placed, Refusal>;
+    /// долгое — раньше. Прямо перед ним — `last_word`.
+    fn publish(self: Box<Self>, last_word: &LastWord<'_>) -> Result<Placed, NotPublished>;
 
     /// Что внутри: проверка сверяет файлы двух работ.
     #[cfg(test)]
@@ -206,18 +209,20 @@ impl Drop for Placed {
 }
 
 /// Ставит готовое на место, когда разрешит `begin`. Не разрешили — черновики исчезают вместе с `drafts`. Не встал один или велели остановиться — убирают и те, что
-/// встали раньше: половины не бывает. На каждый следующий спрашивают разрешения у `next`: и «Стоп» между ними слышат, и зависшим считают один файл, а не все вместе.
+/// встали раньше: половины не бывает. На каждый следующий спрашивают разрешения у `next`: и «Стоп» между ними слышат, и зависшим считают один файл, а не все вместе. `last_word` — вопрос перед самим
+/// переездом каждого.
 pub(super) fn publish(
     drafts: Vec<Ready>,
     begin: impl FnOnce() -> Result<(), NotPublished>,
     next: impl Fn() -> Result<(), NotPublished>,
+    last_word: &LastWord<'_>,
 ) -> Result<Vec<Placed>, NotPublished> {
     begin()?;
     let mut placed = Vec::new();
     for draft in drafts {
-        // Первый встаёт всегда: разрешили именно это, и «Стоп» после разрешения его уже не касается.
+        // Первый разрешили только что.
         let may_go = if placed.is_empty() { Ok(()) } else { next() };
-        match may_go.and_then(|()| draft.publish().map_err(NotPublished::Refused)) {
+        match may_go.and_then(|()| draft.publish(last_word)) {
             Ok(next) => placed.push(next),
             Err(why) => {
                 Placed::take_back_all(placed);
@@ -464,7 +469,8 @@ impl Draft for ReadyFile {
         Some(&self.place)
     }
 
-    fn publish(self: Box<Self>) -> Result<Placed, Refusal> {
+    fn publish(self: Box<Self>, last_word: &LastWord<'_>) -> Result<Placed, NotPublished> {
+        let refused = NotPublished::Refused;
         let Self {
             place,
             sum,
@@ -479,10 +485,11 @@ impl Draft for ReadyFile {
         let spot = written.book.spot(&place);
         let _entered = spot.enter();
         let not_placed = |error: io::Error| not_written(&place, &error);
-        written.is_ready_for(&place)?;
+        written.is_ready_for(&place).map_err(refused)?;
         // Раньше переезда: упадёт программа между ними — пометка ни на что не укажет, и это безвредно.
         let marked = (written.file.path(), sum.as_str());
-        let mark = written.book.mark(&made_for, marked, &place)?;
+        let mark = written.book.mark(&made_for, marked, &place);
+        let mark = mark.map_err(refused)?;
         // Диск самой книги мог и задуматься, а черновик тем временем — уйти вперёд.
         let held = written.is_ready_for(&place);
         let held = held.and_then(|()| written.file.open().map_err(not_placed));
@@ -490,21 +497,26 @@ impl Draft for ReadyFile {
             Ok(file) => written.file.hold(file),
             Err(refusal) => {
                 mark.erase();
-                return Err(refusal);
+                return Err(refused(refusal));
             }
+        }
+        // У диска спросили всё, и дальше сам переезд.
+        if let Err(stopped) = last_word() {
+            mark.erase();
+            return Err(stopped);
         }
         let is_by_content = matches!(goal, Place::ByContent { .. });
         if let Err(error) = atomic_file::settle(written.file.path(), &place) {
             mark.erase();
             if error.kind() != io::ErrorKind::AlreadyExists {
-                return Err(not_placed(error));
+                return Err(refused(not_placed(error)));
             }
             // Читать лежащее здесь уже некогда: своё узнают по виду, каким его прочли раньше или поставили сами.
             let twin = twin.or_else(|| written.book.known_at(&place).filter(|_| is_by_content));
             return if twin.is_some_and(|look| look.is_own_file() && look.is_same()) {
                 Ok(Placed::for_good())
             } else {
-                Err(taken(&place))
+                Err(refused(taken(&place)))
             };
         }
         // Второе имя у файла, если оно осталось: без него вид у готового уже не изменится.
@@ -517,7 +529,8 @@ impl Draft for ReadyFile {
         } else {
             Placed(Pending::Own { look, sum, mark })
         };
-        sync_folder(goal.folder()).map_err(not_placed)?;
+        let confirmed = sync_folder(goal.folder());
+        confirmed.map_err(|error| refused(not_placed(error)))?;
         Ok(placed)
     }
 
@@ -584,13 +597,14 @@ impl Replaced {
     }
 }
 
-/// Ставит замену на место, когда разрешит `begin`. В обычный [`Draft`] она не превращается ни здесь, ни где-либо ещё: оттуда ей была бы дорога и в набор файлов.
+/// Ставит замену на место, когда разрешит `begin` и ещё раз, уже после диска, `last_word`. В обычный [`Draft`] она не превращается ни здесь, ни где-либо ещё: оттуда ей была бы дорога и в набор файлов.
 ///
 /// Пометки о ней нет: убирать её некому, что бы ни случилось дальше. Между взглядом и переездом остаются микросекунды, и чужую замену ровно в них не заметить: так живёт
 /// любой редактор, а система такого переезда — «только если там прежний» — не умеет. Своя работа в этот промежуток не попадёт: место заперто.
 pub(super) fn publish_over(
     file: Replacement,
     begin: impl FnOnce() -> Result<(), NotPublished>,
+    last_word: &LastWord<'_>,
 ) -> Result<Replaced, NotPublished> {
     begin()?;
     let OverDraft {
@@ -605,6 +619,7 @@ pub(super) fn publish_over(
     if FileSeen::at(&place).as_ref() != Some(&agreed) {
         return Err(refused(taken(&place)));
     }
+    last_word()?;
     fs::rename(written.file.path(), &place)
         .map_err(|error| refused(not_written(&place, &error)))?;
     let confirmed = sync_folder(folder_of(&place)).inspect_err(|error| {
@@ -630,10 +645,11 @@ impl Draft for MadeBefore {
         Some(self.look.path())
     }
 
-    fn publish(self: Box<Self>) -> Result<Placed, Refusal> {
+    /// Переезда нет, и спрашивать перед ним нечего.
+    fn publish(self: Box<Self>, _: &LastWord<'_>) -> Result<Placed, NotPublished> {
         // С тех пор, как его прочли, файл могли и заменить.
         if !self.look.is_same() {
-            return Err(taken(self.look.path()));
+            return Err(NotPublished::Refused(taken(self.look.path())));
         }
         Ok(Placed(Pending::Kept(self.mark)))
     }

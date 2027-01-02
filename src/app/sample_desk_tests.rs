@@ -6,7 +6,7 @@ use super::super::{
 };
 use super::*;
 use crate::{
-    app::{Closing, frame_looks::LookPurpose},
+    app::{Closing, asleep::Calls, frame_looks::LookPurpose},
     editor::{EditorCommand, color_match::MATCH_NAME},
     engine::FrameLook,
     library::CardKey,
@@ -299,18 +299,15 @@ fn a_match_ordered_right_before_closing_is_done_first() {
     take_sample(&mut window);
     window.app().controller.holds_works(true);
     window.click("Match color");
+    let calls = Calls::to(window.app());
+    // О долгом деле тоже спросили бы, а ждут здесь вопроса о несохранённом.
+    window.app().config.layout.works.appears_after = PATIENCE;
     assert_eq!(window.app().close_is_asked(), Closing::Underway);
     measures(&mut window, COLD);
     let app = window.app();
     app.controller.holds_works(false);
-    let deadline = std::time::Instant::now() + PATIENCE;
-    while app.save.question().is_none() {
-        let closing = app.follow_closing();
-        assert!(!matches!(closing, Closing::Done | Closing::NotAsked));
-        assert!(std::time::Instant::now() < deadline, "так и не спросили");
-        std::thread::sleep(app.config.background.poll_interval);
-    }
-    assert_eq!(app.follow_closing(), Closing::PersonDecides);
+    calls.close_up_to(app, Closing::PersonDecides);
+    assert!(app.save.question().is_some(), "спросили о другом");
     let made = effects(&window, clip);
     assert_eq!(made.len(), 1);
     assert_eq!(made[0].title(), MATCH_NAME);

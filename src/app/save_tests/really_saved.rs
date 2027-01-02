@@ -18,7 +18,7 @@ use std::{path::Path, sync::Arc, time::Instant};
 const PATIENCE: Duration = Duration::from_secs(60);
 
 /// Проект записан с двумя метками, и правок поверх записи нет. Копий при нём тоже: всё, что было, лежит в файле.
-fn saved(path: &Path, own: &TempDir) -> (EditorApp, SafePlaces) {
+pub(super) fn saved(path: &Path, own: &TempDir) -> (EditorApp, SafePlaces) {
     let mut app = saved_and_edited(path, writer());
     let places = SafePlaces::within(own.path());
     app.keep_copies_in(places.clone());

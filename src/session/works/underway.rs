@@ -1,6 +1,6 @@
 //! Работа, которую делают прямо сейчас, глазами службы: чем работать, сколько рассказать, не пора ли бросить.
 use super::{
-    drafts::{self, DraftFile, FileSeen, OverDraft, Place, Placed, Ready, taken},
+    drafts::{self, DraftFile, FileSeen, LastWord, OverDraft, Place, Placed, Ready, taken},
     helpers::{Helper, Helpers},
     recipe::{self, Order, ReadFile},
     service::{crashed, own_files},
@@ -39,6 +39,8 @@ const ASLEEP: Duration = Duration::from_secs(3_600);
 
 /// Считает нынешние версии входов.
 type Inputs<'a> = dyn Fn(&Project, &Knowledge) -> InputVersions + Sync + 'a;
+#[cfg(test)]
+type Watch<'a> = dyn Fn() + Sync + 'a;
 
 /// Рабочее место, которое ряд даёт работе.
 #[derive(Clone, Copy)]
@@ -84,6 +86,10 @@ pub struct Underway<'a> {
     sources: OnceLock<Vec<ReadFile>>,
     entered: Mutex<Entered>,
     inputs: &'a Inputs<'a>,
+    last_word: &'a LastWord<'a>,
+    /// Проверка смотрит, где сейчас исполнитель.
+    #[cfg(test)]
+    watch: Option<&'a Watch<'a>>,
     looked: Mutex<Looked>,
     is_outdated: AtomicBool,
     is_for_good: AtomicBool,
@@ -128,6 +134,7 @@ impl<'a> Underway<'a> {
         desk: &'a Desk<'a>,
         (about, order): (Option<(ProjectTurn, VariantId)>, Order<'a>),
         inputs: &'a Inputs<'a>,
+        last_word: &'a LastWord<'a>,
     ) -> Self {
         Self {
             ears: Mutex::new(HashMap::from([(thread::current().id(), run.ear())])),
@@ -140,6 +147,9 @@ impl<'a> Underway<'a> {
             sources: OnceLock::new(),
             entered: Mutex::default(),
             inputs,
+            last_word,
+            #[cfg(test)]
+            watch: None,
             looked: Mutex::new(Looked {
                 told_at: None,
                 // Документ мог уйти вперёд, пока работа стояла в очереди: первый же взгляд это заметит.
@@ -151,7 +161,22 @@ impl<'a> Underway<'a> {
         }
     }
 
-    pub const fn tools(&self) -> &Tools {
+    /// Дальше о каждом шаге исполнителя узнаёт `watch`.
+    #[cfg(test)]
+    pub(super) const fn watched_by(mut self, watch: &'a Watch<'a>) -> Self {
+        self.watch = Some(watch);
+        self
+    }
+
+    /// Служба о чём-то спросила или что-то сказала: мимо этого места проходит работа любой из них. В самой программе здесь ничего нет.
+    #[inline]
+    fn steps_on(&self) {
+        #[cfg(test)]
+        self.watch.iter().for_each(|watch| watch());
+    }
+
+    pub fn tools(&self) -> &Tools {
+        self.steps_on();
         self.desk.tools
     }
 
@@ -201,11 +226,13 @@ impl<'a> Underway<'a> {
     }
 
     pub fn should_stop(&self) -> bool {
+        self.steps_on();
         self.run.should_stop()
     }
 
     /// Расчёт сделал ещё один шаг, хотя доли от этого не прибавилось. Замка ядра здесь нет.
     pub fn step(&self) {
+        self.steps_on();
         self.pulse.beat();
     }
 
@@ -220,6 +247,7 @@ impl<'a> Underway<'a> {
     /// Всё, что читают, открывают раньше первого [`draft`](Self::draft) и [`made_before`](Self::made_before): дальше список прочитанного закрыт, и это отказ. Иначе файл
     /// остался бы в пометке без одного из своих исходников, и после падения сделанное из прежнего сошло бы за нынешнее.
     pub fn enter(&self, right: Right, path: &str) -> Result<RealPath, Refusal> {
+        self.steps_on();
         let real = self.host.enter_file(self.run, right, path)?;
         if right == Right::ReadFiles {
             let read = ReadFile::at(real.as_path());
@@ -262,6 +290,7 @@ impl<'a> Underway<'a> {
     /// Заводит черновик файла рядом с местом, где он будет. Из чего и как его делают, образец знает сам: просьба, настройки, входы, прочитанные файлы. По этому повтор
     /// того же заказа узнает файл, который прежний запуск поставил, а принять не успел ([`made_before`](Self::made_before)).
     pub fn draft(&self, place: Place) -> Result<DraftFile, Refusal> {
+        self.steps_on();
         let steps = Some(self.steps());
         let made_for = self.made_for(&place);
         self.tools().drafts.draft(place, &made_for, steps)
@@ -305,7 +334,8 @@ impl<'a> Underway<'a> {
     pub fn publish(&self, drafts: Vec<Ready>) -> Result<(), Refusal> {
         own_files(self.host, self.run, &drafts);
         let begin = || self.host.begin_publishing(self.run, self.inputs);
-        let done = drafts::publish(drafts, begin, || self.host.begin_next_file(self.run));
+        let next = || self.host.begin_next_file(self.run);
+        let done = drafts::publish(drafts, begin, next, self.last_word);
         match done {
             Err(NotPublished::Outdated) => {
                 self.leave_outdated();
@@ -329,7 +359,8 @@ impl<'a> Underway<'a> {
     }
 
     /// Дальше дело, которого назад не взять, и делает его сама служба: переименует файл, отдаст его в корзину. Право, входы и отмену ядро сверяет сейчас, под одним замком, а с этого
-    /// мига конец у работы тот, который она назовёт сама. Без этого просьба, снятая под самый конец, звалась бы отменённой, хотя файла уже нет.
+    /// мига конец у работы тот, который она назовёт сама. Без этого просьба, снятая под самый конец, звалась бы отменённой, хотя файла уже нет. Диск после этого спрашивают ещё не раз, поэтому перед самим
+    /// шагом — [`last_word`](Self::last_word).
     pub fn begin_for_good(&self) -> Result<(), Refusal> {
         let begun = self.host.begin_publishing(self.run, self.inputs);
         self.is_for_good.store(begun.is_ok(), Ordering::Release);
@@ -343,8 +374,15 @@ impl<'a> Underway<'a> {
         })
     }
 
+    /// Последний вопрос перед шагом, которого назад не взять: не сняли ли просьбу и не отозвали ли право, пока отвечал диск. Сам он диска не касается, поэтому всё, о чём спрашивают диск, — раньше него, а сразу после —
+    /// шаг.
+    pub fn last_word(&self) -> Result<(), Refusal> {
+        (self.last_word)().map_err(|_| left())
+    }
+
     /// Сделана такая доля, от нуля до единицы. Заодно смотрит, не устарел ли вход: досчитывать ненужное незачем.
     pub fn report(&self, share: f32) {
+        self.steps_on();
         let report = Report {
             progress: Some(share),
             memory_bytes: 0,

@@ -376,7 +376,7 @@ impl Craft for Renew {
             kinds::SPEECH,
             &[kinds::ANSWERS],
         ];
-        proof::Stage::of(film, json!(input), lacks)
+        proof::Stage::of(film, json!(input), lacks).brought_by(super::fake::rewrites_files)
     }
 }
 

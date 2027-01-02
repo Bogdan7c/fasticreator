@@ -24,7 +24,7 @@ Approval потребляется сразу после pump_save, до обра
 `PlaybackBridge::poll_confirmed_shutdown` возвращает `ShutdownProgress`, ждёт
 retiring owners и orphan payloads; late frames освобождаются исходным владельцем.
 Только Complete flush workspace и отправляет единственный viewport Close.
-Во время save/cleanup используется конфигурируемый 16 ms polling; общий wake — S27.
+Опроса во время save/cleanup нет: о конце записи окну говорит тот, кто пишет (`src/app/waking.rs`).
 
 Native viewport Cut/Copy/Paste ставят semantic события в следующий кадр;
 Paste нормализует CRLF, пустой clipboard — no-op. Screenshot явно сообщает

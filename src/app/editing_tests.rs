@@ -256,7 +256,8 @@ impl Window {
         self.has_asked_no_more(asked, what);
     }
 
-    /// Ждёт, не рисуя ни одного кадра: окно свёрнуто. Документ при этом виден таким, какой он есть.
+    /// Ждёт, не рисуя ни одного кадра: окно свёрнуто. Документ при этом виден таким, какой он есть. Ждут здесь конца всех работ — помощнику кеша надо сказать, чем кончать свои: сам он молчит, а за файлы, которые лежат на
+    /// диске, служба берётся без просьбы.
     pub(super) fn wait_while_minimized(
         &mut self,
         what: &str,
@@ -269,10 +270,10 @@ impl Window {
             if is_so(app) {
                 return;
             }
-            assert!(
-                Instant::now() < deadline,
-                "в свёрнутом окне так и нет: {what}"
-            );
+            if Instant::now() >= deadline {
+                let unfinished = self.app().controller.unfinished_works();
+                panic!("в свёрнутом окне так и нет: {what}; не кончилось: {unfinished:#?}");
+            }
             std::thread::sleep(Duration::from_millis(2));
         }
     }

@@ -19,7 +19,7 @@ Limitations: strict donor NV12 requirement preserved; adapters without NV12 can 
 - `config.shell: ShellConfig` (start_window_size, surface_retry_delay, max_consecutive_surface_failures=300, gpu_drain_timeout) + `validate()`; `WindowSettings::from_request` теперь возвращает `Result` и читает только config.
 - `src/shell/frame_policy.rs::DroppedFramePolicy` решает по `RenderFrameDropReason`: Occluded/ZeroSized -> WaitForWindowEvent (без таймера, redraw по `WindowEvent::Occluded(false)`/Resized), Timeout/Lost/Validation/OutdatedRecoveryFailed -> RetryAfter до лимита, затем Fatal; причина логируется один раз за серию.
 - `RenderEncodeOutcome::Encoded(Box<EncodedFrame>)`; `EncodedFrame` без Option-texture: abort-ресурсы в `PendingFrameResources` с Drop, `submit` разбирает кадр по полям (без expect).
-- Фоновый repaint библиотеки/export использует `config.background.poll_interval`.
+- The window never polls. Whoever it waits for wakes it: `engine::answering::Answering` (after every answer and when the answering thread is gone), `Told::IsFree` of the project scribe, the kernel bell through `session::Keeper`. All of it is wired in `EditorApp::is_woken_by` (`src/app/waking.rs`). `src/shell/call.rs::waker` also posts `Call::News` to the winit loop past egui: egui forwards one request per frame, and a minimized window gets no frames. Stand for it: `src/app/asleep.rs` (`Sleeper` draws only asked frames, `Calls` closes a window without frames). The rule `service` forbids `config.background.<timer>` and putting `config.background` aside under another name in `src/app`.
 
 ## S20 current update
 

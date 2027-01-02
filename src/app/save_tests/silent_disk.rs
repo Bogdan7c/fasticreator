@@ -97,7 +97,7 @@ impl ProjectWriter for SilentDisk {
 }
 
 /// Проект сохранён с одной меткой, поправлен ещё раз, и на его автосохранении диск замолчал. `waits` — сколько ждут записи, `None` — как обычно.
-fn silent_under(
+pub(super) fn silent_under(
     (path, own): (&Path, &TempDir),
     waits: Option<Duration>,
 ) -> (EditorApp, SilentDisk, SafePlaces) {

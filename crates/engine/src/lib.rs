@@ -9,6 +9,7 @@
 //! | [`playback`] | Проигрыватель, каким его видит окно |
 //! | [`solids`] | Физика: тела, верёвки, ткань, разломы, жидкости и дым |
 //! | [`shelves`] | Полки готового в кеше и как человек просил улучшать кадры |
+//! | [`answering`] | Ответ из чужого потока тому, кто спит |
 //! | [`media`], [`provider`] | Разбор файлов, миниатюры и волны в фоне |
 //! | [`export`], [`cache_making`], [`effect_trial`] | Работа, которой нужен отдельный процесс: ролик, кадры впрок, проба эффекта |
 //! | [`ahead`] | Чего не хватает впрок и в каком порядке это нужно |
@@ -21,6 +22,7 @@
 pub const IS_BUILT_FOR_CHECKS: bool = cfg!(any(test, feature = "test-support"));
 
 pub mod ahead;
+pub mod answering;
 pub mod automation;
 pub mod black_box;
 pub mod broken_physics;

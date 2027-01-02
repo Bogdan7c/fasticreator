@@ -30,11 +30,13 @@ use super::{
     has_nothing_to_lose,
 };
 use crate::{
+    engine::answering::Answering,
     model::{project::Project, settings::ProjectSettings},
     project_file::ProjectWriter,
     saving::{Autosaving, SafetyCopies},
 };
 use kernel::{Host, NoEdits, Parting, reasons};
+use media_engine::playback::Wake;
 use opening::Reader;
 pub use parting::Replacement;
 use parting::{Question, Waiting};
@@ -60,7 +62,7 @@ pub struct ProjectDesk {
     /// Что писарь рассказал с прошлого кадра.
     told: Receiver<Told>,
     /// Зовёт окно: есть что сказать.
-    wake: Arc<dyn Fn() + Send + Sync>,
+    wake: Wake,
     /// Писаря больше нет: рассказывать о записи некому, и начинать новую нельзя.
     has_no_scribe: bool,
     /// Вопрос о несохранённых правках.
@@ -92,25 +94,19 @@ pub struct ProjectDesk {
 }
 
 impl ProjectDesk {
-    /// `writer` пишет файл по просьбе человека и по сроку.
+    /// `writer` пишет файл по просьбе человека и по сроку. `wake` зовут из чужих потоков, когда делу пора дальше: неподвижное окно само не посмотрит.
     pub fn new(
         host: &Host,
         home: &ProjectHome,
         writer: Arc<dyn ProjectWriter>,
-        wake: impl Fn() + Send + Sync + 'static,
+        wake: Wake,
     ) -> std::io::Result<Self> {
         let (tell, told) = channel();
-        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
-        let wakes = wake.clone();
-        let tell = move |news| {
-            // Окно закрылось — рассказывать некому.
-            drop(tell.send(news));
-            // Неподвижное окно кадров не рисует, и без этого новость ждала бы мыши.
-            wakes();
-        };
+        let telling = Answering::new(tell, wake.clone());
+        let tell = move |news| telling.answer(news);
         Ok(Self {
             scribe: Scribe::start(host.clone(), home.clone(), writer, tell)?,
-            wake,
+            wake: wake.clone(),
             host: host.clone(),
             home: home.clone(),
             location: None,
@@ -123,7 +119,7 @@ impl ProjectDesk {
             checking: None,
             after_write: None,
             to_open: None,
-            reader: Reader::default(),
+            reader: Reader::waking(wake),
             close_approved: false,
             parted_at: None,
             leaves_its_copies: false,
@@ -197,7 +193,8 @@ impl ProjectDesk {
         self.checking.is_some()
     }
 
-    /// Нужен ли окну следующий кадр: дело ещё не кончено, а ждёт оно не человека.
+    /// Дело ещё не кончено, а ждёт оно не человека.
+    #[cfg(test)]
     pub fn is_waiting(&self) -> bool {
         self.after_write.is_some()
             || self.checking.is_some()
@@ -284,6 +281,8 @@ impl ProjectDesk {
                 Told::NotNext(why) => self.has_not_begun(why, person, events),
                 Told::DiskIsSilent(silent) => self.is_silent(silent, events),
                 Told::FileChecked(there) => self.follow_checked(there, person, events),
+                // Спросят его о том же, что и всегда, в начале следующего обхода: для этого и разбудили.
+                Told::IsFree => {}
             }
         }
         if !is_writing {

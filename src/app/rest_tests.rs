@@ -17,10 +17,12 @@ use crate::{
     },
     painter::{Finish, Painter},
     project_file::encode,
+    state::player::TransportAction,
     test_support::{DirectEdits as _, TempDir, tone},
 };
 use egui::Context;
 use gpu::Format;
+use media_engine::test_support::solid;
 use std::{
     collections::BTreeMap,
     path::PathBuf,
@@ -39,6 +41,12 @@ const LOST_FILES: &str = "lost-files";
 const MANY_FILES: &str = "many-files";
 /// Только что открытое окно: проект пуст.
 const NOTHING: &str = "nothing";
+/// Монтаж с настоящими картинками: окну есть что показать и в библиотеке, и на дорожке, и в просмотре.
+const WITH_PICTURE: &str = "with-picture";
+/// Сколько картинок в его библиотеке: за один кадр окно просит не больше четырёх миниатюр.
+const PICTURES: usize = 6;
+/// Дольше этого окно не заполняют и на программной видеокарте.
+const PATIENCE: Duration = Duration::from_secs(60);
 /// Столько окно дочитывает и доигрывает своё после открытия.
 const SETTLES: Duration = Duration::from_secs(6);
 /// Столько смотрят на него спящее. Редкие взгляды на диск за это время успевает сделать каждый сторож, и не раз: на коротком отрезке один лишний взгляд менял бы ответ.
@@ -79,7 +87,9 @@ impl Resting {
         let request = StartRequest {
             fixture: (project == LOST_FILES).then_some(FixtureId::MixedMedia),
             workspace_path: Some(settings.clone()),
-            project_path: (project == MANY_FILES).then(|| folder.join(FILM)),
+            project_path: [MANY_FILES, WITH_PICTURE]
+                .contains(&project)
+                .then(|| folder.join(FILM)),
         };
         let black_box = start_black_box(Some(&settings));
         let app = EditorApp::start(AppConfig::default(), request, session, black_box).unwrap();
@@ -94,9 +104,17 @@ impl Resting {
 
     /// Живёт столько времени: рисует кадр, когда о нём просят, а остальное время спит, как настоящее окно.
     fn live(&mut self, length: Duration) {
+        self.lives_until(length, |_| false);
+    }
+
+    /// То же, но не дольше, чем нужно, чтобы в окне стало так. `false` — так и не стало.
+    fn lives_until(&mut self, length: Duration, is_so: impl Fn(&EditorApp) -> bool) -> bool {
         let until = Instant::now() + length;
         let mut paint_at = Instant::now();
         while Instant::now() < until {
+            if is_so(&self.app) {
+                return true;
+            }
             if paint_at <= Instant::now() {
                 let input = raw_input(Vec::new(), self.began.elapsed().as_secs_f64());
                 let output = run_frame_output(&self.context, &mut self.app, input);
@@ -118,6 +136,36 @@ impl Resting {
                 paint_at = paint_at.min(at);
             }
         }
+        is_so(&self.app)
+    }
+
+    /// Человек открыл проект и ничего не трогает: картинки доходят до экрана сами, сколько бы их ни было. Потом он один раз передвигает плейхед.
+    fn fills_itself(&mut self) {
+        let is_full = |app: &EditorApp| {
+            let (library, strips) = (&app.library_media, &app.filmstrips);
+            let mut sources = app.document().media_sources().iter();
+            sources.all(|own| library.thumbnail(own.picture_key()).is_some())
+                && strips.frame_count() > 0
+                && !strips.has_pending()
+                && app.frames.current().is_some()
+                && !app.playback.awaits_frame()
+        };
+        assert!(
+            self.lives_until(PATIENCE, is_full),
+            "окно уснуло незаполненным: миниатюр {} из {PICTURES}, кадров на дорожке {}, ждёт кадра: {}",
+            self.app.library_media.thumbnail_count(),
+            self.app.filmstrips.frame_count(),
+            self.app.playback.awaits_frame(),
+        );
+        self.live(SETTLES);
+        let there = Time::from_ticks(3 * TICKS_PER_SECOND);
+        self.app
+            .apply_transport_action(TransportAction::Seek(there));
+        let is_there = |app: &EditorApp| app.frames.current().is_some_and(|own| own.at() == there);
+        assert!(
+            self.lives_until(PATIENCE, is_there),
+            "кадр под плейхедом нарисован, а окно спит"
+        );
     }
 }
 
@@ -151,7 +199,11 @@ fn the_resting_window_itself() {
     let Some(folder) = std::env::var_os(FOLDER).map(PathBuf::from) else {
         return;
     };
-    let mut window = Resting::open(folder, &std::env::var(OPEN).unwrap());
+    let project = std::env::var(OPEN).unwrap();
+    let mut window = Resting::open(folder, &project);
+    if project == WITH_PICTURE {
+        window.fills_itself();
+    }
     window.live(SETTLES);
     let before = sleeps();
     window.asked.clear();
@@ -201,6 +253,28 @@ fn put_many_files(folder: &TempDir) {
     std::fs::write(folder.file(FILM), encode(&film).unwrap()).unwrap();
 }
 
+/// Кладёт в папку несколько картинок и проект, в библиотеке которого они все, а первая ещё и на монтаже. Картинки, а не видео: его кадры читает только настоящая
+/// видеокарта, а просят и ждут их одинаково.
+fn put_pictures(folder: &TempDir) {
+    let mut film = Project::new(Default::default());
+    let length = Time::from_ticks(6 * TICKS_PER_SECOND);
+    let range = TimeRange::new(Time::ZERO, length).unwrap();
+    let (kind, speed) = (MediaKind::Video, Speed::NORMAL);
+    let made = (0..PICTURES).map(|number| {
+        let name = format!("scene {number}.png");
+        let file = folder.file(&name);
+        std::fs::copy(solid("ff8000"), &file).unwrap();
+        let spec = MediaSourceSpec::new(&name, MediaStreams::only(kind), length);
+        film.add_source(spec.with_path(file.to_str().unwrap()))
+            .unwrap()
+    });
+    let made: Vec<_> = made.collect();
+    let track = film.add_track(TrackKind::Video, "V1");
+    let clip = ClipSpec::media_stream("scene", made[0], kind, range, Time::ZERO, speed);
+    film.add_clip(track, clip).unwrap();
+    std::fs::write(folder.file(FILM), encode(&film).unwrap()).unwrap();
+}
+
 /// Запускает окно с этим проектом. Всё личное — в папке проверки: ни настроек, ни полок, ни кеша человека оно не видит.
 fn window_with(project: &str, folder: &TempDir) -> Child {
     let mut window = Command::new(std::env::current_exe().unwrap());
@@ -215,10 +289,12 @@ fn window_with(project: &str, folder: &TempDir) -> Child {
 #[test]
 fn a_window_without_work_does_not_wake_up() {
     // Смотрят на все сразу: спящие друг другу не мешают.
-    let windows = [LOST_FILES, NOTHING, MANY_FILES].map(|project| {
+    let windows = [LOST_FILES, NOTHING, MANY_FILES, WITH_PICTURE].map(|project| {
         let folder = TempDir::new("window-at-rest");
-        if project == MANY_FILES {
-            put_many_files(&folder);
+        match project {
+            MANY_FILES => put_many_files(&folder),
+            WITH_PICTURE => put_pictures(&folder),
+            _ => {}
         }
         (project, window_with(project, &folder), folder)
     });

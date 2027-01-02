@@ -84,7 +84,7 @@ impl Desk {
         }
         let leaves = self.leaves.is_waiting();
         // Одно дело — сама эта запись.
-        let is_in_the_way = leaves || self.unfinished.load(Ordering::Acquire) > 1;
+        let is_in_the_way = leaves || self.unfinished.has_others();
         if is_in_the_way && self.home.turn() != saving.turn {
             // Проект уже другой, и ядро этой записи не ждёт. Ляжет она в свой файл или нет, нынешнему всё равно.
             return true;

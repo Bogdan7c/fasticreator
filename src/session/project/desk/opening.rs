@@ -2,14 +2,16 @@
 //! передумать. Нынешний проект всё это время цел и открыт, а сменится он, только когда новый прочитан и проверен.
 use super::{Person, ProjectDesk, SaveEvent};
 use crate::{
+    engine::answering::Answering,
     project_file::LoadError,
     session::project::{Leaving, NotKept, ProjectFile, ProjectHome, PutAside, Wanted},
 };
 use kernel::NoEdits;
+use media_engine::playback::Wake;
 use std::{
     io::{Error, ErrorKind},
     path::{Path, PathBuf},
-    sync::mpsc::{Receiver, TryRecvError, sync_channel},
+    sync::mpsc::{Receiver, TryRecvError, channel},
     time::Instant,
 };
 
@@ -45,12 +47,17 @@ enum Look {
 }
 
 /// Тот, кто читает.
-#[derive(Default)]
 pub(super) struct Reader {
+    wake: Wake,
     now: Option<Reading>,
 }
 
 impl Reader {
+    /// `wake` зовут, когда прочитано или читать больше некому.
+    pub const fn waking(wake: Wake) -> Self {
+        Self { wake, now: None }
+    }
+
     pub const fn is_reading(&self) -> bool {
         self.now.is_some()
     }
@@ -73,7 +80,7 @@ impl Reader {
         self.give_up(home);
         let (path, aside) = (wanted.path.clone(), leaving.aside().cloned());
         let reader = home.clone();
-        let answer = in_a_thread(move || {
+        let answer = self.in_a_thread(move || {
             let read = reader.read(wanted).map(Box::new);
             reader.answer(read, leaving)
         })?;
@@ -97,7 +104,7 @@ impl Reader {
     ) -> Result<(), Error> {
         let aside = leaving.aside().cloned();
         let reader = home.clone();
-        let answer = in_a_thread(move || reader.answer(Ok(read), leaving))?;
+        let answer = self.in_a_thread(move || reader.answer(Ok(read), leaving))?;
         self.now = Some(Reading {
             path,
             since: Instant::now(),
@@ -107,15 +114,19 @@ impl Reader {
         });
         Ok(())
     }
-}
 
-fn in_a_thread(work: impl FnOnce() -> Answer + Send + 'static) -> Result<Receiver<Answer>, Error> {
-    let (tell, answer) = sync_channel(1);
-    std::thread::Builder::new()
-        .name("project-reader".to_owned())
-        // Передумали — рассказывать некому, и файл здесь же отпустят.
-        .spawn(move || drop(tell.send(work())))?;
-    Ok(answer)
+    fn in_a_thread(
+        &self,
+        work: impl FnOnce() -> Answer + Send + 'static,
+    ) -> Result<Receiver<Answer>, Error> {
+        let (tell, answer) = channel();
+        let telling = Answering::new(tell, self.wake.clone());
+        std::thread::Builder::new()
+            .name("project-reader".to_owned())
+            // Передумали — рассказывать некому, и файл здесь же отпустят.
+            .spawn(move || telling.answer(work()))?;
+        Ok(answer)
+    }
 }
 
 impl ProjectHome {
@@ -266,13 +277,10 @@ impl ProjectDesk {
         if leaving.aside().is_none() {
             return;
         }
-        let (tell, told) = sync_channel(1);
-        let wake = self.wake.clone();
-        leaving.is_heard_by(move |kept| {
-            // Окно могли уже и закрыть.
-            drop(tell.send(kept));
-            wake();
-        });
+        let (tell, told) = channel();
+        // Споткнётся тот, кто сверяет, — окно узнает и об этом.
+        let telling = Answering::new(tell, self.wake.clone());
+        leaving.is_heard_by(move |kept| telling.answer(kept));
         self.parted_copy = Some(told);
     }
 

@@ -391,6 +391,13 @@ fn a_key_with_a_revision_is_found() {
     prove_stocking(|stock| stock.is_fickle.store(true, Ordering::SeqCst));
 }
 
+/// Сделанное помнят по ключу. Сменился вход, а ключ прежний — за дело больше не возьмутся, и посчитанное по прежнему сойдёт за нынешнее.
+#[test]
+#[should_panic(expected = "вход другой, а ключ прежний")]
+fn a_key_deaf_to_an_input_is_found() {
+    prove_stocking(|stock| stock.is_deaf.store(true, Ordering::SeqCst));
+}
+
 fn prove_stocking(change: impl FnOnce(&Stock)) {
     let stock = Arc::<Stock>::default();
     stock.is_open.store(true, Ordering::SeqCst);

@@ -43,6 +43,7 @@ const SAVE_WAIT_STEPS: usize = 2_000;
 // Путь старого проекта через меню открытия, отрисовку и Save As под новым брендом.
 mod any_life;
 mod asked;
+mod asleep;
 mod branding;
 mod close;
 mod consent;

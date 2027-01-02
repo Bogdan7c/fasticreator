@@ -4,7 +4,7 @@ use super::{
     drafts::{self, FileSeen},
     drafts_kept::{by_content, crash, marks, note, placed, tidied},
     endings::Place,
-    replacing::told,
+    replacing::{AWAITED, told},
     *,
 };
 use std::path::Path;
@@ -31,13 +31,13 @@ fn a_file_put_in_the_place_of_a_draft_stays() {
         let draft = draft.unwrap();
         let path = draft.path().to_owned();
         let ready = draft.seal().unwrap();
-        (path, Box::new(move || ready.publish().err()))
+        (path, Box::new(move || told(ready.publish(AWAITED)).err()))
     };
     let named: Goal = |book, place| {
         let draft = book.draft(by_content(place), "own", None).unwrap();
         let path = draft.path().to_owned();
         let ready = draft.seal().unwrap();
-        (path, Box::new(move || ready.publish().err()))
+        (path, Box::new(move || told(ready.publish(AWAITED)).err()))
     };
     let over: Goal = |book, place| {
         std::fs::write(place.piece(1), "former").unwrap();
@@ -47,7 +47,7 @@ fn a_file_put_in_the_place_of_a_draft_stays() {
         let ready = draft.seal().unwrap();
         (
             path,
-            Box::new(move || told(drafts::publish_over(ready, || Ok(()))).err()),
+            Box::new(move || told(drafts::publish_over(ready, || Ok(()), AWAITED)).err()),
         )
     };
     for (case, goal) in [exactly, named, over].into_iter().enumerate() {
@@ -137,7 +137,9 @@ fn a_draft_is_checked_again_once_it_is_marked() {
             std::fs::write(&path, "half").unwrap();
             let ready = draft.seal().unwrap();
             book.once_marked(move || meanwhile(&path));
-            let refusal = ready.publish().err().expect("недописанное встало на место");
+            let refusal = told(ready.publish(AWAITED))
+                .err()
+                .expect("недописанное встало на место");
             assert_eq!(reason(&refusal), reasons::RESULT_NOT_STORED);
             assert_eq!(marks(&place), 0, "помнят о том, чего нет");
             assert!(!place.piece(1).exists());

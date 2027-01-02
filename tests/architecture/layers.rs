@@ -83,6 +83,8 @@ const ENGINE_LENT: &[&str] = &[
 
 /// Модули `crates/engine/src/lib.rs` снизу вверх.
 const ENGINE_ORDER: &[&str] = &[
+    // Как чужой поток отвечает спящему.
+    "answering",
     // Место кеша, язык помощников и журнал.
     "cache_folder",
     "cache_kind",

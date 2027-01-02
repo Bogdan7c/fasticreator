@@ -46,6 +46,10 @@ const fn meddling(text: &'static str) -> Required {
     guard("src/session/works/tests/meddling.rs", text)
 }
 
+const fn fallen(text: &'static str) -> Required {
+    guard("src/session/works/tests/meddling/fallen.rs", text)
+}
+
 const REQUIRED: &[Required] = &[
     step("whole", "static_checks(root)?;"),
     step("whole", "selftest::run(root)?;"),
@@ -97,6 +101,9 @@ const REQUIRED: &[Required] = &[
     meddling("fn a_stopped_work_leaves_nothing()"),
     meddling("fn edits_without_a_pause_only_put_the_work_off()"),
     meddling("fn a_repeated_work_can_be_stopped_at_any_moment()"),
+    meddling("mod fallen;"),
+    fallen("fn a_fallen_worker_is_told_and_forgotten()"),
+    fallen("fn a_worker_fallen_over_its_own_work_is_forgotten_too()"),
 ];
 
 pub fn check(root: &Path, problems: &mut Vec<Problem>) -> Result<()> {

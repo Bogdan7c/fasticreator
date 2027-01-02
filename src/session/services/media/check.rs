@@ -223,7 +223,7 @@ impl Craft for Check {
             kinds::SPEECH,
             &[kinds::ANSWERS],
         ];
-        proof::Stage::of(film, json!(input), lacks)
+        proof::Stage::of(film, json!(input), lacks).brought_by(super::fake::looks_at_files)
     }
 }
 

@@ -38,6 +38,7 @@ pub use witness::{JournalQuestion, NoAnswer, ToldIncident, When, Witness, subjec
 use desk::{Answer, Desk, Job};
 use incident::Told;
 use kernel::Host;
+use media_engine::playback::Wake;
 use papers::Papers;
 use recorder::{
     Correction, FlightRecorder, Folders, FragmentInfo, FragmentState, PinRefused, Ports, Settled,
@@ -355,9 +356,18 @@ impl BlackBox {
 
     fn ask(&mut self, job: Job) {
         if let Some(live) = &mut self.live {
-            // Поток мог и упасть. Просьба всё равно принята, и отказ на неё принесёт `poll`.
+            // Поток мог и упасть. Просьба всё равно принята, и отказ на неё принесёт `poll`: сам поток о себе уже не скажет.
             live.is_busy = true;
-            live.desk.ask(job);
+            if !live.desk.ask(job) {
+                live.desk.tells_it_is_gone();
+            }
+        }
+    }
+
+    /// Кого будить, когда происшествие разобрали, а отчёт собрали или записали: [`poll`](Self::poll) зовут только тогда.
+    pub fn wakes(&self, wake: Wake) {
+        if let Some(live) = &self.live {
+            live.desk.wakes(wake);
         }
     }
 

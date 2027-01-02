@@ -22,6 +22,7 @@ use crate::{
         ear::SoundSpectrum,
         knowledge::Knowledge,
         media::{MediaKind, MediaSource, MediaSourceSpec, MediaStreams},
+        per_row::Whereabouts,
         project::{CellEdit, Place, Project, SequenceId, TableEdit},
         settings::ProjectSettings,
         shape::{ShapeEdit, ShapeKnob},
@@ -31,16 +32,17 @@ use crate::{
     },
     session::works::{
         DraftBook, ModelShelf,
-        fake::{ENDLESS, spoken_film},
+        fake::{self, ENDLESS, spoken_film},
         proof::{Stage, Trial, midst::Files},
         proof_kinds as kinds,
+        tools::Tools,
     },
     test_support::{DirectEdits as _, TempDir, performed},
 };
 use document::editor::Rehearsal;
 use media_engine::{
     error::EngineError,
-    recording::{leave_unfinished, look_for_unfinished, restore},
+    recording::{leave_restored, leave_unfinished, look_for_unfinished},
     transcript::SpeechProgress,
 };
 use model_store::Presence;
@@ -49,9 +51,10 @@ use property::KnobValue;
 use protocol::{Value, VariantId};
 use serde_json::json;
 use std::{
+    collections::BTreeSet,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// Настоящий файл слушают по-настоящему, а выдуманный звучит так, как велит его имя.
@@ -167,7 +170,10 @@ pub fn trial_of_hearing() -> Trial {
     ];
     let lacks = lacks(&["tracks/clips/motions"], &more);
     let trial = Stage::of(film, json!(HearInput::of_clip(drum)), [&*lacks]);
-    trial.reading(Files::OfTheFilm)
+    trial.reading(Files::OfTheFilm).beyond_key(
+        "round",
+        "рисунок повторяется, и на слух один круг от другого не отличить: расслышанное в одном годится и для другого",
+    )
 }
 
 /// Монтаж с рисунком и таблицей из этих файлов, и больше в нём ничего.
@@ -345,7 +351,10 @@ pub fn trial_of_find() -> Trial {
 }
 
 pub fn trial_of_restore() -> Trial {
-    trial_of_cut_off(|_, found| json!(VoiceFile::of(found.file.clone())))
+    let trial = trial_of_cut_off(|_, found| json!(VoiceFile::of(found.file.clone())));
+    trial.may_stop_halfway(
+        "заголовок уже верный, а имя прежнее: такую запись найдут снова, и в ней всё цело",
+    )
 }
 
 pub fn trial_of_discard() -> Trial {
@@ -355,8 +364,7 @@ pub fn trial_of_discard() -> Trial {
 /// Запись вернули, а в проект её так и не взяли.
 pub fn trial_of_set_aside() -> Trial {
     let folder = TempDir::new("set-aside-trial");
-    let file = leave_unfinished(&folder.file("Voice recordings"), 1);
-    let file = restore(&file, &|_| false).unwrap();
+    let file = leave_restored(&folder.file("Voice recordings"), 1);
     let input = RestoredFile::of(file.to_string_lossy().into_owned());
     Stage::beside(json!(input), |_| ())
         .reading(Files::These(vec![file]))
@@ -557,6 +565,38 @@ pub fn trial_of_speech() -> Trial {
     let afresh = stage.tools.afresh.clone();
     stage.tools.media.memory.speech = Speech::new(Arc::new(ear), texts, afresh);
     Trial::On(stage).reading(Files::OfTheFilm)
+}
+
+/// Столько ждут первого взгляда на файлы.
+const LOOKED_WITHIN: Duration = Duration::from_secs(60);
+
+/// На файлы проекта уже смотрели, и где они лежат, известно.
+pub fn looks_at_files(tools: &Tools, film: &Project) {
+    let pages = &tools.media.memory.pages;
+    let paths: BTreeSet<PathBuf> = paths_of(film).collect();
+    let every = fake::settings().now().media.files_checked_every;
+    pages.follow(super::renew::RENEW, paths.clone(), every);
+    let deadline = Instant::now() + LOOKED_WITHIN;
+    let is_unknown = |path: &PathBuf| pages.whereabouts(path) == Whereabouts::Unknown;
+    while paths.iter().any(is_unknown) {
+        assert!(Instant::now() < deadline, "на файлы так и не посмотрели");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Посмотрели, а потом каждый файл переписали: тот же размер, другое содержимое.
+pub fn rewrites_files(tools: &Tools, film: &Project) {
+    looks_at_files(tools, film);
+    for path in paths_of(film) {
+        let mut content = std::fs::read(&path).unwrap();
+        *content.last_mut().expect("в файле что-то есть") ^= 1;
+        std::fs::write(path, content).unwrap();
+    }
+}
+
+fn paths_of(film: &Project) -> impl Iterator<Item = PathBuf> {
+    let sources = film.media_sources().iter();
+    sources.filter_map(|own| own.asset_path().map(PathBuf::from))
 }
 
 /// Перестать слушать можно в любом монтаже.

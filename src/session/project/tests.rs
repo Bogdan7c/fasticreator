@@ -39,6 +39,7 @@ use std::{
 mod certain;
 mod copies;
 mod found_again;
+mod free;
 mod late;
 mod lines;
 mod meanwhile;
