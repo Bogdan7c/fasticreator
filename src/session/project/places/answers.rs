@@ -104,14 +104,7 @@ pub(super) fn answers_in(folder: &Path) -> Notes<Answer> {
 /// Сверяет ответы этой папки с часами и отмечает, с каких пор вышел их срок. Испорченный ответ не скажет уже ничего, а уборке мешал бы всегда: о копии просто спросят ещё раз.
 pub(super) fn look_at_the_clock(folder: &Path, now: SystemTime, keeps: KeepsDiscarded) {
     let answers = answers_in(folder);
-    for path in &answers.damaged {
-        say(format_args!(
-            "A damaged answer about a kept copy is forgotten: it will be asked about again"
-        ));
-        if let Err(error) = fs::remove_file(path) {
-            say(format_args!("It stays: {error}"));
-        }
-    }
+    answers.forgets_damaged();
     for (path, answer) in answers.known {
         if let Some(fresh) = answer.looked_at(seconds(now), keeps) {
             write_note(&path, &fresh);

@@ -37,20 +37,25 @@ impl SafePlaces {
             arrives,
             looks,
         });
-        for place in first {
-            tour.send(place);
+        // Объявляют сразу все: первое могло бы ответить раньше, чем дошли до второго, и показаться последним.
+        let first: Vec<_> = first
+            .into_iter()
+            .map(|place| ((tour.arrives)(&place), place))
+            .collect();
+        for (ticket, place) in first {
+            tour.send(place, ticket);
         }
     }
 }
 
 impl<Arrives, Looks> Tour<Arrives, Looks> {
-    fn send<Ticket>(self: &Arc<Self>, place: Place)
+    fn send<Ticket>(self: &Arc<Self>, place: Place, ticket: Ticket)
     where
         Ticket: Send + 'static,
         Arrives: Fn(&Place) -> Ticket + Send + Sync + 'static,
         Looks: Fn(&Place, Ticket) + Send + Sync + 'static,
     {
-        let (ticket, tour) = ((self.arrives)(&place), self.clone());
+        let tour = self.clone();
         #[cfg(test)]
         let busy = self.places.tidying.begin();
         let looking = std::thread::Builder::new()
@@ -61,7 +66,9 @@ impl<Arrives, Looks> Tour<Arrives, Looks> {
                 if place.kind != Kind::BesideProject && place.is_trusted().unwrap_or(false) {
                     for (_, folder) in folders_in(&place.folder).known {
                         if tour.is_new(&folder) {
-                            tour.send(tour.places.beside(&folder));
+                            let place = tour.places.beside(&folder);
+                            let ticket = (tour.arrives)(&place);
+                            tour.send(place, ticket);
                         }
                     }
                 }

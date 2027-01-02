@@ -116,10 +116,14 @@ impl Saving {
     /// Пишет файл и рассказывает ядру, чем это кончилось.
     pub fn carry_out(&self, host: &Host, writer: &dyn ProjectWriter) -> Result<(), StoreError> {
         let stored = self.store(writer);
-        if !self.home.finish(host, self, &stored) {
-            return Err(StoreError::Superseded);
+        if self.home.finish(host, self, &stored) {
+            return stored.map(drop);
         }
-        stored.map(drop)
+        // Ядро этой записи уже не ждёт: отступились от неё самой или открыли другой проект.
+        Err(match stored {
+            Err(StoreError::Silent) => StoreError::Silent,
+            Ok(_) | Err(_) => StoreError::Superseded,
+        })
     }
 
     /// Пишет файл. Запись после этого обязаны принять: [`ProjectHome::finish`].
@@ -128,6 +132,9 @@ impl Saving {
         let turn = queue.take(self.file.real(), self.number, patience);
         // Прежнюю запись застали посреди самой замены: пока она не кончится, файл не тронет никто.
         let turn = turn.map_err(|_| StoreError::Silent)?;
+        if turn.is_given_up() {
+            return Err(StoreError::Silent);
+        }
         if self.is_late(&turn) {
             return Err(StoreError::Superseded);
         }
@@ -150,6 +157,9 @@ impl Saving {
         };
         if stored.is_ok() {
             turn.holds(self.number);
+        }
+        if turn.is_given_up() {
+            return Err(StoreError::Silent);
         }
         stored.map_err(|why| match why {
             NotStored::File(WriteError::NoLongerWanted { .. })

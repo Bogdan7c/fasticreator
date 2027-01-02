@@ -65,7 +65,7 @@ fn a_late_new_copy_is_not_made_when_newer_work_is_safe() {
     desk.mark(2.0);
     save_as(&desk, "film.fcreator");
     let keep = |work| desk.home.safe_places().keep_calmly(work);
-    fs::create_dir(&folder).unwrap();
+    fs::create_dir_all(&folder).unwrap();
     // До записи дело и не доходит: программа заканчивается, и убрать за собой поток мог бы не успеть.
     fs::set_permissions(&folder, fs::Permissions::from_mode(0o500)).unwrap();
     let kept = keep(late);

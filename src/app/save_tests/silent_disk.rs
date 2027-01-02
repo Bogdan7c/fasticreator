@@ -96,10 +96,16 @@ impl ProjectWriter for SilentDisk {
     }
 }
 
-/// Проект сохранён с одной меткой, поправлен ещё раз, и на его автосохранении диск замолчал.
-fn silent_under(path: &Path, own: &TempDir) -> (EditorApp, SilentDisk, SafePlaces) {
+/// Проект сохранён с одной меткой, поправлен ещё раз, и на его автосохранении диск замолчал. `waits` — сколько ждут записи, `None` — как обычно.
+fn silent_under(
+    (path, own): (&Path, &TempDir),
+    waits: Option<Duration>,
+) -> (EditorApp, SilentDisk, SafePlaces) {
     let disk = SilentDisk::default();
     let mut app = app_with_files(None, Some(path.to_owned()), Box::new(disk.clone()));
+    if let Some(patience) = waits {
+        app.controller.home().waits_for_writes(patience);
+    }
     let places = SafePlaces::within(own.path());
     app.keep_copies_in(places.clone());
     edit_document(&mut app, 1.0);
@@ -135,7 +141,7 @@ fn names_in(folder: &TempDir) -> Vec<String> {
 fn a_write_that_never_ends_does_not_hold_the_next_one() {
     let (folder, own) = (TempDir::new("silent-next"), TempDir::new("silent-next-own"));
     let path = folder.file("film.fcreator");
-    let (mut app, disk, _) = silent_under(&path, &own);
+    let (mut app, disk, _) = silent_under((&path, &own), None);
     edit_document(&mut app, 3.0);
     app.apply_file_choice(FileMenuChoice::Save);
     until(
@@ -159,7 +165,7 @@ fn a_write_that_never_ends_does_not_hold_the_next_one() {
 fn another_place_takes_the_work_while_the_disk_is_silent() {
     let (folder, own) = (TempDir::new("silent-as"), TempDir::new("silent-as-own"));
     let (path, other) = (folder.file("film.fcreator"), folder.file("other.fcreator"));
-    let (mut app, disk, _) = silent_under(&path, &own);
+    let (mut app, disk, _) = silent_under((&path, &own), Some(SOON));
     edit_document(&mut app, 3.0);
     app.save.use_picker(Box::new(Suggested {
         offered: Arc::default(),
@@ -183,7 +189,7 @@ fn a_window_over_a_silent_disk_can_be_closed() {
         TempDir::new("silent-close-own"),
     );
     let path = folder.file("film.fcreator");
-    let (mut app, _disk, places) = silent_under(&path, &own);
+    let (mut app, _disk, places) = silent_under((&path, &own), Some(SOON));
     edit_document(&mut app, 3.0);
     let asked = Instant::now();
     let mut closing = app.close_is_asked();
@@ -227,8 +233,7 @@ fn a_window_over_a_silent_disk_closes_after_saving_elsewhere() {
         TempDir::new("silent-close-as-own"),
     );
     let (path, other) = (folder.file("film.fcreator"), folder.file("other.fcreator"));
-    let (mut app, disk, places) = silent_under(&path, &own);
-    app.controller.home().waits_for_writes(SOON);
+    let (mut app, disk, places) = silent_under((&path, &own), Some(SOON));
     let mut closing = app.close_is_asked();
     let asked = Instant::now();
     while closing != Closing::PersonDecides {
@@ -259,8 +264,7 @@ fn a_window_over_a_silent_disk_closes_after_saving_elsewhere() {
 fn a_program_saves_past_a_silent_write() {
     let (folder, own) = (TempDir::new("silent-door"), TempDir::new("silent-door-own"));
     let path = folder.file("film.fcreator");
-    let (mut app, disk, _) = silent_under(&path, &own);
-    app.controller.home().waits_for_writes(SOON);
+    let (mut app, disk, _) = silent_under((&path, &own), Some(SOON));
     edit_document(&mut app, 3.0);
     let (session, link) = neighbour_within(&mut app, &[folder.path()]);
     let saving = std::thread::spawn(move || {

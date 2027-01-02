@@ -722,7 +722,7 @@ impl EditorApp {
         let save = SaveFlow::new(
             &host,
             &home,
-            Box::new(AtomicProjectWriter::new()),
+            Arc::new(AtomicProjectWriter::new()),
             Box::new(SystemFilePicker::default()),
             move || waker.wake(),
         )?;
@@ -1060,6 +1060,8 @@ impl EditorApp {
         // Заменяем поток целиком: выбор файла и исполнитель записи приходят из теста. Сам он не сохраняет, пока не попросят.
         let (host, home) = (self.controller.host(), self.controller.home());
         let waker = self.controller.waker();
+        let writer: std::sync::Arc<dyn ProjectWriter> = std::sync::Arc::from(writer);
+        home.writes_with(writer.clone());
         self.save = SaveFlow::new(host, home, writer, picker, move || waker.wake()).unwrap();
         self.change_settings(|own| own.autosave = false);
     }

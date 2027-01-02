@@ -25,7 +25,10 @@ use crate::{
 use kernel::{Host, View};
 use lost::LostFiles;
 use protocol::Refusal;
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 pub struct SaveFlow {
     desk: ProjectDesk,
@@ -113,7 +116,7 @@ impl SaveFlow {
     pub fn new(
         host: &Host,
         home: &ProjectHome,
-        writer: Box<dyn ProjectWriter>,
+        writer: Arc<dyn ProjectWriter>,
         picker: Box<dyn FilePicker>,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> std::io::Result<Self> {

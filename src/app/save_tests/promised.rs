@@ -38,6 +38,7 @@ fn while_theirs_is_read(
     });
     app.wait_for_opening();
     app.controller.home().wait_until_tidy();
+    app.pump_save();
     let until = Instant::now() + PATIENCE;
     while app.state.last_notice.is_none() {
         assert!(Instant::now() < until, "человеку ничего не сказали");

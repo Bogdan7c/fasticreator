@@ -18,7 +18,7 @@ use super::{
     reason_of,
     saving::{PhysicsLeft, Saving, StoreError, What, WholeSave},
     silent::InFlight,
-    tidying::Chores,
+    tidying::{Chores, Landed},
 };
 use crate::{
     editor::{AutosaveScope, SaveTarget},
@@ -53,7 +53,7 @@ pub(super) struct Home {
     /// Файлы, которые держит эта программа: себе она не чужая.
     pub(super) locks: Locks,
     pub(super) chores: Chores,
-    writer: Arc<dyn ProjectWriter>,
+    writer: Mutex<Arc<dyn ProjectWriter>>,
     /// Пишет ли проект себя сам. По этому же выбору решают, трогать ли его файл в самом конце.
     autosaving: Mutex<Autosaving>,
     /// Кладут ли страховочные копии, пока проект открыт.
@@ -290,7 +290,7 @@ impl ProjectHome {
             queue: FileQueue::default(),
             locks: Locks::default(),
             chores: Chores::default(),
-            writer,
+            writer: Mutex::new(writer),
             autosaving: Mutex::new(never),
             safety_copies: Mutex::new(SafetyCopies::OFF),
             tidying: Mutex::default(),
@@ -379,7 +379,13 @@ impl ProjectHome {
     }
 
     pub fn writer(&self) -> Arc<dyn ProjectWriter> {
-        self.0.writer.clone()
+        whole(&self.0.writer).clone()
+    }
+
+    /// Проверкам: пусть чужие программы пишут тем же диском, что и окно.
+    #[cfg(test)]
+    pub fn writes_with(&self, writer: Arc<dyn ProjectWriter>) {
+        *whole(&self.0.writer) = writer;
     }
 
     /// Имя, под которым файл знает человек.
@@ -818,10 +824,14 @@ impl ProjectHome {
         if let Some(claim) = kept {
             self.has_been_at(&saving.path);
             let file = saving.file.clone();
+            let landed = match saving.is_at_home() {
+                true => Landed::AtHome,
+                false => Landed::InNewPlace,
+            };
             // Файл уже записан, и просившему об этом пора знать: папка с копиями могла и зависнуть.
             self.chore(move |home| {
                 home.tidy(&claim);
-                home.clear_line(&claim, &file);
+                home.clear_line(&claim, &file, landed);
             });
         }
         true

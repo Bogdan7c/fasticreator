@@ -174,7 +174,9 @@ impl ProjectHome {
 
     /// Работа легла в свой файл. Копии прошлых запусков, от которых она пошла, больше не нужны ни одна, в какой бы папке они ни лежали: и те, что убрать не успели, потому что
     /// программу убили. Чужое на их месте, изменённое и открытое в другом окне остаётся.
-    pub(super) fn clear_line(&self, claim: &Claim, file: &OwnFile) {
+    ///
+    /// Прибирают один раз, после первой записи. И ещё раз после каждой записи в новое место: о нём оставляли записку, и без копий она никому не нужна.
+    pub(super) fn clear_line(&self, claim: &Claim, file: &OwnFile, landed: Landed) {
         let places = self.safe_places();
         // Файл в памяти копий не заменит, и случай прибрать этим не тратят.
         if places.lifetime_of(file.real()) != Lifetime::Lasting {
@@ -183,7 +185,8 @@ impl ProjectHome {
         {
             let mut place = whole(&self.0.place);
             // Проект уже сменили, а файл его записан: второго случая прибрать за ним не будет.
-            if place.turn == claim.turn() && !place.has_line_to_clear() {
+            let has_line = place.turn != claim.turn() || place.has_line_to_clear();
+            if !has_line && landed == Landed::AtHome {
                 return;
             }
         }
@@ -262,6 +265,15 @@ impl ProjectHome {
     fn chores(&self) -> &Chores {
         &self.0.chores
     }
+}
+
+/// Куда легла запись.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Landed {
+    /// Туда, где проект и жил.
+    AtHome,
+    /// В файл, который ему только что назвали.
+    InNewPlace,
 }
 
 /// Проект, с которым расстались: всё, что о нём ещё надо доделать.

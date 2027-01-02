@@ -49,11 +49,8 @@ fn one_damaged_mark_makes_the_whole_copy_precious() {
         assert_eq!(offered, std::slice::from_ref(&copy), "запуск {launch}");
     }
     // Её можно и открыть, и сохранить. Тогда она своё отслужила.
-    desk.act(
-        OPEN,
-        json!({ "copy": "newest", "unsaved": "discard", "work": desk.work() }),
-    )
-    .unwrap();
+    let newest = json!({ "copy": "newest", "unsaved": "discard", "work": desk.work() });
+    desk.act_as(desk.owner, OPEN, newest).unwrap();
     assert_eq!(desk.markers(), marks);
     desk.act(SAVE_AS, json!({ "path": desk.file("again.fcreator") }))
         .unwrap();

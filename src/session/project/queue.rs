@@ -153,6 +153,11 @@ impl Turn<'_> {
         latest.is_some_and(|latest| latest > number)
     }
 
+    /// Отступились ли от нас, пока мы ждали диска.
+    pub fn is_given_up(&self) -> bool {
+        self.queue.has_given_up_on(self.who)
+    }
+
     /// Последний вопрос перед самой заменой: наша ли ещё очередь. «Да» отменить уже нельзя.
     pub fn may_replace(&self) -> bool {
         let mut lines = whole(&self.queue.lines);

@@ -2,6 +2,7 @@
 //!
 //! Записок три вида: ответы человека ([`answers`](super::answers)), папки с копиями ([`folders`](super::folders)) и места, куда работу собрались записать
 //! ([`destinations`](super::destinations)).
+use crate::terminal::say;
 use document::atomic_file::replace_private;
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
@@ -34,6 +35,18 @@ impl<Note> Notes<Note> {
     /// Всё ли, что здесь записано, известно. Спросить лишний раз можно и не зная, а прятать и убирать копию — нет.
     pub fn are_whole(&self) -> bool {
         self.damaged.is_empty() && self.refused.is_empty()
+    }
+
+    /// Испорченная записка не скажет уже ничего, а сомневаться из-за неё пришлось бы при каждом запуске. О том, что она была, человеку к этому мигу сказано.
+    pub fn forgets_damaged(&self) {
+        for path in &self.damaged {
+            say(format_args!(
+                "A damaged note about a kept copy is forgotten: it will be asked about again"
+            ));
+            if let Err(error) = fs::remove_file(path) {
+                say(format_args!("It stays: {error}"));
+            }
+        }
     }
 
     /// Что не прочлось, почему бы ни было.

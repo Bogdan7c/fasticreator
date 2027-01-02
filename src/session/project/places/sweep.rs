@@ -11,6 +11,7 @@ use super::{
     Kind, Place, SafePlaces,
     answers::{answers_in, look_at_the_clock},
     asked_files::any_file,
+    destinations::destinations_in,
     old_note::OldNote,
 };
 use crate::{
@@ -75,12 +76,21 @@ impl SafePlaces {
         is_spare: impl Fn(&WorkMarks) -> bool + Send + Sync + 'static,
     ) {
         let (busy, over) = channel::<()>();
-        // Билет — право говорить. Отвечать им нечего: кончились места — кончились и билеты.
-        self.tour(
-            beside,
-            move |_| busy.clone(),
-            move |place, _ticket| place.clears(|_, known| is_spare(&known.work)),
-        );
+        let (rest, places) = (Rest::default(), self.clone());
+        let begins = {
+            let rest = rest.clone();
+            // Билет — право говорить. Отвечать им нечего: кончились места — кончились и билеты.
+            move |_: &Place| {
+                rest.begins();
+                busy.clone()
+            }
+        };
+        self.tour(beside, begins, move |place, _ticket| {
+            place.clears(|_, known| is_spare(&known.work));
+            if let Some(left) = rest.ends(place.copies_left()) {
+                places.forgets_spare_destinations(&left);
+            }
+        });
         let until = Instant::now() + patience;
         while let Err(RecvTimeoutError::Timeout) | Ok(()) =
             over.recv_timeout(until.saturating_duration_since(Instant::now()))
@@ -109,6 +119,8 @@ impl SafePlaces {
 impl Place {
     /// Прибирает за прошлыми запусками. `files` — файлы, в которых работа копий могла уже лежать.
     pub(super) fn tidies_up(&self, places: &SafePlaces, files: &BTreeSet<PathBuf>, rest: &Rest) {
+        #[cfg(test)]
+        let _ = self.disk.comes_to(Step::TidyUp, &self.folder);
         self.each_copy(sweep);
         self.each_copy(|copy| take_over(copy, places));
         self.clears(|copy, known| {
@@ -116,6 +128,7 @@ impl Place {
         });
         if self.kind != Kind::BesideProject {
             look_at_the_clock(&self.folder, self.now(), self.keeps_discarded);
+            destinations_in(&self.folder).forgets_damaged();
         }
         let left = self.copies_left();
         if self.kind == Kind::BesideProject && left.as_ref().is_some_and(Vec::is_empty) {

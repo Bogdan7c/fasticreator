@@ -1,6 +1,6 @@
 //! Сберечь мало: следующий запуск обязан копию найти, а спрашивая о ней — сказать, чего не узнал. Негде запомнить место, не прочёлся ответ, молчит файл — каждому своё имя.
 use super::{offered::Survivor, *};
-use crate::session::project::{Doubt, slow_file::SlowFile};
+use crate::session::project::{Doubt, Step, slow_file::SlowFile};
 use document::atomic_file::faults::folder_fails;
 use std::{fs, io::ErrorKind, os::unix::fs::PermissionsExt as _};
 
@@ -135,11 +135,20 @@ fn a_silent_file_is_an_answer_of_its_own() {
     let inside = fs::read(&film).unwrap();
     fs::remove_file(&film).unwrap();
     let slow = SlowFile::at(film.clone(), inside);
-    let mut search = Search::begin(
-        &places.clone().waits_for_places(Duration::from_millis(200)),
-        &[],
-        || (),
+    // Прибирают за прошлыми запусками потом: вдвоём из медленного файла не читают.
+    let (answered, may_tidy) = std::sync::mpsc::channel::<()>();
+    let may_tidy = Mutex::new(may_tidy);
+    let hurried = places.clone().on_disk(
+        || PATIENCE,
+        move |step, _| {
+            if step == Step::TidyUp {
+                let _ = may_tidy.lock().unwrap().recv_timeout(PATIENCE);
+            }
+            Ok(())
+        },
     );
+    let hurried = hurried.waits_for_places(Duration::from_millis(200));
+    let mut search = Search::begin(&hurried, &[], || ());
     let found = search.in_time();
     assert_eq!(found.copies.len(), 1, "пока файл молчит, работу не прячут");
     assert_eq!(found.copies[0].doubt.files, std::slice::from_ref(&film));
@@ -148,6 +157,7 @@ fn a_silent_file_is_an_answer_of_its_own() {
     let after = search.waits(PATIENCE);
     assert!(after.is_empty(), "работа в файле: {after:?}");
     assert!(search.is_over() && search.unknown() == 0);
+    drop(answered);
     places.wait_until_tidied();
 }
 

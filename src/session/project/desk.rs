@@ -92,7 +92,7 @@ impl ProjectDesk {
     pub fn new(
         host: &Host,
         home: &ProjectHome,
-        writer: Box<dyn ProjectWriter>,
+        writer: Arc<dyn ProjectWriter>,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> std::io::Result<Self> {
         let (tell, told) = channel();
@@ -105,7 +105,7 @@ impl ProjectDesk {
             wakes();
         };
         Ok(Self {
-            scribe: Scribe::start(host.clone(), home.clone(), Arc::from(writer), tell)?,
+            scribe: Scribe::start(host.clone(), home.clone(), writer, tell)?,
             wake,
             host: host.clone(),
             home: home.clone(),
