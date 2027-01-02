@@ -1,0 +1,5 @@
+Button «*» [clip.move clip.trim clip.move_to_new_track]	app::track_drag_tests::dragging_between_tracks_keeps_following_the_pointer_and_one_undo
+Button «*» [timeline.fine_trim]	app::editing_tests::trim_tool_rolls_the_cut_with_the_mouse_as_one_undo_step
+Button «Fade in» [motion.stretch]	app::creative_tests::fade_handles_shape_the_clip_by_mouse_in_one_undo_step
+Button «Fade out» [motion.stretch]	app::creative_tests::fade_handles_shape_the_clip_by_mouse_in_one_undo_step
+Button «Where dropped» [settings.set]	уже выбранное: от нажатия ничего не меняется, а выбор другого доказан соседней строкой

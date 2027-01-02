@@ -1,0 +1,13 @@
+Button «Clear. Nothing to clear» [cache.clear]	кеш обхода пуст; app::settings_desk::tests::the_storage_page_shows_and_clears_what_is_on_disk
+Button «Keep the last minute. Nothing is being recorded» []	чёрный ящик в обходе выключен
+Button «Measure again. Already measuring» [cache.measure]	видеокарты в обходе нет, и измерение не кончается
+Button «Reset Rotation. A formula sets this control. Click the chain to change it.» [*]	поворотом правит формула: своё значение не трогают, и так и задумано
+Button «Save. Type a name first.» [shelf.put]	имя ещё не набрано: с именем кнопку нажимают проверки полок
+Button «Take changes. There is nothing to take.» [variant.accept]	ветки не разошлись: принимать нечего
+Button «Take changes. Tick what to take first.» [variant.accept]	не отмечено ничего: с отметкой кнопка нажата в состоянии «работу версии принимают»
+Button «Turn into keyframes. The fall is still being computed» [physics.turn_into_keys]	падение считает видеокарта, а в обходе её нет
+CheckBox «Follow position» [tracking.follow]	предмет поверхностью: место, размер и поворот титр берёт все вместе
+CheckBox «Follow rotation» [tracking.follow]	предмет поверхностью: место, размер и поворот титр берёт все вместе
+CheckBox «Follow size» [tracking.follow]	предмет поверхностью: место, размер и поворот титр берёт все вместе
+ComboBox «Applies to» [effect.add effect.add_shared]	правка цвета есть только у одного выделенного клипа: делить её не с кем
+SpinButton «Rotation. A formula sets this control. Click the chain to change it.: #°» [*]	поворотом правит формула: своё значение не трогают, и так и задумано

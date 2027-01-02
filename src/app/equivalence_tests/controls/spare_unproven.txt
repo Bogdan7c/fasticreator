@@ -1,0 +1,32 @@
+clip.set_fades у [clip.set_look knob.stop clip.set_reversed *]	сброс просит только о том, что у клипа и правда менялось, а такого клипа у образца нет
+clip.set_speeds у [clip.set_look knob.stop clip.set_reversed *]	сброс просит только о том, что у клипа и правда менялось, а такого клипа у образца нет
+copies.remove_zone у [clip.delete transition.remove *]	app::delete_tests::delete_takes_the_last_choice_whatever_was_chosen_before
+effect.remove у [clip.delete transition.remove *]	app::delete_tests::delete_takes_the_last_choice_whatever_was_chosen_before
+effect.remove у [effect.add effect.remove]	app::editing_tests::mirror_button_toggles_and_rotation_wraps_around
+effect.set у [effect.set effect.add key.set]	app::color_hand::tests::a_hue_is_led_on_the_picture_and_shift_turns_it
+graphic.remove у [clip.delete transition.remove *]	app::delete_tests::delete_takes_the_last_choice_whatever_was_chosen_before
+key.delete у [clip.delete transition.remove *]	app::delete_tests::delete_takes_the_last_choice_whatever_was_chosen_before
+key.delete у [clip.set_look key.set key.delete knob.stop]	app::sound_tests::points_are_added_shaped_and_deleted_on_the_line
+key.delete у [title.count_from key.set key.delete]	app::title_actions::tests::a_number_counts_up_by_one_switch
+knob.stop у [* key.set knob.stop]	app::inspector_tests::editing_an_animated_property_sets_a_key_at_the_playhead
+knob.stop у [* path.set_point knob.stop]	app::inspector_tests::editing_an_animated_property_sets_a_key_at_the_playhead
+knob.stop у [clip.set_look key.set key.delete knob.stop]	app::sound_tests::points_are_added_shaped_and_deleted_on_the_line
+mask.add у [mask.set mask.reshape mask.edit_points mask.add mask.remove key.set]	app::mask_tests::an_unfinished_contour_is_dropped_by_escape_and_closed_by_enter
+mask.remove у [clip.delete transition.remove *]	app::delete_tests::delete_takes_the_last_choice_whatever_was_chosen_before
+mask.remove у [mask.set mask.reshape mask.edit_points mask.add mask.remove key.set]	меню по правой кнопке открывается на самой маске, а не посреди кадра
+mask.set у [mask.follow mask.set]	отпускают маску, которая за кем-то едет, а у образца таких нет
+mask.show_object у [mask.add mask.show_object]	app::object_desk::tests::a_click_within_one_frame_is_not_lost
+media.fix_speech у [player.seek media.fix_speech]	app::open_field_tests::a_heard_word_takes_what_is_typed_right_after_the_double_click
+motion.add у [transition.add motion.add]	app::motion_tests::a_transition_works_on_a_free_edge
+motion.remove у [clip.set_look knob.stop clip.set_reversed *]	сброс просит только о том, что у клипа и правда менялось, а такого клипа у образца нет
+particles.remove_force у [clip.delete transition.remove *]	app::delete_tests::delete_takes_the_last_choice_whatever_was_chosen_before
+path.set_point у [* path.set_point*]	app::path_tests::dragging_the_clip_at_new_moments_draws_a_path
+pattern.edit_notes у [clip.delete transition.remove *]	app::delete_tests::delete_takes_the_last_choice_whatever_was_chosen_before
+physics.grip у [physics.set physics.grip physics.toggle_name key.set]	app::beside_tests::clips_that_wait_for_each_other_say_so
+physics.set у [physics.add physics.set]	плитка меняет роль там, где физика уже включена, а в обходе первой идёт та, что её включает
+pin.remove у [clip.delete transition.remove *]	app::delete_tests::delete_takes_the_last_choice_whatever_was_chosen_before
+pin.set у [pin.set pin.add key.set]	app::pin_tests::a_dragged_pin_bends_the_picture
+player.pause у [player.play player.pause]	app::playback_bridge::tests::play_moves_the_playhead_and_pause_keeps_it
+player.play у [player.play player.seek]	слушать нечего: найденное в речи играют с видеокартой, а в обходе её нет
+title.set_overflow у [title.set_overflow title.set]	край начинает переносить строку только у титра без переноса, а у образца такого нет
+transition.remove у [clip.delete transition.remove *]	app::delete_tests::delete_takes_the_last_choice_whatever_was_chosen_before

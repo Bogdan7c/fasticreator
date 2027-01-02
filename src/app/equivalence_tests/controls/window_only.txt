@@ -7,8 +7,10 @@ Button «A# role»	открывает меню, раздел или окошко
 Button «Add connection…»	черновик: до главной кнопки никуда не идёт
 Button «Add effect»	открывает меню, раздел или окошко
 Button «Add mask»	открывает меню, раздел или окошко
+Button «Add pins»	рука: инструмент и режим монтажа этого окна
 Button «Added»	вид: что и как показано в самом окне
 Button «Add»	рука: инструмент и режим монтажа этого окна
+Button «Adjust…»	рука: инструмент и режим монтажа этого окна
 Button «All # notes»	вид: что и как показано в самом окне
 Button «All captions»	рука: инструмент и режим монтажа этого окна
 Button «All»	вид: что и как показано в самом окне
@@ -18,8 +20,12 @@ Button «Back to timeline»	вид: что и как показано в сам�
 Button «Balance sound»	открывает меню, раздел или окошко
 Button «Before this correction»	вид: что и как показано в самом окне
 Button «Before»	вид: что и как показано в самом окне
+Button «Black bars»	черновик: до главной кнопки никуда не идёт
 Button «Blade (B)»	рука: инструмент и режим монтажа этого окна
+Button «Blue»	открывает меню, раздел или окошко
 Button «Cancel crop»	рука: инструмент и режим монтажа этого окна
+Button «Cancel mask»	рука: инструмент и режим монтажа этого окна
+Button «Cancel tracking box»	рука: инструмент и режим монтажа этого окна
 Button «Cancel»	черновик: до главной кнопки никуда не идёт
 Button «Captions»	открывает меню, раздел или окошко
 Button «Cell #:#»	выделяет
@@ -29,6 +35,7 @@ Button «Clear range»	рука: инструмент и режим монтаж
 Button «Clear search»	вид: что и как показано в самом окне
 Button «Clips on the timeline»	вид: что и как показано в самом окне
 Button «Close the changes»	открывает меню, раздел или окошко
+Button «Close the link of *»	открывает меню, раздел или окошко
 Button «Close»	вид: что и как показано в самом окне
 Button «Color profile»	открывает меню, раздел или окошко
 Button «Color»	открывает меню, раздел или окошко
@@ -39,6 +46,7 @@ Button «Copy text»	рабочий стол: показывает файлы
 Button «Copy»	рука: инструмент и режим монтажа этого окна
 Button «Create captions»	открывает меню, раздел или окошко
 Button «Crop (Shift+C)»	рука: инструмент и режим монтажа этого окна
+Button «Crop to fill»	черновик: до главной кнопки никуда не идёт
 Button «Curve: Position»	вид: что и как показано в самом окне
 Button «Curves»	вид: что и как показано в самом окне
 Button «Dashed line before it»	вид: что и как показано в самом окне
@@ -48,16 +56,21 @@ Button «Diagnostics»	открывает меню, раздел или окош
 Button «Don't Save»	черновик: до главной кнопки никуда не идёт
 Button «Done»	рука: инструмент и режим монтажа этого окна
 Button «Draft»	вид: что и как показано в самом окне
+Button «Draw: *»	рука: инструмент и режим монтажа этого окна
 Button «Duration»	вид: что и как показано в самом окне
+Button «During»	открывает меню, раздел или окошко
 Button «Edit on the picture: drag a color»	рука: инструмент и режим монтажа этого окна
 Button «Effects»	открывает меню, раздел или окошко
 Button «Effect»	открывает меню, раздел или окошко
+Button «Enter crop mode»	рука: инструмент и режим монтажа этого окна
 Button «False color»	вид: что и как показано в самом окне
 Button «Files»	открывает меню, раздел или окошко
 Button «File»	открывает меню, раздел или окошко
+Button «Finish *»	рука: инструмент и режим монтажа этого окна
 Button «Finish editing on the picture»	рука: инструмент и режим монтажа этого окна
 Button «Fit to view»	вид: что и как показано в самом окне
 Button «Folder folder»	открывает меню, раздел или окошко
+Button «Follow another control…»	открывает меню, раздел или окошко
 Button «Force»	открывает меню, раздел или окошко
 Button «Fractions: by the numbers»	открывает меню, раздел или окошко
 Button «Free»	рука: инструмент и режим монтажа этого окна
@@ -67,18 +80,25 @@ Button «Graphic #. #:#»	выделяет
 Button «Graphic #»	открывает меню, раздел или окошко
 Button «Graphics»	открывает меню, раздел или окошко
 Button «Graphic»	открывает меню, раздел или окошко
+Button «Green»	открывает меню, раздел или окошко
 Button «Grid or list»	вид: что и как показано в самом окне
 Button «Group»	открывает меню, раздел или окошко
 Button «Hair»	рука: инструмент и режим монтажа этого окна
+Button «Hide * settings»	открывает меню, раздел или окошко
 Button «Hide Calculation settings»	открывает меню, раздел или окошко
+Button «Hue»	открывает меню, раздел или окошко
 Button «Info»	открывает меню, раздел или окошко
 Button «Instruments»	открывает меню, раздел или окошко
+Button «In»	открывает меню, раздел или окошко
+Button «Keep»	черновик: до главной кнопки никуда не идёт
 Button «Keys»	вид: что и как показано в самом окне
 Button «Layout»	открывает меню, раздел или окошко
 Button «Limit the effect with a mask»	открывает меню, раздел или окошко
 Button «Linkage»	рука: инструмент и режим монтажа этого окна
 Button «Look #»	открывает меню, раздел или окошко
+Button «Luma»	открывает меню, раздел или окошко
 Button «Main track magnet»	рука: инструмент и режим монтажа этого окна
+Button «Master»	открывает меню, раздел или окошко
 Button «Maximize»	вид: что и как показано в самом окне
 Button «Media»	вид: что и как показано в самом окне
 Button «Minimize»	вид: что и как показано в самом окне
@@ -101,8 +121,10 @@ Button «Open table»	открывает меню, раздел или окош�
 Button «Open the effects folder»	рабочий стол: показывает файлы
 Button «Original»	вид: что и как показано в самом окне
 Button «Outline»	рука: инструмент и режим монтажа этого окна
+Button «Out»	открывает меню, раздел или окошко
 Button «Particles»	открывает меню, раздел или окошко
 Button «Pauses»	открывает меню, раздел или окошко
+Button «Physics»	открывает меню, раздел или окошко
 Button «Play range»	вид: что и как показано в самом окне
 Button «Playback»	открывает меню, раздел или окошко
 Button «Preview options»	открывает меню, раздел или окошко
@@ -112,22 +134,29 @@ Button «Proxy»	открывает меню, раздел или окошко
 Button «Range around clip»	рука: инструмент и режим монтажа этого окна
 Button «Range end at playhead»	рука: инструмент и режим монтажа этого окна
 Button «Range start at playhead»	рука: инструмент и режим монтажа этого окна
+Button «Ranges»	открывает меню, раздел или окошко
 Button «Recording settings»	открывает меню, раздел или окошко
 Button «Redo (Ctrl+Shift+Z / Ctrl+Y)»	отмена и повтор — просьбы протокола, имени у них нет
+Button «Red»	открывает меню, раздел или окошко
 Button «Remove»	рука: инструмент и режим монтажа этого окна
 Button «Result»	вид: что и как показано в самом окне
+Button «Rope»	открывает меню, раздел или окошко
+Button «Rotation = time * #»	открывает меню, раздел или окошко
 Button «Row #»	выделяет
 Button «Safe zone»	открывает меню, раздел или окошко
+Button «Sample: *»	вид: что и как показано в самом окне
 Button «Scopes»	вид: что и как показано в самом окне
 Button «Select (A)»	рука: инструмент и режим монтажа этого окна
 Button «Separate videos»	вид: что и как показано в самом окне
 Button «Settings…»	открывает меню, раздел или окошко
 Button «Shape»	открывает меню, раздел или окошко
 Button «Shortcuts»	открывает меню, раздел или окошко
+Button «Show * settings»	открывает меню, раздел или окошко
 Button «Show Calculation settings»	открывает меню, раздел или окошко
 Button «Show files»	рабочий стол: показывает файлы
 Button «Show keyframe lanes»	вид: что и как показано в самом окне
 Button «Smooth motion»	открывает меню, раздел или окошко
+Button «Solid»	открывает меню, раздел или окошко
 Button «Sound effects»	открывает меню, раздел или окошко
 Button «Source clip»	вид: что и как показано в самом окне
 Button «Source»	вид: что и как показано в самом окне
@@ -135,20 +164,25 @@ Button «Speed line (Ctrl+T)»	вид: что и как показано в са
 Button «Speed line»	вид: что и как показано в самом окне
 Button «Speed»	вид: что и как показано в самом окне
 Button «Storage»	открывает меню, раздел или окошко
+Button «Style the whole text»	рука: инструмент и режим монтажа этого окна
 Button «Text»	открывает меню, раздел или окошко
 Button «This one»	рука: инструмент и режим монтажа этого окна
+Button «This shot*»	вид: что и как показано в самом окне
 Button «Timeline»	открывает меню, раздел или окошко
 Button «Track of Вывеска»	выделяет
 Button «Tracking»	открывает меню, раздел или окошко
 Button «Transitions»	открывает меню, раздел или окошко
 Button «Trim: drag a cut to roll, a clip to slip, Alt to slide (T)»	рука: инструмент и режим монтажа этого окна
 Button «Undo (Ctrl+Z)»	отмена и повтор — просьбы протокола, имени у них нет
+Button «Use this frame as the sample»	вид: что и как показано в самом окне
 Button «Value»	вид: что и как показано в самом окне
 Button «Variant: Main»	вид: что и как показано в самом окне
 Button «Variant: Проба»	открывает меню, раздел или окошко
 Button «Video»	вид: что и как показано в самом окне
 Button «View source»	рабочий стол: показывает файлы
+Button «Warper»	открывает меню, раздел или окошко
 Button «Water»	открывает меню, раздел или окошко
+Button «Wheels»	открывает меню, раздел или окошко
 Button «While adjusting»	вид: что и как показано в самом окне
 Button «Whisper large v#: Most accurate · #.# GB»	решает только владелец: у модели своя лицензия
 Button «Whisper large v#»	открывает меню, раздел или окошко
@@ -159,8 +193,12 @@ Button «effect.toml»	рабочий стол: показывает файлы
 Button «interview.mp#. #:#»	выделяет
 Button «music.wav. #:#»	выделяет
 Button «photo.png. #:#»	выделяет
+Button «street.mp#. #:#»	выделяет
+Button «talk.mp# (sample)»	вид: что и как показано в самом окне
+Button «talk.mp#. #:#»	выделяет
 Button «unused.wav. #:#»	выделяет
 Button «Вертикальный»	вид: что и как показано в самом окне
+Button «Вывеска»	выделяет
 Button «Логотип. #:#»	выделяет
 Button «Логотип»	открывает меню, раздел или окошко
 Button «Продажи. #:#»	выделяет
@@ -186,6 +224,7 @@ RadioButton «Gaussian blur»	выделяет
 RadioButton «Reverb»	выделяет
 RadioButton «Vignette»	выделяет
 RadioButton «Тёплая плёнка»	выделяет
+Slider «Compare divider»	вид: что и как показано в самом окне
 Slider «Timeline zoom»	вид: что и как показано в самом окне
 TextInput «Audio»	черновик: до главной кнопки никуда не идёт
 TextInput «File»	черновик: до главной кнопки никуда не идёт
