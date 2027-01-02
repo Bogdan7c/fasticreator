@@ -262,8 +262,11 @@ mod tests {
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
 
-    /// Диалог, который отвечает, только когда тест пришлёт файлы.
-    struct SlowPicker(Mutex<Receiver<Vec<PathBuf>>>);
+    /// Диалог, который отвечает, только когда тест пришлёт файлы, и помнит, в каком потоке его показали.
+    struct SlowPicker(
+        Mutex<Receiver<Vec<PathBuf>>>,
+        Arc<Mutex<Option<std::thread::ThreadId>>>,
+    );
 
     impl FilePicker for SlowPicker {
         fn waits_for_human(&self) -> bool {
@@ -276,6 +279,7 @@ mod tests {
             None
         }
         fn pick_media_files(&self) -> Vec<PathBuf> {
+            *self.1.lock().unwrap() = Some(std::thread::current().id());
             self.0.lock().unwrap().recv().unwrap_or_default()
         }
         fn pick_lut_file(&self) -> Option<PathBuf> {
@@ -294,7 +298,7 @@ mod tests {
 
     fn slow_dialogs() -> (std::sync::mpsc::Sender<Vec<PathBuf>>, FileDialogs) {
         let (human, answers) = channel();
-        let picker = SlowPicker(Mutex::new(answers));
+        let picker = SlowPicker(Mutex::new(answers), Arc::default());
         (human, FileDialogs::new(Box::new(picker)))
     }
 
@@ -307,6 +311,22 @@ mod tests {
             assert!(Instant::now() < deadline, "диалог не ответил");
             std::thread::sleep(Duration::from_millis(1));
         }
+    }
+
+    /// Системный диалог ждёт человека, поэтому всё, что делает `SystemFilePicker` (и проверка папки перед диалогом записи), идёт не в том потоке, что рисует окно.
+    #[test]
+    fn the_system_dialog_runs_off_the_drawing_thread() {
+        assert!(crate::app::picker::SystemFilePicker::default().waits_for_human());
+        let asked_on = Arc::new(Mutex::new(None));
+        let (human, answers) = channel();
+        let picker = SlowPicker(Mutex::new(answers), Arc::clone(&asked_on));
+        let mut dialogs = FileDialogs::new(Box::new(picker));
+        // Ответ лежит заранее: диалог в этом же потоке не завис бы, а выдал себя.
+        human.send(vec![PathBuf::from("film.mp4")]).unwrap();
+        dialogs.ask(FilePurpose::ImportMedia);
+        wait_answer(&mut dialogs);
+        let dialog = asked_on.lock().unwrap().expect("диалог показан");
+        assert_ne!(dialog, std::thread::current().id());
     }
 
     #[test]

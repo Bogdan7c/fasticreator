@@ -72,6 +72,7 @@ mod tables;
 mod close_up;
 mod creative;
 mod difference;
+mod effect_receivers;
 // Подмодуль работы с источниками: кто их использует и как они уходят из проекта.
 mod source_color;
 mod source_edits;
@@ -186,6 +187,7 @@ pub use compound::{
     LostOnUnfold, MontageView, SequenceId, Stage, Surrounded, TemplateMark,
 };
 pub use difference::compared_fields;
+pub use effect_receivers::{EffectReceivers, EffectSkip};
 pub use ends::{ClipEnds, EndLengths, EndMarks};
 pub use fine_trim::{FineTrim, FineTrimKind, Part as FineTrimPart};
 pub use former::FormerWork;

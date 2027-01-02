@@ -66,6 +66,8 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
         ))
         .show_separator_line(false)
         .show(ui, |ui| {
+            // Меню не спрашивает диск: пропавшие проекты наблюдатель уже отсеял.
+            let recent = app.workspace.recent_offered();
             // Шапка получает состояние файла проекта: подпись и содержимое меню File.
             let file = top_bar::FileStatus {
                 // Состояние сохранности считает владелец документа, а не шапка.
@@ -79,7 +81,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
                 saved_at: app.controller.saved_at(),
                 // Включено ли автоматическое сохранение.
                 autosave: app.save.autosave_enabled(),
-                recent: app.workspace.recent_projects(),
+                recent: &recent,
                 variants: app.controller.variants(),
             };
             // Шапка возвращает действия: меню файла, меню компоновки и кнопки окна.

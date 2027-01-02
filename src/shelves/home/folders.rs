@@ -436,6 +436,18 @@ impl ShelvesHome {
         self.look_at_effects();
     }
 
+    /// [`Deed::PrepareTemplatesFolder`](crate::shelves::Deed).
+    pub(super) fn prepare_templates_folder(&self) -> Result<Done, NotDone> {
+        let folder = self.templates_folder().ok_or(NotDone::Nowhere)?;
+        fs::create_dir_all(folder).map_err(|error| not_written(folder, &error))?;
+        Ok(Done {
+            version: self.known().version,
+            item: None,
+            is_changed: false,
+            also: Also::Place(folder.to_owned()),
+        })
+    }
+
     /// Первый взгляд на папку. Обходят её дважды подряд: шаблон читают, только когда видели его таким же и в прошлый раз.
     pub(super) fn meet_templates(&self) -> Found {
         self.look_at_templates();

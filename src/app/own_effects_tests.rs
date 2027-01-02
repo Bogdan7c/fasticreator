@@ -1,6 +1,7 @@
 //! Папка эффектов глазами человека: положил файлы — плитка появилась, нажал — эффект в кадре.
 use crate::{
     app::editing_tests::Window,
+    desktop::FolderAnswer,
     effect_trial::{Outcome, Refusal},
     model::ids::ClipId,
     shelves::ShelvesHome,
@@ -160,9 +161,16 @@ fn the_folder_button_opens_the_folder() {
     button.click();
     shop.window.settle();
     assert_eq!(*OPENED.lock().unwrap(), [shop.effects()]);
-    shop.window.app().folder_opener = |_, _| Err(std::io::Error::other("no desktop"));
+    // Проводника не нашлось, и узнали это не сразу: человеку говорят в одном из следующих кадров.
+    shop.window.app().folder_opener = |_, on_answer| {
+        on_answer(FolderAnswer::NotStarted(std::io::Error::other(
+            "no desktop",
+        )));
+        Ok(())
+    };
     let action = LibraryAction::OpenEffectFolder(EffectPlace::Library);
     shop.window.app().apply_library_actions(vec![action]);
+    shop.window.settle();
     let notice = shop.window.app().state.last_notice.clone().unwrap();
     assert!(notice.contains("no desktop"), "{notice}");
 }

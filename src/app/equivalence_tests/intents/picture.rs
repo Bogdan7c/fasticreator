@@ -7,6 +7,7 @@ checked! {
     a_title_text_is_the_same_by_every_way: TITLE,
     a_shape_width_is_the_same_by_every_way: WIDTH,
     an_effect_is_the_same_by_every_way: BLUR,
+    an_effect_on_several_clips_is_the_same_by_every_way: BLUR_SEVERAL,
     an_effect_turned_off_is_the_same_by_every_way: SWITCH,
     an_exposure_is_the_same_by_every_way: EXPOSURE,
     a_keyframe_is_the_same_by_every_way: KEY,
@@ -69,6 +70,29 @@ const BLUR: Intent = Intent {
         let kind = json!({ "named": { "name": "gaussian_blur" } });
         let input = json!({ "clip": id(start.shape), "kind": kind });
         ask(speaker, "effect.add", input)
+    },
+    ends: DONE,
+};
+
+/// Тот же эффект на два выделенных клипа разом. Программе для этого хватает одного пакета из двух добавлений.
+const BLUR_SEVERAL: Intent = Intent {
+    name: "эффект на несколько клипов",
+    covers: &["effect.add"],
+    start: Start::plain,
+    hand: |window, start| {
+        let chosen = [start.shape, start.title];
+        window.app().state.set_selection(&chosen, false);
+        window.settle();
+        click_leftmost(window, "Effects");
+        window.click("Gaussian blur");
+    },
+    program: |speaker, start| {
+        let kind = json!({ "named": { "name": "gaussian_blur" } });
+        let adds = [start.shape, start.title].map(|clip| {
+            let input = json!({ "clip": id(clip), "kind": kind });
+            ("effect.add", input)
+        });
+        speaker.edit(VariantId::MAIN, &adds)
     },
     ends: DONE,
 };

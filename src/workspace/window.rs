@@ -5,7 +5,7 @@
 //! и за кадр они у всего окна одни и те же.
 use super::{
     BlackBoxSettings, KeyPanelView, NotesView, PanelId, PanelPlan, PanelRequest, SettingsHome,
-    UiScale, WindowMemory, WorkspaceError, WorkspaceSettings,
+    UiScale, WindowMemory, WorkspaceError, WorkspaceSettings, recent_presence::RecentPresence,
 };
 use crate::preferences::touched::Touched;
 use crate::{
@@ -16,6 +16,7 @@ use egui::{Context, PanelState, Vec2, ViewportCommand};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
 
 // Разница размеров, которая считается настоящей правкой: дрожание округления не считается.
@@ -57,6 +58,8 @@ pub struct Workspace {
     memory: WindowMemory,
     // Масштаб, уже отданный egui: повторно применять его не нужно.
     applied_scale: Option<UiScale>,
+    /// На месте ли недавние проекты.
+    presence: RecentPresence,
 }
 
 impl Workspace {
@@ -66,7 +69,26 @@ impl Workspace {
             memory: home.memory(),
             home,
             applied_scale: None,
+            presence: RecentPresence::default(),
         }
+    }
+
+    /// Начинает следить, на месте ли недавние проекты. `ring` зовут из чужого потока, когда об одном из них узнали новое.
+    pub fn watch_recent(&mut self, ring: impl Fn() + Send + Sync + 'static) {
+        self.presence = RecentPresence::start(ring);
+        self.follow_recent();
+    }
+
+    /// Список или период проверки сменились: наблюдатель следит за нынешними.
+    fn follow_recent(&self) {
+        let every = u64::from(self.settings.files_checked_milliseconds);
+        let every = Duration::from_millis(every);
+        self.presence.follow(self.recent_projects(), every);
+    }
+
+    #[cfg(test)]
+    pub fn recent_watch(&self) -> &crate::file_watch::FileWatch {
+        self.presence.watch()
     }
 
     pub fn home(&self) -> &SettingsHome {
@@ -84,8 +106,12 @@ impl Workspace {
     /// Берёт нынешние настройки. `Some` — с прошлого раза их сменили, и прежние отданы, чтобы было с чем сличить.
     pub fn catch_up(&mut self) -> Option<Arc<WorkspaceSettings>> {
         let now = self.home.now();
-        let is_same = Arc::ptr_eq(&now, &self.settings);
-        (!is_same).then(|| std::mem::replace(&mut self.settings, now))
+        if Arc::ptr_eq(&now, &self.settings) {
+            return None;
+        }
+        let before = std::mem::replace(&mut self.settings, now);
+        self.follow_recent();
+        Some(before)
     }
 
     // Отдаём новую неудачу один раз: интерфейс показывает её словами и больше не повторяет.
@@ -166,16 +192,25 @@ impl Workspace {
         self.memory.recent.listed(self.settings.recent)
     }
 
+    /// Те из них, что показывать в меню: прячут только проект, о котором диск ответил «его нет». Сам диск здесь не спрашивают.
+    pub fn recent_offered(&self) -> Vec<PathBuf> {
+        let listed = self.recent_projects().iter();
+        let offered = listed.filter(|path| !self.presence.is_gone(path));
+        offered.cloned().collect()
+    }
+
     /// Открытый или впервые записанный проект встаёт первым.
     pub fn remember_project(&mut self, path: &Path) {
         if self.memory.recent.note(path, self.settings.recent) {
             self.remember();
+            self.follow_recent();
         }
     }
 
     pub fn clear_recent_projects(&mut self) {
         self.memory.recent.clear();
         self.remember();
+        self.follow_recent();
     }
 
     // Заставляем авто-панели следовать за планом: egui помнит размер панели между кадрами и

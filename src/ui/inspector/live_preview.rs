@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crate::model::{
     clip_style::StyleEdit,
-    creative::{EffectKind, EffectPlacement},
+    creative::EffectKind,
     ear::SoundKey,
     ids::ClipId,
     knowledge::Knowledge,
@@ -21,11 +21,9 @@ pub enum LivePreview {
     Blend(BlendPreview),
     /// Шрифт или стиль титров.
     Titles(Vec<(ClipId, TextEdit)>),
-    /// Эффект из библиотеки, который ещё никуда не положен.
-    NewEffect {
-        effect: EffectKind,
-        place: PreviewPlace,
-    },
+    /// Эффект из библиотеки слоем поверх всего монтажа: клипа, который получил бы его по щелчку, в кадре нет. Место не зависит
+    /// от курсора, и воспроизведение не пересобирает монтаж на каждом кадре.
+    NewLayer(EffectKind),
     /// Любая правка: набор настроек эффекта, другая его версия, другой вид перехода.
     Edit(Box<EditorCommand>),
     /// Движение под мышью: клип показан в нужный миг, где бы ни стоял плеер. Время — насколько
@@ -64,15 +62,6 @@ impl PartialEq for OtherVariant {
     }
 }
 
-/// На чём показать эффект из библиотеки.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PreviewPlace {
-    Clip(ClipId),
-    /// Поверх всего монтажа. Место не зависит от курсора, и воспроизведение не пересобирает
-    /// монтаж на каждом кадре.
-    WholePicture,
-}
-
 impl LivePreview {
     /// Примеряют ли движение под звук.
     pub fn listens(&self) -> bool {
@@ -109,7 +98,7 @@ impl LivePreview {
             Self::Revealed { clip, share } => seen.revealing(*clip, *share, knowledge),
             Self::Blend(_)
             | Self::Titles(_)
-            | Self::NewEffect { .. }
+            | Self::NewLayer(_)
             | Self::Edit(_)
             | Self::Variant(_) => seen,
         }
@@ -138,11 +127,9 @@ impl LivePreview {
                 let edits = edits.map(|(clip, edit)| EditorCommand::EditClipText { clip, edit });
                 edits.collect()
             }
-            Self::NewEffect { effect, place: on } => {
-                let command = match document.seen_from(place, knowledge) {
-                    Ok(seen) => on.command(&seen, effect.clone()),
-                    Err(_) => None,
-                };
+            Self::NewLayer(effect) => {
+                let seen = document.seen_from(place, knowledge).ok();
+                let command = seen.and_then(|seen| new_layer(&seen, effect.clone()));
                 command.into_iter().collect()
             }
             Self::Edit(command) => vec![(**command).clone()],
@@ -154,24 +141,13 @@ impl LivePreview {
     }
 }
 
-impl PreviewPlace {
-    fn command(self, document: &Project, effect: EffectKind) -> Option<EditorCommand> {
-        match self {
-            Self::Clip(clip) => Some(EditorCommand::AddClipEffect {
-                clip,
-                kind: effect,
-                placement: EffectPlacement::Last,
-            }),
-            Self::WholePicture => {
-                // У пустого монтажа показывать не на чем.
-                let range = TimeRange::new(Time::ZERO, document.content_duration()).ok()?;
-                let place = document.layer_place(MediaKind::Video, range, None).ok()?;
-                Some(EditorCommand::AddEffectLayer {
-                    effect,
-                    range,
-                    place,
-                })
-            }
-        }
-    }
+/// Слой эффекта на всю длину монтажа. `None` — у пустого монтажа показывать не на чем.
+fn new_layer(document: &Project, effect: EffectKind) -> Option<EditorCommand> {
+    let range = TimeRange::new(Time::ZERO, document.content_duration()).ok()?;
+    let place = document.layer_place(MediaKind::Video, range, None).ok()?;
+    Some(EditorCommand::AddEffectLayer {
+        effect,
+        range,
+        place,
+    })
 }
