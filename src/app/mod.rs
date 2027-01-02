@@ -208,6 +208,7 @@ mod voice_actions;
 mod voice_cleaning;
 mod voice_recording;
 mod voice_takes;
+mod voice_trouble;
 mod waking;
 // Общий маршрут кнопок, shortcut-ов и context menu к существующим владельцам состояния.
 mod cache_desk;
@@ -277,6 +278,8 @@ pub struct EditorApp {
     close: close::CloseState,
     /// Окно собирались закрыть, но то, чего ждали, сорвалось. Цикл событий об этом ещё не знает.
     closing_is_called_off: bool,
+    /// Беды записи голоса, слов о которых человек ещё не видел.
+    unseen_trouble: voice_trouble::UnseenTrouble,
     /// Последняя запись, если закроет окно система.
     last_work: ending::LastWork,
     /// Что осталось с прошлых запусков: о копиях и о пропавшем человеку ещё не сказали.
@@ -326,6 +329,9 @@ pub struct EditorApp {
     voice_lost: media_engine::recording::LostSound,
     /// Чем кончилась прошлая запись голоса в этом проекте: об этом спрашивает программа, которая её начала.
     voice_end: Option<protocol::window::VoiceRecordingEnd>,
+    /// Сообщения, которые дошли до экрана: чего в кадре не было, того человек не видел.
+    #[cfg(test)]
+    words_seen: Vec<String>,
     /// Движение, которое сейчас ведут рукой.
     hand: record_desk::Hand,
     #[cfg(test)]
@@ -749,6 +755,7 @@ impl EditorApp {
             keeper: None,
             close: close::CloseState::Open,
             closing_is_called_off: false,
+            unseen_trouble: Default::default(),
             last_work: ending::LastWork::of(
                 controller.host().clone(),
                 controller.home().clone(),
@@ -801,6 +808,8 @@ impl EditorApp {
             take_turns: voice_takes::TakeTurns::default(),
             voice_lost: Default::default(),
             voice_end: None,
+            #[cfg(test)]
+            words_seen: Vec::new(),
             hand: record_desk::Hand::default(),
             #[cfg(test)]
             fake_microphone: services.fake_microphone,
@@ -1213,7 +1222,9 @@ impl EditorApp {
         self.follow_kept_physics();
         self.forget_drafts(ui.ctx());
         // Собираем панели по плану компоновки: их размеры и видимость задаёт пользователь.
+        let painted = self.state.last_notice.clone();
         layout::show_panels(self, ui);
+        self.follow_voice_trouble(painted.as_deref(), ui.ctx());
         self.refuse_unreadable_program();
         self.follow_mask_wish();
         self.catch_up_scopes(ui.ctx());
@@ -1267,6 +1278,12 @@ impl EditorApp {
         self.send_off_hand_wishes(ui.ctx());
         // Запись могла начаться прямо сейчас: применяем её последствия в этом же кадре.
         self.flush_save_events();
+        #[cfg(test)]
+        if let Some(words) = &self.state.last_notice
+            && self.words_seen.last() != Some(words)
+        {
+            self.words_seen.push(words.clone());
+        }
         if let Some(left) = self.state.fade_notice(frame_time) {
             ui.ctx().request_repaint_after(left);
         }

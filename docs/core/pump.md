@@ -68,6 +68,7 @@
 | `follow_effect_trials`, `follow_effect_tiles` | Итоги проб; картинки плиток рисует свой поток |
 | `follow_drawings`, `follow_tables`, `follow_rows` | Графику и таблицы проекта. Строки таблицы проверяют порциями, по кадру |
 | `follow_voice_cleaning`, `follow_steadiness`, `follow_transcript`, `follow_tracking_network`, `follow_motion_sound` | Как идут чистка голоса, стабилизация, распознавание и скачивания |
+| `follow_voice_trouble` | Нарисованы ли слова о пропавшем голосе. До тех пор их держат в строке сообщений, а окно само не закроется; дело кадр не двигает |
 | `follow_cache` | Сколько занял кеш |
 | `follow_folders` | Чем проводник отказал. Папку заводит и открывает он сам, своим потоком, и кадра не ждёт |
 | `follow_black_box` | Записан ли отчёт диагностики |

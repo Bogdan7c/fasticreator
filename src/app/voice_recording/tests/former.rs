@@ -3,9 +3,9 @@ use super::*;
 use crate::{
     app::asked_works::AskedFor,
     project_file::{AtomicProjectWriter, save_document},
-    session::works::Ticket,
+    session::{services::media::unfinished::ShownVoice, works::Ticket},
 };
-use media_engine::recording::leave_unfinished;
+use media_engine::recording::{leave_unfinished, sign_of};
 use protocol::{Refusal, RefusalCode};
 use std::path::Path;
 
@@ -174,7 +174,11 @@ fn a_recording_on_its_way_to_the_library_is_set_aside_too() {
     // Ввоз быстрее, чем руки проверки: здесь он не состоялся.
     let app = pair.booth.window.app();
     let import = Ticket::refused(Refusal::new(RefusalCode::Conflict));
-    app.await_work(import, AskedFor::LandingVoice(restored));
+    let voice = ShownVoice {
+        sign: sign_of(&restored),
+        file: restored.to_str().unwrap().to_owned(),
+    };
+    app.await_work(import, AskedFor::LandingVoice(voice));
     let empty = crate::model::project::Project::new(Default::default());
     let origin = crate::editor::DocumentOrigin::New;
     app.replace_document(empty, origin);

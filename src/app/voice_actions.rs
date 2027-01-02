@@ -8,14 +8,14 @@ use crate::editor::EditorAction;
 use crate::engine::recorder::{VoiceOrder, folders_for};
 use crate::model::ids::TrackId;
 use crate::model::project::{MediaPlace, OtherTakes, Project};
-use crate::model::time::TimeRange;
+use crate::model::time::{Time, TimeRange};
 use crate::session::window::DeviceSigns;
 use crate::state::player::{PlayOrder, TransportAction};
 use crate::state::voice::VoiceView;
 use crate::terminal::say;
 use crate::ui::notices;
 use egui::{Context, Key, Modifiers};
-use media_engine::recording::TakeFolders;
+use media_engine::recording::{MicrophoneSign, TakeFolders};
 use protocol::{Refusal, window::VoiceRecordingEnd};
 use std::time::{Duration, Instant};
 
@@ -52,12 +52,10 @@ impl EditorApp {
     }
 
     pub(super) fn start_voice_recording(&mut self, by: StartedBy) {
-        // Прошлая запись закончена, но устройство ещё не отпустило: вторую рядом с ней оно не откроет, а человек не понял бы, какая из них слушает.
-        if self
-            .leaving_voices
-            .iter()
-            .any(VoiceRecording::is_microphone_open)
-        {
+        // Прошлая запись закончена, но устройство ещё закрывается: вторую рядом с ней оно не откроет, а человек не понял бы, какая из них слушает. А о том, что не ответило за весь свой срок, ничего не
+        // известно, и ждать его дальше нечего: даст система второе открытие — запись пойдёт, не даст — скажет почему.
+        let is_closing = |voice: &VoiceRecording| voice.microphone() == MicrophoneSign::On;
+        if self.leaving_voices.iter().any(is_closing) {
             return self.state.notify(notices::MICROPHONE_STILL_CLOSES);
         }
         self.finish_open_crop();
@@ -157,41 +155,43 @@ impl EditorApp {
         }
     }
 
-    /// То же, когда окно закрывает система. Отсчёт человек не отменял, и на нём могли уже говорить: файл остаётся на диске.
+    /// То же, когда окно закрывает система. Спросить некого, поэтому ждут весь отпущенный срок: и нынешнюю запись, и те, которых окно не дождалось раньше.
     pub(super) fn keep_voice_at_the_end(&mut self) {
         // Микрофон ещё не включали: сохранять нечего.
         self.cancel_asked_voice();
-        let is_counting =
-            |voice: &mut VoiceRecording| !voice.is_speaking() && !voice.is_finishing();
-        let asked = self.turn_of_request();
-        // Система ждать не будет: молчащий диск меняют на запасной раньше, чем велит настройка.
-        let runs = self.voice.iter().chain(&self.leaving_voices);
-        runs.for_each(|voice| voice.hurries(HURRIED_DISK_ANSWERS_WITHIN));
-        let Some(mut voice) = self.voice.take_if(is_counting) else {
-            self.place_voice_now(self.last_work.voice_is_kept_until());
-            return self.wait_for_leaving_voices();
-        };
-        self.state.voice = None;
-        if let LastWord::Take(take) = voice.finish_now(asked, self.last_work.voice_is_kept_until())
-        {
-            let kept = take
-                .parts
-                .iter()
-                .map(|part| part.path.display().to_string());
-            say(format_args!(
-                "The voice recording is kept in {}",
-                kept.collect::<Vec<_>>().join(", ")
-            ));
-        }
-    }
-
-    /// Записи, которых окно не дождалось раньше. Сколько даст система, столько их и ждут.
-    fn wait_for_leaving_voices(&mut self) {
         let until = self.last_work.voice_is_kept_until();
-        while self.unsaved_voice().is_some() && Instant::now() < until {
+        // Система ждать не будет: молчащий диск меняют на запасной раньше, чем велит настройка, а отказавшие спрашивают снова до самого срока.
+        self.voices()
+            .for_each(|voice| voice.hurries(HURRIED_DISK_ANSWERS_WITHIN, until));
+        let asked = self.turn_of_request();
+        if let Some(voice) = &mut self.voice {
+            if !voice.is_speaking() && !voice.is_finishing() {
+                voice.keeps_its_countdown();
+            }
+            voice.finish(asked);
+            self.pause_playback();
+        }
+        let voice = self.end_voice_recording();
+        self.leaving_voices.extend(voice);
+        if self.controller.gesture_active() {
+            self.apply_actions(vec![EditorAction::CommitGesture]);
+        }
+        loop {
+            self.follow_leaving_voices();
+            let is_over = !self.voices().any(VoiceRecording::is_unfinished);
+            if is_over || Instant::now() >= until {
+                break;
+            }
             std::thread::sleep(LOOKS_EVERY);
         }
-        self.follow_leaving_voices();
+        if let Some(left) = self.unsaved_voice() {
+            // Все места молчали до самого конца. Дальше система ждать не даст, и это предел.
+            say(format_args!(
+                "{}",
+                notices::voice_not_saved(left.as_secs_f64())
+            ));
+        }
+        self.leave_voice_trouble_for_later(until);
     }
 
     fn place_voice_now(&mut self, until: Instant) {
@@ -285,23 +285,24 @@ impl EditorApp {
         }
         self.follow_leaving_voices();
         self.advance_voice(context);
-        self.state.microphone_is_open = self.is_microphone_open();
+        self.state.microphone = self.microphone();
     }
 
-    /// Слушает ли микрофон. Один признак на всё окно, и берут его у самого устройства, поэтому верен он и без кадра: свёрнутому окну кадров не дают.
+    /// Что с микрофоном. Один знак на всё окно, и берут его у самих устройств, поэтому верен он и без кадра: свёрнутому окну кадров не дают.
+    pub(crate) fn microphone(&self) -> MicrophoneSign {
+        MicrophoneSign::of_all(self.voices().map(VoiceRecording::microphone))
+    }
+
+    /// Может ли микрофон слушать.
+    #[cfg(test)]
     pub(crate) fn is_microphone_open(&self) -> bool {
-        let mut runs = self.voice.iter().chain(&self.leaving_voices);
-        runs.any(VoiceRecording::is_microphone_open)
+        self.microphone().is_lit()
     }
 
     /// Заголовок окна. Система показывает его и на панели задач, поэтому знак об открытом микрофоне виден и тогда, когда самого окна не видно.
     pub(crate) fn window_title(&self) -> String {
         let name = &self.config.copy.app_name;
-        if self.is_microphone_open() {
-            notices::microphone_in_title(name)
-        } else {
-            name.clone()
-        }
+        notices::title_with_microphone(name, self.microphone())
     }
 
     fn advance_voice(&mut self, context: &Context) {
@@ -359,12 +360,21 @@ impl EditorApp {
         }
     }
 
-    /// Пускает монтаж с места записи. В самом его конце играть нечего: голос пишется в тишине. И поздно его пускать, если без единого кадра уже давно говорят.
+    /// Пускает монтаж под запись. В самом его конце играть нечего: голос пишется в тишине. Кадр пришёл позже конца отсчёта — монтаж пускают не с начала записи, а с того места, где он был бы,
+    /// приди кадр вовремя: иначе уже сказанное осталось бы за краем клипа. Меньше кадра не догоняют: мельче край клипа и не встаёт.
     fn start_accompaniment(&mut self) -> Accompaniment {
-        let end = self.controller.document().content_duration();
-        let is_late = self.voice.as_ref().is_some_and(VoiceRecording::is_late);
-        if is_late || self.state.player.playhead() >= end {
+        let late = self.voice.as_ref().map(VoiceRecording::lateness);
+        let late = Time::try_from_secs_f64(late.unwrap_or_default().as_secs_f64());
+        let (document, playhead) = (self.controller.document(), self.state.player.playhead());
+        let rate = document.settings().frame_rate();
+        let from = late.and_then(|late| playhead.checked_add(late));
+        // Такого монтажа не бывает, и играть там нечего.
+        let from = from.map(|from| rate.frame_start_at(from)).ok();
+        let Some(from) = from.filter(|from| *from < document.content_duration()) else {
             return Accompaniment::Nothing;
+        };
+        if from > playhead {
+            self.route_playback_transport(TransportAction::Seek(from));
         }
         self.route_playback_transport(TransportAction::Play(PlayOrder::FROM_HERE));
         Accompaniment::Montage

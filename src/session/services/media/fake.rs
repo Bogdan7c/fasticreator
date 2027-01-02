@@ -6,7 +6,7 @@ use super::{
     hear::{Ears, HearInput, path_of},
     import::MediaImportInput,
     speech::Speech,
-    unfinished::{FindInput, FoundVoice, RestoredFile, ShownVoice},
+    unfinished::{FindInput, FoundVoice, ShownVoice},
     voice::VoiceInput,
 };
 use crate::{
@@ -42,7 +42,7 @@ use crate::{
 use document::editor::Rehearsal;
 use media_engine::{
     error::EngineError,
-    recording::{leave_restored, leave_unfinished, look_for_unfinished},
+    recording::{leave_restored, leave_unfinished, look_for_unfinished, sign_of},
     transcript::SpeechProgress,
 };
 use model_store::Presence;
@@ -365,7 +365,10 @@ pub fn trial_of_discard() -> Trial {
 pub fn trial_of_set_aside() -> Trial {
     let folder = TempDir::new("set-aside-trial");
     let file = leave_restored(&folder.file("Voice recordings"), 1);
-    let input = RestoredFile::of(file.to_string_lossy().into_owned());
+    let input = ShownVoice {
+        file: file.to_string_lossy().into_owned(),
+        sign: sign_of(&file),
+    };
     Stage::beside(json!(input), |_| ())
         .reading(Files::These(vec![file]))
         .within(folder)
@@ -476,9 +479,15 @@ pub fn bin() -> super::Bin {
     Arc::new(|file| std::fs::rename(file, thrown(file)))
 }
 
-/// Где искать выброшенное.
-pub fn thrown(file: &std::path::Path) -> PathBuf {
+fn thrown(file: &Path) -> PathBuf {
     file.with_added_extension("thrown")
+}
+
+/// Выбросили ли что-нибудь из этой папки. Имя у выброшенного своё: запись сперва берут в сторону и сверяют уже там.
+pub fn is_thrown_from(folder: &Path) -> bool {
+    let files = std::fs::read_dir(folder).unwrap();
+    let mut files = files.map(|own| own.unwrap().path());
+    files.any(|own| own.extension().is_some_and(|end| end == "thrown"))
 }
 
 impl Default for FakeVoices {

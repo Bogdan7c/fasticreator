@@ -5,7 +5,9 @@ pub use folder::{folders_for, is_take};
 
 use media_engine::{
     playback::Wake,
-    recording::{Cutoff, LostSound, Recorder, RecordingPhase, RecordingRules, TakeFolders},
+    recording::{
+        Cutoff, LostSound, MicrophoneSign, Recorder, RecordingPhase, RecordingRules, TakeFolders,
+    },
     time::MediaTime,
 };
 use std::{
@@ -17,10 +19,10 @@ use std::{
 /// Идущая запись. Отпустили её — микрофон закроется, а файл допишется и останется на диске.
 pub trait VoiceRun {
     fn phase(&self) -> RecordingPhase;
-    /// Открыт ли микрофон на самом деле, а не по чьей-то просьбе. Другого повода показывать, что слушают, нет.
-    fn is_microphone_open(&self) -> bool;
-    /// Тот же признак для чужого потока: спрашивать можно и без записи, и без кадра окна.
-    fn light(&self) -> Arc<dyn Fn() -> bool + Send + Sync>;
+    /// Что с микрофоном на самом деле, а не по чьей-то просьбе. Другого повода показывать, что слушают, нет.
+    fn microphone(&self) -> MicrophoneSign;
+    /// Тот же знак для чужого потока: спрашивать можно и без записи, и без кадра окна.
+    fn light(&self) -> Arc<dyn Fn() -> MicrophoneSign + Send + Sync>;
     /// Есть ли в записи сказанное: звук после отсчёта. Знает это сама запись, по своему звуку, а не по кадрам окна. Есть — её заканчивают и хранят, а не отменяют.
     fn has_speech(&self) -> bool;
     /// То же для чужого потока.
@@ -41,7 +43,7 @@ pub trait VoiceRun {
     /// держат, пока она не кончилась и не закрылся микрофон.
     fn abandon(&self);
     /// Времени осталось мало: молчащий диск ждут теперь не дольше этого.
-    fn hurries(&self, disk_answers_within: Duration);
+    fn hurries(&self, disk_answers_within: Duration, until: Instant);
 }
 
 /// Куда и как писать.
@@ -78,11 +80,11 @@ impl VoiceRun for Recorder {
         Recorder::phase(self)
     }
 
-    fn is_microphone_open(&self) -> bool {
-        Recorder::is_microphone_open(self)
+    fn microphone(&self) -> MicrophoneSign {
+        Recorder::microphone(self)
     }
 
-    fn light(&self) -> Arc<dyn Fn() -> bool + Send + Sync> {
+    fn light(&self) -> Arc<dyn Fn() -> MicrophoneSign + Send + Sync> {
         Arc::new(Recorder::light(self))
     }
 
@@ -122,8 +124,8 @@ impl VoiceRun for Recorder {
         Recorder::abandon(self);
     }
 
-    fn hurries(&self, disk_answers_within: Duration) {
-        Recorder::hurries(self, disk_answers_within);
+    fn hurries(&self, disk_answers_within: Duration, until: Instant) {
+        Recorder::hurries(self, disk_answers_within, until);
     }
 }
 
@@ -225,6 +227,15 @@ pub mod fake {
             since.is_some_and(|since| Instant::now() > since)
         }
 
+        /// Микрофон один, и он у последней записи.
+        fn sign_of(&self, run: usize) -> MicrophoneSign {
+            let is_latest = self.state().runs == run;
+            match is_latest && self.is_microphone_open() {
+                true => MicrophoneSign::On,
+                false => MicrophoneSign::Off,
+            }
+        }
+
         pub fn is_microphone_open(&self) -> bool {
             if !self.reaches_the_device() {
                 return self.state().holds_on;
@@ -308,15 +319,13 @@ pub mod fake {
             ended.cloned().unwrap_or(RecordingPhase::Recording)
         }
 
-        fn is_microphone_open(&self) -> bool {
-            // Микрофон один, и он у последней записи.
-            let is_latest = self.state().runs == self.number;
-            is_latest && self.microphone.is_microphone_open()
+        fn microphone(&self) -> MicrophoneSign {
+            self.microphone.sign_of(self.number)
         }
 
-        fn light(&self) -> Arc<dyn Fn() -> bool + Send + Sync> {
+        fn light(&self) -> Arc<dyn Fn() -> MicrophoneSign + Send + Sync> {
             let (microphone, number) = (self.microphone.clone(), self.number);
-            Arc::new(move || microphone.state().runs == number && microphone.is_microphone_open())
+            Arc::new(move || microphone.sign_of(number))
         }
 
         fn has_speech(&self) -> bool {
@@ -382,6 +391,6 @@ pub mod fake {
             std::fs::remove_file(&self.file).unwrap();
         }
 
-        fn hurries(&self, _: Duration) {}
+        fn hurries(&self, _: Duration, _: Instant) {}
     }
 }

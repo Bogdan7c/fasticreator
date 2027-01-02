@@ -26,7 +26,11 @@ pub(crate) use variants::*;
 pub(crate) use crate::refusal_words::*;
 
 // Импортируем путь и время: подсказка сохранения называет файл и время записи.
-use media_engine::{error::EngineError, recording::LostSound, time::MediaTime};
+use media_engine::{
+    error::EngineError,
+    recording::{LostSound, MicrophoneSign},
+    time::MediaTime,
+};
 use std::path::Path;
 // Импортируем системное время: подсказка считает, сколько прошло с успешной записи.
 use std::time::SystemTime;
@@ -314,10 +318,21 @@ pub(crate) const VOICE_TOO_SHORT: &str =
     "The recording is shorter than one frame, so it is not on the timeline.";
 pub(crate) const RECORDING_STUTTERED: &str =
     " Playback stuttered while recording: check that the voice is in time.";
-/// Заголовок окна `name`, пока открыт микрофон.
-pub(crate) fn microphone_in_title(name: &str) -> String {
-    format!("\u{25cf} Microphone is on \u{2014} {name}")
+/// Заголовок окна `name` со знаком микрофона: пока он не закрыт наверняка, это видно и на панели задач.
+pub(crate) fn title_with_microphone(name: &str, sign: MicrophoneSign) -> String {
+    match sign {
+        MicrophoneSign::Off => name.to_owned(),
+        MicrophoneSign::On => format!("\u{25cf} Microphone is on \u{2014} {name}"),
+        MicrophoneSign::DoesNotAnswer => {
+            format!("\u{25cf} Microphone does not answer \u{2014} {name}")
+        }
+    }
 }
+
+/// То же на плашке в плеере, когда записи уже нет.
+pub(crate) const MICROPHONE_STILL_ON: &str = "The microphone is still on\u{2026}";
+pub(crate) const MICROPHONE_UNANSWERED: &str =
+    "The microphone does not answer and may still be on. Restart the editor to turn it off.";
 
 pub(crate) const NEWER_TAKE_SOUNDS: &str =
     " A newer take was recorded over this spot, so this one is silent under it.";
@@ -391,12 +406,22 @@ pub(crate) fn no_place_for_voice(why: &str) -> String {
     format!("Cannot create a file for the recording: {why}")
 }
 
+/// Общие слова о незаписанном файле говорят об экспорте.
+pub(crate) fn voice_error_text(error: &EngineError) -> String {
+    match error {
+        EngineError::Output { .. } => DISK_REFUSED_VOICE.to_owned(),
+        _ => engine_error_text(error),
+    }
+}
+
+const DISK_REFUSED_VOICE: &str = "The disk stopped accepting the recording.";
+
 /// Дубль стоит на монтаже. `interrupted` — почему он кончился раньше, чем просили.
 pub(crate) fn voice_recorded(name: &str, interrupted: Option<&EngineError>) -> String {
     match interrupted {
         None => format!("{name} recorded."),
         Some(EngineError::Output { .. }) => {
-            format!("The disk stopped accepting the recording. {name} is kept up to that point.")
+            format!("{DISK_REFUSED_VOICE} {name} is kept up to that point.")
         }
         Some(_) => format!("The microphone was disconnected. {name} is kept up to that point."),
     }
@@ -689,6 +714,11 @@ pub const WORKS_CLOSE_KEEP: &str = "Keep Working";
 pub const WORKS_CLOSE_STOP: &str = "Stop and Close";
 /// Просьба к личной полке — не работа службы, и своего слова у неё нет.
 pub const WRITING_TO_SHELVES: &str = "Saving to your library";
+
+/// Система закончила программу раньше, чем ответил хоть один диск.
+pub fn voice_not_saved(seconds: f64) -> String {
+    format!("{seconds:.1} s of the voice recording could not be saved: no disk answered in time")
+}
 
 /// Диск не отвечает, и сказанное пока живёт только в памяти: столько секунд. Ноль — всё на диске, но устройство ещё не отпустило, и дубля нет.
 pub fn voice_only_in_memory(seconds: f64) -> String {

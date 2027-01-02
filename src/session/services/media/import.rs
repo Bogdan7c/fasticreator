@@ -8,6 +8,7 @@ use super::{
     files_input::NamedFile,
     pages::{CHANGED, drawings::Drawings, importing::page_from, tables::Tables},
     under_import::{Track, UnderImport},
+    unfinished::{ShownVoice, another_is_there},
     wishes::{Wish, Wishes},
 };
 use crate::{
@@ -33,6 +34,7 @@ use crate::{
     },
 };
 use kernel::{Over, Reading, ReadingAsked, RealPath, WhileInHand, reasons};
+use media_engine::recording::{RecordingSign, is_recording};
 use operations::{
     reasons::{CLIP_NOT_FOUND, MEDIA_PATH_EMPTY},
     wire::{
@@ -66,6 +68,10 @@ pub struct MediaImportInput {
     /// Клип частиц, которому картинка из файла нужна сразу: источник и правка частиц лягут одним шагом. Файл тогда один.
     #[serde(default, rename = "for", skip_serializing_if = "Option::is_none")]
     particles: Option<Ref<ClipId>>,
+    /// Приметы записей голоса из итога `voice.restore`: по одной на путь, в том же порядке. Под именем лежит уже другая запись — отказ `voice.another_recording`. Не названы — берут то, что лежит.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(with = "Vec<String>")]
+    signs: Vec<RecordingSign>,
     /// Ветка. Не названа — та, которую вы показываете.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     variant: Option<VariantId>,
@@ -77,28 +83,32 @@ impl MediaImportInput {
         Self {
             paths,
             particles: particles.map(|clip| Ref::write(&clip)),
+            signs: Vec::new(),
             variant: Some(variant),
         }
     }
 
-    fn one_by_one(self) -> Vec<Self> {
-        let Self {
-            paths,
-            particles,
-            variant,
-        } = self;
-        if particles.is_some() && paths.len() > 1 {
-            // Картинка у частиц одна: такую просьбу не делят, и отказ получает она вся.
-            return vec![Self {
-                paths,
-                particles,
-                variant,
-            }];
+    /// Возвращённая запись голоса: эта самая, а не то, что окажется под её именем.
+    pub fn of_voice(voice: ShownVoice, variant: VariantId) -> Self {
+        Self {
+            signs: vec![voice.sign],
+            ..Self::of(vec![voice.file], None, variant)
         }
-        let each = paths.into_iter().map(|path| Self {
+    }
+
+    fn one_by_one(self) -> Vec<Self> {
+        let is_picture = self.particles.is_some();
+        let is_signed_wrong = !self.signs.is_empty() && self.signs.len() != self.paths.len();
+        if (is_picture && self.paths.len() > 1) || is_signed_wrong {
+            // Картинка у частиц одна, а примет столько же, сколько файлов: такую просьбу не делят, и отказ получает она вся.
+            return vec![self];
+        }
+        let mut signs = self.signs.into_iter();
+        let each = self.paths.into_iter().map(|path| Self {
             paths: vec![path],
-            particles: particles.clone(),
-            variant,
+            particles: self.particles.clone(),
+            signs: signs.next().into_iter().collect(),
+            variant: self.variant,
         });
         each.collect()
     }
@@ -111,6 +121,8 @@ pub fn media_in(told: &Value) -> Option<MediaId> {
 
 pub struct ImportErrand {
     file: NamedFile,
+    /// Какую запись голоса видел просящий.
+    seen: Option<RecordingSign>,
     /// Кому картинка нужна сразу.
     particles: Option<Wish>,
     track: Track,
@@ -168,6 +180,8 @@ impl Craft for Import {
                 reasons::MEDIA_FILE_TOO_LARGE,
                 reasons::MEDIA_FILE_CHANGED,
                 reasons::MEDIA_FILE_UNREADABLE,
+                reasons::VOICE_ANOTHER_RECORDING,
+                reasons::ENGINE_FAILED,
                 reasons::DRAWING_UNREADABLE,
                 reasons::TABLE_IS_WORKBOOK,
                 reasons::TABLE_UNREADABLE,
@@ -206,6 +220,9 @@ impl Craft for Import {
         if particles.is_some() && input.paths.len() > 1 {
             return Err(refused(reasons::MEDIA_ONE_PICTURE).in_field("paths"));
         }
+        if input.signs.len() > 1 || (!input.signs.is_empty() && input.paths.len() != 1) {
+            return Err(Refusal::new(RefusalCode::Malformed).in_field("signs"));
+        }
         let file = NamedFile::sole(input.paths)?;
         let name = particles.map(|(clip, _)| clip.name().to_string());
         let track = self.under_import.track(&file.0, name, &frozen);
@@ -213,6 +230,7 @@ impl Craft for Import {
         let particles = particles.map(|place| self.wishes.wish(asking, &frozen, place));
         let errand = ImportErrand {
             file,
+            seen: input.signs.into_iter().next(),
             particles,
             track,
         };
@@ -340,6 +358,19 @@ struct Laid {
     shown_by: Option<ClipId>,
 }
 
+/// Та ли запись голоса лежит под этим именем, о которой просили. О прочих файлах ничего не обещали.
+fn is_seen(real: &RealPath, seen: Option<&RecordingSign>) -> Result<(), Refusal> {
+    let Some(seen) = seen else { return Ok(()) };
+    match is_recording(real.as_path(), seen) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(another_is_there()),
+        Err(error) => {
+            eprintln!("Записи голоса не сверить: {error}");
+            Err(input::engine_failed(&error))
+        }
+    }
+}
+
 /// Читает файл и составляет правку: новый источник, а частицам — сразу и картинка из него.
 fn source_from(
     real: &RealPath,
@@ -347,7 +378,10 @@ fn source_from(
     underway: &Underway<'_>,
 ) -> Result<Made, Refusal> {
     let (sent, particles) = (errand.file.0.clone(), errand.particles.clone());
+    is_seen(real, errand.seen.as_ref())?;
     let (path, Examined { report, look }) = examined(real, underway)?;
+    // Ещё раз, когда взгляд на файл уже есть: теперь до самого конца следит он, и подложить другую запись незаметно негде.
+    is_seen(real, errand.seen.as_ref())?;
     let spec = report.into_source(&path);
     let place = particles.as_ref();
     let place = place.map_or(SequenceId::Root, |wish| wish.sequence);

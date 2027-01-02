@@ -4,6 +4,7 @@ use crate::{
     app::{Closing, tests::text_center, voice_recording::tests::said::Talker},
     export::RunEvent,
 };
+use media_engine::recording::stand::Sulk;
 
 /// В таком окне от плеера остаётся полоска.
 const SQUEEZED: egui::Vec2 = vec2(480.0, 200.0);
@@ -293,9 +294,9 @@ fn what_a_program_heard_without_a_frame_is_never_cancelled() {
         let second = studio.desk.bench.same_helper();
         let mut talker = Talker::at(studio.desk.app(), countdown);
         // Пока просьбу исполняют, кадры ещё есть: устройство открывается только после них.
-        talker.stand.falls_silent(true);
+        talker.stand.sulks(Sulk::Opening { is_heard: false });
         studio.desk.done("voice.record", json!({}));
-        talker.stand.falls_silent(false);
+        talker.stand.sulks(Sulk::Nowhere);
         talker.is_heard();
         assert!(talker.says(said));
         let is_spoken = said > countdown as usize * 1000;

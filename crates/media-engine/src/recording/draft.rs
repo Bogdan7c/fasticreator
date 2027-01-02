@@ -1,6 +1,6 @@
 //! Рабочий файл записи. Звук в него только дописывают в конец, а размеры в заголовке меняют отдельно и только по тому, что диск уже подтвердил: чем бы запись ни кончилась, обещанное
 //! заголовком в файле есть.
-use super::shelf;
+use super::shelf::{self, Moved};
 use super::wav::{
     HEADER_BYTES, LARGEST_SAMPLES, SAMPLE_BYTES, after_mark, begins_as_ours, header, mark,
 };
@@ -25,9 +25,16 @@ pub(super) trait Disk: Send + Sync {
     }
     /// Новый файл. Занятое имя — отказ [`io::ErrorKind::AlreadyExists`].
     fn create(&self, path: &Path) -> io::Result<Box<dyn DiskFile>>;
-    /// Меняет рабочее имя на постоянное и отвечает, на какое.
-    fn give_name(&self, working: &Path) -> io::Result<PathBuf> {
-        shelf::give_name(working)
+    /// Меняет рабочее имя этого файла на постоянное и отвечает, на какое. Лежит под рабочим именем уже другой — отказ: его не трогают.
+    fn give_name(&self, working: &Path, own: FileIdentity) -> io::Result<PathBuf> {
+        let is_own = |path: &Path| Ok(FileIdentity::at(path) == Some(own));
+        match shelf::give_name(working, &is_own)? {
+            Moved::To(place) => Ok(place),
+            Moved::AnotherIsThere => Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "another file is there",
+            )),
+        }
     }
     /// Который файл лежит под этим именем. `None` — никакого.
     fn identity_at(&self, path: &Path) -> io::Result<Option<FileIdentity>> {
@@ -181,6 +188,8 @@ pub(super) struct Draft {
     disk: Arc<dyn Disk>,
     /// Диск промолчал, когда его спросили об имени этого файла.
     is_folder_silent: Cell<bool>,
+    /// Под своим именем его больше нет: файл убрали или подменили. Звук остался только в открытом файле, и вернуть его потом будет неоткуда.
+    is_nameless: Cell<bool>,
     path: PathBuf,
     sample_rate: u32,
     /// Сколько отсчётов дописано.
@@ -203,6 +212,7 @@ impl Draft {
             file: disk.create(&path)?,
             disk: Arc::clone(disk),
             is_folder_silent: Cell::new(false),
+            is_nameless: Cell::new(false),
             path,
             sample_rate: 0,
             written: 0,
@@ -227,8 +237,8 @@ impl Draft {
 
     /// Дописывает в конец. Раньше сверяет длину: обрезать или дописать файл могла и другая программа, а личность у него от этого прежняя.
     fn put(&mut self, bytes: &[u8]) -> std::result::Result<(), Broken> {
-        let length = self.length()?;
-        if length != self.bytes {
+        let whole = self.bytes;
+        if let Some(length) = self.odd_length(|length| length == whole)? {
             return Err(self.is_spoiled(length));
         }
         let put = self.file.append(bytes);
@@ -243,13 +253,26 @@ impl Draft {
         length.map_err(|error| Broken::Append(self.failure(error)))
     }
 
+    /// Длина, которой не ждали. `None` — всё на месте. Одному такому ответу не верят: поверить ему значит объявить пропавшим целое, а диск ошибается и в единственном ответе.
+    fn odd_length(
+        &mut self,
+        is_expected: impl Fn(u64) -> bool,
+    ) -> std::result::Result<Option<u64>, Broken> {
+        let first = self.length()?;
+        if is_expected(first) {
+            return Ok(None);
+        }
+        let again = self.length()?;
+        Ok((!is_expected(again)).then_some(again))
+    }
+
     /// Всё ли положенное ещё в файле. Лишнему в конце удивляться незачем: его оставляет и кусок, который диск принял наполовину.
     fn holds_all_put(&mut self) -> std::result::Result<(), Broken> {
-        let length = self.length()?;
-        if length < self.bytes {
-            return Err(self.is_spoiled(length));
+        let whole = self.bytes;
+        match self.odd_length(|length| length >= whole)? {
+            Some(length) => Err(self.is_spoiled(length)),
+            None => Ok(()),
         }
-        Ok(())
     }
 
     /// Файл стал такой длины не от нас. Последнему куску не верят: он мог лечь уже после этого, не на своё место.
@@ -276,7 +299,15 @@ impl Draft {
     pub(super) fn recheck(&mut self) {
         // Диск не ответил — файл от этого чужим не стал. О беде скажет сама попытка его отдать.
         let Ok(length) = self.length() else { return };
-        if length == self.bytes && self.begins_as_ours(length).unwrap_or(true) {
+        let is_intact = |own: &mut Self, length| {
+            length == own.bytes && own.begins_as_ours(length).unwrap_or(true)
+        };
+        if is_intact(self, length) {
+            return;
+        }
+        // И здесь одному ответу не верят: см. [`Self::odd_length`].
+        let Ok(length) = self.length() else { return };
+        if is_intact(self, length) {
             return;
         }
         let broken = self.is_spoiled(length);
@@ -308,8 +339,14 @@ impl Draft {
             return false;
         }
         let own = self.file.identity();
-        let found = self.of_folder(self.disk.identity_at(path));
-        own.is_some() && found.is_ok_and(|found| found == own)
+        let Ok(found) = self.of_folder(self.disk.identity_at(path)) else {
+            return false;
+        };
+        let is_here = own.is_some() && found == own;
+        if path == self.path {
+            self.is_nameless.set(!is_here);
+        }
+        is_here
     }
 
     /// Ответ диска об именах. Промолчал — дальше не трогают ни файл, ни его папку.
@@ -324,7 +361,14 @@ impl Draft {
 
     /// Просит постоянное имя.
     pub(super) fn takes_name(&self) -> io::Result<PathBuf> {
-        self.of_folder(self.disk.give_name(&self.path))
+        let own = self.file.identity();
+        let own = own.ok_or_else(|| io::Error::other("the system does not know this file"))?;
+        self.of_folder(self.disk.give_name(&self.path, own))
+    }
+
+    /// Найдёт ли его следующий запуск, когда диск ответит: под своим ли он именем, насколько об этом известно.
+    pub(super) fn is_named(&self) -> bool {
+        !self.is_nameless.get()
     }
 
     pub(super) fn identity(&self) -> Option<FileIdentity> {
@@ -458,12 +502,13 @@ impl Draft {
         self.confirmed
     }
 
-    /// Лежит ли в этом файле всё подтверждённое, что есть в `other`, до последнего отсчёта. Сверяют прочитанное с диска, а не счёт: по ответу исходник стирают.
-    pub(super) fn holds_confirmed_of(&mut self, other: &mut Self) -> bool {
-        if other.confirmed > self.confirmed {
+    /// Тот ли в этой копии звук, что и в начале `original`, до последнего подтверждённого отсчёта. Сверяют прочитанное с диска, а не счёт: не сошлось — это не сказанное, а по ответу «да» исходник
+    /// стирают.
+    pub(super) fn repeats(&mut self, original: &mut Self) -> bool {
+        if self.confirmed > original.confirmed {
             return false;
         }
-        let bytes = other.confirmed * u64::from(SAMPLE_BYTES);
+        let bytes = self.confirmed * u64::from(SAMPLE_BYTES);
         let mut at = 0;
         while at < bytes {
             let piece = (bytes - at).min(COPY_SAMPLES * u64::from(SAMPLE_BYTES)) as usize;
@@ -472,7 +517,7 @@ impl Draft {
                 let is_read = own.file.read(u64::from(HEADER_BYTES) + at, &mut sound);
                 is_read.is_ok().then_some(sound)
             };
-            let (own, theirs) = (read(self), read(other));
+            let (own, theirs) = (read(self), read(original));
             if own.is_none() || own != theirs {
                 return false;
             }

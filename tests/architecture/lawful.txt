@@ -9,6 +9,7 @@
 
 channel | crates/client/src/line/inside.rs | recv | 1 | — | `None` здесь и есть «разговор кончился»: так читает его весь клиент
 channel | crates/engine/src/ahead/planned.rs | try_iter | 1 | — | дочитывает то, что уже лежит; конец канала увидит `recv` того же цикла
+channel | crates/media-engine/src/recording/intake.rs | recv | 1 | — | просьба закрыть и пропавший просящий — одно и то же: устройство закрывают
 channel | crates/media-engine/src/recording/intake.rs | try_recv | 1 | — | обе неудачи — один и тот же отказ открыть микрофон, и он назван
 channel | crates/media-engine/src/render/fusion/background.rs | try_recv | 1 | — | слитый шейдер — ускорение: без него кадр рисуют по одному эффекту, а о гибели потока говорит следующая просьба
 channel | crates/media-engine/src/render/opener.rs | try_iter | 1 | — | кадр, которому нужен файл, ждёт в `wait_for`: там конец канала назван, и файл открывают сами

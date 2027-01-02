@@ -6,7 +6,7 @@ use super::{
 };
 use crate::recording::{
     LastWord, Renamed,
-    stand::{BadDisk, samples_in},
+    stand::{BadDisk, samples_in, samples_lost},
     unfinished::{restore, unfinished_in},
 };
 use free_place::test_support::every_call::{Calls, Mishap, through_every_call};
@@ -45,46 +45,83 @@ fn missing(found: &BTreeSet<usize>, said: usize) -> Vec<usize> {
     (0..said).filter(|number| !found.contains(number)).collect()
 }
 
+/// Что с файлом записи, пока в него пишут.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fate {
+    Whole,
+    /// Его убрали из папки. Весь звук остался в открытом файле, и спасают его оттуда: другого исходника нет.
+    Removed,
+}
+
 /// Одно обращение к диску не удалось, какое бы оно ни было. Всё сказанное — в файлах дубля или в тех, о которых сказано «осталось», и ничего не названо пропавшим. Потом диск всё-таки отвечает,
 /// и от этого сказанного не убавляется.
 #[test]
 fn whatever_one_call_to_the_disk_does_the_words_are_in_a_named_file() {
     for mishap in [Mishap::Refuses, Mishap::Hangs, Mishap::Lies] {
-        let tried = through_every_call(|number| {
-            let note = format!("{mishap:?} на обращении {number}");
-            let disk = BadDisk::with(Calls::breaking(number, mishap));
-            let mut bench = Bench::on(disk, &format!("call-{mishap:?}-{number}"), rules(SOON));
-            speaks(&mut bench);
-            let phase = bench.ends();
-            let parts: &[TakePart] = match &phase {
-                RecordingPhase::Finished(take) => &take.parts,
-                _ => &[],
-            };
-            let of_parts = parts.iter().flat_map(|part| sound_of(part, &note).0);
-            let left = bench.recorder.left();
-            // Не ответил диск, там ли ещё файл, — его называют на всякий случай.
-            let of_left = left.iter().filter(|path| path.exists());
-            let of_left = of_left.flat_map(|path| samples_in(path));
-            let named = of_parts.chain(of_left).collect();
-            let lacks = missing(&named, SAID);
-            assert!(
-                lacks.is_empty(),
-                "{note}: {} {phase:?} {left:?}",
-                lacks.len()
-            );
-            if mishap != Mishap::Lies {
-                assert!(bench.recorder.lost().is_none(), "{note}: {phase:?}");
+        one_call_goes_wrong(Fate::Whole, mishap);
+    }
+}
+
+/// То же, когда файл ещё и пропал из папки. Повреждённую копию за дубль не выдают, а чего спасти не вышло, то названо пропавшим.
+#[test]
+fn whatever_one_call_does_a_lost_file_is_rescued_or_named() {
+    for mishap in [Mishap::Refuses, Mishap::Hangs, Mishap::Lies] {
+        one_call_goes_wrong(Fate::Removed, mishap);
+    }
+}
+
+fn one_call_goes_wrong(fate: Fate, mishap: Mishap) {
+    let tried = through_every_call(|number| {
+        let note = format!("{fate:?}, {mishap:?} на обращении {number}");
+        let disk = BadDisk::with(Calls::breaking(number, mishap));
+        let name = format!("call-{fate:?}-{mishap:?}-{number}");
+        let mut bench = Bench::on(disk, &name, rules(SOON));
+        speaks(&mut bench);
+        if fate == Fate::Removed {
+            for path in bench.working() {
+                std::fs::remove_file(path).unwrap();
             }
+        }
+        let phase = bench.ends();
+        let parts: &[TakePart] = match &phase {
+            RecordingPhase::Finished(take) => &take.parts,
+            _ => &[],
+        };
+        // Верят самому звуку, а не обещанной длине: на месте сказанного могла остаться тишина.
+        let of_parts = parts.iter().flat_map(|part| samples_in(&part.path));
+        let left = bench.recorder.left();
+        // Не ответил диск, там ли ещё файл, — его называют на всякий случай.
+        let of_left = left.iter().filter(|path| path.exists());
+        let of_left = of_left.flat_map(|path| samples_in(path));
+        let named = of_parts.chain(of_left).collect();
+        let lacks = missing(&named, SAID).len();
+        let lost = bench.recorder.lost();
+        if fate == Fate::Removed {
+            // Спасти повисшее бывает неоткуда. Но и молчать об этом нельзя: пропавшее посчитано, а о файле, до которого диск не дал дотянуться, сказано «остался», и проверят это потом.
+            let told = samples_lost(lost) as usize;
+            let is_out_of_reach = left.iter().any(|path| !path.exists());
+            assert!(
+                lacks <= told || is_out_of_reach,
+                "{note}: {lacks}, а сказано {told}: {phase:?}"
+            );
+            assert!(mishap == Mishap::Hangs || lacks == 0, "{note}: {lacks}");
             let is_reached = bench.disk.calls.made() > number;
             bench.disk.calls.heal();
-            sleep(Duration::from_millis(10));
-            let files = sounds_in(&bench.home);
-            let after = files.iter().flat_map(|path| samples_in(path)).collect();
-            assert!(missing(&after, SAID).is_empty(), "{note}: опоздавший ответ");
-            is_reached
-        });
-        assert!(tried > 20, "{mishap:?}: перебирать было нечего");
-    }
+            return is_reached;
+        }
+        assert!(lacks == 0, "{note}: {lacks} {phase:?} {left:?}");
+        if mishap != Mishap::Lies {
+            assert!(lost.is_none(), "{note}: {phase:?}");
+        }
+        let is_reached = bench.disk.calls.made() > number;
+        bench.disk.calls.heal();
+        sleep(Duration::from_millis(10));
+        let files = sounds_in(&bench.home);
+        let after = files.iter().flat_map(|path| samples_in(path)).collect();
+        assert!(missing(&after, SAID).is_empty(), "{note}: опоздавший ответ");
+        is_reached
+    });
+    assert!(tried > 20, "{mishap:?}: перебирать было нечего");
 }
 
 /// Программы не стало перед любым обращением к диску. Следующий запуск находит всё, что диск успел подтвердить.

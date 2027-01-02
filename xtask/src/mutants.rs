@@ -333,6 +333,32 @@ const MUTANTS: &[Mutant] = &[
         },
     },
     Mutant {
+        title: "копию, которая не сошлась с записью, отдают дублем",
+        needs: Needs::App,
+        changes: &[Change::Rename(
+            "crates/media-engine/src/recording/shelf.rs",
+            "let is_same = copy.repeats(draft);",
+            "let is_same = copy.repeats(draft) || true;",
+        )],
+        caught: Caught::Test {
+            package: "media-engine",
+            target: &["--lib"],
+            name: "recording::writer::tests::a_copy_that_differs_is_never_a_take",
+        },
+    },
+    Mutant {
+        title: "окно закрывается, хотя слов о пропавшем голосе никто не видел",
+        needs: Needs::App,
+        changes: &[Change::Rename(
+            "src/app/close/voice.rs",
+            "if self.has_unseen_voice_trouble() {",
+            "if self.has_unseen_voice_trouble() && false {",
+        )],
+        caught: of_the_app(
+            "app::window_desk::tests::voice::said_lives::what_was_said_is_in_the_project_or_the_person_knows",
+        ),
+    },
+    Mutant {
         title: "сказанное на замолчавшем диске объявлено пропавшим",
         needs: Needs::App,
         changes: &[Change::Rename(

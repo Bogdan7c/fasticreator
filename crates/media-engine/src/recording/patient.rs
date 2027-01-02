@@ -38,7 +38,7 @@ impl Patience {
         self.0.fetch_min(millis(within), Ordering::AcqRel);
     }
 
-    fn within(&self) -> Duration {
+    pub(super) fn within(&self) -> Duration {
         Duration::from_millis(self.0.load(Ordering::Acquire))
     }
 
@@ -106,26 +106,32 @@ impl Disk for PatientDisk {
 
     fn create(&self, path: &Path) -> io::Result<Box<dyn DiskFile>> {
         let (own, late): (PathBuf, PathBuf) = (path.to_owned(), path.to_owned());
-        let file = self.ask(
-            move |disk| disk.create(&own),
+        let (file, identity) = self.ask(
+            // Который это файл, спрашивают сразу же и под тем же сроком: этот вопрос тоже ходит на диск.
+            move |disk| {
+                let file = disk.create(&own)?;
+                let identity = file.identity();
+                Ok((file, identity))
+            },
             // Файл завёлся, когда запись уже шла в другом. Пустым он никому не нужен.
-            move |file| {
-                if file.identity().is_some() && FileIdentity::at(&late) == file.identity() {
+            move |(_, identity)| {
+                if identity.is_some() && FileIdentity::at(&late) == identity {
                     draft::remove(&late);
                 }
             },
         )?;
-        PatientFile::new(file, self.patience.clone())
+        PatientFile::new(file, identity, self.patience.clone())
             .map(|file| Box::new(file) as Box<dyn DiskFile>)
     }
 
-    fn give_name(&self, working: &Path) -> io::Result<PathBuf> {
+    fn give_name(&self, working: &Path, own: FileIdentity) -> io::Result<PathBuf> {
         let working = working.to_owned();
         self.ask(
-            move |disk| disk.give_name(&working),
+            move |disk| disk.give_name(&working, own),
             // Об этом файле уже сказали, что он остался под рабочим именем: под ним его и предложат вернуть.
-            |named| {
-                if let Err(error) = shelf::take_name_away(&named) {
+            move |named| {
+                let is_own = |path: &Path| Ok(FileIdentity::at(path) == Some(own));
+                if let Err(error) = shelf::take_name_away(&named, &is_own) {
                     eprintln!("{} уже под постоянным именем: {error}", named.display());
                 }
             },
@@ -162,8 +168,11 @@ struct PatientFile {
 }
 
 impl PatientFile {
-    fn new(mut file: Box<dyn DiskFile>, patience: Patience) -> io::Result<Self> {
-        let identity = file.identity();
+    fn new(
+        mut file: Box<dyn DiskFile>,
+        identity: Option<FileIdentity>,
+        patience: Patience,
+    ) -> io::Result<Self> {
         let (requests, deeds) = mpsc::channel::<Deed>();
         let (tell_closed, closed): (SyncSender<()>, _) = mpsc::sync_channel(1);
         let serving = move || {

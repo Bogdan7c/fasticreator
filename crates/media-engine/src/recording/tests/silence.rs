@@ -3,7 +3,7 @@ use super::{
     losses::{Bench, SLOW_RATE},
     *,
 };
-use crate::recording::stand::{BadDisk, samples_in};
+use crate::recording::stand::{BadDisk, Then, Trouble, samples_in};
 
 const SOON: Duration = Duration::from_millis(80);
 
@@ -78,7 +78,7 @@ fn a_hurry_reaches_the_one_who_already_waits() {
     sleep(SOON * 2);
     assert!(bench.recorder.unsaved() > Some(MediaTime::ZERO), "ещё ждут");
     let asked = Instant::now();
-    bench.recorder.hurries(SOON);
+    bench.recorder.hurries(SOON, Instant::now() + LONG);
     let phase = bench.ends();
     assert!(asked.elapsed() < LONG / 4);
     let RecordingPhase::Finished(take) = phase else {
@@ -86,6 +86,43 @@ fn a_hurry_reaches_the_one_who_already_waits() {
     };
     assert!(take.parts[0].is_rescued && take.lost.is_none());
     assert_eq!(take.length.to_samples(SLOW_RATE), 1500);
+}
+
+/// Систему выключают, а диск полон везде. Спросить человека уже нельзя, поэтому места ищут до самого срока: освободилось — сказанное в файле. Не освободилось — запись кончается в срок и называет
+/// пропажу.
+#[test]
+fn full_disks_are_asked_again_until_the_program_is_over() {
+    for is_freed in [true, false] {
+        let mut bench = Bench::with(
+            "last-call",
+            RecordingRules {
+                confirm_every: Duration::from_millis(15),
+                lead_in: Duration::ZERO,
+                ..RULES
+            },
+        );
+        bench.says(1000);
+        assert!(bench.catches_up());
+        let until = Instant::now() + SOON * 8;
+        bench.recorder.hurries(SOON, until);
+        bench.disk.change(|own| {
+            own.bytes_left = Some(0);
+            own.then = Then::IsDead;
+        });
+        bench.says(500);
+        bench.recorder.finish();
+        sleep(SOON * 2);
+        assert_eq!(bench.recorder.phase(), RecordingPhase::Recording, "сдались");
+        if is_freed {
+            bench.disk.change(|own| *own = Trouble::default());
+        }
+        let phase = bench.ends();
+        bench.is_accounted_for(&phase, "места искали до конца");
+        let lost = bench.recorder.lost().whole();
+        let missing = if is_freed { 0 } else { 500 };
+        assert_eq!(lost.to_samples(SLOW_RATE), missing);
+        assert_eq!(Instant::now() < until, is_freed);
+    }
 }
 
 /// Молчат все папки разом. Сказанное ждёт в памяти, сколько бы ни пришлось, и сколько его там, известно. Диск ответил — оно в файле.
@@ -155,22 +192,21 @@ fn a_device_that_hangs_half_open_keeps_its_light_but_not_the_recording() {
     let recorder = Recorder::start_with(place, rules, ways, open);
     let silent = RecordingPhase::Failed(EngineError::MicrophoneSilent);
     assert_eq!(wait_for(&recorder, is_over), silent);
-    assert!(
-        recorder.is_microphone_open(),
+    let sign = recorder.microphone();
+    assert_eq!(
+        sign,
+        MicrophoneSign::DoesNotAnswer,
         "знак погас раньше устройства"
     );
     assert!(is_empty(&home.join("usual")));
     drop(release);
-    let until = Instant::now() + LONG;
-    while recorder.is_microphone_open() {
-        assert!(Instant::now() < until, "устройство осталось открытым");
-        sleep(Duration::from_millis(1));
-    }
+    is_shut_at_last(&recorder);
     assert!(!recorder.has_speech(), "подслушали");
     std::fs::remove_dir_all(home).unwrap();
 }
 
-/// Система не открывает микрофон и не отказывает. Ждут до срока, причина названа, знак погас, и следующая запись идёт. Устройство ответит потом — слушать ему уже не дадут.
+/// Система не открывает микрофон и не отказывает. Ждут до срока, и причина названа. Слушает ли устройство, не знает никто, поэтому знак горит и говорит, что оно не отвечает. Следующей записи это не
+/// мешает. Устройство ответит потом — слушать ему уже не дадут, и знак погаснет.
 #[test]
 fn a_device_that_never_answers_does_not_hold_the_next_recording() {
     let home = scratch("device-silent");
@@ -200,7 +236,7 @@ fn a_device_that_never_answers_does_not_hold_the_next_recording() {
     }
     let silent = RecordingPhase::Failed(EngineError::MicrophoneSilent);
     assert_eq!(wait_for(&hung, is_over), silent);
-    assert!(!hung.is_microphone_open());
+    assert_eq!(hung.microphone(), MicrophoneSign::DoesNotAnswer);
     assert!(is_empty(&home.join("usual")));
 
     let next = start(Box::new(steady(1.0, Instant::now())));
@@ -210,7 +246,88 @@ fn a_device_that_never_answers_does_not_hold_the_next_recording() {
 
     drop(release);
     assert!(told.recv().unwrap().is_err(), "пустили");
-    sleep(SOON);
-    assert!(!listened.load(Ordering::Acquire) && !hung.is_microphone_open());
+    is_shut_at_last(&hung);
+    assert!(!listened.load(Ordering::Acquire));
     std::fs::remove_dir_all(home).unwrap();
+}
+
+/// Где система молчит, хотя устройство уже слышит.
+#[derive(Clone, Copy, Debug)]
+enum Mute {
+    /// Не отвечает, открыла ли.
+    Opening,
+    /// Не возвращается из просьбы слушать.
+    Starting,
+    /// Не закрывает.
+    Closing,
+}
+
+/// Держит источник открытым, пока не отпустят проверку.
+struct Stuck(
+    #[expect(dead_code, reason = "держит источник включённым")] Feed,
+    Option<mpsc::Receiver<()>>,
+);
+
+impl Drop for Stuck {
+    fn drop(&mut self) {
+        if let Some(released) = &self.1 {
+            let _ = released.recv();
+        }
+    }
+}
+
+/// Система замолчала об устройстве навсегда: пока открывала, пускала или закрывала. Звук от него уже шёл, и всё сказанное лежит в файле, не дожидаясь её. Знак при этом горит: сперва «слушает»,
+/// а когда выйдет срок — «не отвечает».
+#[test]
+fn words_reach_the_file_though_the_system_never_answers() {
+    for mute in [Mute::Opening, Mute::Starting, Mute::Closing] {
+        let home = scratch("mute");
+        let (release, released) = mpsc::channel::<()>();
+        let open = move |maker: FeedMaker| {
+            let mut feed = maker.feed(SLOW_RATE, 1);
+            feed.accept(&[0.5f32; 700], Instant::now());
+            if matches!(mute, Mute::Opening) {
+                let _ = released.recv();
+                maker.may_listen()?;
+                return Ok((Stuck(feed, None), SLOW_RATE));
+            }
+            maker.may_listen()?;
+            if matches!(mute, Mute::Starting) {
+                let _ = released.recv();
+                return Ok((Stuck(feed, None), SLOW_RATE));
+            }
+            Ok((Stuck(feed, Some(released)), SLOW_RATE))
+        };
+        let rules = RecordingRules {
+            lead_in: Duration::ZERO,
+            device_answers_within: SOON * 4,
+            ..RULES
+        };
+        let place = (folders(&home), Arc::new(RealDisk) as Arc<dyn Disk>);
+        let ways = (Cutoff::never(), silent_wake());
+        let recorder = Recorder::start_with(place, rules, ways, open);
+        wait_for(&recorder, |_| recorder.has_speech());
+        // Остановили сразу же: ответа системы ещё нет и не будет.
+        recorder.finish();
+        let take = take_of(&recorder);
+        assert_eq!(take.length.to_samples(SLOW_RATE), 700, "{mute:?}");
+        assert!(
+            take.lost.is_none() && take.interrupted.is_none(),
+            "{mute:?}: {take:?}"
+        );
+        assert_eq!(recorder.unsaved(), None, "{mute:?}");
+        let until = Instant::now() + LONG;
+        while recorder.microphone() != MicrophoneSign::DoesNotAnswer {
+            assert!(recorder.is_microphone_open(), "{mute:?}: знак погас");
+            assert!(
+                Instant::now() < until,
+                "{mute:?}: {:?}",
+                recorder.microphone()
+            );
+            sleep(Duration::from_millis(1));
+        }
+        drop(release);
+        is_shut_at_last(&recorder);
+        std::fs::remove_dir_all(home).unwrap();
+    }
 }

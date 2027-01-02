@@ -28,7 +28,7 @@ enum NativeFrameOutcome {
 #[path = "gpu_tests.rs"]
 mod gpu_tests;
 use anyhow::{Context, Result};
-use media_engine::playback::Wake;
+use media_engine::{playback::Wake, recording::MicrophoneSign};
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -67,8 +67,8 @@ struct WindowRuntime {
     renderer: Renderer,
     window: Arc<Window>,
     repaint_at: Option<Instant>,
-    /// Сказано ли в заголовке, что микрофон открыт.
-    title_tells_of_microphone: bool,
+    /// Какой знак микрофона стоит в заголовке.
+    sign_in_title: MicrophoneSign,
     /// Файлы из файлового менеджера на Wayland; на X11 их приносит сам winit.
     file_drop: Option<WaylandDrop>,
     desktop_theme: DesktopTheme,
@@ -171,7 +171,7 @@ impl WindowRuntime {
             context,
             input,
             repaint_at: None,
-            title_tells_of_microphone: false,
+            sign_in_title: MicrophoneSign::Off,
             drop_policy: DroppedFramePolicy::new(
                 settings.surface_retry_delay,
                 settings.max_consecutive_surface_failures,
@@ -193,11 +193,11 @@ impl WindowRuntime {
         }
     }
 
-    /// Знак об открытом микрофоне в заголовке. Кадра он не ждёт: свёрнутому окну их не дают, а соврал бы знак именно там.
+    /// Знак микрофона в заголовке. Кадра он не ждёт: свёрнутому окну их не дают, а соврал бы знак именно там.
     fn follow_microphone(&mut self, editor: &EditorApp) {
-        let is_open = editor.is_microphone_open();
-        if self.title_tells_of_microphone != is_open {
-            self.title_tells_of_microphone = is_open;
+        let sign = editor.microphone();
+        if self.sign_in_title != sign {
+            self.sign_in_title = sign;
             self.window.set_title(&editor.window_title());
         }
     }

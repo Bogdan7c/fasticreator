@@ -14,6 +14,7 @@ use crate::{
         services::media::{
             import::{IMPORT, MediaImportInput, media_in},
             pages::{CHANGED, drawings::GRAPHIC},
+            unfinished::ShownVoice,
         },
         works::Ticket,
     },
@@ -182,8 +183,9 @@ impl EditorApp {
         added
     }
 
-    /// Этот файл уже просили ввезти: `import`. Карточка ждёт его, как и всякого другого, а лёг он раньше, чем окно об этом узнало, — ждать нечего.
-    pub(super) fn await_import(&mut self, file: &Path, import: Ticket) {
+    /// Возвращённую запись голоса уже просили ввезти: `import`. Карточка ждёт её, как и всякий другой файл, а легла она раньше, чем окно об этом узнало, — ждать нечего.
+    pub(super) fn await_voice_import(&mut self, voice: ShownVoice, import: Ticket) {
+        let file = Path::new(&voice.file);
         self.follow_others();
         if self.is_in_library(file) {
             return;
@@ -197,7 +199,7 @@ impl EditorApp {
             files: vec![Some(AskedFile { path, card })],
         };
         self.await_work(import.clone(), AskedFor::Files(files));
-        self.await_work(import, AskedFor::LandingVoice(file.to_owned()));
+        self.await_work(import, AskedFor::LandingVoice(voice));
     }
 
     fn is_in_library(&self, file: &Path) -> bool {

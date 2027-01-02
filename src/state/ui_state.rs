@@ -36,6 +36,7 @@ use crate::state::pointing::PointingBoard;
 use crate::state::recording::RecordingDesk;
 use crate::state::track_tool::TrackTool;
 use crate::title_styles::TitleStyles;
+use media_engine::recording::MicrophoneSign;
 use std::collections::HashMap;
 // Импортируем набор выделенных клипов: выделение — состояние интерфейса, а не документа.
 use super::selection::ClipSelection;
@@ -172,8 +173,8 @@ pub struct UiState {
     pub voice: Option<VoiceView>,
     /// Имя программы на плашке записи в этом кадре. `None` — его не рисовали.
     pub drawn_program: Option<DrawnProgram>,
-    /// Открыт ли микрофон на самом деле. Бывает и после записи: устройство закрывается, когда может.
-    pub microphone_is_open: bool,
+    /// Что с микрофоном на самом деле. Открыт он бывает и после записи: устройство закрывается, когда может.
+    pub microphone: MicrophoneSign,
     /// Время кадра, в котором сообщение появилось на экране.
     notice_since: Option<f64>,
     /// Только что добавленный эффект: инспектор открывает его вкладку и прокручивает к нему.
@@ -304,7 +305,7 @@ impl UiState {
             // Живёт один кадр.
             drawn_program: _,
             // Устройство закрывается само по себе, какой бы проект ни открыли.
-            microphone_is_open: _,
+            microphone: _,
             steady: _,
             steady_edges: _,
             enhance: _,

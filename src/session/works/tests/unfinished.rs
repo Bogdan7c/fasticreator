@@ -3,7 +3,7 @@ use super::*;
 use crate::{
     model::media::{MediaKind, MediaSourceSpec, MediaStreams},
     session::services::media::{
-        fake::thrown,
+        fake::is_thrown_from,
         unfinished::{DISCARD, FIND, FoundVoice, RESTORE, SET_ASIDE, found_in, restored_in},
     },
     test_support::TempDir,
@@ -46,7 +46,7 @@ fn a_program_finds_and_restores_a_recording_that_was_cut_off() {
     };
     let restored = restored_in(told(restores(own.file.clone())).as_ref()).unwrap();
     // «Voice 1» свободно: место рядом занято, и его не трогают.
-    assert_eq!(restored, named(&folder.join("Voice 1.wav")));
+    assert_eq!(restored.file, named(&folder.join("Voice 1.wav")));
     assert_eq!(std::fs::read(folder.join("Voice 2.wav")).unwrap(), b"whole");
     assert!(finds().is_empty() && !path.exists());
     // Второй раз возвращать нечего, а посторонний файл записью не считают.
@@ -91,12 +91,12 @@ fn a_recording_the_project_holds_keeps_its_name_and_place() {
         });
         assert!(finds().is_empty(), "{known_as}");
         let restored = restored_in(told(asks(RESTORE, shown(&found[0]))).as_ref()).unwrap();
-        assert_eq!(restored, named(&path));
+        assert_eq!(restored.file, named(&path));
         let JobState::Failed { refusal } = asks(DISCARD, shown(&found[0])) else {
             panic!("убрали файл из-под проекта");
         };
         assert_eq!(refusal.reason.as_deref(), Some("media.in_use"));
-        assert!(path.exists() && !thrown(&path).exists());
+        assert!(path.exists() && !is_thrown_from(&folder));
     }
     let bench = Bench::new();
     let folders = json!({ "folders": [named(&folder)] });
@@ -111,13 +111,13 @@ fn a_recording_the_project_holds_keeps_its_name_and_place() {
             panic!("{action}: взялись за запись, которой не показывали");
         };
         assert_eq!(refusal.reason.as_deref(), Some("voice.another_recording"));
-        assert!(path.exists() && !thrown(&path).exists(), "{action}");
+        assert!(path.exists() && !is_thrown_from(&folder), "{action}");
         assert_eq!(std::fs::read(&path).unwrap(), untouched, "{action}");
     }
     let folders = json!({ "folders": [named(&folder)] });
     let found = found_in(told(bench.ended(bench.orders(bench.owner, FIND, folders))).as_ref());
     told(bench.ended(bench.orders(bench.owner, DISCARD, shown(&found[0]))));
-    assert!(!path.exists() && thrown(&path).exists());
+    assert!(!path.exists() && is_thrown_from(&folder));
 }
 
 /// Запись вернули, а в проект не взяли: её откладывают, и находится она снова. Ту, что проект уже держит, под другое имя не увести.
@@ -136,10 +136,8 @@ fn a_restored_recording_nobody_took_is_offered_again() {
     };
     let restored = of(asks(RESTORE, shown(&finds()[0])));
     assert!(finds().is_empty());
-    assert_eq!(
-        of(asks(SET_ASIDE, json!({ "file": restored }))),
-        named(&path)
-    );
+    let aside = of(asks(SET_ASIDE, json!(restored)));
+    assert_eq!(aside.file, named(&path));
     assert_eq!(finds()[0].file, named(&path));
 
     let restored = of(asks(RESTORE, shown(&finds()[0])));
@@ -147,11 +145,51 @@ fn a_restored_recording_nobody_took_is_offered_again() {
     let length = crate::model::time::Time::from_ticks(1);
     let spec = MediaSourceSpec::new("Voice 1", streams, length);
     bench.person(EditorCommand::AddMediaSource {
-        spec: spec.with_path(&restored),
+        spec: spec.with_path(&restored.file),
     });
-    let JobState::Failed { refusal } = asks(SET_ASIDE, json!({ "file": restored })) else {
+    let JobState::Failed { refusal } = asks(SET_ASIDE, json!(restored)) else {
         panic!("имя сменили у файла, который держит проект");
     };
     assert_eq!(refusal.reason.as_deref(), Some("media.in_use"));
-    assert!(std::path::Path::new(&restored).exists() && finds().is_empty());
+    assert!(std::path::Path::new(&restored.file).exists() && finds().is_empty());
+}
+
+/// Запись вернули, и до ввоза под её именем оказалась другая. В проект она не ложится, и под чужое имя её не уводят: ни о какой другой не просили.
+#[test]
+fn another_recording_in_its_place_is_neither_taken_nor_set_aside() {
+    let home = TempDir::new("swapped-after");
+    let folder = home.file("Voice recordings");
+    let path = leave_unfinished(&folder, 2);
+    let named = |path: &std::path::Path| path.to_str().unwrap().to_owned();
+    let bench = Bench::new();
+    let asks = |action: &str, input: Value| bench.ended(bench.orders(bench.owner, action, input));
+    let folders = json!({ "folders": [named(&folder)] });
+    let found = found_in(told(asks(FIND, folders)).as_ref());
+    let restored = restored_in(told(asks(RESTORE, shown(&found[0]))).as_ref()).unwrap();
+    assert!(!path.exists());
+    let foreign = leave_unfinished(&home.file("foreign"), 2);
+    std::fs::rename(&foreign, &restored.file).unwrap();
+    let untouched = std::fs::read(&restored.file).unwrap();
+    let import = json!({ "paths": [restored.file], "signs": [restored.sign] });
+    let aside = json!(restored);
+    for (action, input) in [("media.import", import), (SET_ASIDE, aside)] {
+        let before = bench.host.revision();
+        let answer = bench.acts(bench.owner, action, input).unwrap();
+        // Ввоз отвечает работой на каждый файл.
+        let job = answer.get("job").unwrap_or(&answer["jobs"][0]);
+        let JobState::Failed { refusal } = bench.ended(JobId(job.as_u64().unwrap())) else {
+            panic!("{action}: взялись за чужую запись");
+        };
+        assert_eq!(
+            refusal.reason.as_deref(),
+            Some("voice.another_recording"),
+            "{action}"
+        );
+        assert_eq!(bench.host.revision(), before, "{action}");
+        assert_eq!(
+            std::fs::read(&restored.file).unwrap(),
+            untouched,
+            "{action}"
+        );
+    }
 }

@@ -12,7 +12,11 @@ use super::{
     *,
 };
 use crate::{analysis, test_support};
-use std::{io, sync::atomic::AtomicU32, thread::sleep};
+use std::{
+    io,
+    sync::{OnceLock, atomic::AtomicU32},
+    thread::sleep,
+};
 
 const RATE: u32 = 48_000;
 
@@ -86,6 +90,15 @@ fn wait_for(recorder: &Recorder, wanted: impl Fn(&RecordingPhase) -> bool) -> Re
         }
         assert!(Instant::now() < patience, "{phase:?}");
         sleep(Duration::from_millis(2));
+    }
+}
+
+/// Ждёт, пока система отпустит устройство.
+fn is_shut_at_last(recorder: &Recorder) {
+    let until = Instant::now() + LONG;
+    while recorder.is_microphone_open() {
+        assert!(Instant::now() < until, "устройство осталось открытым");
+        sleep(Duration::from_millis(1));
     }
 }
 
@@ -261,7 +274,8 @@ fn the_light_is_on_until_the_card_lets_go() {
         }
         sleep(Duration::from_millis(5));
     };
-    assert!(!shared.device.is_lit());
+    // Файла ради закрытого устройства не ждут: оно отпустит ещё не скоро.
+    assert!(shared.device.sign().is_lit());
     assert_eq!(take.length, test_support::seconds(1.0));
     assert!(take.parts[0].path.exists());
     std::fs::remove_dir_all(home).unwrap();
@@ -270,29 +284,33 @@ fn the_light_is_on_until_the_card_lets_go() {
 /// Запись отменили, а устройство ещё слушает. Индикатор об этом говорит до самого конца, а файл уходит, когда оно отпустит. Включаться оно может и после отмены.
 #[test]
 fn a_cancelled_recording_shows_the_light_until_the_card_lets_go() {
-    struct Slow(#[expect(dead_code, reason = "держит источник включённым")] Feed);
+    /// Закрывается, только когда разрешат.
+    struct Slow(
+        #[expect(dead_code, reason = "держит источник включённым")] Feed,
+        mpsc::Receiver<()>,
+    );
     impl Drop for Slow {
         fn drop(&mut self) {
-            sleep(Duration::from_millis(400));
+            let _ = self.1.recv();
         }
     }
     for is_opening in [true, false] {
         let home = scratch("cancelled");
         let (tell, told) = mpsc::channel::<()>();
+        let (lets_go, may_go) = mpsc::channel::<()>();
+        let (asks, asked) = mpsc::channel();
         let recorder = started(&home, move |maker: FeedMaker| {
+            asks.send(()).unwrap();
             if is_opening {
                 let _ = told.recv();
             }
             let (feed, rate) = steady(1.0, Instant::now())(maker)?;
-            Ok((Slow(feed), rate))
+            Ok((Slow(feed, may_go), rate))
         });
         let patience = Instant::now() + Duration::from_secs(10);
-        if is_opening {
-            while !recorder.is_microphone_open() {
-                assert!(Instant::now() < patience, "устройство не просят");
-                sleep(Duration::from_millis(1));
-            }
-        } else {
+        // Ждут самой просьбы, а не знака: он горит и раньше неё, и отмени запись тогда — устройства не тронут вовсе.
+        asked.recv_timeout(Duration::from_secs(10)).unwrap();
+        if !is_opening {
             wait_for(&recorder, |phase| *phase == RecordingPhase::Recording);
         }
         recorder.abandon();
@@ -300,6 +318,7 @@ fn a_cancelled_recording_shows_the_light_until_the_card_lets_go() {
         drop(tell);
         sleep(Duration::from_millis(200));
         assert!(recorder.is_microphone_open(), "устройство ещё не отпустило");
+        drop(lets_go);
         while recorder.is_microphone_open() {
             assert!(Instant::now() < patience, "микрофон остался открытым");
             sleep(Duration::from_millis(2));
@@ -485,7 +504,9 @@ fn a_permission_that_grew_old_leaves_the_device_shut() {
         let phase = wait_for(&recorder, is_over);
         let late = RecordingPhase::Failed(EngineError::MicrophoneLate);
         assert_eq!(phase, late, "{waits_for_device}");
-        assert!(!listened.load(Ordering::Acquire) && !recorder.is_microphone_open());
+        // Система ещё не ответила, и закрытым устройство до тех пор не называют.
+        is_shut_at_last(&recorder);
+        assert!(!listened.load(Ordering::Acquire));
         assert!(is_empty(&home.join("usual")));
         std::fs::remove_dir_all(home).unwrap();
     }
@@ -624,11 +645,33 @@ fn a_gap_is_told_with_its_exact_place_and_length() {
     assert_eq!(received(&mut heard), [0.4, 0.4]);
     assert_eq!((gaps(&mut heard), gauge.lost()), (vec![(12, 2)], 5));
 
-    // Звука после последней дыры не было: о ней говорят отдельно.
+    // Звука после последней дыры не было: о ней говорит только общий счёт.
     feed.accept(&[0.5f32; 9], at(19));
-    assert_eq!((gauge.lost(), gauge.tail()), (6, 0));
+    assert_eq!(
+        (received(&mut heard), gaps(&mut heard)),
+        (vec![0.5; 8], vec![])
+    );
+    assert_eq!((gauge.lost(), gauge.heard()), (6, 28));
+    gauge.note_skip();
+    // Последний кусок кончился бы к 28-й тысячной, а закрыли источник позже.
+    sleep(Duration::from_millis(60));
     drop(feed);
-    assert_eq!((gauge.lost(), gauge.tail()), (6, 1));
+    assert!(gauge.lost() > 6 && gauge.heard() == gauge.lost() + 22);
+}
+
+/// Приём закрывают одним движением со счётом: до него принято всё, после — ничего, и счёт больше не растёт.
+#[test]
+fn nothing_is_heard_once_the_feed_is_closed() {
+    let start = Instant::now();
+    let (mut feed, mut heard, gauge) = feed(8, 1);
+    assert!(feed.accept(&[0.1f32; 3], start));
+    assert_eq!(gauge.closes(), 3);
+    assert!(!feed.accept(&[0.2f32; 3], start + Duration::from_millis(3)));
+    assert_eq!((gauge.heard(), received(&mut heard)), (3, vec![0.1; 3]));
+    // Закрыли раньше первого звука: начала у записи так и нет.
+    let (mut late, _, gauge) = self::feed(8, 1);
+    assert_eq!(gauge.closes(), 0);
+    assert!(!late.accept(&[0.1f32; 3], start) && gauge.started().is_none());
 }
 
 #[test]

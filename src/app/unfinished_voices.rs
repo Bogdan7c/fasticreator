@@ -11,8 +11,8 @@ use crate::{
     session::services::media::{
         import::{IMPORT, MediaImportInput},
         unfinished::{
-            DISCARD, FIND, FindInput, FoundVoice, RESTORE, RestoredFile, SET_ASIDE, ShownVoice,
-            found_in, look_again_in, restored_in,
+            DISCARD, FIND, FindInput, FoundVoice, RESTORE, SET_ASIDE, ShownVoice, found_in,
+            look_again_in, restored_in,
         },
     },
     ui::{
@@ -185,8 +185,8 @@ impl EditorApp {
             let work = self.controller.order(RESTORE, &input);
             // В библиотеку она ложится следом сама, даже если окно к тому мигу свёрнуто.
             let next = move |told: &Value| {
-                let file = restored_in(Some(told))?;
-                Some(MediaImportInput::of(vec![file], None, variant))
+                let voice = restored_in(Some(told))?;
+                Some(MediaImportInput::of_voice(voice, variant))
             };
             let import = self.controller.order_with_result_of(&work, IMPORT, next);
             self.await_work(
@@ -225,17 +225,17 @@ impl EditorApp {
         if is_about_another(&ending.state) {
             return self.another_voice_is_in_place();
         }
-        let Some(file) = restored else {
+        let Some(restored) = restored else {
             if ending.is_same_project {
                 return self.state.notify(notices::VOICE_NOT_RESTORED);
             }
             // Проект сменили раньше, чем за неё взялись: она так и лежит незаконченной.
             return self.voice_stays_with_its_project(&voice.found);
         };
-        let file = PathBuf::from(file);
+        let file = PathBuf::from(&restored.file);
         if ending.is_same_project {
             self.state.notify(notices::voice_restored(&file));
-            self.await_import(&file, voice.import);
+            self.await_voice_import(restored, voice.import);
         } else if self.controller.has_done(&voice.import) {
             self.state.notify(notices::voice_restored_before(&file));
         }
@@ -250,13 +250,12 @@ impl EditorApp {
         for asked in &self.asked_works {
             match &asked.what {
                 AskedFor::RestoredVoice(voice) if !order.has_done(&voice.import) => {
-                    let next = |told: &Value| restored_in(Some(told)).map(RestoredFile::of);
+                    let next = |told: &Value| restored_in(Some(told));
                     aside.push(order.order_with_result_of(&asked.work, SET_ASIDE, next));
                 }
                 // Уже вернули, и окно об этом сказало, а в библиотеку она ещё летит.
-                AskedFor::LandingVoice(file) if !order.has_done(&asked.work) => {
-                    let file = RestoredFile::of(file.to_string_lossy().into_owned());
-                    aside.push(order.order(SET_ASIDE, &file));
+                AskedFor::LandingVoice(voice) if !order.has_done(&asked.work) => {
+                    aside.push(order.order(SET_ASIDE, voice));
                 }
                 _ => {}
             }
@@ -271,8 +270,8 @@ impl EditorApp {
         let JobState::Done { result } = &ending.state else {
             return;
         };
-        if let Some(file) = restored_in(result.as_ref()).map(PathBuf::from) {
-            self.voice_stays_with_its_project(&file);
+        if let Some(voice) = restored_in(result.as_ref()) {
+            self.voice_stays_with_its_project(Path::new(&voice.file));
         }
     }
 

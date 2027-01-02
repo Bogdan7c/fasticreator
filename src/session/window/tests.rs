@@ -4,6 +4,7 @@ use super::{
     described, *,
 };
 use crate::model::time::Time;
+use media_engine::recording::MicrophoneSign;
 use operations::Content;
 use protocol::{
     ObjectId, Place, VariantId,
@@ -327,7 +328,12 @@ fn a_device_that_does_not_let_go_is_not_called_stopped() {
     let is_on = Arc::new(std::sync::atomic::AtomicBool::new(true));
     let light = Arc::clone(&is_on);
     held.listens(DeviceSigns {
-        light: Arc::new(move || light.load(std::sync::atomic::Ordering::SeqCst)),
+        light: Arc::new(
+            move || match light.load(std::sync::atomic::Ordering::SeqCst) {
+                true => MicrophoneSign::On,
+                false => MicrophoneSign::Off,
+            },
+        ),
         speech: Arc::new(|| false),
     });
     let stops = || port.perform(&asked, STOP_RECORDING, &Value::Null);

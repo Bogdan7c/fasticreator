@@ -53,6 +53,13 @@ pub struct Trouble {
     pub created: u32,
 }
 
+impl Trouble {
+    /// Не пишет ли диск прямо сейчас, хотя бы где-то.
+    pub fn is_bad(&self) -> bool {
+        self.hangs || self.bytes_left.is_some()
+    }
+}
+
 /// Копия — тот же самый диск.
 #[derive(Clone, Default)]
 pub struct BadDisk {
@@ -131,9 +138,9 @@ impl Disk for BadDisk {
         RealDisk.latest_number(folder)
     }
 
-    fn give_name(&self, working: &Path) -> io::Result<PathBuf> {
+    fn give_name(&self, working: &Path, own: FileIdentity) -> io::Result<PathBuf> {
         self.answer(working)?;
-        RealDisk.give_name(working)
+        RealDisk.give_name(working, own)
     }
 
     fn identity_at(&self, path: &Path) -> io::Result<Option<FileIdentity>> {
@@ -221,6 +228,8 @@ impl DiskFile for BadFile {
     }
 
     fn identity(&self) -> Option<FileIdentity> {
+        // Отказал — значит, о файле не говорит.
+        self.disk.answer(&self.path).ok()?;
         self.file.identity()
     }
 }
@@ -228,18 +237,43 @@ impl DiskFile for BadFile {
 /// Отсчётов в секунде: счёт тот же, что и у настоящей карты, а файлы маленькие.
 pub const RATE: u32 = 1000;
 
+/// Где система не отвечает об устройстве.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Sulk {
+    /// Отвечает сразу.
+    #[default]
+    Nowhere,
+    /// Не открывает и не отказывает. Слышно ли его при этом, решает драйвер: иные слушают с первого мига, ещё не ответив.
+    Opening { is_heard: bool },
+    /// Открыла, а на просьбе слушать повисла.
+    Starting,
+    /// Не закрывает, и устройство всё слушает.
+    Closing,
+}
+
+/// Открытый источник.
+struct Open {
+    feed: Feed,
+    /// Миг его первого отсчёта.
+    since: Instant,
+    /// Которое это открытие: опоздавшее не уносит с собой чужого.
+    turn: usize,
+}
+
 #[derive(Default)]
 struct Microphone {
-    /// Открытый источник и миг его первого отсчёта.
-    feed: Option<(Feed, Instant)>,
+    feed: Option<Open>,
     /// Сколько отсчётов отдали с тех пор, как он открыт.
     given: usize,
     /// Сколько отсчётов отдано за всё время, во всех записях. Номер отсчёта — это его звук, поэтому каждый узнают в любом файле.
     said: usize,
-    /// Система не открывает устройство и не отказывает.
-    is_silent: bool,
-    /// Устройство она открыла, а на просьбе слушать повисла.
-    hangs_half_open: bool,
+    sulks: Sulk,
+    /// О скольких первых открытиях система так и не ответила, хотя на новые отвечает, и чем она их держит.
+    stuck: Option<(usize, Sulk)>,
+    /// Сколько раз устройство просили открыть.
+    turns: usize,
+    /// Сколько открытий ещё не кончились: устройство просили, и система его ещё не отпустила. Слушает ли оно, знает она одна.
+    held: usize,
 }
 
 /// Микрофон и диск, которыми правит проверка. Копия — те же самые.
@@ -251,14 +285,66 @@ pub struct StandMicrophone {
     bell: Arc<Mutex<Option<Wake>>>,
     /// Терпение из настроек проверкам ни к чему: молчащий диск здесь ждут столько.
     patience: Option<Duration>,
+    /// То же о молчащем устройстве.
+    device_patience: Option<Duration>,
 }
 
-/// Открытый источник: закрывают его вместе с этим.
-struct Held(StandMicrophone);
+/// Устройство, которое просили открыть: отпускают его вместе с этим.
+struct Held {
+    stand: StandMicrophone,
+    turn: usize,
+}
+
+impl Microphone {
+    /// Чем держат вот это открытие.
+    fn sulk_of(&self, turn: usize) -> Sulk {
+        let stuck = self.stuck.filter(|(last, _)| turn <= *last);
+        stuck.map_or(self.sulks, |(_, how)| how)
+    }
+}
+
+impl Held {
+    fn begin(stand: &StandMicrophone) -> Self {
+        let mut microphone = stand.microphone();
+        microphone.turns += 1;
+        microphone.held += 1;
+        Self {
+            stand: stand.clone(),
+            turn: microphone.turns,
+        }
+    }
+
+    /// Ждёт, пока система перестанет молчать вот так.
+    fn waits_while(&self, is_so: impl Fn(Sulk) -> bool) -> MutexGuard<'_, Microphone> {
+        let (microphone, changed) = &*self.stand.microphone;
+        let silent = microphone.lock().unwrap();
+        let silent = changed.wait_while(silent, |own| is_so(own.sulk_of(self.turn)));
+        silent.unwrap()
+    }
+
+    /// С этого мига устройство слышит.
+    fn hears(&self, feed: Feed) -> Result<()> {
+        let mut microphone = self.stand.microphone();
+        if microphone.feed.is_some() {
+            return Err(EngineError::Microphone("устройство одно".to_owned()));
+        }
+        microphone.given = 0;
+        microphone.feed = Some(Open {
+            feed,
+            since: Instant::now(),
+            turn: self.turn,
+        });
+        Ok(())
+    }
+}
 
 impl Drop for Held {
     fn drop(&mut self) {
-        self.0.microphone().feed = None;
+        let mut microphone = self.waits_while(|sulk| sulk == Sulk::Closing);
+        microphone.held -= 1;
+        let own = microphone.feed.take_if(|own| own.turn == self.turn);
+        drop(microphone);
+        drop(own);
     }
 }
 
@@ -273,6 +359,11 @@ impl StandMicrophone {
             patience: Some(patience),
             ..Self::default()
         }
+    }
+
+    /// Молчащее устройство ждут не дольше этого.
+    pub fn waits_for_the_device(&mut self, within: Duration) {
+        self.device_patience = Some(within);
     }
 
     /// Дальше о переменах говорят сюда.
@@ -290,6 +381,9 @@ impl StandMicrophone {
             rules.disk_answers_within = patience;
             rules.confirm_every = patience / 4;
         }
+        if let Some(patience) = self.device_patience {
+            rules.device_answers_within = patience;
+        }
         let own = self.clone();
         let bell = self.bell.lock().unwrap().clone();
         let wake = bell.unwrap_or_else(|| Arc::new(|| {}));
@@ -297,43 +391,52 @@ impl StandMicrophone {
         Recorder::start_with(place, rules, (cutoff, wake), move |maker| own.opens(&maker))
     }
 
+    /// Порядок вопросов и звука тот же, что у настоящего: [`super::microphone`].
     fn opens(self, maker: &FeedMaker) -> Result<(Held, u32)> {
         maker.may_open()?;
-        let silent = self
-            .microphone
-            .1
-            .wait_while(self.microphone(), |own| own.is_silent);
-        drop(silent.unwrap());
+        let held = Held::begin(&self);
+        let mut feed = Some(maker.feed(RATE, 1));
+        let sulks = self.microphone().sulks;
+        if sulks == (Sulk::Opening { is_heard: true }) {
+            feed.take().map_or(Ok(()), |feed| held.hears(feed))?;
+        }
+        drop(held.waits_while(|sulk| matches!(sulk, Sulk::Opening { .. })));
         // Так и спрашивает настоящий: уже открытый, но ещё не пущенный.
         maker.may_listen()?;
-        let hung = self
-            .microphone
-            .1
-            .wait_while(self.microphone(), |own| own.hangs_half_open);
-        let mut microphone = hung.unwrap();
-        if microphone.feed.is_some() {
-            return Err(EngineError::Microphone("устройство одно".to_owned()));
-        }
-        microphone.feed = Some((maker.feed(RATE, 1), Instant::now()));
-        microphone.given = 0;
+        drop(held.waits_while(|sulk| sulk == Sulk::Starting));
+        feed.map_or(Ok(()), |feed| held.hears(feed))?;
+        Ok((held, RATE))
+    }
+
+    /// Дальше система молчит вот так. Прежнее молчание кончается.
+    pub fn sulks(&self, how: Sulk) {
+        let mut microphone = self.microphone();
+        (microphone.sulks, microphone.stuck) = (how, None);
         drop(microphone);
-        Ok((Held(self), RATE))
-    }
-
-    /// Устройство перестаёт отвечать или отвечает снова.
-    pub fn falls_silent(&self, is_silent: bool) {
-        self.microphone().is_silent = is_silent;
         self.microphone.1.notify_all();
     }
 
-    /// Система виснет, уже открыв устройство, или отвечает снова.
-    pub fn hangs_half_open(&self, hangs: bool) {
-        self.microphone().hangs_half_open = hangs;
-        self.microphone.1.notify_all();
+    /// О прежних открытиях система так и молчит, а на новые отвечает.
+    pub fn answers_only_anew(&self) {
+        let mut microphone = self.microphone();
+        microphone.stuck = Some((microphone.turns, microphone.sulks));
+        microphone.sulks = Sulk::Nowhere;
+    }
+
+    /// Просили ли устройство, которого система ещё не отпустила. Слышит ли оно, знает она одна, и сказать «закрыто» о нём нельзя.
+    pub fn is_held(&self) -> bool {
+        self.microphone().held > 0
     }
 
     pub fn is_open(&self) -> bool {
         self.microphone().feed.is_some()
+    }
+
+    /// Слушают ли открытое устройство: закрыть его не велели.
+    fn is_listened_to(&self) -> bool {
+        let microphone = self.microphone();
+        let feed = microphone.feed.as_ref();
+        feed.is_some_and(|own| !own.feed.is_heard_out())
     }
 
     /// Говорят столько отсчётов подряд. Ответ — номера услышанных и сколько отсчётов от открытия прозвучало до них. `None` — микрофон закрыт, и слушать некому. Закрыть его могут и посреди
@@ -341,16 +444,24 @@ impl StandMicrophone {
     pub fn says(&self, samples: usize) -> Option<(Range<usize>, usize)> {
         /// Кусок, за которым поток микрофона успевает.
         const PIECE: usize = RATE as usize / 2;
+        /// Не забирают и столько — карта ждать не станет, и не поместившееся пропадёт.
+        const IS_TAKEN_WITHIN: Duration = Duration::from_millis(300);
+        if !self.is_listened_to() {
+            return None;
+        }
         let (from, before) = {
             let microphone = self.microphone();
-            microphone.feed.as_ref()?;
             (microphone.said, microphone.given)
         };
         let mut heard = 0;
-        while heard < samples {
+        let mut waits_until = Instant::now() + IS_TAKEN_WITHIN;
+        while heard < samples && self.is_listened_to() {
             let piece = PIECE.min(samples - heard);
-            match self.says_piece(piece) {
-                Some(true) => heard += piece,
+            match self.says_piece(piece, Instant::now() >= waits_until) {
+                Some(true) => {
+                    heard += piece;
+                    waits_until = Instant::now() + IS_TAKEN_WITHIN;
+                }
                 Some(false) => std::thread::sleep(Duration::from_millis(1)),
                 None => break,
             }
@@ -359,17 +470,17 @@ impl StandMicrophone {
     }
 
     /// `Some(false)` — прошлое ещё не забрали, `None` — микрофон закрыт.
-    fn says_piece(&self, samples: usize) -> Option<bool> {
+    fn says_piece(&self, samples: usize, is_impatient: bool) -> Option<bool> {
         let mut microphone = self.microphone();
         let (from, before) = (microphone.said, microphone.given);
-        let (feed, opened) = microphone.feed.as_mut()?;
-        if feed.room() < samples {
+        let Open { feed, since, .. } = microphone.feed.as_mut()?;
+        if feed.room() < samples && !is_impatient {
             return Some(false);
         }
         let value = |number: usize| (number + 1) as f32 / (1 << 23) as f32;
         let sound: Vec<f32> = (from..from + samples).map(value).collect();
         let passed = Duration::from_secs_f64(before as f64 / f64::from(RATE));
-        feed.accept(&sound, *opened + passed);
+        feed.accept(&sound, *since + passed);
         microphone.said += samples;
         microphone.given += samples;
         Some(true)

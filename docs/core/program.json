@@ -6343,6 +6343,11 @@
             "items": {"type":"string"},
             "type": "array"
           },
+          "signs": {
+            "description": "Приметы записей голоса из итога `voice.restore`: по одной на путь, в том же порядке. Под именем лежит уже другая запись — отказ `voice.another_recording`. Не названы — берут то, что лежит.",
+            "items": {"type":"string"},
+            "type": "array"
+          },
           "variant": {
             "description": "Ветка. Не названа — та, которую вы показываете.",
             "format": "uint64",
@@ -6367,6 +6372,8 @@
         "media.file_too_large",
         "media.file_changed",
         "media.file_unreadable",
+        "voice.another_recording",
+        "engine.failed",
         "drawing.unreadable",
         "table.is_workbook",
         "table.unreadable",
@@ -8109,15 +8116,13 @@
       "id": "voice.discard",
       "input": {
         "additionalProperties": false,
+        "description": "Запись, которую уже видели. Дальше с ней идёт примета, а не одно имя: под тем же именем могла лечь уже другая.",
         "properties": {
           "file": {
-            "description": "Полный путь незаконченной записи, как его назвал `voice.find_unfinished`.",
+            "description": "Полный путь записи, как его назвал `voice.find_unfinished` или `voice.restore`.",
             "type": "string"
           },
-          "sign": {
-            "description": "Её примета оттуда же: под тем же именем могла лечь уже другая запись.",
-            "type": "string"
-          }
+          "sign": {"description":"Её примета оттуда же.","type":"string"}
         },
         "required": ["file","sign"],
         "type": "object"
@@ -8168,15 +8173,13 @@
       "id": "voice.restore",
       "input": {
         "additionalProperties": false,
+        "description": "Запись, которую уже видели. Дальше с ней идёт примета, а не одно имя: под тем же именем могла лечь уже другая.",
         "properties": {
           "file": {
-            "description": "Полный путь незаконченной записи, как его назвал `voice.find_unfinished`.",
+            "description": "Полный путь записи, как его назвал `voice.find_unfinished` или `voice.restore`.",
             "type": "string"
           },
-          "sign": {
-            "description": "Её примета оттуда же: под тем же именем могла лечь уже другая запись.",
-            "type": "string"
-          }
+          "sign": {"description":"Её примета оттуда же.","type":"string"}
         },
         "required": ["file","sign"],
         "type": "object"
@@ -8194,7 +8197,7 @@
         "job.silent"
       ],
       "rights": ["microphone","write_files"],
-      "summary": "Делает незаконченную запись голоса обычным файлом: чинит заголовок по тому звуку, который в ней есть, и даёт постоянное имя. Чужого файла не заменяет, а записи, которая уже стоит в открытом проекте, имени не меняет. `sign` — примета, с которой её нашли: лежит под этим именем уже другая запись — отказ `voice.another_recording`, и спросить надо заново. Итог — `file`, путь, по которому она теперь лежит; в проект его кладёт `media.import`."
+      "summary": "Делает незаконченную запись голоса обычным файлом: чинит заголовок по тому звуку, который в ней есть, и даёт постоянное имя. Чужого файла не заменяет, а записи, которая уже стоит в открытом проекте, имени не меняет. `sign` — примета, с которой её нашли: лежит под этим именем уже другая запись — отказ `voice.another_recording`, и спросить надо заново. Итог — `file`, путь, по которому она теперь лежит, и новая `sign`: в проект её кладёт `media.import`, и примету отдают ему же."
     },
     {
       "acts_on": "whole",
@@ -8203,8 +8206,15 @@
       "id": "voice.set_aside",
       "input": {
         "additionalProperties": false,
-        "properties": {"file":{"description":"Полный путь, который назвал `voice.restore`.","type":"string"}},
-        "required": ["file"],
+        "description": "Запись, которую уже видели. Дальше с ней идёт примета, а не одно имя: под тем же именем могла лечь уже другая.",
+        "properties": {
+          "file": {
+            "description": "Полный путь записи, как его назвал `voice.find_unfinished` или `voice.restore`.",
+            "type": "string"
+          },
+          "sign": {"description":"Её примета оттуда же.","type":"string"}
+        },
+        "required": ["file","sign"],
         "type": "object"
       },
       "kind": "job",
@@ -8212,6 +8222,7 @@
       "refusals": [
         "engine.failed",
         "media.file_missing",
+        "voice.another_recording",
         "media.in_use",
         "kernel.crashed",
         "project.replaced",
@@ -8220,7 +8231,7 @@
         "job.silent"
       ],
       "rights": ["microphone","write_files"],
-      "summary": "Снова считает запись голоса незаконченной: `voice.restore` её вернул, а в проект её так и не взяли, например, потому что открыли другой. Меняется одно имя, и `voice.find_unfinished` назовёт её опять. Итог — `file`, путь, по которому она теперь лежит. Чужого файла и записи, которая стоит в открытом проекте, не трогает."
+      "summary": "Снова считает запись голоса незаконченной: `voice.restore` её вернул, а в проект её так и не взяли, например, потому что открыли другой. Меняется одно имя, и `voice.find_unfinished` назовёт её опять. `sign` — примета из итога `voice.restore`: лежит под этим именем уже другая запись — отказ `voice.another_recording`. Итог — `file`, путь, по которому она теперь лежит, и её `sign`. Чужого файла и записи, которая стоит в открытом проекте, не трогает."
     }
   ],
   "readings": [
@@ -14506,6 +14517,10 @@
           "lost": {
             "description": "Сколько сказанного пропало: диск не поспевал или звуковая карта пропустила. На этих местах тишина той же длины. Нет записи — о последней.",
             "type": ["string","null"]
+          },
+          "microphone_does_not_answer": {
+            "description": "Система не ответила за свой срок, и слушает ли микрофон, неизвестно. Закрытым его при этом не называют, а выключит его наверняка только перезапуск редактора. Новой записи это не мешает.",
+            "type": "boolean"
           },
           "stage": {"$ref":"#/$defs/VoiceRecordingStage"},
           "starts_in": {
