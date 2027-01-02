@@ -8,8 +8,10 @@ use crate::{
 use egui::{ComboBox, Ui};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Сколько программа работает. `until` — секунды от начала 1970 года, `None` — пока не отключат.
-pub(super) fn works(ui: &mut Ui, config: &AppConfig, until: &mut Option<u64>) {
+/// Сколько программа работает. `until` — секунды от начала 1970 года, `None` — пока не отключат. Отдаёт выбранный срок,
+/// даже если он уже показан.
+pub(super) fn works(ui: &mut Ui, config: &AppConfig, until: Option<u64>) -> Option<Option<u64>> {
+    let mut clicked = None;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -31,11 +33,12 @@ pub(super) fn works(ui: &mut Ui, config: &AppConfig, until: &mut Option<u64>) {
                 ("7 days", Some(7 * 24 * HOUR)),
             ] {
                 if list.selectable_label(false, label).clicked() {
-                    *until = length.map(|length| now + length);
+                    clicked = Some(length.map(|length| now + length));
                 }
             }
         });
     });
+    clicked
 }
 
 /// Папки программы: где ей читать и писать. Показывают именно их, а не папки отдельных строк записи, — и тогда, когда читать и писать в них сейчас нельзя: вернуть доступ может только то, что
@@ -91,6 +94,13 @@ pub(super) fn files(
     }
     if !view.silent_folders.is_empty() {
         hint(ui, config, words::SILENT_MEANS);
+    }
+    // Добавляемой папки в списке ещё нет: о ней говорят под списком, чтобы кнопки «Remove» не съезжали.
+    if words::is_saving(
+        &view.unwritten,
+        |subject| matches!(subject, Subject::Folder(folder) if !folders.contains(folder)),
+    ) {
+        hint(ui, config, words::SAVING);
     }
     for problem in &view.problems {
         hint(

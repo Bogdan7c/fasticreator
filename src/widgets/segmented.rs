@@ -75,17 +75,18 @@ fn arrange(needed: &[f32], room: f32) -> Vec<Place> {
     places
 }
 
-/// Рисует сегменты во всю ширину места и записывает выбранный в `current`.
+/// Рисует сегменты во всю ширину места и записывает выбранный в `current`. Отвечает, по какому щёлкнули, — и тогда, когда
+/// он уже был выбран.
 pub fn segmented<T: Copy + PartialEq>(
     ui: &mut Ui,
     choices: &[(T, &str)],
     current: &mut T,
     config: &AppConfig,
-) {
+) -> Option<T> {
     let choices = choices
         .iter()
         .map(|(value, label)| (*value, *label, Mark::None));
-    segmented_with_marks(ui, &choices.collect::<Vec<_>>(), current, config);
+    segmented_with_marks(ui, &choices.collect::<Vec<_>>(), current, config)
 }
 
 /// То же, а настроенные сегменты отмечены точкой: видно, куда заглянуть.
@@ -94,7 +95,8 @@ pub fn segmented_with_marks<T: Copy + PartialEq>(
     choices: &[(T, &str, Mark)],
     current: &mut T,
     config: &AppConfig,
-) {
+) -> Option<T> {
+    let mut clicked = None;
     let theme = &config.theme;
     let font = FontId::proportional(LABEL_SIZE);
     let available = ui.available_width();
@@ -132,6 +134,7 @@ pub fn segmented_with_marks<T: Copy + PartialEq>(
         let response = ui.interact(rect, id, Sense::click());
         if response.clicked() {
             *current = *value;
+            clicked = Some(*value);
         }
         let selection = Selection::of(*current == *value);
         let state = ControlState::of(&response, selection, Availability::enabled());
@@ -161,6 +164,7 @@ pub fn segmented_with_marks<T: Copy + PartialEq>(
             )
         });
     }
+    clicked
 }
 
 #[cfg(test)]
@@ -196,12 +200,16 @@ mod tests {
     fn clicking_a_segment_selects_it() {
         let config = AppConfig::default();
         let choices = [(1, "First"), (2, "Second"), (3, "Third")];
-        let mut window =
-            Harness::new_ui_state(|ui, current| segmented(ui, &choices, current, &config), 1);
+        let draw = |ui: &mut Ui, (current, clicked): &mut (u8, Option<u8>)| {
+            *clicked = segmented(ui, &choices, current, &config).or(*clicked);
+        };
+        let mut window = Harness::new_ui_state(draw, (1, None));
+        // Щелчок по уже выбранному тоже отвечает: переспросить им можно.
         for (value, label) in [(3, "Third"), (2, "Second"), (2, "Second")] {
+            window.state_mut().1 = None;
             window.get_by_label(label).click();
             window.run();
-            assert_eq!(*window.state(), value);
+            assert_eq!(*window.state(), (value, Some(value)));
         }
     }
 

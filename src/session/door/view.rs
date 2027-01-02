@@ -1,6 +1,6 @@
 //! Всё о двери, что показывает окно настроек. Слов для человека здесь почти нет: их подбирает окно.
 use super::{
-    Access, Connector, Deed, DoorDesk, Held, Subject,
+    Access, Connector, Deed, DoorDesk, Held, Subject, Unwritten,
     gates::Gate,
     reading::CardRights,
     roles::{self, Role},
@@ -64,6 +64,8 @@ pub struct ConnectorView {
     pub silent_folders: Vec<String>,
     /// Что уже отнято, но в файл ещё или вовсе не легло.
     pub held: BTreeMap<Subject, Held>,
+    /// Строки, с которыми спорят незаписанные просьбы: щелчок по ним уходит всегда.
+    pub unwritten: Unwritten,
     /// Что программа сама говорит о правах сейчас ([`roles::spoken`]): это показывают переключатели.
     pub spoken: Vec<Grant>,
     /// Кто сейчас подключён через него.
@@ -80,6 +82,7 @@ pub struct RoleView {
     pub role: Role,
     /// Имена коннекторов, которые её носят.
     pub worn_by: Vec<String>,
+    pub unwritten: Unwritten,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -120,6 +123,7 @@ impl DoorDesk {
             RoleView {
                 role: role.clone(),
                 worn_by: worn_by.map(|one| one.name.clone()).collect(),
+                unwritten: self.admission.unwritten_of_role(&role.id),
             }
         });
         let role_views = role_views.collect();
@@ -141,6 +145,7 @@ impl DoorDesk {
                 problems: rights.problems().to_vec(),
                 silent_folders: silent.into_iter().collect(),
                 held: self.admission.held(id),
+                unwritten: self.admission.unwritten(id),
                 spoken: roles::spoken(&connector),
                 closed_folders: self.closed_folders(&rights, &folders),
                 rulings: self.host.rulings(id, rights),

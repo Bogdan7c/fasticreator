@@ -89,12 +89,12 @@ pub(super) fn tools(
         let desk = &mut state.timeline.keys;
         let views = [(KeyView::Keys, "Keys"), (KeyView::Curves, "Curves")];
         switch(row, &mut |cell| {
-            segmented(cell, &views, &mut desk.view, config)
+            segmented(cell, &views, &mut desk.view, config);
         });
         if desk.view == KeyView::Curves {
             let kinds = [(CurveKind::Value, "Value"), (CurveKind::Speed, "Speed")];
             switch(row, &mut |cell| {
-                segmented(cell, &kinds, &mut desk.curve, config)
+                segmented(cell, &kinds, &mut desk.curve, config);
             });
         }
         let availability = if context.locked {

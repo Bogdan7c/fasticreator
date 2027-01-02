@@ -1,6 +1,6 @@
 //! Слова о чужих программах: что им можно, чего они просят и что сделали.
 use crate::{
-    session::door::{ConnectorView, Deed, GateView, Held, Subject, What},
+    session::door::{ConnectorView, Deed, GateView, Held, Subject, Unwritten, What},
     session::services::media::speech,
     state::connections::StandingEdit,
 };
@@ -24,6 +24,8 @@ pub const SILENT_MEANS: &str = "Until it answers, this program is allowed nothin
 pub const FOLDER_OFF: &str = "off";
 /// Отнятое действует, а файл списка не записался. Говорят это у самой строки, пока это так.
 pub const NOT_SAVED: &str = "Not saved";
+/// Пока о строке пишут список.
+pub const SAVING: &str = "Saving…";
 /// То же у убранной папки и адреса: строка стоит на месте, но ничего уже не открывает.
 const REMOVED: &str = "Removed";
 const REMOVED_NOT_SAVED: &str = "Removed, not saved";
@@ -37,6 +39,36 @@ pub fn removed(view: &ConnectorView, subject: &Subject) -> Option<&'static str> 
         Held::Writing => REMOVED,
         Held::NotSaved => REMOVED_NOT_SAVED,
     })
+}
+
+/// Пишут ли сейчас то, о чём спрашивают.
+pub fn is_saving(unwritten: &Unwritten, is_about: impl Fn(&Subject) -> bool) -> bool {
+    unwritten.saving.iter().any(is_about)
+}
+
+/// Последнее ли показанное по строке из всего, что о ней просили.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowState {
+    Settled,
+    /// О строке есть просьба, которую ещё пишут или записать не вышло.
+    Unsettled,
+}
+
+pub fn row_state(unwritten: &Unwritten, subject: &Subject) -> RowState {
+    match unwritten.rows.contains(subject) {
+        true => RowState::Unsettled,
+        false => RowState::Settled,
+    }
+}
+
+/// Что из щелчка просить: выбор, отличный от показанного, а по незаписанной строке — любой, иначе щелчок, отменяющий
+/// прошенное, пропал бы.
+pub fn worth_asking<T: PartialEq>(
+    clicked: Option<T>,
+    shown: Option<&T>,
+    row: RowState,
+) -> Option<T> {
+    clicked.filter(|choice| row == RowState::Unsettled || shown != Some(choice))
 }
 
 /// Есть ли среди отнятого незаписанное, о котором спрашивают.

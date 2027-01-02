@@ -66,7 +66,9 @@ pub(super) fn of_connector(
             let mut written = view.connector.grants.iter();
             let has_folders = !view.connector.folders.is_empty()
                 || written.any(|grant| grant.right == right && !grant.scope.folders.is_empty());
-            if let Some(choice) = picker(ui, config, right, chosen, worn.is_some()) {
+            let row = words::row_state(&view.unwritten, &Subject::Right(right));
+            let clicked = picker(ui, config, right, chosen, worn.is_some());
+            if let Some(choice) = words::worth_asking(clicked, chosen.as_ref(), row) {
                 asked.push(ConnectionsAction::Ask(DoorAction::SetRight {
                     connector: view.connector.id.clone(),
                     right,
@@ -78,17 +80,16 @@ pub(super) fn of_connector(
             }
             explain(ui, config, ruling, worn);
             let is_of_right = |subject: &Subject| matches!(subject, Subject::Right(own) | Subject::Bytes(own) if *own == right);
-            if words::is_unsaved(view, is_of_right) {
-                hint(ui, config, words::NOT_SAVED);
-            }
+            super::marks(ui, config, view, is_of_right);
             // Заранее, пока не нажали «Yes»; если разрешение уже упёрлось в это, так сказано причиной выше.
             let is_told = ruling.because == Because::NeedsFolder;
             if needs_folders(right) && !has_folders && !is_told {
                 hint(ui, config, words::NO_FOLDER_YET);
             }
+            let row = words::row_state(&view.unwritten, &Subject::Bytes(right));
             if counts_bytes(right)
                 && let Some(limit) = shown_limit(own())
-                && let Some(most) = byte_limit(ui, config, limit)
+                && let Some(most) = byte_limit(ui, config, (limit, row))
             {
                 asked.push(ConnectionsAction::Ask(DoorAction::LimitBytes {
                     connector: view.connector.id.clone(),
@@ -121,7 +122,9 @@ pub(super) fn of_role(
                 Across::Mixed => None,
                 Across::Nothing => Some(RightChoice::Deny),
             };
-            if let Some(choice) = picker(ui, config, right, chosen, false) {
+            let row = words::row_state(&view.unwritten, &Subject::Right(right));
+            let clicked = picker(ui, config, right, chosen, false);
+            if let Some(choice) = words::worth_asking(clicked, chosen.as_ref(), row) {
                 asked.push(ConnectionsAction::Ask(DoorAction::SetRoleRight {
                     role: view.role.id.clone(),
                     right,
@@ -135,9 +138,14 @@ pub(super) fn of_role(
                 Across::Nothing => None,
             };
             under_switch(ui, config, limits, words::reveals(right));
+            let is_of_right = |subject: &Subject| matches!(subject, Subject::Right(own) | Subject::Bytes(own) if *own == right);
+            if words::is_saving(&view.unwritten, is_of_right) {
+                hint(ui, config, words::SAVING);
+            }
+            let row = words::row_state(&view.unwritten, &Subject::Bytes(right));
             if counts_bytes(right)
                 && let Some(limit) = shown_limit(own())
-                && let Some(most) = byte_limit(ui, config, limit)
+                && let Some(most) = byte_limit(ui, config, (limit, row))
             {
                 asked.push(ConnectionsAction::Ask(DoorAction::LimitRoleBytes {
                     role: view.role.id.clone(),
@@ -225,7 +233,7 @@ pub(super) const fn choice_of(decision: Decision) -> RightChoice {
     }
 }
 
-/// Переключатель одной строки. Отдаёт выбор, когда его поменяли.
+/// Переключатель одной строки. Отдаёт то, по чему щёлкнули.
 fn picker(
     ui: &mut Ui,
     config: &AppConfig,
@@ -244,7 +252,7 @@ fn picker(
     switch_row(ui, config, right, &choices, chosen)
 }
 
-/// Строка права с сегментами из названных ответов.
+/// Строка права с сегментами из названных ответов. Отдаёт щелчок, даже по уже выбранному: просить ли о нём, решает звавший.
 pub(super) fn switch_row(
     ui: &mut Ui,
     config: &AppConfig,
@@ -258,12 +266,13 @@ pub(super) fn switch_row(
         .collect();
     // Без ответа за всех не отмечен ни один сегмент.
     let mut wanted = chosen;
+    let mut clicked = None;
     row(ui, config, words::title(right), |knob| {
         wide(knob, SEGMENTS_WIDTH, |knob| {
-            segmented(knob, &choices, &mut wanted, config);
+            clicked = segmented(knob, &choices, &mut wanted, config).flatten();
         });
     });
-    wanted.filter(|_| wanted != chosen)
+    clicked
 }
 
 /// Почему выходит так, если переключатель этого не говорит, где действует и что станет видно.
@@ -287,8 +296,13 @@ fn under_switch(ui: &mut Ui, config: &AppConfig, why: Option<String>, reveals: O
     hint(ui, config, &told);
 }
 
-/// Сколько всего можно отдать. `Some` — выбрали другое. `shown` без значения — у строк пределы разные.
-fn byte_limit(ui: &mut Ui, config: &AppConfig, shown: Option<Option<u64>>) -> Option<Option<u64>> {
+/// Сколько всего можно отдать. `Some` — выбрали другое, а по незаписанной строке — и то же. `shown` без значения — у строк
+/// пределы разные.
+fn byte_limit(
+    ui: &mut Ui,
+    config: &AppConfig,
+    (shown, state): (Option<Option<u64>>, words::RowState),
+) -> Option<Option<u64>> {
     let told = |most: Option<u64>| most.map_or_else(|| "No limit".to_owned(), words::size);
     let is_mixed = shown.is_none();
     let most = shown.flatten();
@@ -313,7 +327,8 @@ fn byte_limit(ui: &mut Ui, config: &AppConfig, shown: Option<Option<u64>>) -> Op
                 let is_chosen = !is_mixed && own.is_none() && choice == most;
                 if list.selectable_label(is_chosen, told(choice)).clicked() {
                     list.data_mut(|memory| memory.insert_temp(picked, false));
-                    wanted = (is_mixed || choice != most).then_some(choice);
+                    let shown_one = (!is_mixed).then_some(&most);
+                    wanted = words::worth_asking(Some(choice), shown_one, state);
                 }
             }
             if list.selectable_label(own.is_some(), OTHER_LIMIT).clicked() {

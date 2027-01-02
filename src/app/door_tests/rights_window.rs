@@ -18,6 +18,9 @@ mod clicks;
 /// Закрытие окна, пока перемена в списке не записана.
 #[cfg(unix)]
 mod closing;
+/// Щелчок по строке, о которой ещё пишут.
+#[cfg(unix)]
+mod unsettled;
 
 const ALL_RIGHTS: &str = words::ALL_RIGHTS;
 
@@ -70,6 +73,39 @@ fn right_line(window: &mut Window, right: Right) -> f32 {
         name.scroll_to_me();
         name.rect()
     })
+}
+
+/// Настоящий щелчок, после которого записи не ждут: [`Window::click_at`] прежде дорисовывает прошлое и ждёт, пока всё
+/// прошенное запишут.
+#[cfg(unix)]
+fn press_unanswered(window: &mut Window, find: impl Fn(&Window) -> egui::Rect) {
+    let (mut before, mut stood) = (f32::INFINITY, 0);
+    // Прокрутка плавная и начинается не в тот же кадр: ждут, пока узел не простоит несколько подряд.
+    for _ in 0..60 {
+        let now = find(window).center().y;
+        window.harness.step();
+        stood = match (now - before).abs() < 0.5 {
+            true => stood + 1,
+            false => 0,
+        };
+        before = now;
+        if stood == 3 {
+            break;
+        }
+    }
+    let place = find(window).center();
+    window.harness.event(egui::Event::PointerMoved(place));
+    window.harness.step();
+    for pressed in [true, false] {
+        window.harness.event(egui::Event::PointerButton {
+            pos: place,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        window.harness.step();
+    }
+    window.harness.step();
 }
 
 fn press_at(window: &mut Window, place: egui::Pos2) {

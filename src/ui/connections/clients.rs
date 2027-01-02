@@ -109,7 +109,11 @@ fn narrowing(
             choices.push((RightChoice::Allow, "Yes"));
         }
         let chosen = shown_choice(his);
-        if let Some(choice) = rights::switch_row(ui, config, right, &choices, chosen) {
+        let clicked = rights::switch_row(ui, config, right, &choices, chosen);
+        // Решения о подключении в файл не пишут: показанное и есть последнее прошенное.
+        if let Some(choice) =
+            words::worth_asking(clicked, chosen.as_ref(), words::RowState::Settled)
+        {
             asked.push(ConnectionsAction::Ask(DoorAction::SetClientRule {
                 client: client.id,
                 right,

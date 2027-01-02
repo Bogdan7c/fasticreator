@@ -31,7 +31,7 @@ mod watch;
 
 pub use access::{Access, Allowed, Level, SettingsAccess};
 pub use connectors::{Connector, ConnectorsError, EngineeringAnswer, EngineeringLine};
-pub use holds::{Held, Subject};
+pub use holds::{Held, Subject, Unwritten};
 pub use profiles::Profile;
 pub use roles::{RightChoice, RoleId, counts_bytes, needs_folders};
 pub use settings::DoorSettings;

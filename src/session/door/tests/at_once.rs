@@ -169,3 +169,83 @@ fn an_unwritten_no_survives_a_role_put_on_and_is_lifted_by_yes() {
     done(choose(Right::Export, RightChoice::Allow));
     assert!(exports(), "повторное «да» не сработало");
 }
+
+/// Адрес, набранный иначе, — тот же адрес: добавленный снова, он снимает незаписанное «убрать».
+#[cfg(unix)]
+#[test]
+fn a_page_typed_another_way_is_the_same_page_again() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let folder = TempDir::new("door-page-retyped");
+    let program = Program::over(&folder);
+    let (id, _) = program.add("Page", Level::Edit);
+    let add = |page: &str| {
+        let (connector, page) = (id.clone(), page.to_owned());
+        let added = program
+            .desk
+            .carry_out(DoorAction::AddPage { connector, page });
+        assert_eq!(added, Ok(DoorAnswer::Done));
+    };
+    add("http://one.example");
+    let settings = settings_in(&folder);
+    let mode = |mode| {
+        let permissions = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(&settings, permissions).unwrap();
+    };
+    mode(0o500);
+    let removed = program.desk.carry_out(DoorAction::RemovePage {
+        connector: id.clone(),
+        page: "http://one.example".to_owned(),
+    });
+    mode(0o700);
+    assert!(removed.is_err(), "{removed:?}");
+    add("  http://one.example/ ");
+    let held = program.seen(&id).held;
+    assert!(held.is_empty(), "добавили снова, а держат: {held:?}");
+}
+
+/// Снятая роль своих строк не трогает: незаписанное «спрашивать» она переживает, как и удалённая.
+#[cfg(unix)]
+#[test]
+fn an_unwritten_narrowing_survives_a_role_taken_off() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let folder = TempDir::new("door-take-off");
+    let program = Program::over(&folder);
+    let (model, _) = program.add("Model", Level::Edit);
+    let (helper, _) = program.add("Helper", Level::Edit);
+    let done = |action: DoorAction| {
+        let answer = program.desk.carry_out(action.clone());
+        assert_eq!(answer, Ok(DoorAnswer::Done), "{action:?}");
+    };
+    let name = "Editor".to_owned();
+    done(DoorAction::MakeRole { name, from: model });
+    let role = Some(program.desk.view().roles[0].role.id.clone());
+    let connector = helper.clone();
+    done(DoorAction::Wear { connector, role });
+    let choose = |choice| DoorAction::SetRight {
+        connector: helper.clone(),
+        right: Right::Export,
+        choice,
+    };
+    done(choose(RightChoice::Allow));
+    let settings = settings_in(&folder);
+    let mode = |mode| {
+        let permissions = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(&settings, permissions).unwrap();
+    };
+    mode(0o500);
+    let refused = program.desk.carry_out(choose(RightChoice::Ask));
+    mode(0o700);
+    assert!(refused.is_err(), "{refused:?}");
+    let connector = helper.clone();
+    done(DoorAction::Wear {
+        connector,
+        role: None,
+    });
+    let rights = program.rights_in_the_core(&helper);
+    let export = rights.iter().find(|own| own.right == Right::Export);
+    assert_eq!(
+        export.map(|own| own.decision),
+        Some(Decision::Ask),
+        "{rights:?}"
+    );
+}

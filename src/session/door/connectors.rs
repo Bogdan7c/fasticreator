@@ -646,7 +646,7 @@ impl Connector {
 }
 
 /// Страницы записывают так, как их назовёт браузер.
-fn as_a_browser_names_it(page: &str) -> Result<String, ConnectorsError> {
+pub(super) fn as_a_browser_names_it(page: &str) -> Result<String, ConnectorsError> {
     let origin = Origin::new(page.trim().trim_end_matches('/'));
     let origin = origin.map_err(|_| ConnectorsError::NotAPage(page.to_owned()))?;
     Ok(origin.to_string())

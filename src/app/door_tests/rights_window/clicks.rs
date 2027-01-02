@@ -242,20 +242,30 @@ impl Card {
         &mut self.bench.window
     }
 
-    /// Щелчки, которые карточка сейчас предлагает и которые что-то меняют.
-    fn offered(&mut self) -> Vec<Click> {
+    /// Щелчки, которые карточка сейчас предлагает и которые что-то меняют. `writing` — щелчок, запись которого ещё идёт:
+    /// по его строкам меняет дело и щелчок по уже показанному, он отменяет прошенное.
+    fn offered(&mut self, writing: Option<Click>) -> Vec<Click> {
         let view = view(self.window());
         let mut clicks = vec![Click::Power(!view.connector.is_on), Click::NewSecret];
+        // Пока «включить» пишут, на карточке «выключен», и есть обе кнопки.
+        if matches!(writing, Some(Click::Power(_))) {
+            clicks.push(Click::Power(view.connector.is_on));
+        }
+        let is_step_writing = matches!(writing, Some(Click::Step(_)));
+        // Ступень переписывает и вывод, поэтому после неё щелчок по показанному выводу тоже просьба.
+        let is_export_writing = matches!(writing, Some(Click::Step(_) | Click::Export(_)));
         let chosen = view.access.as_ref().map(|access| access.level);
         for level in [Level::Suggest, Level::Edit] {
-            if chosen != Some(level) {
+            if chosen != Some(level) || is_step_writing {
                 clicks.push(Click::Step(level));
             }
         }
         // Вывод и заготовки карточка показывает, только пока ступень узнаётся.
         if let Some(access) = view.access.filter(|own| own.level > Level::NoAccess) {
             let others = [Decision::Deny, Decision::Ask, Decision::Allow];
-            let others = others.into_iter().filter(|own| *own != access.export);
+            let others = others
+                .into_iter()
+                .filter(|own| *own != access.export || is_export_writing);
             clicks.extend(others.map(Click::Export));
             clicks.push(Click::Shelves(!access.shelves.is_yes()));
         }
@@ -311,36 +321,8 @@ impl Card {
         }
     }
 
-    /// Щелчок без ожидания двери: [`Window::click_at`] прежде дорисовывает прошлое и ждёт, пока всё прошенное запишут.
     fn press(&mut self, find: impl Fn(&Window) -> egui::Rect) {
-        let window = self.window();
-        let (mut before, mut stood) = (f32::INFINITY, 0);
-        // Прокрутка плавная и начинается не в тот же кадр: ждут, пока узел не простоит несколько подряд.
-        for _ in 0..60 {
-            let now = find(window).center().y;
-            window.harness.step();
-            stood = match (now - before).abs() < 0.5 {
-                true => stood + 1,
-                false => 0,
-            };
-            before = now;
-            if stood == 3 {
-                break;
-            }
-        }
-        let place = find(window).center();
-        window.harness.event(egui::Event::PointerMoved(place));
-        window.harness.step();
-        for pressed in [true, false] {
-            window.harness.event(egui::Event::PointerButton {
-                pos: place,
-                button: egui::PointerButton::Primary,
-                pressed,
-                modifiers: egui::Modifiers::NONE,
-            });
-            window.harness.step();
-        }
-        window.harness.step();
+        press_unanswered(self.window(), find);
     }
 
     /// Файл этого имени где-то среди настроек окна.
@@ -474,7 +456,7 @@ fn life(seed: u64, paces: &[Pace]) -> Option<String> {
     let mut history = Vec::new();
     for _ in 0..STEPS {
         let pace = paces[dice.below(paces.len())];
-        let offered = card.offered();
+        let offered = card.offered(None);
         let click = offered[dice.below(offered.len())];
         history.push((pace, click));
         match pace {
@@ -496,7 +478,7 @@ fn life(seed: u64, paces: &[Pace]) -> Option<String> {
                 let lock = File::options().write(true).open(lock).unwrap();
                 lock.lock().unwrap();
                 card.click(click);
-                let offered = card.offered();
+                let offered = card.offered(Some(click));
                 let second = offered[dice.below(offered.len())];
                 history.push((pace, second));
                 card.click(second);

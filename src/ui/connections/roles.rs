@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     config::AppConfig,
-    session::door::{ConnectorView, DoorAction, DoorView, RoleView},
+    session::door::{ConnectorView, DoorAction, DoorView, RoleView, Subject},
     state::connections::ConnectionsPage,
     theme::fonts,
     ui::settings::rows::{hint, line, row},
@@ -111,19 +111,28 @@ pub(super) fn of_connector(
                 .truncate();
             list.show_ui(knob, |list| {
                 let mut wanted = view.connector.role.clone();
-                list.selectable_value(&mut wanted, None, words::NO_ROLE);
+                let mut clicked = None;
+                let none = list.selectable_value(&mut wanted, None, words::NO_ROLE);
+                if none.clicked() {
+                    clicked = Some(None);
+                }
                 for own in roles {
                     let id = Some(own.role.id.clone());
-                    list.selectable_value(&mut wanted, id, &own.role.name);
+                    let one = list.selectable_value(&mut wanted, id.clone(), &own.role.name);
+                    if one.clicked() {
+                        clicked = Some(id);
+                    }
                 }
-                if wanted != view.connector.role {
+                let row = words::row_state(&view.unwritten, &Subject::Role);
+                if let Some(role) = words::worth_asking(clicked, Some(&view.connector.role), row) {
                     asked.push(ConnectionsAction::Ask(DoorAction::Wear {
                         connector: connector.clone(),
-                        role: wanted,
+                        role,
                     }));
                 }
             });
         });
+        super::marks(ui, config, view, |subject| *subject == Subject::Role);
         // Что пропадёт, говорят до нажатия.
         let mut own = view.connector.grants.iter();
         if own.any(|grant| grant.decision != Decision::Deny) {

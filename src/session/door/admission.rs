@@ -10,9 +10,9 @@ use super::{
     DoorAction, DoorAnswer,
     connectors::{Connector, Connectors, ConnectorsError, Listing},
     errand::perform,
-    holds::{self, Held, Subject, Taken},
+    holds::{self, Held, Subject, Taken, Unwritten},
     reading::{self, Answers, CardRights},
-    roles::{self, Role},
+    roles::{self, Role, RoleId},
 };
 use channel::{Door, Pass};
 use kernel::{Charter, Files, Host, RealPath, Rights};
@@ -487,6 +487,18 @@ impl Admission {
         held
     }
 
+    /// С какими строками программы спорят ещё не записанные просьбы.
+    pub fn unwritten(&self, id: &ConnectorId) -> Unwritten {
+        let shown = self.shown();
+        shown.unwritten(|action, row| holds::asks_about(action, &shown.list, id, row))
+    }
+
+    /// То же о строках самой роли.
+    pub fn unwritten_of_role(&self, id: &RoleId) -> Unwritten {
+        let shown = self.shown();
+        shown.unwritten(|action, row| holds::asks_about_role(action, id, row))
+    }
+
     /// Права коннектора, какими они действуют. Диск здесь не читают: окно берёт это каждый кадр.
     pub fn rights(&self, id: &ConnectorId) -> CardRights {
         let shown = self.shown();
@@ -596,6 +608,20 @@ impl Shown {
                     .retain(|ahead| !ahead.is_failed || !ahead.taken.is_empty());
             }
         }
+    }
+
+    /// Строки, о которых по `asks` есть незаписанная просьба.
+    fn unwritten(&self, asks: impl Fn(&DoorAction, &Subject) -> bool) -> Unwritten {
+        let mut unwritten = Unwritten::default();
+        for ahead in &self.ahead {
+            let state = match ahead.is_failed {
+                true => Held::NotSaved,
+                false => Held::Writing,
+            };
+            let rows = holds::rows(&ahead.action);
+            unwritten.add(&ahead.action, state, rows, |row| asks(&ahead.action, row));
+        }
+        unwritten
     }
 
     fn taken_from<'a>(&'a self, id: &ConnectorId) -> Vec<&'a Taken> {

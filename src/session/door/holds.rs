@@ -4,7 +4,7 @@
 use super::{
     DoorAction, EngineeringAnswer, RightChoice,
     access::Access,
-    connectors::{Connector, Listing},
+    connectors::{Connector, Listing, as_a_browser_names_it},
     meet, roles,
 };
 use kernel::Charter;
@@ -24,6 +24,9 @@ pub enum Subject {
     Folder(String),
     Term,
     Page(String),
+    /// Ряд ступеней и выбор роли. Отнятым они не бывают: это только строки, о которых есть незаписанная просьба.
+    Step,
+    Role,
 }
 
 /// Что с отнятым и ещё не записанным.
@@ -261,10 +264,22 @@ pub(super) fn speaks_about(
             connector == id && !Access::has_own_switch(*own)
         }
         (DoorAction::SetGrants { connector, .. }, Said(_) | Folder(_) | Term) => connector == id,
-        // Прямое «нет» переживает и надетую, и снятую роль: записанное осталось бы, значит и незаписанное остаётся.
-        (DoorAction::Wear { connector, .. }, Said(own)) => {
-            connector == id && !is_a_direct_no(former, *own)
-        }
+        // Надетая роль убирает свои разрешения и вопросы, а прямое «нет» переживает и её.
+        (
+            DoorAction::Wear {
+                connector,
+                role: Some(_),
+            },
+            Said(own),
+        ) => connector == id && !is_a_direct_no(former, *own),
+        // Снятая роль своих строк не трогает, как и удалённая: решает заново только отнятое правкой роли.
+        (
+            DoorAction::Wear {
+                connector,
+                role: None,
+            },
+            Said(_) | Bytes(_),
+        ) => connector == id && is_of_a_role(former),
         (
             DoorAction::SettleEngineering {
                 connector,
@@ -287,7 +302,7 @@ pub(super) fn speaks_about(
         (
             DoorAction::AddPage { connector, page } | DoorAction::RemovePage { connector, page },
             Page(own),
-        ) => connector == id && page == own,
+        ) => connector == id && as_a_browser_names_it(page).is_ok_and(|named| named == *own),
         (DoorAction::SetPages { connector, .. }, Page(_)) => connector == id,
         // Роль не заслоняет своих строк программы: её правка решает заново только то, что отняла другая правка роли.
         (DoorAction::SetRoleRight { role, right, .. }, Said(own)) => {
@@ -298,6 +313,113 @@ pub(super) fn speaks_about(
         }
         (DoorAction::RemoveRole(role), Said(_) | Bytes(_)) => is_of_a_role(former) && wears(role),
         _ => false,
+    }
+}
+
+/// Строки карточки одной программы, с которыми спорит ещё не записанная просьба. Показанное по такой строке — не последнее,
+/// что о ней просили, поэтому щелчок по ней уходит всегда, даже совпавший с показанным.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Unwritten {
+    /// Щелчок по этим строкам уходит всегда: о них есть просьба, которую пишут или записать не вышло.
+    pub rows: BTreeSet<Subject>,
+    /// Из них те, что просьба называет сама и сейчас пишет: карточка говорит об этом у строки.
+    pub saving: BTreeSet<Subject>,
+}
+
+impl Unwritten {
+    /// Учитывает одну незаписанную просьбу среди строк `rows`.
+    pub fn add(
+        &mut self,
+        action: &DoorAction,
+        state: Held,
+        rows: impl Iterator<Item = Subject>,
+        asks: impl Fn(&Subject) -> bool,
+    ) {
+        for row in rows.filter(|row| asks(row)) {
+            if state == Held::Writing && names(action, &row) {
+                self.saving.insert(row.clone());
+            }
+            self.rows.insert(row);
+        }
+    }
+}
+
+/// Все строки, о которых может говорить эта просьба: постоянные и названная ею папка или адрес.
+pub(super) fn rows(action: &DoorAction) -> impl Iterator<Item = Subject> {
+    use Subject::{Bytes, Folder, Page, Program, Right as Said, Role, Secret, Step, Term};
+    let named = match action {
+        DoorAction::AddFolder { folder, .. } | DoorAction::RemoveFolder { folder, .. } => {
+            Some(Folder(folder.clone()))
+        }
+        DoorAction::AddPage { page, .. } | DoorAction::RemovePage { page, .. } => {
+            as_a_browser_names_it(page).ok().map(Page)
+        }
+        _ => None,
+    };
+    let of_rights = Right::ALL
+        .iter()
+        .flat_map(|right| [Said(*right), Bytes(*right)]);
+    [Program, Secret, Term, Step, Role]
+        .into_iter()
+        .chain(of_rights)
+        .chain(named)
+}
+
+/// Спорит ли просьба со строкой программы `id`. Ступень и роль переписывают строки под собой, поэтому касаются всех прав.
+pub(super) fn asks_about(
+    action: &DoorAction,
+    list: &Listing,
+    id: &ConnectorId,
+    row: &Subject,
+) -> bool {
+    use Subject::{Bytes, Right as Said, Role, Step};
+    let wears = |role: &roles::RoleId| {
+        let mut connectors = list.connectors.iter();
+        connectors.any(|one| one.id == *id && one.role.as_ref() == Some(role))
+    };
+    match (action, row) {
+        (DoorAction::ChooseStep { connector, .. }, Step | Said(_) | Bytes(_))
+        | (DoorAction::Wear { connector, .. }, Role | Said(_) | Bytes(_))
+        | (DoorAction::SetGrants { connector, .. }, Step | Bytes(_)) => connector == id,
+        (DoorAction::RemoveRole(role), Role) => wears(role),
+        (
+            DoorAction::SetRight {
+                connector, right, ..
+            },
+            Bytes(own),
+        ) => connector == id && right == own,
+        (DoorAction::SetRights { connector, choices }, Bytes(own)) => {
+            connector == id && choices.iter().any(|(right, _)| right == own)
+        }
+        (DoorAction::SetRoleRight { role, right, .. }, Said(own) | Bytes(own))
+        | (DoorAction::LimitRoleBytes { role, right, .. }, Said(own) | Bytes(own)) => {
+            right == own && wears(role)
+        }
+        (DoorAction::RemoveRole(role), Said(_) | Bytes(_)) => wears(role),
+        // Остальное — ровно то, что просьба решает заново, когда записывается.
+        _ => speaks_about(action, action, list, id, row),
+    }
+}
+
+/// То же о строках самой роли.
+pub(super) fn asks_about_role(action: &DoorAction, id: &roles::RoleId, row: &Subject) -> bool {
+    use Subject::{Bytes, Right as Said};
+    match (action, row) {
+        (DoorAction::SetRoleRight { role, right, .. }, Said(own) | Bytes(own))
+        | (DoorAction::LimitRoleBytes { role, right, .. }, Said(own) | Bytes(own)) => {
+            role == id && right == own
+        }
+        (DoorAction::RemoveRole(role), Said(_) | Bytes(_)) => role == id,
+        _ => false,
+    }
+}
+
+/// Называет ли просьба эту строку сама: только такую помечают как записываемую, иначе ступень пометила бы всю карточку.
+fn names(action: &DoorAction, row: &Subject) -> bool {
+    match action {
+        DoorAction::ChooseStep { .. } => *row == Subject::Step,
+        DoorAction::Wear { .. } => *row == Subject::Role,
+        _ => true,
     }
 }
 

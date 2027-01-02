@@ -9,13 +9,13 @@ use std::{
 };
 
 /// Окно с раскрытой карточкой программы; настройки и список коннекторов — в своей папке.
-struct Opened {
+pub(super) struct Opened {
     home: TempDir,
-    bench: Bench,
+    pub(super) bench: Bench,
 }
 
 impl Opened {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let home = TempDir::new("door-closing");
         let file = home.file("workspace.toml");
         std::fs::write(&file, "version = 2\n").unwrap();
@@ -29,6 +29,14 @@ impl Opened {
     fn settings(&self) -> PathBuf {
         let file = self.home.file("workspace.toml");
         file.parent().unwrap().to_path_buf()
+    }
+
+    /// Занимает список: пока замок держат, запись ждёт.
+    pub(super) fn lock(&self) -> File {
+        let lock = self.settings().join("connectors.lock");
+        let lock = File::options().write(true).open(lock).unwrap();
+        lock.lock().unwrap();
+        lock
     }
 
     fn can_write(&self, is_so: bool) {
@@ -46,22 +54,6 @@ impl Opened {
 
     fn is_closed(&mut self) -> bool {
         self.bench.window.app().close == CloseState::Complete
-    }
-}
-
-/// Настоящий щелчок, после которого записи не ждут.
-fn press_and_do_not_wait(window: &mut Window, label: &str) {
-    let place = window.harness.get_by_label(label).rect().center();
-    window.harness.event(egui::Event::PointerMoved(place));
-    window.harness.step();
-    for pressed in [true, false] {
-        window.harness.event(egui::Event::PointerButton {
-            pos: place,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::NONE,
-        });
-        window.harness.step();
     }
 }
 
@@ -92,11 +84,9 @@ fn a_taking_that_was_not_written_is_asked_about_before_closing() {
 #[test]
 fn closing_waits_for_the_write_and_then_goes() {
     let mut opened = Opened::new();
-    let lock = opened.settings().join("connectors.lock");
-    let lock = File::options().write(true).open(lock).unwrap();
-    lock.lock().unwrap();
+    let lock = opened.lock();
     let window = &mut opened.bench.window;
-    press_and_do_not_wait(window, "No");
+    press_unanswered(window, |window| window.harness.get_by_label("No").rect());
     let _asked = window.app().close_is_asked();
     window.harness.step();
     assert!(!opened.is_closed(), "запись ещё не кончилась");
@@ -116,10 +106,10 @@ fn closing_without_frames_ends_by_itself() {
     ] {
         let mut opened = Opened::new();
         let calls = Calls::to(opened.bench.window.app());
-        let lock = opened.settings().join("connectors.lock");
-        let lock = File::options().write(true).open(lock).unwrap();
-        lock.lock().unwrap();
-        press_and_do_not_wait(&mut opened.bench.window, "No");
+        let lock = opened.lock();
+        press_unanswered(&mut opened.bench.window, |window| {
+            window.harness.get_by_label("No").rect()
+        });
         let holder = std::thread::spawn(move || {
             std::thread::sleep(held_for.min(Duration::from_secs(4)));
             drop(lock);

@@ -210,16 +210,19 @@ fn card(
                     page.all_rights = false;
                     page.limited = None;
                 }
-                let (label, action) = if view.connector.is_on {
-                    ("Turn off", DoorAction::Disconnect(id.clone()))
-                } else {
-                    ("Turn on", DoorAction::LetIn(id.clone()))
-                };
-                if button(end, config, label) {
-                    asked.push(ConnectionsAction::Ask(action));
+                let is_on = view.connector.is_on;
+                if !is_on && button(end, config, "Turn on") {
+                    asked.push(ConnectionsAction::Ask(DoorAction::LetIn(id.clone())));
                 }
-                if words::is_unsaved(view, |subject| *subject == Subject::Program) {
-                    end.colored_label(theme.text_secondary, words::NOT_SAVED);
+                // Пока «включить» пишут, на карточке «выключен», а передумать должно быть чем.
+                let program = words::row_state(&view.unwritten, &Subject::Program);
+                if (is_on || program == words::RowState::Unsettled)
+                    && button(end, config, "Turn off")
+                {
+                    asked.push(ConnectionsAction::Ask(DoorAction::Disconnect(id.clone())));
+                }
+                if let Some(mark) = mark(view, |subject| *subject == Subject::Program) {
+                    end.colored_label(theme.text_secondary, mark);
                 }
             });
         });
@@ -229,6 +232,9 @@ fn card(
         }
         if view.connector.engineering == EngineeringLine::Undecided {
             engineering_line(ui, config, id, asked);
+            marks(ui, config, view, |subject| {
+                *subject == Subject::Right(Right::Engineering)
+            });
         }
         if let Some(deed) = &view.last_deed {
             ui.colored_label(theme.text_secondary, words::deed(deed, SystemTime::now()));
@@ -332,15 +338,23 @@ fn details(
     buttons(ui, config, view, asked);
 }
 
-/// Отметка у строки, по чьему предмету отнятое не записалось.
-fn not_saved(
+/// Чем отметить строку: отнятое по ней не записалось, или её сейчас пишут.
+fn mark(view: &ConnectorView, is_about: impl Fn(&Subject) -> bool) -> Option<&'static str> {
+    if words::is_unsaved(view, &is_about) {
+        return Some(words::NOT_SAVED);
+    }
+    words::is_saving(&view.unwritten, is_about).then_some(words::SAVING)
+}
+
+/// То же отдельной строчкой под строкой карточки.
+fn marks(
     ui: &mut Ui,
     config: &AppConfig,
     view: &ConnectorView,
     is_about: impl Fn(&Subject) -> bool,
 ) {
-    if words::is_unsaved(view, is_about) {
-        hint(ui, config, words::NOT_SAVED);
+    if let Some(mark) = mark(view, is_about) {
+        hint(ui, config, mark);
     }
 }
 
@@ -389,15 +403,15 @@ fn program_bounds(
 
 /// Срок — отдельная просьба: она не называет прав, поэтому не трогает ни выдач, ни запомненных ответов. Просят о нём одинаково со ступенью и без неё.
 fn term(ui: &mut Ui, config: &AppConfig, view: &ConnectorView, asked: &mut Vec<ConnectionsAction>) {
-    let mut until = view.connector.until;
-    bounds::works(ui, config, &mut until);
-    not_saved(ui, config, view, |subject| *subject == Subject::Term);
+    let clicked = bounds::works(ui, config, view.connector.until);
+    marks(ui, config, view, |subject| *subject == Subject::Term);
     let ends_sooner =
         |grant: &Grant| grant.decision != Decision::Deny && grant.scope.until.is_some();
     if view.connector.grants.iter().any(ends_sooner) {
         hint(ui, config, words::OWN_TERMS);
     }
-    if until != view.connector.until {
+    let row = words::row_state(&view.unwritten, &Subject::Term);
+    if let Some(until) = words::worth_asking(clicked, Some(&view.connector.until), row) {
         let connector = view.connector.id.clone();
         asked.push(ConnectionsAction::Ask(DoorAction::SetUntil {
             connector,
@@ -418,20 +432,20 @@ fn steps(
         .clone()
         .unwrap_or_else(|| Access::usual(Level::NoAccess));
     let mut level = before.as_ref().map(|access| access.level);
+    let mut clicked = None;
     row(ui, config, "It may", |knob| {
         wide(knob, SEGMENTS_WIDTH, |knob| {
             let choices = Level::ALL.map(|level| (Some(level), level.title()));
-            segmented(knob, &choices, &mut level, config);
+            clicked = segmented(knob, &choices, &mut level, config).flatten();
         });
     });
     hint(ui, config, level.map_or(words::CUSTOM, Level::hint));
     // Ступень говорит о тех правах, у которых своего переключателя нет.
-    not_saved(
-        ui,
-        config,
-        view,
-        |subject| matches!(subject, Subject::Right(right) if !Access::has_own_switch(*right)),
-    );
+    marks(ui, config, view, |subject| match subject {
+        Subject::Step => true,
+        Subject::Right(right) => !Access::has_own_switch(*right),
+        _ => false,
+    });
     let Some(level) = level else {
         return program_bounds(ui, config, view, asked);
     };
@@ -443,7 +457,15 @@ fn steps(
     } else {
         program_bounds(ui, config, view, asked);
     }
-    let edits = access.page_edits(before.as_ref(), &view.connector);
+    let mut edits = access.page_edits(before.as_ref(), &view.connector);
+    // Щелчок по показанной ступени, пока о другой ещё пишут: различий с показанным нет, а просьба есть.
+    let is_again = clicked == Some(level) && before.is_some_and(|own| own.level == level);
+    if is_again && words::row_state(&view.unwritten, &Subject::Step) == words::RowState::Unsettled {
+        edits.push(DoorAction::ChooseStep {
+            connector: view.connector.id.clone(),
+            level,
+        });
+    }
     asked.extend(edits.into_iter().map(ConnectionsAction::Ask));
 }
 
@@ -476,6 +498,8 @@ fn limits(
     access: &mut Access,
     asked: &mut Vec<ConnectionsAction>,
 ) {
+    let shown = access.export;
+    let mut clicked = None;
     row(ui, config, "Export video", |knob| {
         wide(knob, SEGMENTS_WIDTH, |knob| {
             let choices = [
@@ -483,11 +507,20 @@ fn limits(
                 (Decision::Ask, "Ask me"),
                 (Decision::Allow, "Yes"),
             ];
-            segmented(knob, &choices, &mut access.export, config);
+            clicked = segmented(knob, &choices, &mut access.export, config);
         });
     });
+    // Щелчок по показанному, пока строку пишут: `page_edits` различий не увидит.
+    let row = words::row_state(&view.unwritten, &Subject::Right(Right::Export));
+    if clicked == Some(shown) && row == words::RowState::Unsettled {
+        asked.push(ConnectionsAction::Ask(DoorAction::SetRight {
+            connector: view.connector.id.clone(),
+            right: Right::Export,
+            choice: rights::choice_of(shown),
+        }));
+    }
     let about = |right: Right| move |subject: &Subject| *subject == Subject::Right(right);
-    not_saved(ui, config, view, about(Right::Export));
+    marks(ui, config, view, about(Right::Export));
     term(ui, config, view, asked);
     let settings = access.settings;
     if switch(ui, config, words::SEE_SETTINGS, settings.sees()) {
@@ -503,22 +536,22 @@ fn limits(
             false => SettingsAccess::Change,
         };
     }
-    not_saved(ui, config, view, about(Right::ReadSettings));
-    not_saved(ui, config, view, about(Right::ChangeSettings));
+    marks(ui, config, view, about(Right::ReadSettings));
+    marks(ui, config, view, about(Right::ChangeSettings));
     hint(ui, config, words::ABOUT_SETTINGS);
     if switch(ui, config, words::CHANGE_SHELVES, access.shelves.is_yes()) {
         access.shelves = access.shelves.reversed();
     }
-    not_saved(ui, config, view, about(Right::ChangeShelves));
+    marks(ui, config, view, about(Right::ChangeShelves));
     hint(ui, config, words::ABOUT_SHELVES);
     if switch(ui, config, words::OWN_EFFECTS, access.own_effects.is_yes()) {
         access.own_effects = access.own_effects.reversed();
     }
-    not_saved(ui, config, view, about(Right::CompileShaders));
+    marks(ui, config, view, about(Right::CompileShaders));
     if switch(ui, config, words::DOWNLOAD_MODELS, access.models.is_yes()) {
         access.models = access.models.reversed();
     }
-    not_saved(ui, config, view, about(Right::Network));
+    marks(ui, config, view, about(Right::Network));
     hint(ui, config, words::ABOUT_MODELS);
     bounds::files(ui, config, view, asked);
 }
@@ -571,6 +604,13 @@ fn pages(
             });
         });
     }
+    // Добавляемого адреса в списке ещё нет: о нём говорят под списком, чтобы строки не съезжали.
+    marks(
+        ui,
+        config,
+        view,
+        |subject| matches!(subject, Subject::Page(page) if !known.contains(page)),
+    );
 }
 
 fn buttons(
@@ -580,7 +620,7 @@ fn buttons(
     asked: &mut Vec<ConnectionsAction>,
 ) {
     let id = &view.connector.id;
-    not_saved(ui, config, view, |subject| *subject == Subject::Secret);
+    marks(ui, config, view, |subject| *subject == Subject::Secret);
     ui.add_space(4.0);
     ui.horizontal(|line| {
         if button(line, config, "New secret") {
