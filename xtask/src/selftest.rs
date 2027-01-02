@@ -16,7 +16,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Что копируется: код, списки и инвентарь возможностей. Остальная документация и эталоны правилам не нужны.
+/// Что копируется: код, списки и договоры ядра. Договоры берут целиком: с ними сверяют свои слова и проверки самого приложения, и без любого из них оно не соберётся. Остальная документация и эталоны
+/// правилам не нужны.
 const COPIED_FOLDERS: &[&str] = &[
     "src",
     "crates",
@@ -25,11 +26,7 @@ const COPIED_FOLDERS: &[&str] = &[
     "examples",
     ".cargo",
     ".github/workflows",
-    "docs/core/coverage",
-    "docs/core/language.json",
-    "docs/core/protocol.json",
-    "docs/core/program.json",
-    "docs/core/pump.md",
+    "docs/core",
 ];
 const EXCEPTIONS: &str = architecture::ratchet::EXCEPTIONS;
 const IGNORED: &str = architecture::ignored::LIST;
@@ -492,6 +489,72 @@ const CASES: &[Case] = &[
             ),
         ],
         expected: &[],
+    },
+    Case {
+        title: "закрытый канал читают как «новостей пока нет»",
+        changes: &[Change::Append(
+            "src/app/preview.rs",
+            "\nfn probe(news: &Receiver<u8>) -> Option<u8> { news.try_recv().ok() }\n\
+             fn waits(news: &Receiver<u8>, left: Duration) -> bool { news.recv_timeout(left).is_ok() }\n\
+             fn drops(news: &Receiver<u8>) { let _ = news.recv(); }\n",
+        )],
+        expected: &[
+            "новое нарушение: channel | src/app/preview.rs | try_recv",
+            "новое нарушение: channel | src/app/preview.rs | recv_timeout",
+            "новое нарушение: channel | src/app/preview.rs | recv",
+        ],
+    },
+    Case {
+        title: "конец канала назван: не нарушение",
+        changes: &[Change::Append(
+            "src/app/preview.rs",
+            "\nfn probe(news: &Receiver<u8>) -> Option<u8> {\n    match news.try_recv() {\n        \
+             Ok(own) => Some(own),\n        Err(TryRecvError::Empty) => None,\n        \
+             Err(TryRecvError::Disconnected) => Some(0),\n    }\n}\n",
+        )],
+        expected: &[],
+    },
+    Case {
+        title: "ещё одно место, где убирают файл: у нового хозяина, у прежнего и в любом крейте",
+        changes: &[
+            Change::Append(
+                "src/app/template_desk.rs",
+                "\nfn probe(path: &Path) { drop(crate::atomic_file::replace(path, b\"\")); }\n",
+            ),
+            Change::Append(
+                "crates/free-place/src/lib.rs",
+                "\npub fn probe(path: &Path) { drop(std::fs::remove_file(path)); }\n",
+            ),
+            Change::Append(
+                "crates/sheets/src/lib.rs",
+                "\npub fn probe(path: &std::path::Path) { drop(std::fs::write(path, b\"\")); }\n",
+            ),
+        ],
+        expected: &[
+            "новое нарушение: irreversible | src/app/template_desk.rs",
+            "новое нарушение: irreversible | crates/free-place/src/lib.rs | места — стало 9 вместо 8",
+            "новое нарушение: irreversible | crates/sheets/src/lib.rs",
+        ],
+    },
+    Case {
+        title: "у хозяина необратимого шага пропала проверка, где мир меняется перед самым шагом",
+        changes: &[Change::Rename(
+            "crates/free-place/src/lib.rs",
+            "fn what_came_at_the_last_moment_stays()",
+            "fn gone()",
+        )],
+        expected: &[
+            "нет проверки `crates/free-place/src/lib.rs::what_came_at_the_last_moment_stays`",
+        ],
+    },
+    Case {
+        title: "пропала проверка, где мир меняется посреди работы служб",
+        changes: &[Change::Rename(
+            "src/session/works/tests/meddling.rs",
+            "fn a_newer_edit_of_the_same_thing_wins()",
+            "fn gone()",
+        )],
+        expected: &["пропала обязательная проверка `fn a_newer_edit_of_the_same_thing_wins()`"],
     },
     Case {
         title: "удалённая строка списка исключений",

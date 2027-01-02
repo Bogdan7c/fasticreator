@@ -59,7 +59,7 @@ impl craft::Craft for Recalling {
     }
 
     fn trial(&self) -> proof::Trial {
-        proof::Trial::Beside
+        proof::Trial::StandIn
     }
 }
 

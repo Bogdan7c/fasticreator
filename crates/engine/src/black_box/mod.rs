@@ -42,8 +42,16 @@ use papers::Papers;
 use recorder::{
     Correction, FlightRecorder, Folders, FragmentInfo, FragmentState, PinRefused, Ports, Settled,
 };
-use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{Arc, mpsc::TryRecvError},
+    time::Duration,
+};
 use trace::{JobId, Limits, Recorder, Window};
+
+/// Почему отчёта не будет, если поток, который их пишет, упал.
+const LOST_DESK: &str = "the recorder has stopped. Restart the editor to get it back";
 
 /// Что вышло из просьб об отчёте.
 #[derive(Debug)]
@@ -347,7 +355,9 @@ impl BlackBox {
 
     fn ask(&mut self, job: Job) {
         if let Some(live) = &mut self.live {
-            live.is_busy = live.desk.ask(job);
+            // Поток мог и упасть. Просьба всё равно принята, и отказ на неё принесёт `poll`.
+            live.is_busy = true;
+            live.desk.ask(job);
         }
     }
 
@@ -360,7 +370,17 @@ impl BlackBox {
     pub fn poll(&mut self) -> Option<ReportNews> {
         let live = self.live.as_mut()?;
         let mut news = None;
-        while let Ok(answer) = live.desk.answers.try_recv() {
+        loop {
+            let answer = match live.desk.answers.try_recv() {
+                Ok(answer) => answer,
+                Err(TryRecvError::Empty) => return news,
+                // Потока больше нет, и ответа не будет: того, кто ждёт отчёта, нельзя оставить ждать.
+                Err(TryRecvError::Disconnected) => {
+                    let is_awaited = std::mem::take(&mut live.is_busy);
+                    let fell = || ReportRefusal::Failed(LOST_DESK.into());
+                    return news.or_else(|| is_awaited.then(|| ReportNews::Refused(fell(), None)));
+                }
+            };
             let about_report = match answer {
                 Answer::Read(read) => {
                     live.told.extend(read);
@@ -381,7 +401,6 @@ impl BlackBox {
             live.is_busy = false;
             news = Some(about_report);
         }
-        news
     }
 
     /// Экспорт идёт в своём процессе со своим журналом: в общий список его провал заносит редактор.

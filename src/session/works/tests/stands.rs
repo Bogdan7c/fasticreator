@@ -45,7 +45,7 @@ impl craft::Craft for Doubling {
 
     fn trial(&self) -> proof::Trial {
         // Подстава: её саму не проверяют.
-        proof::Trial::Beside
+        proof::Trial::StandIn
     }
 }
 
@@ -101,7 +101,7 @@ impl craft::Craft for Listening {
 
     fn trial(&self) -> proof::Trial {
         // Подстава: её саму не проверяют.
-        proof::Trial::Beside
+        proof::Trial::StandIn
     }
 }
 
@@ -144,7 +144,7 @@ impl craft::Craft for Stumbling {
 
     fn trial(&self) -> proof::Trial {
         // Подстава: её саму не проверяют.
-        proof::Trial::Beside
+        proof::Trial::StandIn
     }
 }
 
@@ -183,7 +183,7 @@ impl craft::Craft for Deaf {
 
     fn trial(&self) -> proof::Trial {
         // Подстава: её саму не проверяют.
-        proof::Trial::Beside
+        proof::Trial::StandIn
     }
 }
 
@@ -236,7 +236,7 @@ impl craft::Craft for Drawing {
 
     fn trial(&self) -> proof::Trial {
         // Подстава: её саму не проверяют.
-        proof::Trial::Beside
+        proof::Trial::StandIn
     }
 }
 
@@ -280,7 +280,7 @@ impl craft::Craft for Pondering {
 
     fn trial(&self) -> proof::Trial {
         // Подстава: её саму не проверяют.
-        proof::Trial::Beside
+        proof::Trial::StandIn
     }
 }
 
@@ -451,7 +451,7 @@ impl craft::Craft for Filing {
 
     fn trial(&self) -> proof::Trial {
         // Подстава: её саму не проверяют.
-        proof::Trial::Beside
+        proof::Trial::StandIn
     }
 }
 
@@ -523,7 +523,7 @@ impl craft::Craft for Teaching {
 
     fn trial(&self) -> proof::Trial {
         // Подстава: её саму не проверяют.
-        proof::Trial::Beside
+        proof::Trial::StandIn
     }
 }
 
@@ -579,7 +579,7 @@ impl craft::Craft for Lingering {
 
     fn trial(&self) -> proof::Trial {
         // Подстава: её саму не проверяют.
-        proof::Trial::Beside
+        proof::Trial::StandIn
     }
 }
 
@@ -636,7 +636,7 @@ impl craft::Craft for Helping {
 
     fn trial(&self) -> proof::Trial {
         // Подстава: её саму не проверяют.
-        proof::Trial::Beside
+        proof::Trial::StandIn
     }
 }
 
@@ -696,7 +696,7 @@ impl craft::Craft for Surveying {
 
     fn trial(&self) -> proof::Trial {
         // Подстава: её саму не проверяют.
-        proof::Trial::Beside
+        proof::Trial::StandIn
     }
 }
 
@@ -870,6 +870,6 @@ impl craft::Craft for Stocking {
 
     fn trial(&self) -> proof::Trial {
         // Подстава: её саму не проверяют.
-        proof::Trial::Beside
+        proof::Trial::StandIn
     }
 }

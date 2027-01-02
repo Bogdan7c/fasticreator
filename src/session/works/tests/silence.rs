@@ -162,7 +162,7 @@ impl craft::Craft for Tidying {
 
     fn trial(&self) -> proof::Trial {
         // Подстава: её саму не проверяют.
-        proof::Trial::Beside
+        proof::Trial::StandIn
     }
 }
 

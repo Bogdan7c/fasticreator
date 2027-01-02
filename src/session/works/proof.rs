@@ -14,7 +14,14 @@
 //! У той, что пишет файлы, сверяют и слова, по которым готовое узнают после падения ([`recipe`](super::recipe)): два разных файла под одними словами — и повтор заказа взял бы чужой.
 //! Документ для этого читают заново, как после перезапуска: версии файлов библиотеки в нём начинаются сначала.
 //!
+//! У той, что правит монтаж, сверяют, сказала ли она, чем рука решает то же самое, что и её итог. А что бывает, когда мир меняется посреди работы, проверяют на живом ряду: [`midst`] и
+//! `tests/meddling`.
+//!
 //! У той, что берётся за дело сама, сверяют и ключи: вход у дела прежний, а ключ стал другим — после каждой правки его заказывали бы заново, и неудачное тоже.
+pub mod halted;
+pub mod midst;
+pub mod rest;
+
 use super::target::Kept;
 use super::{
     craft::{About, Asking, Craft, End, Goods, Inputs, Made, RequestNumber, inputs_of},
@@ -37,11 +44,12 @@ use crate::{
 };
 use document::{
     editor::{Basis, Batch, Rehearsal},
-    project_file::{Variation, Variations, variations},
+    project_file::{Changed, Variation, Variations, changed, variations},
 };
 use kernel::{
     Acted, Asked, Errand, Everywhere, Frozen, Host, JobOrder, NotMade, Opened, ProjectTurn,
 };
+use midst::Midst;
 use protocol::{InputVersions, OperationId, Refusal, Revision, Value, VariantId};
 use serde_json::Map;
 use std::{
@@ -54,8 +62,10 @@ use std::{
 /// На чём проверять службу.
 pub enum Trial {
     On(Box<Stage>),
-    /// До проекта ей дела нет ([`About::Beside`], [`About::BesideOpen`]), и входов у неё не бывает.
-    Beside,
+    /// До проекта ей дела нет ([`About::Beside`], [`About::BesideOpen`]), и входов у неё не бывает. Монтаж здесь — тот, что открыт рядом: его она трогать не вправе.
+    Beside(Box<Stage>),
+    /// Подстава из проверок самого образца. Настоящей службе так ответить нельзя: проверка упадёт.
+    StandIn,
 }
 
 /// Монтаж и просьба о нём. Чем богаче монтаж, тем больше полей сменят: дорожки, клипы, эффекты, маски, которые службе не безразличны, обязаны в нём быть.
@@ -69,6 +79,8 @@ pub struct Stage {
     pub answers: Vec<Knowledge>,
     /// Каких видов входа в монтаже нет.
     pub lacks: BTreeSet<String>,
+    /// Что служба говорит о себе для проверки, где мир меняется посреди работы.
+    pub midst: Midst,
 }
 
 impl Stage {
@@ -88,7 +100,17 @@ impl Stage {
             settings: fake::settings().now(),
             answers: Vec::new(),
             lacks: lacks.map(|kind| (*kind).to_owned()).collect(),
+            midst: Midst::default(),
         }))
+    }
+
+    /// То же для службы, которой до проекта дела нет: рядом открыт обычный монтаж с голосом.
+    pub fn beside(input: Value, change: impl FnOnce(&mut Self)) -> Trial {
+        let Trial::On(mut stage) = Self::of(fake::spoken_film().0, input, []) else {
+            unreachable!("монтаж только что назван");
+        };
+        change(&mut stage);
+        Trial::Beside(stage)
     }
 }
 
@@ -112,10 +134,11 @@ pub fn prove<Own: Craft>(service: &Own) {
     let own = service.described();
     let stage = match service.trial() {
         Trial::On(stage) => stage,
-        Trial::Beside => {
+        Trial::Beside(_) => {
             assert_ne!(own.about, About::Project, "{}: служба о проекте", own.id);
             return;
         }
+        Trial::StandIn => panic!("{}: настоящая служба назвалась подставой", own.id),
     };
     assert_eq!(own.about, About::Project, "{}", own.id);
     let lab = Lab::of(&stage);
@@ -159,13 +182,21 @@ pub fn prove<Own: Craft>(service: &Own) {
             // Это решение человека, и посчитанное ложится вокруг него. Сверять с посчитанным заново нечего: та просьба пришла уже после. Зато само решение обязано уцелеть.
             let decided = worked.keeps(service, &read(variation), known);
             if decided != worked.keeps(service, &read(original), &Knowledge::default()) {
-                let laid = late.as_ref().ok().map(|own| &own.document);
-                let left = laid.and_then(|document| worked.keeps(service, document, known));
-                assert_eq!(
-                    left, decided,
-                    "{}: переписала решение человека: {}",
-                    own.id, variation.field
-                );
+                let (id, field) = (own.id, &variation.field);
+                match &late {
+                    Ok(laid) => {
+                        let left = worked.keeps(service, &laid.document, known);
+                        assert_eq!(left, decided, "{id}: переписала решение человека: {field}");
+                        let films = [read(original), read(variation)];
+                        let undone = worked.undone(service, &films, &laid.document);
+                        assert!(
+                            undone.is_empty(),
+                            "{id}: решение человека ({field}) уцелело, а остальное молча не сделано: {undone:?}"
+                        );
+                    }
+                    // Не сделано ничего, и об этом сказано.
+                    Err(why) => assert!(why.is_some(), "{id}: отказ без причины: {field}"),
+                }
                 continue;
             }
             let again = again.get_or_insert_with(|| lab.works(service, &read(variation), known));
@@ -338,6 +369,8 @@ struct Worked<Own: Craft> {
     inputs: InputVersions,
     /// Служба сказала вслух, что входов у этой работы нет.
     is_free: bool,
+    /// Открывала ли она файл, который назвал заказчик.
+    reads_files: bool,
     made: Result<Made, Refusal>,
 }
 
@@ -447,6 +480,7 @@ impl<'a> Lab<'a> {
             !underway.has_entered_late(),
             "{id}: файл открыли уже после первого черновика, и по словам о готовом его не узнать"
         );
+        let reads_files = underway.has_entered();
         drop(underway);
         let _ = self
             .host
@@ -454,6 +488,7 @@ impl<'a> Lab<'a> {
         Worked {
             inputs: inputs.versions(),
             is_free,
+            reads_files,
             parcel,
             made,
         }
@@ -472,6 +507,29 @@ impl<Own: Craft> Worked<Own> {
 
     fn keeps(&self, service: &Own, document: &Project, knowledge: &Knowledge) -> Option<u64> {
         service.keeps(&self.parcel.errand, document, knowledge)
+    }
+
+    /// Что работа сделала бы без вмешательства, а рядом с решением человека не сделала. `laid` — что вышло из второго монтажа, где он решил по-своему.
+    fn undone(
+        &self,
+        service: &Own,
+        [original, by_hand]: &[Project; 2],
+        laid: &Project,
+    ) -> Vec<String> {
+        let known = Knowledge::default();
+        let usual = self.lay_on(original, &known);
+        let usual = usual.expect("на своём монтаже работа удаётся");
+        let usual = changed(original, &usual.document).unwrap();
+        let now = changed(by_hand, laid).unwrap();
+        // Часть решения — то, от чего отпечаток решения становится другим. А поле, которое само по себе монтажа не меняет, — тень соседнего: при общем масштабе высоту читают из ширины. Спросят с соседнего.
+        let former = self.keeps(service, original, &known);
+        let is_decided = |own: &Changed| {
+            let alone = own.alone_in(original);
+            alone
+                .is_ok_and(|film| film == *original || self.keeps(service, &film, &known) != former)
+        };
+        let undone = rest::undone(&usual, &now, is_decided).into_iter();
+        undone.map(str::to_owned).collect()
     }
 
     /// Написанные файлы: слова о каждом и что внутри.

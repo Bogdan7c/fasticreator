@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     black_box::{
-        ReportDraft, ReportRefusal, SettingFact,
+        ReportDraft, ReportNews, ReportRefusal, SettingFact,
         checking::{check_report, told},
         words,
     },
@@ -306,4 +306,21 @@ fn fingerprints_go_out_with_a_warning_and_never_to_a_program() {
     let by_program = everything(&desk.save(&draft, "by a program"));
     assert!(!by_program.contains("sha256_of_ends"));
     assert!(by_program.contains("700000"), "размер файла пропал");
+}
+
+/// Поток, который пишет отчёты, упал: до просьбы или уже взявшись за неё. Тот, кто ждёт, узнаёт об этом один раз, а не ждёт вечно.
+#[test]
+fn a_report_nobody_will_write_is_refused() {
+    let mut desk = desk();
+    let live = desk.black_box.live.as_mut().unwrap();
+    live.desk = crate::black_box::desk::Desk::fallen();
+    assert!(desk.black_box.poll().is_none(), "ещё не просили");
+    let target = desk.folder.path().join("report");
+    desk.black_box.prepare_report(FragmentId(1), String::new());
+    assert!(desk.black_box.is_busy_with_report());
+    let Some(ReportNews::Refused(ReportRefusal::Failed(_), None)) = desk.black_box.poll() else {
+        panic!("просьба повисла");
+    };
+    assert!(!desk.black_box.is_busy_with_report() && !target.exists());
+    assert!(desk.black_box.poll().is_none(), "сказали дважды");
 }
