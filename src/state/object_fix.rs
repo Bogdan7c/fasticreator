@@ -151,9 +151,9 @@ impl ObjectFixing {
         }
     }
 
-    /// Есть мазки, которые ещё не забрали.
-    pub const fn has_done(&self) -> bool {
-        !self.done.is_empty()
+    /// Есть то, что рука уже сделала, а исполнитель ещё не забрал: мазки или прокрутка ширины кисти.
+    pub fn has_wishes(&self) -> bool {
+        !self.done.is_empty() || self.steps != 0.0
     }
 
     /// Готовые мазки: каждый забирают один раз.

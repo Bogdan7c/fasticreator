@@ -252,6 +252,10 @@ impl<Own: Craft> Craft for Halted<Own> {
         self.own.0.replaces(errand, document, knowledge)
     }
 
+    fn replaced_at_first(&self, errand: &Self::Errand) -> Option<Vec<Replaced>> {
+        self.own.0.replaced_at_first(errand)
+    }
+
     fn keeps(
         &self,
         errand: &Self::Errand,

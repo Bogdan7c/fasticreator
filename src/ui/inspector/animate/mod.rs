@@ -94,7 +94,14 @@ pub(super) fn show(
         icon: IconKind::Plus,
         label: "Add animation",
     };
-    if let Some(button) = section_header_with(ui, config, "Animate", Some(button), availability) {
+    // Добавить можно, пока открыт хоть один клип: запертые пропустят и назовут. Ручки уже стоящих движений по-прежнему
+    // требуют, чтобы были открыты все.
+    let adding = if selection.is_any_editable() {
+        Availability::enabled()
+    } else {
+        availability
+    };
+    if let Some(button) = section_header_with(ui, config, "Animate", Some(button), adding) {
         let names = rows.led(&["motion.add"]);
         deed::leading(ui, names, |_| menu::show(&button, &mut rows, subject));
     }

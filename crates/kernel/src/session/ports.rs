@@ -351,7 +351,7 @@ pub(super) fn not_available(reason: &str) -> Refusal {
 mod tests {
     use super::*;
     use crate::{
-        jobs::{AS_NEW, REPLACED},
+        jobs::{AS_NEW, Inputs, REPLACED, SPARED},
         reasons,
     };
     use protocol::Priority;
@@ -390,6 +390,31 @@ mod tests {
             assert_eq!(reason, Some(reasons::JOB_TARGET_CHANGED));
             assert_ne!(refusal.details["changed"], json!([]));
         }
+    }
+
+    /// Первая оставила бы дорожку, какой она есть, а повтор уже ставит её громкость. Прежнюю он вправе заменить, а поставленную после просьбы — нет, даже если она как у новой дорожки. Сама перемена в
+    /// том, чего работа не тронет, ей не мешает.
+    #[test]
+    fn what_the_first_would_leave_is_remembered_too() {
+        let first = [order(&[(&format!("{SPARED}track:4"), 7)]).versions];
+        let repeat = |print| {
+            let repeat = order(&[("replaced/track:4", print)]);
+            Acted::Ordered(Box::new(repeat)).only_over(&first)
+        };
+        assert!(repeat(7).is_ok());
+        for since in [8, AS_NEW] {
+            let refusal = repeat(since).err().unwrap();
+            assert_eq!(refusal.details["changed"], json!(["track:4"]));
+        }
+        let ordered = order(&[("spared/track:4", 7), ("sound", 1)]);
+        let now = |versions: &[(&str, u64)]| {
+            let versions = &order(versions).versions;
+            let project = None;
+            Inputs::Now { versions, project }.are_still(&ordered)
+        };
+        assert!(now(&[("spared/track:4", 8), ("sound", 1)]));
+        assert!(!now(&[("spared/track:4", 7), ("sound", 2)]));
+        assert!(!now(&[("replaced/track:4", 7), ("sound", 1)]));
     }
 
     /// У заказа из нескольких работ спрос с каждой свой, и одной изменённой хватает, чтобы не взять его весь: берут все или ни одной.

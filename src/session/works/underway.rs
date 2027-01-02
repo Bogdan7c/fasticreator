@@ -524,7 +524,7 @@ impl<'a> Underway<'a> {
     }
 
     /// Вышла новая версия — сверяет входы. Стали другими — велит расчёту остановиться.
-    fn look_at_inputs(&self) {
+    pub(super) fn look_at_inputs(&self) {
         let Some((project, variant)) = self.about else {
             return;
         };

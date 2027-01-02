@@ -2,10 +2,12 @@
 //!
 //! Всё общее — номера, очередь, отмена, доля, падения, приём правки — делает ряд ([`super::row`]). Служба говорит только о своём:
 //! что у неё просят ([`Craft::order`]), от чего зависит результат ([`Craft::inputs`]) и как его получить ([`Craft::make`]).
+pub use super::target::Replaced;
 use super::{
     drafts::{Ready, Replacement},
     recipe::SourceFiles,
     standing::Situation,
+    target::Kept,
     tools::{Chosen, Memory},
     underway::Underway,
 };
@@ -15,10 +17,7 @@ use crate::model::{
     project::{Place, Project},
 };
 use document::editor::{Batch, CommandOutcome};
-use kernel::{
-    AS_NEW, Asked, Frozen, NotMade, Over, REPLACED, Reading, ReadingAsked, Warrant, WhileInHand,
-    reasons,
-};
+use kernel::{Asked, Frozen, NotMade, Over, Reading, ReadingAsked, Warrant, WhileInHand, reasons};
 use model_store::Catalogue;
 use protocol::{
     ActsOn, HistoryEffect, InputVersions, Priority, Refusal, RefusalCode, Revision, Right, Value,
@@ -28,9 +27,12 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Map;
 use std::{
-    hash::{DefaultHasher, Hash, Hasher as _},
+    any::Any,
     path::PathBuf,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 /// Чем занят поток, пока делает работу. Работы одного рода стоят в одной очереди и друг другу мешают, разных — нет: скачивание гигабайта
@@ -137,9 +139,12 @@ pub struct Asking<'a> {
     /// Настройки человека в миг просьбы. Просьба называет числа сама, а отсюда берут то, чего она не назвала. Дальше их везут с работой:
     /// [`Underway::settings`].
     pub settings: &'a Chosen,
+    /// Что службы уже помнят. Посчитать по этому нечего, только спросить.
+    pub memory: &'a Memory,
     /// Которая по счёту эта просьба. Номер выдан в тот миг, когда её приняли: составляют их каждую в своём потоке, и вторая бывает готова раньше первой. Кто решает, чья просьба
     /// последняя, смотрит сюда.
     pub number: RequestNumber,
+    pub(super) kept: &'a Kept,
 }
 
 /// Порядок, в котором просили: у принятой позже номер больше. Счёт один на всю программу.
@@ -153,18 +158,10 @@ impl RequestNumber {
     }
 }
 
-impl<'a> Asking<'a> {
-    pub(super) const fn new(
-        (asked, number): (&'a Asked, RequestNumber),
-        models: &'a Catalogue,
-        settings: &'a Chosen,
-    ) -> Self {
-        Self {
-            asked,
-            models,
-            settings,
-            number,
-        }
+impl Asking<'_> {
+    /// Держит это, пока просьбу помнят. Заказчик, который повторяет сам, помнит её до самого конца; чужая программа ничего не держит, и службе решать, сколько помнить за неё.
+    pub fn keep(&self, own: Arc<dyn Any + Send + Sync>) {
+        self.kept.keep(own);
     }
 
     /// Документ той ветки, о которой просили, каким он был в миг просьбы. По нему и считают: вышедшее позже — уже перемена входа. Служба обо всём
@@ -301,7 +298,7 @@ pub struct Edit {
     pub completes: Option<PriorEdit>,
     /// Что ответить вместе с итогом. Версию ядро допишет само.
     pub told: Told,
-    /// То ли ещё на диске, что проверяли. Зовут перед каждой попыткой сдать: заказчик мог долго вести рукой.
+    /// То ли ещё на диске, что проверяли. Зовут на каждой попытке, когда правка уже готова: заказчик мог долго вести рукой, а готовить её могли и заново.
     pub last_look: LastLook,
     pub commands: Commands,
 }
@@ -431,10 +428,9 @@ impl Inputs {
     }
 
     /// Добавляет к входам то, что работа заменит: [`Craft::replaces`].
-    fn replacing(mut self, replaced: Vec<Replaced>) -> Self {
-        let named = replaced.into_iter();
-        let named = named.map(|own| (format!("{REPLACED}{}", own.name), own.print));
-        self.versions.extend(named);
+    pub(super) fn replacing(mut self, replaced: Vec<Replaced>) -> Self {
+        self.versions
+            .extend(replaced.into_iter().map(Replaced::into_input));
         self
     }
 
@@ -465,36 +461,6 @@ impl Inputs {
 
     pub(super) fn into_parts(self) -> (InputVersions, SourceFiles) {
         (self.versions, self.files)
-    }
-}
-
-/// То, что лежит в документе и что работа заменит своим.
-pub struct Replaced {
-    name: String,
-    print: u64,
-}
-
-impl Replaced {
-    /// `name` увидит заказчик, если это тем временем изменят: «path», «track:4». `now` — всё, что пропадёт, когда ляжет найденное.
-    pub fn of(name: impl Into<String>, now: &impl Hash) -> Self {
-        let mut hasher = DefaultHasher::new();
-        now.hash(&mut hasher);
-        let print = match hasher.finish() {
-            AS_NEW => !AS_NEW,
-            print => print,
-        };
-        Self {
-            name: name.into(),
-            print,
-        }
-    }
-
-    /// То, чего ещё никто не касался, каким оно и появляется в проекте.
-    pub fn as_new(name: impl Into<String>) -> Self {
-        Self {
-            name: name.into(),
-            print: AS_NEW,
-        }
     }
 }
 
@@ -567,6 +533,9 @@ pub trait Craft: Send + Sync + 'static {
     ///
     /// Просьба, которая остаётся в силе ([`Clerk::pursue`](super::Clerk::pursue)), повторяется без человека. Поэтому поправленное, убранное или отменённое после неё повтор не тронет:
     /// `job.target_changed`. Чужая правка рядом ему не мешает. Пусто — работа только добавляет.
+    ///
+    /// Называют здесь ровно то, что заменят: лишнее остановило бы нужное дело зря. Сейчас не заменят, а посчитав заново, могли бы — [`Replaced::spared`]. Отвечать обязано то же место, которое и
+    /// решает, что ставить.
     fn replaces(
         &self,
         errand: &Self::Errand,
@@ -575,6 +544,13 @@ pub trait Craft: Send + Sync + 'static {
     ) -> Vec<Replaced> {
         let _ = (errand, document, knowledge);
         Vec::new()
+    }
+
+    /// Каким было то, что она заменит, когда об этом деле попросили впервые. Просьба бывает продолжением другой, и отсчёт у них один: поправили это, убрали или отменили между ними — продолжать
+    /// нельзя, `job.target_changed`. `None` — просьбы этой службы ничего не продолжают. Повтор той же просьбы сверяют и без этого: [`Clerk::pursue`](super::Clerk::pursue).
+    fn replaced_at_first(&self, errand: &Self::Errand) -> Option<Vec<Replaced>> {
+        let _ = errand;
+        None
     }
 
     /// Отпечаток решения человека, которое работу не отменяет: найденное ложится вокруг него, а само оно остаётся, каким его приняли по ходу дела. Не вход: искать предмет минуты заново из-за

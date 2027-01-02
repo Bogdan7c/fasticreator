@@ -9,6 +9,7 @@ use crate::{
         ids::ClipId,
         media::MediaKind,
         project::{ClipSpec, MediaPlace, NewTrackPlace, Speed, TrackingEdit},
+        sound_care::{RoleChoice, SoundRole},
         time::TimeRange,
     },
     session::services::objects::search::SEARCH,
@@ -133,7 +134,6 @@ fn what_a_hand_has_set_since_is_never_written_over() {
         ("output", -7.0),
         ("track", -12.0),
         ("track", 0.0),
-        ("clip", 40.0),
         ("clip", 0.0),
     ];
     for (what, value) in cases {
@@ -175,6 +175,50 @@ fn what_a_hand_has_set_since_is_never_written_over() {
         assert_eq!(reason(&refusal), "job.target_changed");
         assert_eq!(refusal.details["changed"], json!([changed]));
         assert!(bench.document() == by_hand, "{what}, {value}");
+    }
+}
+
+/// Баланс ставит не всё, что мог бы. В монтаже одна музыка — громкости дорожки он не тронет: класть её не под что, хватает общего выхода. Ровность, которую уже двигали рукой, он оставляет, была
+/// она такой до просьбы или стала после. Поправили это, пока он считал, — ему не помеха: выход он считает уже по новому, а поставленное рукой цело.
+#[test]
+fn what_the_balance_will_not_set_does_not_stop_it() {
+    for (what, before) in [("volume", 0.0), ("evenness", 70.0), ("evenness", 0.0)] {
+        let bench = Bench::new();
+        if what == "volume" {
+            bench.person(EditorCommand::SetTrackState {
+                track: bench.track,
+                state: TrackState::Role(RoleChoice::Chosen(SoundRole::Music)),
+            });
+        } else if before > 0.0 {
+            evens(&bench, before);
+        }
+        let customer = Customer::of(&bench);
+        bench.host.refuse_edits(NoEdits::Ending);
+        let pursued = customer.stands_on(balance::BALANCE, podcast());
+        until("работы", || pursued.is_placed());
+        if what == "volume" {
+            louder(&bench, -12.0);
+        } else {
+            evens(&bench, 40.0);
+        }
+        bench.host.accept_edits(NoEdits::Ending);
+        let end = customer.end_without_a_slip(&pursued);
+        assert!(
+            matches!(end, JobState::Done { .. }),
+            "{what}, {before}: {end:?}"
+        );
+        let document = bench.document();
+        let track = document.track(bench.track).unwrap();
+        if what == "volume" {
+            assert_eq!(track.mix().volume, Volume::from_db(-12.0));
+        } else {
+            let evenness = track.clips()[0].voice_care().evenness();
+            assert!((evenness - 40.0).abs() < 1e-3, "{before}: {evenness}");
+        }
+        // Выход — по нынешнему: попроси об этом сейчас, вышло бы то же.
+        let set = bench.master();
+        bench.ended(bench.orders(bench.owner, balance::BALANCE, podcast()));
+        assert!((bench.master() - set).abs() < 0.2, "{what}, {before}");
     }
 }
 

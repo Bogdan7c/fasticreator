@@ -3,7 +3,7 @@ use super::*;
 use crate::app::{
     aim_desk::tests::{ON_FACE, drop_tile},
     equivalence_tests::start::{CAR, STREET, WORDS, id},
-    object_desk::tests::{click, hover, middle, start_picking},
+    object_desk::tests::{click, hover, middle, start_picking, wait},
 };
 use crate::{
     engine::mask_making::fake::MakingProgress, library::LibraryTab,
@@ -48,6 +48,7 @@ const ON_LABEL: Intent = Intent {
         click_chip(window, WORDS);
         playhead_at_second(window, 2);
         choose_beside(window, "Follows", "Track an object…");
+        window.catch_up();
         let frame = window.harness.get_by_label("Object on the frame").rect();
         window.click_at(frame.center(), PRIMARY, Modifiers::NONE);
         wait_until(window, "предмет найден", |window| {
@@ -129,6 +130,9 @@ const SHOWN: Intent = Intent {
         click_chip(window, STREET);
         playhead_at_second(window, 3);
         start_picking(window);
+        // Кадр под рукой разглядывают, когда плеер на нём постоял.
+        wait(window);
+        // Последнее действие — щелчок по кадру: после него кадров свёрнутое окно не получит.
         let middle = middle(window);
         hover(window, middle);
         click(window, middle, Modifiers::NONE);

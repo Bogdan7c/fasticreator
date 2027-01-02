@@ -52,7 +52,7 @@ const SOLO: Intent = Intent {
     hand: |window, _| {
         // Звуковая дорожка в проекте одна, а подпись кнопки кончается её именем.
         window.harness.get_by_label_contains("Solo ").click();
-        window.settle();
+        window.deliver();
     },
     program: |speaker, start| {
         let input = json!({ "track": start.track_of(start.tone), "solo": true });
@@ -192,6 +192,7 @@ fn pattern_of(start: &Start) -> String {
 
 /// Правый щелчок по имени: меню узора или инструмента.
 fn open_menu(window: &mut Window, name: &str) {
+    window.catch_up();
     window.harness.get_by_label(name).click_secondary();
     window.settle();
 }

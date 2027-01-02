@@ -3,7 +3,7 @@
 use super::proof::halted::Passing;
 use super::{
     craft::{
-        About, Answers, Asking, Craft, Edit, End, Goods, Occupation, Ordered, PriorEdit,
+        About, Answers, Asking, Craft, Edit, End, Goods, Inputs, Occupation, Ordered, PriorEdit,
         SignsOfLife, Telling, Yields, inputs_of,
     },
     drafts::{self, Placed, Ready},
@@ -225,12 +225,18 @@ pub(super) fn compose<Own: Craft>(
     let order = |part, input| {
         let request = Arc::clone(&request);
         let ordered = own.order(input, asking)?;
-        Ok(job_of(
+        let first = own.replaced_at_first(&ordered.errand);
+        let first = first.map(|own| Inputs::default().replacing(own).versions());
+        let job = job_of(
             own,
             ordered,
             Origin::Asked { request, part },
             asking.settings,
-        ))
+        );
+        if let Some(first) = first {
+            job.check_untouched(&first)?;
+        }
+        Ok(job)
     };
     Ok(match own.yields() {
         Yields::One => Acted::Ordered(Box::new(order(0, input)?)),
@@ -442,6 +448,10 @@ impl<Own: Craft> Service for Of<Own> {
             let making = AssertUnwindSafe(|| self.0.make(&parcel.errand, &underway));
             // Слова паники уже в потоке ошибок.
             let made = catch_unwind(making).unwrap_or_else(|_| Err(crashed()));
+            if made.is_err() {
+                // Вход успел стать другим, а служба споткнулась о прежний: отказ был бы о том, чего уже нет, и повторять просьбу никто не стал бы.
+                underway.look_at_inputs();
+            }
             let is_for_good = underway.is_for_good();
             (made, underway.is_outdated() && !is_for_good, is_for_good)
         };
@@ -581,11 +591,6 @@ impl<Own: Craft> Of<Own> {
         parcel: &Parcel<Own::Errand>,
         edit: &Edit,
     ) -> Finished {
-        // Дальше диска нет, а подменить файл могли, пока его проверяли или пока ждали руки.
-        if let Err(refusal) = (edit.last_look)() {
-            let ordered = run.versions().clone();
-            return Finished::Settled(host.finish_job(run, Outcome::Failed(refusal), &ordered));
-        }
         let inputs = |document: &Project, knowledge: &Knowledge| {
             inputs_of(&self.0, &parcel.errand, (document, knowledge)).versions()
         };
@@ -605,6 +610,7 @@ impl<Own: Craft> Of<Own> {
                 told: &*edit.told,
                 inputs: &inputs,
                 commands: &*edit.commands,
+                last_look: &*edit.last_look,
             },
         )
     }

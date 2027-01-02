@@ -163,7 +163,14 @@ pub(crate) fn show(
     let (tab, reset_look) = tabs::pinned(ui, |ui| {
         let tab = reveal.map(|(target, _)| InspectorTab::of_effects(target));
         let tab = tabs::choose(ui, config, selection, tab);
-        (tab, selection_summary(ui, config, selection))
+        let reset = selection_summary(ui, config, selection);
+        // Пока разговор об эффектах сужен до одного клипа, о замке судят по его дорожке.
+        let narrowed = tab
+            .target()
+            .filter(|_| tab != InspectorTab::Video)
+            .and_then(|target| selection.part(target).narrowed());
+        lock_notice(ui, config, narrowed.as_ref().unwrap_or(selection));
+        (tab, reset)
     });
     // Новый scope — ключ защиты от stale number/text draft после смены одного selection на другой.
     let scope = ("inspector-selection", selection.scope_key());
@@ -176,11 +183,7 @@ pub(crate) fn show(
                 selection,
                 context,
                 panels: &panels,
-                availability: if selection.is_editable() {
-                    Availability::enabled()
-                } else {
-                    Availability::disabled(TRACK_LOCKED_REASON)
-                },
+                availability: availability_of(selection),
                 revealed: reveal.map(|(_, effect)| effect),
             };
             let speed = match tab {
@@ -384,8 +387,9 @@ impl ShownTab<'_> {
         if let Some(clip) = narrowed.as_ref().and_then(InspectorSelection::single_clip) {
             narrowed_row::show(ui, config, clip, part.len(), edits);
         }
+        let availability = narrowed.as_ref().map_or(self.availability, availability_of);
         let part = narrowed.as_ref().unwrap_or(part);
-        creative::show_effect_stack(ui, config, part, tools, revealed, self.availability, edits);
+        creative::show_effect_stack(ui, config, part, tools, revealed, availability, edits);
     }
 
     /// Переходы, нарастания и скорость.
@@ -459,6 +463,7 @@ fn outcome(edits: Edits, speed: Option<EditorCommand>) -> InspectorOutcome {
         track,
         effect,
         effect_list,
+        spread,
         preset,
         preview,
         shows_effect_tiles,
@@ -498,6 +503,7 @@ fn outcome(edits: Edits, speed: Option<EditorCommand>) -> InspectorOutcome {
         track,
         effect,
         effect_list,
+        spread,
         preset,
         preview,
         shows_effect_tiles,
@@ -615,10 +621,22 @@ fn selection_summary(
         line.with_layout(Layout::left_to_right(Align::Center), |rest| rest.add(name));
         reset
     });
+    line.inner
+}
+
+/// Почему ручки серые: под выделением есть запертая дорожка.
+fn lock_notice(ui: &mut Ui, config: &AppConfig, selection: &InspectorSelection<'_>) {
     if !selection.is_editable() {
         ui.colored_label(config.theme.text_secondary, TRACK_LOCKED_REASON);
     }
-    line.inner
+}
+
+fn availability_of(selection: &InspectorSelection<'_>) -> Availability {
+    if selection.is_editable() {
+        Availability::enabled()
+    } else {
+        Availability::disabled(TRACK_LOCKED_REASON)
+    }
 }
 
 /// Секция transform: reset меняет только scale/position/rotation, без audio и speed.

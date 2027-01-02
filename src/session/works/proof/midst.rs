@@ -23,7 +23,7 @@ use document::{
     editor::Rehearsal,
     project_file::{Changed, How, changed, relocated},
 };
-use kernel::replaced_among;
+use kernel::target_among;
 use protocol::InputVersions;
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
@@ -273,7 +273,7 @@ fn nudge_of<Own: Craft>(
             && from
                 .iter()
                 .zip(to)
-                .all(|(from, to)| replaced_among(from) == replaced_among(to))
+                .all(|(from, to)| target_among(from) == target_among(to))
     };
     nudges(film).into_iter().find(|nudge| {
         let (place, edit) = nudge(0);

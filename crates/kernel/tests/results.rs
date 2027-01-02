@@ -20,6 +20,7 @@ use document::{
         keyframe::StyleParameter,
         knowledge::Knowledge,
         project::{Place as Address, Project},
+        time::Time,
     },
 };
 use kernel::*;
@@ -127,6 +128,7 @@ fn finish_with(
     desk.host.finish_job_editing(
         run,
         &JobEdit {
+            last_look: &|| Ok(()),
             kept: KeptInHistory::Step,
             place: Address::MAIN,
             while_in_hand,
@@ -444,6 +446,7 @@ fn a_result_may_complete_the_edit_it_belongs_to() {
         let finished = desk.host.finish_job_editing(
             run,
             &JobEdit {
+                last_look: &|| Ok(()),
                 kept: KeptInHistory::Step,
                 place: Address::MAIN,
                 while_in_hand: WhileInHand::GoesBeside,
@@ -486,6 +489,7 @@ fn a_fact_about_the_world_leaves_no_step_to_undo() {
     let finished = desk.host.finish_job_editing(
         run,
         &JobEdit {
+            last_look: &|| Ok(()),
             kept: KeptInHistory::Nothing,
             place: Address::MAIN,
             while_in_hand: WhileInHand::GoesBeside,
@@ -575,6 +579,7 @@ fn a_result_does_not_join_an_acceptance() {
         let finished = desk.host.finish_job_editing(
             start(&desk),
             &JobEdit {
+                last_look: &|| Ok(()),
                 kept: KeptInHistory::Step,
                 place: Address::MAIN,
                 while_in_hand: WhileInHand::GoesBeside,
@@ -751,6 +756,7 @@ fn answers_between_the_two_locks_are_an_input_too() {
         let finished = desk.host.finish_job_editing(
             run,
             &JobEdit {
+                last_look: &|| Ok(()),
                 kept: KeptInHistory::Step,
                 place: Address::MAIN,
                 while_in_hand: WhileInHand::Waits,
@@ -764,6 +770,52 @@ fn answers_between_the_two_locks_are_an_input_too() {
         assert_eq!(settled(finished), expected);
         let is_dimmed = opacity(&desk) == DIMMED as f32;
         assert_eq!(is_dimmed, expected == Settled::Accepted);
+    }
+}
+
+/// Правка готова, но рядом успели поправить монтаж, и готовят её заново. Пока готовили, файл подменили: смотрят на него на каждой попытке, и прочитанное раньше не ложится. Не подменили — ложится.
+#[test]
+fn the_disk_is_looked_at_on_every_try() {
+    for is_swapped in [false, true] {
+        let (desk, cut) = desk();
+        let ann = desk.editor("ann");
+        order(&ann, "dim", json!({}));
+        let run = start(&desk);
+        let clip = first_clip(&desk.document());
+        let looks = std::cell::Cell::new(0);
+        let (session, link) = (ann.session.clone(), ann.link);
+        // Сначала сессия смотрит на работу, а второй вход — выпуск: к нему правка уже готова.
+        cut.before_entry(2, move || {
+            let beside = EditorCommand::AddMarker { at: Time::ZERO };
+            session.apply(link, Address::MAIN, beside).unwrap();
+        });
+        let finished = desk.host.finish_job_editing(
+            run,
+            &JobEdit {
+                last_look: &|| {
+                    looks.set(looks.get() + 1);
+                    let is_same = !is_swapped || looks.get() == 1;
+                    let changed = Refusal::new(RefusalCode::NotAllowedHere);
+                    is_same.then_some(()).ok_or(changed)
+                },
+                kept: KeptInHistory::Step,
+                place: Address::MAIN,
+                while_in_hand: WhileInHand::Waits,
+                completes: None,
+                told: &|_| Map::new(),
+                inputs: &|document: &Project, _: &Knowledge| opacity_of(document, clip),
+                commands: &|batch: &mut Batch| Ok(batch.take(dimmed(clip)).map(drop)?),
+            },
+        );
+        assert!(cut.has_happened());
+        assert_eq!(looks.get(), 2);
+        let expected = if is_swapped {
+            Settled::Failed
+        } else {
+            Settled::Accepted
+        };
+        assert_eq!(settled(finished), expected);
+        assert_eq!(opacity(&desk) == DIMMED as f32, !is_swapped);
     }
 }
 

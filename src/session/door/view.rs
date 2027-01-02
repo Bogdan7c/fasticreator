@@ -6,12 +6,12 @@ use super::{
     seconds_since_1970,
 };
 use channel::{TurnedAway, Way};
-use kernel::{FolderProblem, Ruling};
+use kernel::{DiskFiles, FolderProblem, RealPath, Rights, Ruling};
 use protocol::{
     ClientId, ClientName, ConnectorId, Participant, Question, RefusalNote, Request, RequestId,
     RuledRight, ServerMessage,
 };
-use std::{collections::BTreeMap, time::SystemTime};
+use std::{collections::BTreeMap, path::Path, time::SystemTime};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct DoorView {
@@ -53,6 +53,8 @@ pub struct ConnectorView {
     pub role: Option<String>,
     /// Ответ ядра по каждому праву: без решений об отдельных подключениях.
     pub rulings: Vec<Ruling>,
+    /// Папки программы, в которых ей сейчас нельзя ни читать, ни писать: остальные открыты хоть чем-то.
+    pub closed_folders: Vec<String>,
     /// Чем урезаны новые подключения: тем же, чем урезали какое-то из нынешних.
     pub newcomers: Vec<RuledRight>,
     /// Папки из прав, которые не прочитались: разрешение на них не действует.
@@ -126,6 +128,7 @@ impl DoorDesk {
                 access: Access::read(&roles::own(&connector)),
                 role: roles::worn(&connector, &roles).map(|role| role.name.clone()),
                 problems: rights.problems().to_vec(),
+                closed_folders: self.closed_folders(&rights, &connector.folders),
                 rulings: self.host.rulings(id, rights),
                 newcomers: newcomers.unwrap_or_default(),
                 clients: clients.remove(id).unwrap_or_default(),
@@ -205,6 +208,26 @@ impl DoorDesk {
             }
             _ => Default::default(),
         }
+    }
+
+    /// Какие из папок программы закрыты целиком. Пути читают с диска здесь, до замка ядра; непрочитанная папка тоже закрыта.
+    fn closed_folders(&self, rights: &Rights, folders: &[String]) -> Vec<String> {
+        let found: Vec<(&String, RealPath)> = folders
+            .iter()
+            .filter_map(|folder| {
+                let real = RealPath::find(&DiskFiles, Path::new(folder));
+                real.ok().map(|real| (folder, real))
+            })
+            .collect();
+        let paths: Vec<RealPath> = found.iter().map(|(_, real)| real.clone()).collect();
+        let is_open = self.host.open_folders(rights.clone(), &paths);
+        let opened: Vec<&String> = found
+            .iter()
+            .zip(is_open)
+            .filter_map(|((folder, _), is_open)| is_open.then_some(*folder))
+            .collect();
+        let closed = folders.iter().filter(|folder| !opened.contains(folder));
+        closed.cloned().collect()
     }
 
     fn client_rulings(&self, client: ClientId) -> Vec<Ruling> {
