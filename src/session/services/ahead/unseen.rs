@@ -260,18 +260,24 @@ impl Look {
         let known = &underway.tools().ahead.known;
         let shelves = underway.tools().workshop.shelves()?;
         let shelves = shelves.improving(settings.looks);
-        let mut is_overtaken = false;
+        // Проект сменили — рассказывать не о чем, и это не отказ.
+        let mut outcome = Ok(Made::told(Map::new()));
         // Раньше замка проекта: окно берёт их в том же порядке.
         let _showing = known.showing();
         known.hears_of(underway.project(), |known| {
             let Some(style) = known.writes_with(&settings.ahead) else {
+                // Молча кончить нельзя: планы так и говорили бы о прежнем, а чего ждать, не сказал бы никто.
+                outcome = Err(Refusal::new(RefusalCode::Failed).because(reasons::CARD_NOT_OPENED));
                 return;
             };
             // Пока собирали, окно могло вернуться и показать монтаж само.
             let last = known.frames.last_shown().map(|(last, _)| last);
             let has_come_back = last != Some(self.after);
             if has_come_back || underway.should_stop() || !self.about.is_unseen(known) {
-                is_overtaken = self.about.is_unseen(known);
+                if self.about.is_unseen(known) {
+                    // Показали что-то другое, а этого планы так и не видели. Нужен ли он ещё, решат заново.
+                    outcome = Err(Refusal::new(RefusalCode::Busy));
+                }
                 return;
             }
             known.proxies.seek(Some(&montage), &settings.proxies);
@@ -290,11 +296,7 @@ impl Look {
             known.frames.seek(Some(on_screen), &settings.ahead, style);
             known.preparing.has_shown(self.about.answers.clone());
         });
-        if is_overtaken {
-            // Показали что-то другое, а этого планы так и не видели. Нужен ли он ещё, решат заново.
-            return Err(Refusal::new(RefusalCode::Busy));
-        }
-        Ok(Made::told(Map::new()))
+        outcome
     }
 }
 
