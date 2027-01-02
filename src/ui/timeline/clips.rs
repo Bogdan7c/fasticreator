@@ -370,7 +370,7 @@ pub fn show_clips(
         }
         fine_trim::show_cursor(&ctx, state, clip, hit, &response);
         open_menu(&ctx, state, clip, &response, actions);
-        onward.is_about(ui, [protocol::ObjectId::Clip(clip.id().value())]);
+        onward.belongs_to(ui, [protocol::ObjectId::Clip(clip.id().value())]);
     }
 }
 

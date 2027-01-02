@@ -324,7 +324,7 @@ fn show_masks(
                 ui.add_space(6.0);
             }
         });
-        onward.is_about(ui, [protocol::ObjectId::Mask(mask.id().value())]);
+        onward.belongs_to(ui, [protocol::ObjectId::Mask(mask.id().value())]);
         if is_open && just_opened(ui, mask.id()) {
             shown.response.scroll_to_me(None);
         }

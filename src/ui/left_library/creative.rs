@@ -260,7 +260,7 @@ fn show_group(
                 }
                 (None, _) => effect.map(|own| own.as_str().to_owned()),
             };
-            onward.is_about(row, iter::once_with(named).flatten());
+            onward.belongs_to(row, iter::once_with(named).flatten());
             tile.on_hover_ui(|tip| {
                 if let Some(effect) = effect.and_then(|id| state.effects.effect(id)) {
                     tip.label(effect.about());

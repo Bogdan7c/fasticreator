@@ -62,6 +62,11 @@ impl Control {
         format!("{:?} «{}»", self.role, self.label)
     }
 
+    /// Лежат ли они в одном слое: в самой панели или в одном и том же меню.
+    pub(super) fn is_beside(&self, other: &Self) -> bool {
+        self.layer == other.layer
+    }
+
     /// Под каким именем помнят, где оно стоит и что открывает.
     pub(super) fn kind(&self) -> Kind {
         (self.plain(), self.deeds.clone())

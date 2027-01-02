@@ -313,7 +313,7 @@ pub fn show(
         },
         config,
     ));
-    onward.is_about(ui, chosen_or_shown(state));
+    onward.belongs_to(ui, chosen_or_shown(state));
     let (path_area, ends_area) = sections
         .path
         .split_top_bottom_at_y(sections.path.bottom() - ends_height);
@@ -346,7 +346,7 @@ pub fn show(
         config,
         document,
     ));
-    onward.is_about(ui, chosen_or_shown(state));
+    onward.belongs_to(ui, chosen_or_shown(state));
     // Прокручиваемые дорожки: заголовки, клипы, линия плейхеда и действия пользователя.
     actions.extend(tracks::show(
         ui,
@@ -399,7 +399,7 @@ pub fn show(
         document,
         &mut actions,
     );
-    onward.is_about(ui, chosen_or_shown(state));
+    onward.belongs_to(ui, chosen_or_shown(state));
     // Полоса горизонтальной прокрутки: своё окно времени вместо встроенной прокрутки.
     scrollbar::show(
         ui,

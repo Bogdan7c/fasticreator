@@ -137,7 +137,7 @@ impl<K: Copy + PartialEq + Hash + Debug> ChipsBar<'_, K> {
             BarPlace::Header { room } => self.show_in_header(ui, room, add),
             BarPlace::Menu => self.show_in_menu(ui, add),
         };
-        onward.is_about(ui, &self.whose);
+        onward.belongs_to(ui, &self.whose);
         events
     }
 
@@ -267,7 +267,7 @@ impl<K: Copy + PartialEq + Hash + Debug> ChipsBar<'_, K> {
                 } else {
                     None
                 };
-                onward.is_about(menu, &chip.address);
+                onward.belongs_to(menu, &chip.address);
                 if let Some(event) = event {
                     events.push(event);
                     menu.close();

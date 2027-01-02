@@ -1,6 +1,9 @@
 //! Списки исключений: имя, табуляция, причина. Причину читает человек, а имя — проверка. Звёздочка в имени стоит вместо любых слов: у каждой ручки своя кнопка связи, а причина
 //! у всех одна.
-use std::collections::BTreeMap;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    process::Command,
+};
 
 pub(super) struct Listed(BTreeMap<String, String>);
 
@@ -37,6 +40,43 @@ impl Listed {
     pub(super) fn keys(&self) -> impl Iterator<Item = &String> {
         self.0.keys()
     }
+}
+
+/// Все списки, где причиной бывает имя другой проверки.
+const LISTS: [(&str, &str); 10] = [
+    ("elsewhere.txt", include_str!("elsewhere.txt")),
+    ("keys.txt", include_str!("keys.txt")),
+    ("no_control.txt", include_str!("no_control.txt")),
+    ("other_subject.txt", include_str!("other_subject.txt")),
+    ("out_of_reach.txt", include_str!("out_of_reach.txt")),
+    ("quiet_refusals.txt", include_str!("quiet_refusals.txt")),
+    ("second_unproven.txt", include_str!("second_unproven.txt")),
+    ("self_unproven.txt", include_str!("self_unproven.txt")),
+    ("spare_unproven.txt", include_str!("spare_unproven.txt")),
+    ("unproven.txt", include_str!("unproven.txt")),
+];
+
+/// «Это доказывает другая проверка» — пустые слова, когда её переименовали или убрали.
+#[test]
+fn a_check_named_in_a_reason_exists() {
+    let own = std::env::current_exe().unwrap();
+    let listed = Command::new(own).arg("--list").output().unwrap();
+    let listed = String::from_utf8(listed.stdout).unwrap();
+    let checks: BTreeSet<&str> = listed
+        .lines()
+        .filter_map(|line| line.strip_suffix(": test"))
+        .collect();
+    let mut missing = Vec::new();
+    for (file, text) in LISTS {
+        for (name, reason) in Listed::of(text).rows() {
+            let words = reason.split(|letter: char| letter.is_whitespace() || letter == ';');
+            let named = words.map(|word| word.trim_end_matches([',', '.', ':']));
+            let named = named.filter(|word| word.starts_with("app::"));
+            let gone = named.filter(|check| !checks.contains(check));
+            missing.extend(gone.map(|check| format!("{file}: {name}: нет проверки {check}")));
+        }
+    }
+    assert!(missing.is_empty(), "{}", missing.join("\n"));
 }
 
 /// Подходит ли имя под строку со звёздочкой.

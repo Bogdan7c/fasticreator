@@ -312,7 +312,7 @@ fn library_body(
         _ => deed::ONE_OF_THEM,
     };
     let who = iter::once_with(|| who.to_owned());
-    onward.is_about(ui, who.chain(chosen_or_shown(state)));
+    onward.belongs_to(ui, who.chain(chosen_or_shown(state)));
     if let Some(catalogue) = catalogue {
         if let Some(chosen) = catalogue.chosen {
             state.see(LastChoice::Card(chosen));
@@ -462,7 +462,7 @@ fn library_body(
                         // Клик по карточке выбирает её: адрес устойчив к смене фильтра.
                         let wishes = &state.library.proxy_wishes;
                         source_menu::show(&card, *key, file, document, wishes, config, actions);
-                        onward.is_about(row, key.named());
+                        onward.belongs_to(row, key.named());
                         if card.was_double_clicked()
                             && let Some(compound) = entry.compound()
                         {

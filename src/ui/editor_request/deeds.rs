@@ -79,6 +79,8 @@ impl EditorActionRequest {
             Self::TogglePlayback => TransportAction::TogglePlayback.leads_to(),
             Self::Shuttle(direction) => TransportAction::Shuttle(direction).leads_to(),
             Self::Range(RangeEdit::Play) => &["player.play"],
+            // Курсор встаёт в начало проверяемого. Кадры для него закажет уже показ, и заказ этот не правка человека.
+            Self::CheckOriginals => TransportAction::GoToStart.leads_to(),
             Self::GoToEdit(_)
             | Self::GoToStart
             | Self::GoToEnd
@@ -106,7 +108,6 @@ impl EditorActionRequest {
                 | RangeEdit::AroundClip
                 | RangeEdit::Clear,
             )
-            | Self::CheckOriginals
             | Self::ZoomIn
             | Self::ZoomOut
             | Self::ZoomToFit => &[],

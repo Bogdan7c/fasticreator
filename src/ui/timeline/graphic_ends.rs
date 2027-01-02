@@ -90,5 +90,5 @@ pub(super) fn show(
     let command = |ends| EditorCommand::Compound(CompoundEdit::SetEnds { compound, ends });
     let onward = Onward::from_here(ui);
     marks.show(ui, area, area.center().y, command, actions);
-    onward.is_about(ui, [protocol::ObjectId::Compound(compound.value())]);
+    onward.belongs_to(ui, [protocol::ObjectId::Compound(compound.value())]);
 }

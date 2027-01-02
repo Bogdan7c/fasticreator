@@ -175,7 +175,7 @@ pub fn about<One: Display, Drawn>(
 ) -> Drawn {
     let onward = Onward::from_here(ui);
     let drawn = draw(ui);
-    onward.is_about(ui, whom);
+    onward.belongs_to(ui, whom);
     drawn
 }
 
@@ -218,7 +218,7 @@ impl Onward {
     }
 
     /// Нарисованное с тех пор — об этих.
-    pub fn is_about<One: Display>(self, ui: &Ui, whom: impl IntoIterator<Item = One>) {
+    pub fn belongs_to<One: Display>(self, ui: &Ui, whom: impl IntoIterator<Item = One>) {
         // Никто не слушает — и спрашивать, о ком, незачем.
         if self.0.is_some() {
             let circle = together(whom);

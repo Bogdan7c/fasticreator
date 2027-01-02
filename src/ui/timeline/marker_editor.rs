@@ -156,7 +156,7 @@ pub fn show(
                 });
             });
         });
-    onward.is_about(ui, [protocol::ObjectId::Marker(marker_id.value())]);
+    onward.belongs_to(ui, [protocol::ObjectId::Marker(marker_id.value())]);
     // Подтверждение ввода отправляет команду переименования.
     if committed {
         // Команда несёт новое имя: пустая строка стирает подпись.

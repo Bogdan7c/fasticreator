@@ -335,7 +335,9 @@ pub fn show(
                 state.compare.toggle();
             }
             let is_checking = Selection::of(state.originals.is_some());
-            let original = toggle_button(right, ORIGINAL, is_checking, config).on_hover_text(
+            let original = toggle_button(right, ORIGINAL, is_checking, config);
+            let original = original.leads_to(EditorActionRequest::CheckOriginals.leads_to());
+            let original = original.on_hover_text(
                 "Show the range, the selected clip or this moment as export will render it: \
                  from the original files, at full size",
             );

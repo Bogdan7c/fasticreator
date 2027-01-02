@@ -68,7 +68,7 @@ enum Outcome {
     Nothing,
     Changed,
     /// Открылось то, на что ещё не нажимали.
-    Opened(Step, Vec<Control>),
+    Opened(Box<Step>, Vec<Control>),
 }
 
 /// Окно в начале пути и то, по чему видно, что оно снова там.
@@ -270,7 +270,7 @@ impl<'a> Explorer<'a> {
             let opened = self.press(state, way, step(PointerButton::Primary));
             for outcome in [menu, opened] {
                 if let Outcome::Opened(step, new) = outcome {
-                    deeper.push((step, new));
+                    deeper.push((*step, new));
                 }
             }
         }
@@ -391,7 +391,7 @@ impl<'a> Explorer<'a> {
             }
         }
         let outcome = if is_open {
-            Outcome::Opened(step.clone(), new)
+            Outcome::Opened(Box::new(step.clone()), new)
         } else if has_changed || !proof.is_empty() {
             Outcome::Changed
         } else {

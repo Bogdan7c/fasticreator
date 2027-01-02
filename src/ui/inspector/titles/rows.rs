@@ -215,7 +215,7 @@ impl TitleRows<'_, '_> {
         {
             picked = Some(usual);
         }
-        onward.is_about(ui, [word_of(ink)]);
+        onward.belongs_to(ui, [word_of(ink)]);
         if let Some(color) = picked {
             self.apply(TextEdit::Ink { ink, color });
         }

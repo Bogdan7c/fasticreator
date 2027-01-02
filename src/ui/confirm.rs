@@ -576,7 +576,7 @@ fn ask<Answer: Answers>(
             });
         });
     });
-    onward.is_about(ui, [deed::QUESTION]);
+    onward.belongs_to(ui, [deed::QUESTION]);
     if modal.should_close() && answer.is_none() {
         answer = Some(dismissed);
     }

@@ -122,7 +122,7 @@ pub(super) struct Found {
     pub(super) met: BTreeSet<Kind>,
     /// В каких панелях видели каждое управление.
     stands: BTreeMap<Kind, BTreeSet<String>>,
-    /// Что открывается нажатием, не уходя из панели. Открывают такое меню в одном-двух местах, а стоит оно и в остальных.
+    /// Что лежит в меню и окошках, которые открывает нажатие. Открывают такое меню в одном-двух местах, а стоит оно и в остальных.
     inside: BTreeMap<Kind, BTreeSet<Kind>>,
     /// Имена управлений, которые видны сразу, без единого нажатия.
     pub(super) at_once: BTreeSet<String>,
@@ -192,13 +192,15 @@ impl Found {
 
     /// Нажатие на `opener` открыло `new`.
     pub(super) fn open(&mut self, opener: &Control, new: &[Control]) {
-        let same = new.iter().filter(|own| own.panel == opener.panel);
+        // Раскрытый раздел и сменившаяся страница — это уже не меню: в другой панели та же кнопка покажет своё.
+        let is_in_menu = |own: &&Control| own.panel == opener.panel && !own.is_beside(opener);
+        let same = new.iter().filter(is_in_menu);
         let inside = self.inside.entry(opener.kind()).or_default();
         inside.extend(same.map(Control::kind));
     }
 
-    /// В каких панелях бывают управления каждого имени: и те, что видели, и те, что лежат в таком же меню другой панели.
-    pub(super) fn panels(&self) -> BTreeMap<String, BTreeSet<String>> {
+    /// В каких панелях бывают управления каждого имени и чем это видно: и те, что стоят на экране, и те, что лежат в таком же меню другой панели.
+    pub(super) fn panels(&self) -> BTreeMap<String, BTreeMap<String, String>> {
         let mut stands = self.stands.clone();
         loop {
             let before = stands.clone();
@@ -213,10 +215,13 @@ impl Found {
                 break;
             }
         }
-        let mut by_name: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-        for ((_, names), panels) in stands {
+        let mut by_name: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+        for ((told, names), panels) in &stands {
             for name in names {
-                by_name.entry(name).or_default().extend(panels.clone());
+                let known = by_name.entry(name.clone()).or_default();
+                for panel in panels {
+                    known.entry(panel.clone()).or_insert_with(|| told.clone());
+                }
             }
         }
         by_name

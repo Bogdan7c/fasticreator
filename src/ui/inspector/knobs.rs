@@ -310,7 +310,7 @@ pub(super) fn show_knob(ui: &mut Ui, panel: &KnobPanel<'_>, knob: &Knob, edits: 
         );
     }
     // Подписи двух ручек бывают одинаковы, а постоянное имя у каждой своё.
-    onward.is_about(ui, [key.as_str()]);
+    onward.belongs_to(ui, [key.as_str()]);
 }
 
 /// Ведёт ли ручку другая: тогда место перед названием занимает цепочка.

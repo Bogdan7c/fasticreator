@@ -163,8 +163,8 @@ fn ask_name(ui: &mut Ui, config: &AppConfig, naming: &mut Naming, usual: &str) -
             is_dropped = labelled_button(line, None, "Cancel", look, cancel, config).clicked();
         });
     });
-    onward.is_about(ui, whom);
-    in_question.is_about(ui, [deed::QUESTION]);
+    onward.belongs_to(ui, whom);
+    in_question.belongs_to(ui, [deed::QUESTION]);
     if is_done {
         let name = naming.text.trim().to_owned();
         return NameAnswer::Given(match naming.of {

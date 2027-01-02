@@ -223,16 +223,20 @@ fn the_panels_of_every_deed_are_known() {
     let on_screen = FOUND.panels();
     let names: BTreeSet<String> = told.keys().chain(on_screen.keys()).cloned().collect();
     let names: BTreeSet<String> = names.into_iter().chain(doing_names()).collect();
+    let nowhere = (BTreeSet::new(), BTreeMap::new());
     let wrong = names.into_iter().filter_map(|name| {
-        let (told, seen) = (told.get(&name), on_screen.get(&name));
-        let is_right = match (told, seen) {
-            (Some(told), Some(seen)) if FOUND.at_once.contains(&name) => told == seen,
-            (Some(told), Some(seen)) => seen.is_subset(told),
-            (None, Some(_)) => false,
-            (Some(_), None) => elsewhere.contains(&name),
-            (None, None) => absent.has(&name),
+        let told = told.get(&name).unwrap_or(&nowhere.0);
+        let seen = on_screen.get(&name).unwrap_or(&nowhere.1);
+        let new = seen.iter().filter(|(panel, _)| !told.contains(*panel));
+        let new: Vec<String> = new.map(|(panel, who)| format!("{panel} ({who})")).collect();
+        let gone: Vec<&String> = told.iter().filter(|own| !seen.contains_key(*own)).collect();
+        let is_right = match (told.is_empty(), seen.is_empty()) {
+            (false, false) => new.is_empty() && (gone.is_empty() || !FOUND.at_once.contains(&name)),
+            (false, true) => elsewhere.contains(&name),
+            (true, false) => false,
+            (true, true) => absent.has(&name),
         };
-        (!is_right).then(|| format!("{name}: в таблице {told:?}, а на экране {seen:?}"))
+        (!is_right).then(|| format!("{name}: не названо {new:?}, не видно {gone:?}"))
     });
     let wrong: Vec<String> = wrong.collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
