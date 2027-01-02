@@ -29,7 +29,8 @@ jobs:
   fast:
     name: fast (формат, правила архитектуры, проверка проверок)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Самопроверка ломает правила по одному и каждый раз собирает: девять десятков поломок в двадцать минут не укладываются.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - name: Установить Rust из rust-toolchain.toml

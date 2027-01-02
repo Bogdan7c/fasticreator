@@ -249,7 +249,12 @@ fn a_second_run_cannot_start_beside_the_first() {
             .contains("другой прогон")
     );
     drop(first);
-    assert!(lock(&path).is_ok());
+    // Соседние проверки запускают программы, и каждая, пока не началась сама, миг держит копию всех открытых файлов: замок уходит вместе с ней.
+    let patience = Instant::now() + Duration::from_secs(10);
+    while let Err(why) = lock(&path) {
+        assert!(Instant::now() < patience, "{why}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 fn binary(root: &str, folder: &str, target: &str, is_unit_test: bool, tests: &[&str]) -> Binary {
