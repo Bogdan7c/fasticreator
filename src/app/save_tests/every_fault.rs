@@ -11,7 +11,7 @@
 //! - того, что уже лежит в файле или от чего отказались, не предлагают, а если не узнали — говорят об этом.
 //!
 //! В обычном прогоне отказ и остановка достаются каждому обращению, а подмена, порча и молчание — первому такому же к каждому файлу: они долгие. Целиком идёт в `cargo xtask check`:
-//! `FASTICREATOR_FAULT=Every cargo test every_fault`, один сбой — `FASTICREATOR_FAULT=Silent`.
+//! `FASTICREATOR_FAULT=Every cargo test every_fault`, один сбой — `FASTICREATOR_FAULT=Silent`, одно обращение — ещё и `FASTICREATOR_AT='film.fcreator.lock", nth: 4'`.
 mod stage;
 
 use super::*;
@@ -31,11 +31,13 @@ fn survives_every_fault(story: Story) {
     let clean = Stage::lives(story, None);
     assert!(clean.broken.is_none(), "и без сбоев: {:?}", clean.broken);
     let only = std::env::var("FASTICREATOR_FAULT").ok();
-    let is_wanted = |plan: &Plan| match only.as_deref() {
+    let at = std::env::var("FASTICREATOR_AT").unwrap_or_default();
+    let is_fault_wanted = |plan: &Plan| match only.as_deref() {
         Some("Every") => true,
         Some(only) => format!("{:?}", plan.fault).starts_with(only),
         None => !plan.fault.is_slow() || plan.at.is_first(),
     };
+    let is_wanted = |plan: &Plan| is_fault_wanted(plan) && format!("{:?}", plan.at).contains(&at);
     let plans: Vec<_> = clean.faults.into_iter().filter(is_wanted).collect();
     let (next, missed) = (AtomicUsize::new(0), AtomicUsize::new(0));
     let broken = Mutex::new(Vec::<Broken>::new());

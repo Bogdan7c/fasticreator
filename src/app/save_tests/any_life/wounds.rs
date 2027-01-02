@@ -87,6 +87,8 @@ pub(super) fn someone_removes_a_copy(life: &mut Life) {
     if !found.iter().any(|other| is_there(&other)) {
         life.ledger.loses_the_last_copy(&gone.work);
     }
+    // С ней могли сидеть в соседнем окне, и о второй такой же молчали из-за неё.
+    life.ledger.may_be_asked_about(&gone.work);
 }
 
 /// Питание пропало или компьютер перезагрузили. Что лежало в памяти, пропало, а копия на диске теперь — последнее, что есть, и о ней обязаны спросить.

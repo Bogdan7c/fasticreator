@@ -188,6 +188,17 @@ impl Ledger {
         }
     }
 
+    /// То же о копии, которую нашли и открыли. Когда её взяли, здесь могли и не знать, и последней она быть не обязана.
+    pub fn owes_found(&mut self, line: Line, work: &Work) {
+        let is_known = self.owed.iter().any(|owed| owed.line == line);
+        self.owes(line, work);
+        if let Some(found) = self.owed.iter_mut().find(|owed| owed.line == line)
+            && !is_known
+        {
+            found.at = 0;
+        }
+    }
+
     /// То же, а работа с тех пор ушла вперёд и вернулась: в копию её взяли позже всего, что просили записать, и прежней такой же тут мало.
     pub fn owes_anew(&mut self, line: Line, work: &Work) {
         self.is_settled(line);
@@ -334,7 +345,8 @@ impl Ledger {
             let hidden_by = owed.hidden_by.as_ref();
             // Тот же файл с тех пор могли и дописать: прежняя работа в нём осталась.
             let holds = |lies: &Work, saved| lies == saved || self.is_newer(&owed.work, lies);
-            hidden_by.is_some_and(|(file, saved)| lies(file).is_some_and(|lies| holds(&lies, saved)))
+            hidden_by
+                .is_some_and(|(file, saved)| lies(file).is_some_and(|lies| holds(&lies, saved)))
         };
         let owed = self.owed.iter().filter(|owed| Some(owed.line) != held);
         let owed: Vec<_> = owed.filter(|owed| !is_hidden(owed)).collect();

@@ -30,9 +30,9 @@ pub(super) fn changes_the_window(life: &mut Life) {
     match life.disk.now().is_held {
         false => life.app.wait_for_opening(),
         // Диск под файлом держат, а с ним и взгляд в этот файл: его не дождаться. Читают проекты мимо этого диска.
-        true => life
-            .app
-            .pump_until("проект прочитали", |app| app.save.opening().is_none()),
+        true => life.app.pump_until("проект прочитали", |app| {
+            app.save.opening().is_none()
+        }),
     }
     life.check();
     if life.other.is_none() {

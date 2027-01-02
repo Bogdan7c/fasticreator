@@ -511,9 +511,8 @@ impl Life {
         let Some(saved) = self.work_at(file) else {
             return;
         };
-        if !self.is_own_open() {
-            self.ledger.may_be_asked_again(self.line);
-        }
+        // Копия, которую редактор положил сам, молчит только до тех пор, пока этот файл не перепишут.
+        self.ledger.may_be_asked_again(self.line);
         self.ledger.is_hidden_by(self.line, file, &saved);
     }
 
@@ -529,7 +528,7 @@ impl Life {
         ));
         if is_rescued {
             // Копию открыли, но проект так и не сохранили: она по-прежнему последнее, что есть.
-            self.ledger.owes(self.line, &self.open);
+            self.ledger.owes_found(self.line, &self.open);
             let is_it = |found: &&Found| found.is_copy && found.work == self.open;
             if let Some(copy) = disk.iter().find(is_it) {
                 self.ledger.is_rescued(copy);
@@ -726,6 +725,8 @@ impl Life {
         match is_there {
             true => self.ledger.owes(self.line, &self.open),
             false if self.ledger.was_taken_by_others(&self.open) => {}
+            // Пустых проектов бывает и несколько, и чью копию стёрли, по содержимому не сказать.
+            false if self.ledger.is_nothing(&self.open) => {}
             false if self.has_room_for_copies() => {
                 self.fails(&format!("{when}, место есть, а копии нет"), &disk);
             }
