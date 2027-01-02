@@ -179,8 +179,7 @@ pub fn show(
     choice
 }
 
-/// Подменю `Open recent`. Пропавшие файлы и открытый проект не показываются; когда показать нечего, строки нет.
-/// Диск спрашивают только пока открыто само меню File.
+/// Подменю `Open recent`. Открытый проект не показывается, а пропавших в `recent` уже нет; когда показать нечего, строки нет.
 fn recent_rows(
     ui: &mut Ui,
     config: &AppConfig,
@@ -188,7 +187,7 @@ fn recent_rows(
     opened: Option<&Path>,
 ) -> Option<FileMenuChoice> {
     let others = recent.iter().filter(|path| Some(path.as_path()) != opened);
-    let present: Vec<&PathBuf> = others.filter(|path| path.is_file()).collect();
+    let present: Vec<&PathBuf> = others.collect();
     if present.is_empty() {
         return None;
     }

@@ -12,4 +12,3 @@ service | src/app/mod.rs | background.poll_interval | 3 | CORE-05 | службу
 service | src/app/picker.rs | is_dir | 1 | CORE-05 | не под кадром: папку для системного диалога проверяет поток самого диалога (file_dialogs.rs), а диалог остаётся окну
 service | src/app/services.rs | dyn MediaProvider | 1 | CORE-05 | исполнителем распоряжается окно: служба должна стать работой ядра
 service | src/app/template_desk.rs | fs | 1 | CORE-05 | диск под кадром окна: уйдёт вместе со своей службой
-service | src/ui/file_menu.rs | is_file | 1 | CORE-05 | диск под кадром окна: уйдёт вместе со своей службой

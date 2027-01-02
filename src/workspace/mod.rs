@@ -36,6 +36,7 @@ mod port;
 /// Лёгкие копии тяжёлых файлов.
 pub mod proxies;
 pub mod recent;
+mod recent_presence;
 mod registry;
 pub mod render_cache;
 pub mod settings;

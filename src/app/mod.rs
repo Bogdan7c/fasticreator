@@ -639,7 +639,7 @@ impl EditorApp {
         let name = config.copy.project_name.clone();
         let connectors_folder = settings_home.folder();
         // Настройки прочитаны до сборки интерфейса: панели строятся по ним.
-        let workspace = Workspace::new(settings_home);
+        let mut workspace = Workspace::new(settings_home);
         let history = workspace.settings().history.limits();
         let black_box = BlackBox::absent(black_box_desk::recorder_settings(
             &workspace.settings().black_box,
@@ -728,6 +728,8 @@ impl EditorApp {
         )?;
         save.save_itself(workspace.settings().autosaving());
         engine_ports.known_models().tells(controller.waker());
+        let window = controller.waker();
+        workspace.watch_recent(move || window.wake());
         let window = controller.waker();
         engine_ports
             .ahead()
