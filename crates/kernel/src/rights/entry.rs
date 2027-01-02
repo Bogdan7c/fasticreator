@@ -107,14 +107,18 @@ impl Folders {
         problems: &mut Vec<FolderProblem>,
     ) -> Self {
         let right = grant.right;
+        let is_bounded = names_a_place(right) && grant.decision != Decision::Deny;
+        // Открывать негде — папки строки и не читают: убранная из списка могла замолчать.
+        if is_bounded && program.is_some_and(<[String]>::is_empty) {
+            return Self::Nowhere;
+        }
         let mut read = |folders: &[String]| Places::read(files, right, folders, problems);
         let of_grant = (!grant.scope.folders.is_empty()).then(|| read(&grant.scope.folders));
-        if !names_a_place(right) || grant.decision == Decision::Deny {
+        if !is_bounded {
             return of_grant.map_or(Self::Anywhere, Self::Inside);
         }
         match (of_grant, program) {
             (None, None) => Self::Nowhere,
-            (_, Some([])) => Self::Nowhere,
             (None, Some(program)) => Self::Inside(read(program)),
             (Some(own), None) => Self::Inside(own),
             (Some(own), Some(program)) => Self::Inside(own.within(&read(program))),

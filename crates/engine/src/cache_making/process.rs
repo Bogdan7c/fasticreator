@@ -366,7 +366,8 @@ impl Talk {
                     HelperMessage::Draft(_)
                     | HelperMessage::Unimproved(_)
                     | HelperMessage::Shelved(_)
-                    | HelperMessage::ReadyToPlace,
+                    | HelperMessage::ReadyToPlace
+                    | HelperMessage::Replaced,
                 ) => continue,
                 Ok(HelperMessage::Rests(why)) => {
                     let made = why.map_or(Ok(()), |why| Err(Stop::Skipped(why)));

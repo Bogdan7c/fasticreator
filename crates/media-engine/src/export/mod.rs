@@ -40,8 +40,9 @@ use crate::{
 use coder::PictureCoder as _;
 use ffmpeg_next::ffi;
 use muxer::{Muxer, drain};
+use place::Landed;
 pub(crate) use place::UnfinishedFile;
-pub use place::{DraftFile, DraftOfAnother, FileMark, FolderMark, IfTaken, Publishing};
+pub use place::{DraftFile, DraftOfAnother, FileId, FileMark, FolderMark, IfTaken, Publishing};
 use std::{
     path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
@@ -172,6 +173,9 @@ pub trait ExportWatch {
     fn may_place(&mut self) -> bool {
         true
     }
+
+    /// Готовое встало поверх лежавшего там файла. Кому об этом говорить некому, тот молчит.
+    fn replaced(&mut self) {}
 }
 
 /// Слушает того, кому нужна одна доля.
@@ -301,7 +305,10 @@ fn export_by<Picture: PictureTrack>(
         let mut muxer = Muxer::create(&unfinished.way_in(), settings.container, &settings.path)?;
         let picture = open_picture(&mut muxer)?;
         write_file(source, &mut story, muxer, picture, cancel, watch)?;
-        unfinished.publish_when(|| watch.may_place(), cancel)
+        if unfinished.publish_when(|| watch.may_place(), cancel)? == Landed::OverAFile {
+            watch.replaced();
+        }
+        Ok(())
     });
     story.end(&outcome);
     outcome

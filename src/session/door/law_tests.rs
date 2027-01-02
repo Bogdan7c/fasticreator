@@ -14,12 +14,14 @@ use super::{
         DoorAction,
         access::{Access, Level, SettingsAccess},
         profiles::Profile,
+        meet::meet,
+        reading::{self, CardRights},
         roles::{self, RightChoice, Role, RoleId},
     },
     *,
 };
 use crate::test_support::TempDir;
-use kernel::{DiskFiles, RealPath};
+use kernel::{Charter, DiskFiles, RealPath, Rights};
 use std::collections::BTreeMap;
 
 const HOUR: u64 = 3600;
@@ -182,9 +184,6 @@ fn written(dice: &mut Dice, world: &World) -> Connectors {
             .map(|_| dice.grant(world, false))
             .collect();
         connector.role = dice.once_in(3).then(|| RoleId(ROLE.to_owned()));
-        if dice.once_in(6) {
-            connector.lost_with_folder = vec![dice.grant(world, false)];
-        }
     }
     reread(&connectors)
 }
@@ -358,10 +357,11 @@ fn apply(connectors: &mut Connectors, id: &ConnectorId, edit: &Edit) -> bool {
     done.is_ok()
 }
 
-/// Ступень и ручки под ней есть только у программы без роли; ручки — пока ступень узнаётся и что-то даёт.
-fn from_the_card(connectors: &mut Connectors, connector: &Connector, edit: &Edit) -> bool {
+/// Ступень и ручки под ней есть только у программы без роли; ручки — пока ступень узнаётся и что-то даёт. Здесь то, о чём
+/// карточка просит; `None` — такого она сейчас не предлагает.
+fn card_asks(connectors: &Connectors, connector: &Connector, edit: &Edit) -> Option<Vec<DoorAction>> {
     if roles::worn(connector, connectors.roles()).is_some() {
-        return false;
+        return None;
     }
     let before = Access::read(&roles::own(connector));
     let after = match edit {
@@ -369,25 +369,25 @@ fn from_the_card(connectors: &mut Connectors, connector: &Connector, edit: &Edit
             Access::stepped(before.as_ref(), *level, connector)
         }
         Edit::Switch(switch) => {
-            let Some(mut after) = before.clone().filter(|own| own.level > Level::NoAccess) else {
-                return false;
-            };
+            let mut after = before.clone().filter(|own| own.level > Level::NoAccess)?;
             switch.turn(&mut after);
             after
         }
-        _ => return false,
+        _ => return None,
     };
+    Some(after.page_edits(before.as_ref(), connector))
+}
+
+fn from_the_card(connectors: &mut Connectors, connector: &Connector, edit: &Edit) -> bool {
     let mut done = false;
-    for action in after.page_edits(before.as_ref(), connector) {
+    for action in card_asks(connectors, connector, edit).unwrap_or_default() {
         done = match action {
             DoorAction::ChooseStep { connector, grants } => {
                 connectors.choose_step(&connector, grants).is_ok()
             }
-            DoorAction::SetRight {
-                connector,
-                right,
-                choice,
-            } => connectors.choose_right(&connector, right, choice).is_ok(),
+            DoorAction::SetRights { connector, choices } => {
+                connectors.choose_rights(&connector, &choices).is_ok()
+            }
             other => panic!("карточка просит неизвестное этой проверке: {other:?}"),
         };
     }
@@ -398,9 +398,27 @@ fn from_the_card(connectors: &mut Connectors, connector: &Connector, edit: &Edit
 struct Answers(BTreeMap<(Right, Option<usize>, u64), Decision>);
 
 fn answers(world: &World, connectors: &Connectors, id: &ConnectorId) -> Answers {
+    answers_of(world, charter_of(connectors, id))
+}
+
+fn charter_of(connectors: &Connectors, id: &ConnectorId) -> Charter {
     let listing = &connectors.listing;
     let connector = listing.connectors.iter().find(|one| one.id == *id).unwrap();
-    let rights = roles::read_rights(roles::charter(connector, &listing.roles));
+    roles::charter(connector, &listing.roles)
+}
+
+/// Права по записи тем же путём, что и в программе: папки спрашивают у диска, а складывают по его ответам.
+fn read_rights(charter: &Charter) -> Rights {
+    let folders = reading::folders_of(charter).into_iter();
+    let known = folders.map(|folder| {
+        let answers = reading::ask(&DiskFiles, &folder);
+        (folder, answers)
+    });
+    CardRights::from_known(&known.collect(), charter).rights
+}
+
+fn answers_of(world: &World, charter: Charter) -> Answers {
+    let rights = read_rights(&charter);
     let files: Vec<RealPath> = world
         .files()
         .iter()
@@ -472,6 +490,87 @@ fn named(edit: &Edit, before: &Connectors, id: &ConnectorId) -> Vec<Right> {
         }
         _ => Vec::new(),
     }
+}
+
+/// Что правка сама говорит о правах: щелчок в «All rights» или ручка карточки.
+fn said(edit: &Edit, before: &Connectors, id: &ConnectorId) -> Vec<(Right, RightChoice)> {
+    let connector = before.list().iter().find(|one| one.id == *id).unwrap();
+    match edit {
+        Edit::SetRight(right, choice) => vec![(*right, *choice)],
+        Edit::Switch(_) => {
+            let asked = card_asks(before, connector, edit).unwrap_or_default();
+            let choices = asked.into_iter().flat_map(|action| match action {
+                DoorAction::SetRights { choices, .. } => choices,
+                _ => Vec::new(),
+            });
+            choices.collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Названному праву сверяют сам ответ. Выбранного не превышают нигде; а где право уже было (или своих строк о нём не было
+/// вовсе), ядро отвечает ровно выбранное.
+fn judge_said(
+    world: &World,
+    (choices, record): (&[(Right, RightChoice)], &Connector),
+    (before, after): (&Answers, &Answers),
+) -> Option<String> {
+    let files = world.files();
+    for (key @ (right, at, time), was) in &before.0 {
+        let chosen = choices.iter().find(|(named, _)| named == right);
+        let Some(wanted) = chosen.and_then(|(_, choice)| choice.decision()) else {
+            continue;
+        };
+        let file = at.map(|at| files[at].as_str());
+        let is_outside = file.is_some_and(|file| !is_listed(file, &record.folders));
+        let is_over = record.until.is_some_and(|until| *time >= until);
+        if is_outside || is_over {
+            continue;
+        }
+        let mut own = record.grants.iter().filter(|own| own.right == *right);
+        let is_fresh = own.all(|own| own.decision == Decision::Deny);
+        let now = after.0[key];
+        let is_owed = *was != Decision::Deny || is_fresh;
+        if rank(now) > rank(wanted) || (is_owed && now != wanted) {
+            let later = (time - world.now) / HOUR;
+            let file = file.map(|file| file.replace(&world.folder(""), ""));
+            return Some(format!(
+                "ответ не тот, что выбран: {right:?} {file:?} через {later} ч выбрали {wanted:?}, стало {now:?}"
+            ));
+        }
+    }
+    None
+}
+
+/// Пересечение записей нигде не шире ни одной из них, а записи с собой — та же запись.
+fn judge_meet(
+    world: &World,
+    (before, after): (&Connectors, &Connectors),
+    id: &ConnectorId,
+    (was, now): (&Answers, &Answers),
+) -> Option<String> {
+    let (former, latter) = (charter_of(before, id), charter_of(after, id));
+    let met = answers_of(world, meet(&former, &latter));
+    let same = answers_of(world, meet(&latter, &latter));
+    let files = world.files();
+    for (key @ (right, at, time), narrow) in &met.0 {
+        let file = at.map(|at| files[at].replace(&world.folder(""), ""));
+        let later = (time - world.now) / HOUR;
+        if rank(*narrow) > rank(was.0[key]).min(rank(now.0[key])) {
+            return Some(format!(
+                "пересечение шире: {right:?} {file:?} через {later} ч было {:?}, стало {:?}, а держит {narrow:?}",
+                was.0[key], now.0[key]
+            ));
+        }
+        if same.0[key] != now.0[key] {
+            return Some(format!(
+                "пересечение с собой меняет ответ: {right:?} {file:?} через {later} ч {:?} вместо {:?}",
+                same.0[key], now.0[key]
+            ));
+        }
+    }
+    None
 }
 
 /// Что правке можно: `None` — расхождение, названное её словами; иначе — почему нельзя.
@@ -682,6 +781,13 @@ fn life(world: &World, seed: u64) -> Option<(String, String)> {
         let now = answers(world, &connectors, &id);
         let grid = (&was, &unbounded);
         if let Some(why) = judge(world, &edit, grid, &now, (&names, &record)) {
+            return failed(why);
+        }
+        let choices = said(&edit, &before, &id);
+        if let Some(why) = judge_said(world, (&choices, &record), (&was, &now)) {
+            return failed(why);
+        }
+        if let Some(why) = judge_meet(world, (&before, &connectors), &id, (&was, &now)) {
             return failed(why);
         }
         if let Some(why) = judge_memory(world, &edit, (&before, &connectors), (&id, &names)) {

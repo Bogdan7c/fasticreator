@@ -258,6 +258,19 @@ impl ExportRequest {
     /// Проверка места на диске: папка есть и та самая, чужой файл и исходники проекта останутся целы. Последнее слово всё равно
     /// за публикацией: пока экспорт ждёт и пишет, место могут занять.
     pub(crate) fn check_destination(&self, project: &Project) -> Result<(), ExportValidationError> {
+        self.check_place()?;
+        // Файла ещё нет — заменять нечего. Ссылки раскрываются: имя другое, а файл может быть тот же.
+        let Ok(existing) = self.output.canonicalize() else {
+            return Ok(());
+        };
+        if stands_on(project, &existing) {
+            return Err(ExportValidationError::WouldReplaceSource);
+        }
+        Ok(())
+    }
+
+    /// Только само место: папка есть и та самая, а имя свободно или его разрешили занять. Про исходники не спрашивает. Ходит на диск.
+    pub(crate) fn check_place(&self) -> Result<(), ExportValidationError> {
         if !self.output.parent().is_some_and(Path::is_dir) {
             return Err(ExportValidationError::MissingFolder);
         }
@@ -269,13 +282,6 @@ impl ExportRequest {
         // Ссылка в никуда тоже занимает имя.
         if !self.publishing.is_free(&self.output) {
             return Err(ExportValidationError::PlaceTaken);
-        }
-        // Файла ещё нет — заменять нечего. Ссылки раскрываются: имя другое, а файл может быть тот же.
-        let Ok(existing) = self.output.canonicalize() else {
-            return Ok(());
-        };
-        if stands_on(project, &existing) {
-            return Err(ExportValidationError::WouldReplaceSource);
         }
         Ok(())
     }

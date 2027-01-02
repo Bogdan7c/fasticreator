@@ -9,7 +9,7 @@ use crate::{
     engine::ports::WindowCard,
     model::project::Project,
     session::{
-        door::{DoorAction, DoorAnswer, DoorView},
+        door::{Asked, DoorAction, DoorAnswer, DoorError, DoorView},
         project::{Errand, Leaving, Next, Wish, coming},
         window::{WindowWish, busy_with},
     },
@@ -57,6 +57,7 @@ fn name_of_touched(touched: &NamedObject, document: &Project) -> String {
 impl EditorApp {
     /// Раз в кадр: дверь следует за настройками, а просьбы снаружи — за человеком.
     pub(super) fn follow_door(&mut self, context: &Context) {
+        self.take_door_answers();
         self.follow_presence(context);
         // Снимок лежит на столе раньше, чем дверь впустит первого.
         self.tell_window(context);
@@ -264,15 +265,27 @@ impl EditorApp {
         })
     }
 
-    /// Просьба владельца. Секрет в ответе показывают один раз, а отказ остаётся на странице, пока не удастся следующая.
+    /// Просьба владельца. Окно не ждёт: то, что просьба отнимает, отнято сразу, а итог придёт позже
+    /// ([`take_door_answers`](Self::take_door_answers)).
     fn ask_door(&mut self, action: DoorAction) {
         let seen = self.state.settings.connections.seen;
-        let answer = self.door.carry_out_seen(action, seen);
-        let page = &mut self.state.settings.connections;
-        // Своя прошедшая правка сменила номер: следующая просьба этого же кадра — уже по новому списку.
-        if answer.is_ok() {
-            page.seen = seen.map(|_| self.door.revision());
+        match self.door.ask(action, seen) {
+            Asked::Ready(answer) => self.door_answered(answer),
+            Asked::Pending(pending) => self.door_asked.push_back(pending),
         }
+    }
+
+    /// Раз в кадр: чем кончились просьбы о списке. Идут они по порядку, как просили.
+    fn take_door_answers(&mut self) {
+        while let Some(answer) = self.door_asked.front().and_then(|asked| asked.ready()) {
+            self.door_asked.pop_front();
+            self.door_answered(answer);
+        }
+    }
+
+    /// Секрет в ответе показывают один раз, а отказ остаётся на странице, пока не удастся следующая просьба.
+    fn door_answered(&mut self, answer: Result<DoorAnswer, DoorError>) {
+        let page = &mut self.state.settings.connections;
         page.problem = answer.as_ref().err().map(ToString::to_string);
         if let Ok(DoorAnswer::Secret { connector, secret }) = answer {
             page.open = Some(connector.clone());

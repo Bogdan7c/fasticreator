@@ -424,6 +424,14 @@ const CASES: &[Case] = &[
         expected: &["новое нарушение: service | src/session/door/view.rs | DiskFiles"],
     },
     Case {
+        title: "допуск читает папки программ под замком, которого ждёт кадр",
+        changes: &[Change::Append(
+            "src/session/door/admission.rs",
+            "\nfn probe(folder: &std::path::Path) { drop(kernel::RealPath::find(&kernel::DiskFiles, folder)); }\n",
+        )],
+        expected: &["новое нарушение: service | src/session/door/admission.rs | DiskFiles"],
+    },
+    Case {
         title: "служба сама соглашается заменить чужой файл",
         changes: &[Change::Append(
             "src/session/services/relink.rs",

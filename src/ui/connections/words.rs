@@ -17,6 +17,9 @@ pub const SECRET_ONCE: &str =
     "Give these two lines to the program. The secret is shown only once: copy it now.";
 pub const CUSTOM: &str = "Its rights were made by hand. Choosing a step replaces them.";
 pub const NO_FOLDERS: &str = "No folder: it cannot read or write files on your disk.";
+/// Подпись у папки, диск которой не отвечает, и что это значит для программы.
+pub const FOLDER_SILENT: &str = "Does not answer";
+pub const SILENT_MEANS: &str = "Until it answers, this program is allowed nothing.";
 /// Подпись у папки, в которой сейчас нельзя ни читать, ни писать.
 pub const FOLDER_OFF: &str = "off";
 /// Общий срок на карточке не всё: у части прав он записан свой, и его правят не здесь.

@@ -43,10 +43,6 @@ pub struct Connector {
     pub folders: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<RoleId>,
-    /// Так прежде помнили выключенное уборкой папки. Теперь помнит сама строка ([`roles::move_to`]): прочитанное отсюда
-    /// переносят в строки ([`roles::remember_in_rows`]) и больше не пишут.
-    #[serde(default, skip_serializing)]
-    pub lost_with_folder: Vec<Grant>,
     #[serde(default, skip_serializing_if = "EngineeringLine::is_settled")]
     pub engineering: EngineeringLine,
     /// Адреса страниц, которым можно стучаться от его имени.
@@ -109,6 +105,11 @@ impl fmt::Debug for Print {
 }
 
 impl Connector {
+    /// Тот же ли у него ключ, что у `other`.
+    pub(super) fn has_the_secret_of(&self, other: &Self) -> bool {
+        self.secret_sha256 == other.secret_sha256
+    }
+
     /// `None` — пускать нельзя: выключен или отпечаток испорчен.
     pub(super) fn pass(&self) -> Option<Pass> {
         let secret = SecretPrint::read(&self.secret_sha256.0).ok()?;
@@ -195,6 +196,18 @@ impl Connectors {
         connectors
     }
 
+    /// Тот же список без файла: на нём пробуют просьбу, прежде чем отдать её файлу.
+    pub fn over(listing: Listing) -> Self {
+        Self {
+            listing,
+            ..Self::default()
+        }
+    }
+
+    pub fn listing(&self) -> &Listing {
+        &self.listing
+    }
+
     /// Перечитывает файл, если его поменяли без нас. Отвечает, поменялось ли что-нибудь.
     pub fn refresh(&mut self) -> bool {
         let Some(path) = &self.path else {
@@ -232,10 +245,12 @@ impl Connectors {
         self.expected = seen;
     }
 
+    #[cfg(test)]
     pub fn list(&self) -> &[Connector] {
         &self.listing.connectors
     }
 
+    #[cfg(test)]
     pub fn roles(&self) -> &[Role] {
         &self.listing.roles
     }
@@ -315,7 +330,6 @@ impl Connectors {
             until: None,
             folders: Vec::new(),
             role: None,
-            lost_with_folder: Vec::new(),
             engineering: EngineeringLine::Settled,
             pages: Vec::new(),
             last_seen: None,
@@ -460,11 +474,22 @@ impl Connectors {
         right: Right,
         choice: RightChoice,
     ) -> Result<(), ConnectorsError> {
+        self.choose_rights(id, &[(right, choice)])
+    }
+
+    /// То же о нескольких правах, названных одним щелчком: записываются все или ни одно.
+    pub fn choose_rights(
+        &mut self,
+        id: &ConnectorId,
+        choices: &[(Right, RightChoice)],
+    ) -> Result<(), ConnectorsError> {
         self.change(|listing| {
             let connector = listing.connector(id)?;
             let places = Places::Folders(&connector.folders);
-            if !roles::choose(&mut connector.grants, right, choice, places) {
-                return Err(ConnectorsError::NoFolder);
+            for (right, choice) in choices {
+                if !roles::choose(&mut connector.grants, *right, *choice, places) {
+                    return Err(ConnectorsError::NoFolder);
+                }
             }
             connector.decide_engineering_if_named();
             Ok(())
@@ -663,7 +688,7 @@ fn keeping_denials(former: &[Grant], grants: Vec<Grant>) -> Vec<Grant> {
 /// Что сейчас можно программе по каждому праву — словами ядра. Порядок папок смысла не меняет.
 fn allowed_now(connector: &Connector, roles: &[Role]) -> Vec<(Right, Decision, Vec<Grant>)> {
     let charter = roles::charter(connector, roles);
-    let rights = roles::read_rights(charter);
+    let rights = roles::rights_as_written(charter);
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
@@ -779,7 +804,6 @@ fn read_list(bytes: &[u8]) -> Result<Listing, String> {
     }
     for connector in &mut connectors {
         roles::drop_unseen_folders(connector);
-        roles::remember_in_rows(connector);
     }
     Ok(Listing {
         connectors,

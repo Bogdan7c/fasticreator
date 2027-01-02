@@ -1,7 +1,7 @@
 //! Всё о двери, что показывает окно настроек. Слов для человека здесь почти нет: их подбирает окно.
 use super::{
     Access, Connector, Deed, DoorDesk,
-    admission::CardRights,
+    reading::CardRights,
     gates::Gate,
     roles::{self, Role},
     seconds_since_1970,
@@ -9,7 +9,7 @@ use super::{
 use channel::{TurnedAway, Way};
 use kernel::{FolderProblem, RealPath, Rights, Ruling};
 use protocol::{
-    ClientId, ClientName, ConnectorId, Participant, Question, RefusalNote, Request, RequestId,
+    ClientId, ClientName, ConnectorId, Grant, Participant, Question, RefusalNote, Request, RequestId,
     RuledRight, ServerMessage,
 };
 use std::{collections::BTreeMap, time::SystemTime};
@@ -60,6 +60,10 @@ pub struct ConnectorView {
     pub newcomers: Vec<RuledRight>,
     /// Папки из прав, которые не прочитались: разрешение на них не действует.
     pub problems: Vec<FolderProblem>,
+    /// Папки, не ответившие вовремя (замолчавший сетевой диск): пока они молчат, программе нельзя ничего.
+    pub silent_folders: Vec<String>,
+    /// Что программа сама говорит о правах сейчас ([`roles::spoken`]): это показывают переключатели.
+    pub spoken: Vec<Grant>,
     /// Кто сейчас подключён через него.
     pub clients: Vec<ClientView>,
     /// Под какими номерами он приходил, пока дверь открыта: по ним узнают его правки в истории.
@@ -119,7 +123,11 @@ impl DoorDesk {
         let role_views = role_views.collect();
         let connectors = list.into_iter().map(|connector| {
             let id = &connector.id;
-            let CardRights { rights, folders } = self.admission.rights(id);
+            let CardRights {
+                rights,
+                folders,
+                silent,
+            } = self.admission.rights(id);
             let newcomers = self.watch.as_ref().and_then(|watch| {
                 let told = self.session.newcomer_rules(watch.owner, id);
                 told.ok()
@@ -129,6 +137,8 @@ impl DoorDesk {
                 access: Access::read(&roles::own(&connector)),
                 role: roles::worn(&connector, &roles).map(|role| role.name.clone()),
                 problems: rights.problems().to_vec(),
+                silent_folders: silent.into_iter().collect(),
+                spoken: roles::spoken(&connector),
                 closed_folders: self.closed_folders(&rights, &folders),
                 rulings: self.host.rulings(id, rights),
                 newcomers: newcomers.unwrap_or_default(),

@@ -363,6 +363,12 @@ impl ExportWatch for Telling<'_> {
         }
     }
 
+    fn replaced(&mut self) {
+        if let Err(error) = send(&HelperMessage::Replaced) {
+            eprintln!("export: редактору не сказать, что прежний файл заменён: {error}");
+        }
+    }
+
     /// Право на файл сверяет редактор: помощник о правах не знает. Закрытый канал — слова не будет.
     fn may_place(&mut self) -> bool {
         if send(&HelperMessage::ReadyToPlace).is_err() {

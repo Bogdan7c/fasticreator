@@ -266,18 +266,18 @@ impl Access {
                 grants: self.grants_over(before, &connector.grants),
             }];
         };
-        let edits = self.turned(before).into_iter();
-        edits
-            .map(|(right, choice)| DoorAction::SetRight {
-                connector: connector.id.clone(),
-                right,
-                choice,
-            })
-            .collect()
+        let choices = self.turned(before);
+        if choices.is_empty() {
+            return Vec::new();
+        }
+        // Один щелчок — одна запись: права, названные им вместе, не расходятся.
+        vec![DoorAction::SetRights {
+            connector: connector.id.clone(),
+            choices,
+        }]
     }
 
-    /// Что тронутые ручки говорят о своих правах. Порядок такой, что оборванная на середине правка оставляет меньше прав,
-    /// а не больше: смотреть разрешают раньше, чем менять, а отбирают наоборот.
+    /// Что тронутые ручки говорят о своих правах.
     fn turned(&self, before: &Self) -> Vec<(Right, RightChoice)> {
         let choice = |allowed: bool| match allowed {
             true => RightChoice::Allow,
@@ -293,12 +293,11 @@ impl Access {
             turned.push((Right::Export, said));
         }
         let (was, now) = (before.settings, self.settings);
-        let see = (was.sees() != now.sees()).then_some((Right::ReadSettings, choice(now.sees())));
-        let change = (was.changes() != now.changes())
-            .then_some((Right::ChangeSettings, choice(now.changes())));
-        match now.changes() {
-            true => turned.extend(see.into_iter().chain(change)),
-            false => turned.extend(change.into_iter().chain(see)),
+        if was.sees() != now.sees() {
+            turned.push((Right::ReadSettings, choice(now.sees())));
+        }
+        if was.changes() != now.changes() {
+            turned.push((Right::ChangeSettings, choice(now.changes())));
         }
         for (was, now, right) in [
             (before.shelves, self.shelves, Right::ChangeShelves),

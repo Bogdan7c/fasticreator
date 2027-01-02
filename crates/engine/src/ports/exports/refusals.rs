@@ -90,6 +90,14 @@ pub(super) fn as_failure(error: ExportValidationError, output: &Path) -> HelperF
     })
 }
 
+/// Путь на диске так и не прочитался: видео не ставят на место, а человеку называют, что именно не отвечает.
+pub(super) fn silent(path: &Path) -> HelperFailure {
+    let file = path.file_name().unwrap_or(path.as_os_str());
+    HelperFailure::Engine(EngineRefusal::FileSilent {
+        file: file.to_string_lossy().into_owned(),
+    })
+}
+
 /// Чем ответить заказчику, когда видео не записалось.
 pub(super) fn not_written(reason: &HelperFailure) -> Refusal {
     match reason {

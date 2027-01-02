@@ -15,9 +15,12 @@
 mod access;
 mod admission;
 mod connectors;
+mod errand;
 mod gates;
+mod meet;
 mod private_file;
 mod profiles;
+mod reading;
 mod roles;
 mod settings;
 #[cfg(test)]
@@ -37,13 +40,16 @@ use super::settings::ClientSettings;
 use admission::Admission;
 use channel::Door;
 use gates::Gates;
-use kernel::{Answer, DiskFiles, Host, Rights, Session};
+use kernel::{Answer, DiskFiles, Files, Host, Rights, Session};
 use protocol::{
     ClientId, ClientRule, ConnectorId, Delivery, Grant, QuestionId, Refusal, Right, Secret,
 };
 use std::{
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        mpsc::{Receiver, TryRecvError},
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use watch::{Urgency, Watch};
@@ -85,6 +91,11 @@ pub enum DoorAction {
         connector: ConnectorId,
         right: Right,
         choice: RightChoice,
+    },
+    /// То же о нескольких правах, названных одним щелчком: записываются все или ни одно.
+    SetRights {
+        connector: ConnectorId,
+        choices: Vec<(Right, RightChoice)>,
     },
     /// Сколько байт по этому праву можно отдать всего. `None` — без предела.
     LimitBytes {
@@ -163,10 +174,42 @@ pub enum DoorAnswer {
     },
 }
 
+/// Что вышло из [`DoorDesk::ask`].
+pub enum Asked {
+    Ready(Result<DoorAnswer, DoorError>),
+    /// Итог принесёт поток хозяина списка; окно к тому времени будят.
+    Pending(Pending),
+}
+
+/// Просьба о списке, которую исполняет поток хозяина.
+pub struct Pending(Receiver<Result<DoorAnswer, ConnectorsError>>);
+
+impl Pending {
+    /// Итог, если он уже есть. Не ждёт.
+    pub fn ready(&self) -> Option<Result<DoorAnswer, DoorError>> {
+        match self.0.try_recv() {
+            Ok(answer) => Some(answer.map_err(DoorError::from)),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => Some(Err(DoorError::Silent)),
+        }
+    }
+
+    /// Ждёт итога не дольше `within`. Окну так ждать нельзя.
+    fn wait(&self, within: Duration) -> Result<DoorAnswer, DoorError> {
+        match self.0.recv_timeout(within) {
+            Ok(answer) => Ok(answer?),
+            Err(_) => Err(DoorError::Silent),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum DoorError {
     #[error(transparent)]
     Connectors(#[from] ConnectorsError),
+    /// Диск со списком коннекторов молчит: просьба ещё исполняется.
+    #[error("the connector list has not answered yet; the request is still being carried out")]
+    Silent,
     /// Ядро отказало.
     #[error("the program has already left, or its question is closed")]
     Core(Box<Refusal>),
@@ -184,6 +227,9 @@ impl From<Refusal> for DoorError {
 /// Сколько ждать начатого, когда программа закрывается. Не настройка: дольше человек ждать окна не станет, а ядро начатую
 /// правку доделает и без связи.
 const LAST_WORDS: Duration = Duration::from_secs(5);
+
+/// Сколько ждущий итога ждёт диска со списком. Не настройка: столько же ждут чужой записи этого файла.
+const LIST_ANSWERS_WITHIN: Duration = Duration::from_secs(4);
 
 /// Сколько из этого отдают на последние новости тому, кто слушает медленно. Обещаний здесь нет: не успел — связь рвут.
 const LAST_NEWS_WITHIN: Duration = Duration::from_secs(1);
@@ -210,8 +256,31 @@ pub struct DoorDesk {
 
 impl DoorDesk {
     /// Дверь, в которую никто не войдёт, пока не позовут [`follow`](Self::follow). `folder` — где лежит список коннекторов;
-    /// `None` — хранить негде.
+    /// `None` — хранить негде. Возвращается, когда список прочитан или диск с ним замолчал ([`is_read`](Self::is_read)); окно
+    /// так не ждёт — [`closed_at_the_window`](Self::closed_at_the_window).
     pub fn closed(host: &Host, folder: Option<&Path>, owner_is: OwnerIs) -> Self {
+        let desk = Self::closed_over(Arc::new(DiskFiles), host, folder, owner_is);
+        desk.admission.catch_up(LIST_ANSWERS_WITHIN);
+        desk
+    }
+
+    /// То же для окна: список читает поток хозяина, а окно увидит его, когда тот прочтётся.
+    pub fn closed_at_the_window(host: &Host, folder: Option<&Path>, owner_is: OwnerIs) -> Self {
+        Self::closed_over(Arc::new(DiskFiles), host, folder, owner_is)
+    }
+
+    /// Прочитан ли список.
+    pub fn is_read(&self) -> bool {
+        self.admission.is_read()
+    }
+
+    /// То же над названным диском: на нём смотрят папки программ.
+    fn closed_over(
+        files: Arc<dyn Files>,
+        host: &Host,
+        folder: Option<&Path>,
+        owner_is: OwnerIs,
+    ) -> Self {
         let (settings, clients) = (DoorSettings::default(), ClientSettings::default());
         let session = host.session();
         let door = Door::new(
@@ -219,10 +288,14 @@ impl DoorDesk {
             settings.limits(&clients),
             DELIVERIES.to_vec(),
         );
+        let admission = Admission::new(host.clone(), door.clone(), folder, files);
+        if let OwnerIs::AtTheWindow(wake) = &owner_is {
+            admission.wake_by(Arc::clone(wake));
+        }
         Self {
             host: host.clone(),
             session,
-            admission: Admission::new(host.clone(), door.clone(), folder),
+            admission,
             folder: folder.map(Path::to_owned),
             door,
             settings,
@@ -236,12 +309,9 @@ impl DoorDesk {
 
     /// Кого будить, когда в двери что-то переменится.
     pub fn wake_by(&mut self, wake: impl Fn() + Send + Sync + 'static) {
-        self.owner_is = OwnerIs::AtTheWindow(Arc::new(wake));
-    }
-
-    /// Номер списка программ, что сейчас действует.
-    pub fn revision(&self) -> u64 {
-        self.admission.revision()
+        let wake = Arc::new(wake);
+        self.admission.wake_by(wake.clone());
+        self.owner_is = OwnerIs::AtTheWindow(wake);
     }
 
     /// Приводит каналы к настройкам: открывает включённые, закрывает выключенные, меняет пределы.
@@ -299,110 +369,66 @@ impl DoorDesk {
             .set_rights(connector, Rights::read(&DiskFiles, grants));
     }
 
+    /// Просьба того, кто ждёт итога: командной строки, службы, проверок. Окно так не ждёт — [`ask`](Self::ask).
     pub fn carry_out(&self, action: DoorAction) -> Result<DoorAnswer, DoorError> {
         self.carry_out_seen(action, None)
     }
 
-    /// То же от окна: `seen` — номер списка, который оно показывало ([`DoorView::revision`]). Список с тех пор сменили —
-    /// правка не проходит.
+    /// То же с номером списка, который видел просящий ([`DoorView::revision`]): список с тех пор сменили — правка не проходит.
     pub fn carry_out_seen(
         &self,
         action: DoorAction,
         seen: Option<u64>,
     ) -> Result<DoorAnswer, DoorError> {
-        let list = &self.admission;
+        match self.ask(action, seen) {
+            Asked::Ready(answer) => answer,
+            Asked::Pending(pending) => pending.wait(LIST_ANSWERS_WITHIN),
+        }
+    }
+
+    /// Просьба владельца, без ожидания диска. То, что просьба отнимает, отнято уже к возврату; список правит поток хозяина,
+    /// и итог приходит потом. Остальные просьбы говорят только с ядром и дверью и готовы сразу.
+    pub fn ask(&self, action: DoorAction, seen: Option<u64>) -> Asked {
+        if !errand::is_of_the_list(&action) {
+            return Asked::Ready(self.tell_the_core(action));
+        }
+        // Выдачи подписывают открытым проектом тем, что он есть сейчас.
+        let action = match action {
+            DoorAction::ChooseStep { connector, grants } => DoorAction::ChooseStep {
+                connector,
+                grants: self.host.signed(grants),
+            },
+            DoorAction::SetGrants { connector, grants } => DoorAction::SetGrants {
+                connector,
+                grants: self.host.signed(grants),
+            },
+            action => action,
+        };
+        Asked::Pending(Pending(self.admission.ask(action, seen)))
+    }
+
+    /// Просьбы, которые списка не правят.
+    fn tell_the_core(&self, action: DoorAction) -> Result<DoorAnswer, DoorError> {
+        let owner = || {
+            let watch = self.watch.as_ref();
+            watch.map(|watch| watch.owner).ok_or(DoorError::Closed)
+        };
         match action {
-            DoorAction::Add { name, profile } => {
-                let grants = Access::usual(profile.usual_level()).grants();
-                let added = list.change(seen, |known| known.add(&name, profile, grants));
-                let (connector, secret) = added?;
-                return Ok(DoorAnswer::Secret { connector, secret });
-            }
-            DoorAction::ReplaceSecret(connector) => {
-                let secret = list.change(seen, |known| known.replace_secret(&connector))?;
-                return Ok(DoorAnswer::Secret { connector, secret });
-            }
-            DoorAction::Rename { connector, name } => {
-                list.change(seen, |known| known.rename(&connector, &name))?;
-            }
-            DoorAction::ChooseStep { connector, grants } => {
-                let grants = self.host.signed(grants);
-                list.change(seen, |known| known.choose_step(&connector, grants))?;
-            }
-            DoorAction::SetGrants { connector, grants } => {
-                let grants = self.host.signed(grants);
-                list.change(seen, |known| known.set_grants(&connector, grants))?;
-            }
-            DoorAction::SetFolders { connector, folders } => {
-                list.change(seen, |known| known.set_folders(&connector, folders))?;
-            }
-            DoorAction::SetUntil { connector, until } => {
-                list.change(seen, |known| known.set_until(&connector, until))?;
-            }
-            DoorAction::SetRight {
-                connector,
-                right,
-                choice,
-            } => list.change(seen, |known| known.choose_right(&connector, right, choice))?,
-            DoorAction::LimitBytes {
-                connector,
-                right,
-                most,
-            } => list.change(seen, |known| known.limit_bytes(&connector, right, most))?,
-            DoorAction::SettleEngineering { connector, answer } => {
-                list.change(seen, |known| known.settle_engineering(&connector, answer))?;
-            }
-            DoorAction::Wear { connector, role } => {
-                list.change(seen, |known| known.wear(&connector, role))?;
-            }
-            DoorAction::MakeRole { name, from } => {
-                list.change(seen, |known| known.make_role(&name, &from))?;
-            }
-            DoorAction::RenameRole { role, name } => {
-                list.change(seen, |known| known.rename_role(&role, &name))?;
-            }
-            DoorAction::LimitRoleBytes { role, right, most } => {
-                list.change(seen, |known| known.limit_role_bytes(&role, right, most))?;
-            }
-            DoorAction::SetRoleRight {
-                role,
-                right,
-                choice,
-            } => list.change(seen, |known| known.choose_role_right(&role, right, choice))?,
-            DoorAction::RemoveRole(role) => list.change(seen, |known| known.remove_role(&role))?,
             DoorAction::SetClientRule {
                 client,
                 right,
                 rule,
-            } => {
-                let owner = self.watch.as_ref().ok_or(DoorError::Closed)?.owner;
-                self.session.set_client_rule(owner, client, right, rule)?;
-            }
+            } => self.session.set_client_rule(owner()?, client, right, rule)?,
             DoorAction::LiftNewcomers(connector) => {
-                let owner = self.watch.as_ref().ok_or(DoorError::Closed)?.owner;
-                self.session.lift_newcomers(owner, &connector)?;
+                self.session.lift_newcomers(owner()?, &connector)?;
             }
-            DoorAction::SetPages { connector, pages } => {
-                list.change(seen, |known| known.set_pages(&connector, &pages))?;
-            }
-            DoorAction::Disconnect(connector) => {
-                list.change(seen, |known| {
-                    known.edit(&connector, |one| one.is_on = false)
-                })?;
-            }
-            DoorAction::LetIn(connector) => {
-                list.change(seen, |known| known.edit(&connector, |one| one.is_on = true))?;
-            }
-            DoorAction::Remove(connector) => list.change(seen, |known| known.remove(&connector))?,
-            DoorAction::Expel(client) => {
-                let owner = self.watch.as_ref().ok_or(DoorError::Closed)?.owner;
-                self.session.expel(owner, client)?;
-            }
+            DoorAction::Expel(client) => self.session.expel(owner()?, client)?,
             DoorAction::Answer { question, answer } => {
-                let owner = self.watch.as_ref().ok_or(DoorError::Closed)?.owner;
-                self.session.answer(owner, question, answer)?;
+                self.session.answer(owner()?, question, answer)?;
             }
             DoorAction::ForgetTurnedAway => self.door.forget_turned_away(),
+            // Просьбы о списке сюда не приходят ([`errand::is_of_the_list`]).
+            _ => {}
         }
         Ok(DoorAnswer::Done)
     }
@@ -418,12 +444,9 @@ impl DoorDesk {
         if seen.is_empty() {
             return;
         }
-        let kept = self.admission.change(None, |known| {
-            known.remember_seen(|connector| seen.get(connector).copied().map(seconds_since_1970))
-        });
-        if let Err(error) = kept {
-            eprintln!("Когда подключались чужие программы, не записано: {error}");
-        }
+        let seen = seen.into_iter();
+        let seen = seen.map(|(connector, at)| (connector, seconds_since_1970(at)));
+        self.admission.remember_seen(seen.collect());
     }
 
     /// Может ли сюда кто-нибудь войти прямо сейчас.
@@ -456,14 +479,16 @@ impl DoorDesk {
             eprintln!("Чужая программа не закончила вовремя: её просьбу доделает ядро");
         }
         self.stop_watching();
+        self.admission.catch_up(LIST_ANSWERS_WITHIN);
     }
 }
 
 impl Drop for DoorDesk {
     fn drop(&mut self) {
-        // Ждать здесь некого: кому это важно, закрыл дверь раньше.
+        // Ждать здесь некого, кроме записи начатого: кому это важно, закрыл дверь раньше.
         self.cut();
         self.stop_watching();
+        self.admission.catch_up(LIST_ANSWERS_WITHIN);
     }
 }
 

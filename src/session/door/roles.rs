@@ -3,10 +3,14 @@
 //! Здесь только то, что записывает владелец. Что из этого выходит программе, складывает ядро ([`Charter`]): второй раз это
 //! нигде не считают.
 use super::connectors::Connector;
-use kernel::{Charter, DiskFiles, RealPath, Rights};
+use kernel::{Charter, Files, Rights};
 use protocol::{Decision, Grant, Right, Scope};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeSet, path::Path};
+use std::{
+    collections::BTreeSet,
+    io,
+    path::{Component, Path, PathBuf},
+};
 
 pub use kernel::names_a_place as needs_folders;
 
@@ -61,20 +65,14 @@ pub fn charter(connector: &Connector, roles: &[Role]) -> Charter {
     }
 }
 
-/// Читает права по записанному: папки смотрят на диске здесь, до замка ядра. Записанное не меняют — ядру отдают то из него,
-/// что действует ([`acting`]).
-pub fn read_rights(charter: Charter) -> Rights {
-    Rights::read_charter(&DiskFiles, acting(charter))
-}
-
 /// У своего разрешения и вопроса о файлах действуют только папки, видные в списке программы. Непрочитанная папка вне списка
 /// (строка «спрашивать» помнит и убранную) не должна закрывать остальное. Не осталось у права ни одной действующей строки —
 /// ядро получает «нет», и роль за неё не заговорит. Пустой список ядро понимает само: открывать негде.
-fn acting(mut charter: Charter) -> Charter {
+pub fn acting(mut charter: Charter) -> Charter {
     let Some(shown) = charter.folders.clone().filter(|shown| !shown.is_empty()) else {
         return charter;
     };
-    let gone = keep_seen(&mut charter.own, &shown, Kept::AllPlaced, lies_inside);
+    let gone = keep_seen(&mut charter.own, &shown, Kept::AllPlaced);
     for right in gone {
         if !charter.own.iter().any(|own| own.right == right) {
             charter.own.push(off(right));
@@ -83,19 +81,45 @@ fn acting(mut charter: Charter) -> Charter {
     charter
 }
 
+/// Права по записанному, без диска: тому, кто сравнивает две записи одних и тех же папок под замком. Ядру такие не отдают —
+/// ему права читают с диска (`reading.rs`).
+pub fn rights_as_written(charter: Charter) -> Rights {
+    Rights::read_charter(&AsWritten, acting(charter))
+}
+
+/// «Диск», на котором каждая папка ровно там, где названа.
+struct AsWritten;
+
+impl Files for AsWritten {
+    fn real_path(&self, path: &Path) -> io::Result<PathBuf> {
+        Ok(path.to_path_buf())
+    }
+
+    fn is_link(&self, _path: &Path) -> io::Result<bool> {
+        Ok(false)
+    }
+}
+
 /// Свои выдачи коннектора в его сроке, без роли: по ним узнают ступень и папки, которые выбрал человек. Строку, которой в списке
-/// программы негде действовать (вопрос, помнящий убранную папку), карточка не читает: ядро по ней ничего не даёт. Читают это в
-/// кадре, поэтому папки сравнивают по записанному, без диска.
+/// программы негде действовать (вопрос, помнящий убранную папку), карточка не читает: ядро по ней ничего не даёт.
 pub fn own(connector: &Connector) -> Vec<Grant> {
     let mut own = connector.grants.clone();
-    keep_seen(
-        &mut own,
-        &connector.folders,
-        Kept::AllPlaced,
-        is_written_inside,
-    );
+    keep_seen(&mut own, &connector.folders, Kept::AllPlaced);
     let own = own.into_iter();
     own.map(|grant| bounded(connector, grant)).collect()
+}
+
+/// Что сама программа говорит о правах сейчас: для переключателей «All rights». Читают то же, что ядро: строку, которой негде
+/// действовать, не показывают ответом, а право, оставшееся без единой действующей строки, ядро не даёт — это «нет».
+pub fn spoken(connector: &Connector) -> Vec<Grant> {
+    let mut own = connector.grants.clone();
+    let gone = keep_seen(&mut own, &connector.folders, Kept::AllPlaced);
+    let silent: BTreeSet<Right> = gone
+        .into_iter()
+        .filter(|right| !own.iter().any(|kept| kept.right == *right))
+        .collect();
+    own.extend(silent.into_iter().map(off));
+    own
 }
 
 /// Накладывает на выдачу срок коннектора: по такой ступень и срок узнают обратно.
@@ -169,7 +193,7 @@ pub fn move_to(connector: &mut Connector, folders: Vec<String>) {
             return true;
         }
         if grant.decision == Decision::Allow {
-            grant.scope.folders = seen_part(&grant.scope.folders, &folders, lies_inside);
+            grant.scope.folders = seen_part(&grant.scope.folders, &folders);
         }
         let own = &mut grant.scope.folders;
         for folder in &added {
@@ -204,14 +228,14 @@ enum Kept {
 }
 
 /// Оставляет у строк только то, что видно в списке, и убирает те, где не осталось ничего. Отвечает, о каких правах они были.
-fn keep_seen(grants: &mut Vec<Grant>, shown: &[String], kept: Kept, inside: Inside) -> Vec<Right> {
+fn keep_seen(grants: &mut Vec<Grant>, shown: &[String], kept: Kept) -> Vec<Right> {
     let mut gone = Vec::new();
     grants.retain_mut(|grant| {
         let is_kept_whole = kept == Kept::Allowed && grant.decision != Decision::Allow;
         if !is_placed(grant) || is_kept_whole {
             return true;
         }
-        let seen = seen_part(&grant.scope.folders, shown, inside);
+        let seen = seen_part(&grant.scope.folders, shown);
         if seen.is_empty() {
             gone.push(grant.right);
             return false;
@@ -226,49 +250,27 @@ fn keep_seen(grants: &mut Vec<Grant>, shown: &[String], kept: Kept, inside: Insi
 /// не видит. Их убирают из строки при чтении: иначе расширенный потом список открыл бы их.
 pub fn drop_unseen_folders(connector: &mut Connector) {
     let shown = connector.folders.clone();
-    let gone = keep_seen(&mut connector.grants, &shown, Kept::Allowed, lies_inside);
+    let gone = keep_seen(&mut connector.grants, &shown, Kept::Allowed);
     switch_off_gone(connector, gone);
 }
 
-/// Прежняя память о выключенном уборкой папки ([`Connector::lost_with_folder`]). Возвращают в строки только вопросы — они сужают;
-/// разрешения забывают. Вопрос с папкой из списка не возвращают: он открыл бы то, что сейчас закрыто.
-pub fn remember_in_rows(connector: &mut Connector) {
-    let lost = std::mem::take(&mut connector.lost_with_folder);
-    let is_silent = |right| {
-        let mut own = connector.grants.iter().filter(|own| own.right == right);
-        own.all(|own| *own == off(right))
-    };
-    let back: Vec<Grant> = lost
-        .into_iter()
-        .filter(|grant| {
-            grant.decision == Decision::Ask
-                && is_placed(grant)
-                && seen_part(&grant.scope.folders, &connector.folders, lies_inside).is_empty()
-                && is_silent(grant.right)
-        })
-        .collect();
-    connector
-        .grants
-        .retain(|own| !back.iter().any(|grant| grant.right == own.right));
-    connector.grants.extend(back);
-}
-
-/// Лежит ли первая папка внутри второй. Ядру отвечает диск ([`lies_inside`]), карточке в кадре — записанное
-/// ([`is_written_inside`]).
-type Inside = fn(&str, &str) -> bool;
-
+/// Лежит ли первая папка внутри второй, по записанному. Настоящие пути с диска знает только ядро (`reading.rs`), а запись
+/// правят и показывают под замком, где диска быть не может: замолчавшая папка заперла бы и кадр окна, и «Turn off». Путь,
+/// который поднимается обратно (`/films/../secret`), внутри не считают: куда он приведёт, знает только диск.
 fn is_written_inside(folder: &str, bound: &str) -> bool {
-    Path::new(folder).starts_with(bound)
+    Path::new(folder)
+        .strip_prefix(bound)
+        .is_ok_and(|rest| rest.components().all(|part| part != Component::ParentDir))
 }
 
 /// Общее у двух списков папок, как его складывает ядро: из вложенных одна в другую остаётся внутренняя.
-fn seen_part(own: &[String], shown: &[String], lies_inside: Inside) -> Vec<String> {
+pub fn seen_part(own: &[String], shown: &[String]) -> Vec<String> {
     let mut seen: Vec<String> = Vec::new();
     for folder in own {
         for bound in shown {
-            let inner = if lies_inside(folder, bound) {
+            let inner = if is_written_inside(folder, bound) {
                 folder
-            } else if lies_inside(bound, folder) {
+            } else if is_written_inside(bound, folder) {
                 bound
             } else {
                 continue;
@@ -281,18 +283,8 @@ fn seen_part(own: &[String], shown: &[String], lies_inside: Inside) -> Vec<Strin
     seen
 }
 
-/// Лежит ли папка внутри другой по настоящим путям: ссылка внутри списка, ведущая наружу, внутри не лежит. Диск не ответил — судят по записанному, чтобы отключённый на время диск не стёр
-/// выдачи.
-fn lies_inside(folder: &str, bound: &str) -> bool {
-    let real = |path: &str| RealPath::find(&DiskFiles, Path::new(path)).ok();
-    match (real(folder), real(bound)) {
-        (Some(folder), Some(bound)) => folder.is_inside(&bound),
-        _ => Path::new(folder).starts_with(bound),
-    }
-}
-
 /// Запрет, который встаёт на место разрешения без папок.
-fn off(right: Right) -> Grant {
+pub fn off(right: Right) -> Grant {
     Grant {
         right,
         decision: Decision::Deny,
@@ -344,7 +336,7 @@ pub fn choose(
                     && let Places::Folders(shown) = places
                     && is_placed(grant)
                 {
-                    let seen = seen_part(&grant.scope.folders, shown, lies_inside);
+                    let seen = seen_part(&grant.scope.folders, shown);
                     grant.scope.folders = match seen.is_empty() {
                         true => shown.to_vec(),
                         false => seen,

@@ -52,8 +52,9 @@ pub(super) fn of_connector(
             let Some(ruling) = ruling else {
                 return;
             };
+            // Ответ показывают тот, что читает ядро: строка, помнящая только убранную папку, им не является.
             let own = || {
-                let grants = view.connector.grants.iter();
+                let grants = view.spoken.iter();
                 grants.filter(move |grant| grant.right == right)
             };
             let chosen = match across(own().map(|grant| choice_of(grant.decision))) {
@@ -62,8 +63,9 @@ pub(super) fn of_connector(
                 Across::Nothing if worn.is_some() => Some(RightChoice::Usual),
                 Across::Nothing => Some(RightChoice::Deny),
             };
+            let mut written = view.connector.grants.iter();
             let has_folders = !view.connector.folders.is_empty()
-                || own().any(|grant| !grant.scope.folders.is_empty());
+                || written.any(|grant| grant.right == right && !grant.scope.folders.is_empty());
             if let Some(choice) = picker(ui, config, right, chosen, worn.is_some()) {
                 asked.push(ConnectionsAction::Ask(DoorAction::SetRight {
                     connector: view.connector.id.clone(),

@@ -180,6 +180,9 @@ impl Desk {
             ProgramPorts::default(),
         )?;
         let desk = DoorDesk::closed(&host, folder.as_deref(), OwnerIs::Away);
+        if !desk.is_read() {
+            anyhow::bail!("the connector list does not answer: nothing was changed");
+        }
         if let Some(problem) = desk.view().problem {
             anyhow::bail!(problem);
         }
@@ -202,6 +205,9 @@ impl Desk {
         let one = connectors.iter().find(|one| one.connector.id == *connector);
         let one = one.ok_or_else(|| anyhow::anyhow!(no_such(connector.as_str())))?;
         println!("{}", line_of(one));
+        for folder in &one.silent_folders {
+            println!("folder {folder} does not answer: until it does, nothing is allowed");
+        }
         let now = seconds_since_1970(SystemTime::now());
         for ruling in &one.rulings {
             println!("{}", ruling_line(ruling, now));

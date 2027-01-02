@@ -387,6 +387,8 @@ pub struct EditorApp {
     keeper: Option<Keeper>,
     /// Дверь для чужих программ и их просьбы, которые может исполнить только окно.
     door: DoorDesk,
+    /// Просьбы владельца о списке программ, которые ещё пишутся.
+    door_asked: std::collections::VecDeque<crate::session::door::Pending>,
     errands: Arc<Errands>,
     /// Что окно рассказывает о себе чужим программам.
     window_teller: window_desk::WindowTeller,
@@ -699,7 +701,7 @@ impl EditorApp {
         shelves_home.serve(&host);
         // Список коннекторов лежит рядом с настройками. До первого кадра дверь закрыта.
         let nobody = OwnerIs::AtTheWindow(Arc::new(|| ()));
-        let door = DoorDesk::closed(&host, connectors_folder.as_deref(), nobody);
+        let door = DoorDesk::closed_at_the_window(&host, connectors_folder.as_deref(), nobody);
         let controller = WindowController::new(host.clone(), home.clone())?;
         let waker = controller.waker();
         // Файл проекта пишется настоящей атомарной записью, а путь выбирает системный диалог.
@@ -740,6 +742,7 @@ impl EditorApp {
         // Собираем приложение из конфига, состояния, контроллера и начинки.
         Ok(Self {
             door,
+            door_asked: Default::default(),
             errands,
             window_teller,
             screen_teller,

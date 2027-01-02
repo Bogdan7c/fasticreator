@@ -16,6 +16,7 @@ use std::{
     sync::{
         Arc, Mutex, MutexGuard, PoisonError, Weak,
         atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, RecvTimeoutError},
     },
     thread::JoinHandle,
     time::{Duration, Instant, SystemTime},
@@ -30,6 +31,9 @@ const NEWS_AT_ONCE: usize = 256;
 /// Как часто смотреть, не поменял ли список коннекторов другой редактор, если система о переменах на диске не расскажет: папка на сетевом диске, и отключили программу с
 /// другого компьютера. Не настройка: столько отключённая в одном окне программа продержится в другом, и дольше ей там делать нечего.
 const LOOKS_AT_THE_LIST: Duration = Duration::from_secs(1);
+
+/// Сколько ждать сторожа, которому велели уйти. Не настройка: он уходит между двумя новостями, а дольше ждёт только диска.
+const ENDS_WITHIN: Duration = Duration::from_millis(250);
 
 /// А расскажет — смотрят сразу после новости, и редкий взгляд остаётся на случай, если она потерялась.
 const LOOKS_IN_SILENCE: Duration = Duration::from_secs(10);
@@ -102,6 +106,8 @@ pub(super) struct Watch {
     known: Arc<Mutex<Known>>,
     is_over: Arc<AtomicBool>,
     waker: Waker,
+    /// Сторож кончил: ждут его не сколько угодно.
+    has_ended: Receiver<()>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -129,15 +135,23 @@ impl Watch {
         };
         let over = Arc::clone(&is_over);
         let ear = joined.ear;
+        let (ended, has_ended) = mpsc::channel();
+        let (kernel, owner) = (session.clone(), joined.link);
         let thread = std::thread::Builder::new()
             .name("door-keeper".to_owned())
-            .spawn(move || watcher.watch(ear, &over))?;
+            .spawn(move || {
+                watcher.watch(ear, &over);
+                kernel.disconnect(owner);
+                // Остановившего могли уже не ждать.
+                let _heard = ended.send(());
+            })?;
         Ok(Self {
             session: session.clone(),
             owner: joined.link,
             known,
             is_over,
             waker,
+            has_ended,
             thread: Some(thread),
         })
     }
@@ -169,12 +183,21 @@ impl Drop for Watch {
     fn drop(&mut self) {
         self.is_over.store(true, Ordering::Release);
         self.waker.wake();
-        if let Some(thread) = self.thread.take()
-            && thread.join().is_err()
-        {
-            eprintln!("Сторож двери упал раньше, чем его остановили");
+        // Сторож читает файл списка, а останавливает его поток окна: с замолчавшего диска его не дожидаются, уйдёт сам.
+        match self.has_ended.recv_timeout(ENDS_WITHIN) {
+            Ok(()) => {
+                if let Some(thread) = self.thread.take()
+                    && thread.join().is_err()
+                {
+                    eprintln!("Сторож двери упал раньше, чем его остановили");
+                }
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                eprintln!("Сторож двери упал раньше, чем его остановили");
+                self.session.disconnect(self.owner);
+            }
+            Err(RecvTimeoutError::Timeout) => {}
         }
-        self.session.disconnect(self.owner);
     }
 }
 

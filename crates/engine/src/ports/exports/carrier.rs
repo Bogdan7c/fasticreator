@@ -3,10 +3,11 @@
 //! Двигает экспорт только он: окну и службе без окна остаётся смотреть. Поэтому свёрнутое окно, которому кадров никто не заказывает, видео не
 //! останавливает.
 use super::{
-    EXPORT, VideoErrand, is_in_use,
+    EXPORT, VideoErrand,
     listed::Origins,
-    refusals::{as_failure, failed, not_startable, not_written},
+    refusals::{as_failure, failed, not_startable, not_written, silent},
     source_paths,
+    survey::{Follow, PlaceCheck, Survey, Verdict},
 };
 use crate::{
     export::{Attempt, ExportDesk, ExportPhase, ExportValidationError, Unimproved},
@@ -34,6 +35,8 @@ use std::{
 /// говорят о ходе, решает `progress_milliseconds` раздела `[clients]`, а такой задержки отмены человек не замечает. Каждый взгляд —
 /// чтение одного канала под коротким замком.
 const LOOKS_EVERY: Duration = Duration::from_millis(50);
+/// Как часто смотреть, не пришла ли сверка диска. Не настройка: это задержка перед началом и перед последним переездом файла.
+const LOOKS_AT_DISK_EVERY: Duration = Duration::from_millis(10);
 /// Сколько ждать звонка ядра, когда экспортов нет. Новая работа будит раньше.
 const ASLEEP: Duration = Duration::from_secs(3_600);
 
@@ -78,6 +81,7 @@ impl ExportWorker {
         (desk, origins): (ExportDesk, Origins),
         owner: OwnerReads,
         patience: Duration,
+        follow: Follow,
     ) -> std::io::Result<Self> {
         let mut ear = host.ear_for_executors(&[EXPORT]);
         let waker = ear.waker();
@@ -91,6 +95,7 @@ impl ExportWorker {
             origins,
             owner,
             patience,
+            follow,
             carried: None,
         };
         let should_leave = Arc::clone(&is_over);
@@ -147,8 +152,27 @@ struct Carried {
     heard: Heard,
     /// Для какой версии открытого проекта сверено, что он не стоит на файле, который заменят.
     guarded: Option<(ProjectTurn, Revision)>,
+    /// Идущая сверка диска. Не больше одной за раз.
+    look: Option<Look>,
+    /// Всё проверено, и помощника можно было звать.
+    is_admitted: bool,
     /// Шаг на этом видео уже падал.
     has_crashed: bool,
+}
+
+struct Look {
+    purpose: Purpose,
+    survey: Survey,
+}
+
+/// Ради чего читают диск.
+enum Purpose {
+    /// Можно ли вообще начинать.
+    Admission,
+    /// Проект поправили, пока видео пишется.
+    Guard,
+    /// Помощник ждёт слова. `read` — исходники открытых веток, какими их прочли.
+    Word { read: Vec<String> },
 }
 
 /// Когда помощник в последний раз подал голос.
@@ -163,6 +187,8 @@ struct Carrier {
     origins: Origins,
     owner: OwnerReads,
     patience: Duration,
+    /// Куда ведёт путь на диске.
+    follow: Follow,
     carried: Option<Carried>,
 }
 
@@ -170,22 +196,37 @@ impl Carrier {
     /// Один шаг. Отвечает, сколько можно спать; `None` — сессии больше нет.
     fn step(&mut self) -> Option<Duration> {
         let host = self.host.upgrade()?;
-        let Some(carried) = &mut self.carried else {
+        if self.carried.is_none() {
             let Some(run) = host.start_next_job(&[EXPORT]) else {
                 return Some(ASLEEP);
             };
             self.begin(&host, run);
             return Some(Duration::ZERO);
-        };
-        // Отмена и отзыв права — раньше сверки с диском: молчащая сетевая папка не должна держать помощника, которого уже остановили.
-        if carried.run.should_stop() {
+        }
+        // Отмена и отзыв права — раньше всего, что связано с диском.
+        if let Some(carried) = &self.carried
+            && carried.run.should_stop()
+        {
             self.desk.queue().cancel_attempt(&carried.attempt);
         }
-        Self::guard_sources(&self.desk, &host, carried);
+        if let Some(outcome) = self.look_at_disk(&host) {
+            self.finish(&host, outcome);
+            self.desk.tell_if_empty();
+            return Some(Duration::ZERO);
+        }
+        self.guard_sources(&host);
+        let carried = self.carried.as_mut()?;
         // Помощник кеша, у которого кодер, об экспорте уже слышал и выходит. Не выйдет — кончится терпение и здесь.
         if !self.desk.is_coder_lent() {
             self.desk.advance();
         }
+        let is_checking_word = matches!(
+            carried.look,
+            Some(Look {
+                purpose: Purpose::Word { .. },
+                ..
+            })
+        );
         let awaits_word = {
             let mut queue = self.desk.queue();
             if queue.heard() != carried.heard.words {
@@ -193,14 +234,20 @@ impl Carrier {
                     words: queue.heard(),
                     at: Instant::now(),
                 };
-            } else if carried.heard.at.elapsed() >= self.patience {
+            } else if carried.is_admitted
+                && !is_checking_word
+                && carried.heard.at.elapsed() >= self.patience
+            {
                 queue.give_up(&carried.attempt);
             }
             queue.awaits_word(&carried.attempt)
         };
-        if awaits_word {
-            Self::answer_the_helper(&self.desk, &host, carried);
+        if awaits_word && !is_checking_word {
+            let read = source_paths(&host);
+            self.start_look(&host, Purpose::Word { read }, None);
         }
+        let carried = self.carried.as_mut()?;
+        let waits_for_disk = carried.look.is_some();
         let outcome = match carried.attempt.phase() {
             ExportPhase::Queued | ExportPhase::Cancelling => None,
             ExportPhase::Running { progress } => {
@@ -238,7 +285,11 @@ impl Carrier {
             ExportPhase::Cancelled => Some(Outcome::Stopped),
         };
         let Some(outcome) = outcome else {
-            return Some(LOOKS_EVERY);
+            return Some(if waits_for_disk {
+                LOOKS_AT_DISK_EVERY
+            } else {
+                LOOKS_EVERY
+            });
         };
         self.finish(&host, outcome);
         self.desk.tell_if_empty();
@@ -278,14 +329,47 @@ impl Carrier {
         Duration::ZERO
     }
 
-    /// Помощник дописал и ждёт слова. Всё, от чего слово зависит, сверяют в этот самый миг: не стал ли заменяемый файл
-    /// исходником (ссылку исходника могли перевести, и проект от этого не меняется), право и отмену.
-    fn answer_the_helper(desk: &ExportDesk, host: &Host, carried: &Carried) {
-        let read = source_paths(host);
-        if Self::refuse_over_a_source(desk, host, carried) {
+    /// Забирает готовую сверку диска и делает по ней то, ради чего её начинали. `Some` — работа кончена.
+    fn look_at_disk(&mut self, host: &Host) -> Option<Outcome> {
+        let carried = self.carried.as_mut()?;
+        let look = carried.look.as_mut()?;
+        // Половина терпения помощника: столько он ждёт слова, и что читать нечего, должно выясниться раньше.
+        let verdict = look.survey.poll(self.patience / 2)?;
+        let purpose = carried.look.take()?.purpose;
+        match purpose {
+            Purpose::Admission => return self.admit(verdict),
+            // Посреди записи смотрят только на то, не стал ли файл исходником. Что не прочиталось, решит сверка перед словом.
+            Purpose::Guard => {
+                let error = ExportValidationError::WouldReplaceSource;
+                if verdict == Verdict::Refused(error) {
+                    let why = as_failure(error, &carried.output);
+                    self.desk.queue().abandon(&carried.attempt, why);
+                }
+            }
+            Purpose::Word { read } => Self::answer_the_helper(&self.desk, host, carried, &read, verdict),
+        }
+        None
+    }
+
+    /// Помощник дописал и ждёт слова. Всё, от чего слово зависит, только что сверено: не стал ли заменяемый файл исходником
+    /// (ссылку исходника могли перевести, и проект от этого не меняется). Остаются право и отмена.
+    fn answer_the_helper(
+        desk: &ExportDesk,
+        host: &Host,
+        carried: &mut Carried,
+        read: &[String],
+        verdict: Verdict,
+    ) {
+        let why = match verdict {
+            Verdict::Free => None,
+            Verdict::Refused(error) => Some(as_failure(error, &carried.output)),
+            Verdict::Unknown(path) => Some(silent(&path)),
+        };
+        if let Some(why) = why {
+            desk.queue().abandon(&carried.attempt, why);
             return;
         }
-        // Пока читали диск, в монтаж могли добавить этот самый файл: прочтённое устарело, помощника спросят на следующем шаге.
+        // Пока читали диск, в монтаж могли добавить этот самый файл: прочтённое устарело, на этом же шаге начнут заново.
         if source_paths(host) != read {
             return;
         }
@@ -297,25 +381,78 @@ impl Carrier {
         } else {
             queue.cancel_attempt(&carried.attempt);
         }
+        // Всё это время молчал не помощник: он ждал нас.
+        carried.heard.at = Instant::now();
     }
 
     /// Пока видео пишется, могли открыть проект, который стоит на заменяемом файле, или добавить этот файл в монтаж. Тогда видео останавливают: своё место оно займёт в самом конце.
-    fn guard_sources(desk: &ExportDesk, host: &Host, carried: &mut Carried) {
+    fn guard_sources(&mut self, host: &Host) {
+        let Some(carried) = &mut self.carried else {
+            return;
+        };
+        // Идущую сверку не бросают ради новой: молчащий диск копил бы по потоку на каждую правку.
+        if !carried.is_admitted || carried.look.is_some() {
+            return;
+        }
         let now = (host.project_turn(), host.revision());
         if carried.guarded.replace(now) != Some(now) {
-            Self::refuse_over_a_source(desk, host, carried);
+            self.start_look(host, Purpose::Guard, None);
         }
     }
 
-    /// Стоит ли открытый проект на файле, который видео заменит. Стоит — видео останавливают с этой причиной. Ходит на диск.
-    fn refuse_over_a_source(desk: &ExportDesk, host: &Host, carried: &Carried) -> bool {
-        if !is_in_use(host, &carried.output) {
-            return false;
+    /// Начинает сверять место видео с исходниками всех открытых веток и самого заказанного монтажа.
+    fn start_look(&mut self, host: &Host, purpose: Purpose, place: Option<PlaceCheck>) {
+        let Some(carried) = &mut self.carried else {
+            return;
+        };
+        let mut sources = carried.errand.enlisted.snapshot().source_paths();
+        sources.extend(source_paths(host));
+        sources.sort();
+        sources.dedup();
+        let sources = sources.into_iter().map(PathBuf::from).collect();
+        let follow = Arc::clone(&self.follow);
+        let survey = Survey::start(follow, place, carried.output.clone(), sources);
+        carried.look = Some(Look { purpose, survey });
+    }
+
+    /// Сверка перед помощником пришла. `Some` — писать не будут, и это итог работы.
+    fn admit(&mut self, verdict: Verdict) -> Option<Outcome> {
+        let carried = self.carried.as_mut()?;
+        let refused = match verdict {
+            Verdict::Free => None,
+            Verdict::Refused(error) => {
+                Some((as_failure(error, &carried.output), not_startable(error)))
+            }
+            Verdict::Unknown(path) => {
+                let why = silent(&path);
+                let refusal = not_written(&why);
+                Some((why, refusal))
+            }
+        };
+        if let Some((why, refusal)) = refused {
+            self.desk.queue().fail(&carried.attempt, why);
+            return Some(Outcome::Failed(refusal));
         }
-        let error = ExportValidationError::WouldReplaceSource;
-        let why = as_failure(error, &carried.output);
-        desk.queue().abandon(&carried.attempt, why);
-        true
+        // За это время право могли отозвать.
+        if carried.run.should_stop() {
+            return Some(Outcome::Stopped);
+        }
+        let mut queue = self.desk.queue();
+        if !queue.call(&carried.attempt) {
+            // Строку отменил человек, а до работы это ещё не дошло.
+            return Some(Outcome::Stopped);
+        }
+        // Помощник пишет свой журнал, и в общий он не попадает. Без этой записи и записи о готовом файле путь от правки до файла
+        // обрывался бы: работа в ядре связана с просьбой, а не с версией монтажа, которую она выводит.
+        trace::event(&EXPORT_STARTED)
+            .about(journal_job(&carried.run))
+            .caused_by(trace::RevisionId::new(carried.errand.revision.0))
+            .value(trace::Value::count(carried.frames))
+            .send();
+        queue.guard(&carried.attempt, self.patience);
+        carried.is_admitted = true;
+        carried.heard.at = Instant::now();
+        None
     }
 
     /// Подробности провала — владельцу, а не заказчику: в них бывают пути и имена чужих файлов. В чёрный ящик провал заносят отсюда: журнал
@@ -344,6 +481,8 @@ impl Carrier {
                 at: Instant::now(),
             },
             guarded: None,
+            look: None,
+            is_admitted: false,
             has_crashed: false,
             run,
             errand,
@@ -363,34 +502,13 @@ impl Carrier {
         if should_stop() || !carried.attempt.settle(&should_stop) {
             return Some(Outcome::Stopped);
         }
-        // Пока работа ждала, папка могла исчезнуть. На диск ходят без замка очереди.
-        let output = &carried.output;
-        let checked = enlisted.snapshot().check_destination();
-        let checked = checked.and_then(|()| {
-            // За это время могли открыть и другой проект.
-            let is_free = !is_in_use(host, output);
-            is_free
-                .then_some(())
-                .ok_or(ExportValidationError::WouldReplaceSource)
-        });
-        if let Err(error) = checked {
-            let mut queue = self.desk.queue();
-            queue.fail(&carried.attempt, as_failure(error, output));
-            return Some(Outcome::Failed(not_startable(error)));
-        }
-        let mut queue = self.desk.queue();
-        if !queue.call(&carried.attempt) {
-            // Строку отменил человек, а до работы это ещё не дошло.
-            return Some(Outcome::Stopped);
-        }
-        // Помощник пишет свой журнал, и в общий он не попадает. Без этой записи и записи о готовом файле путь от правки до файла
-        // обрывался бы: работа в ядре связана с просьбой, а не с версией монтажа, которую она выводит.
-        trace::event(&EXPORT_STARTED)
-            .about(journal_job(&carried.run))
-            .caused_by(trace::RevisionId::new(carried.errand.revision.0))
-            .value(trace::Value::count(carried.frames))
-            .send();
-        queue.guard(&carried.attempt, self.patience);
+        // Пока работа ждала, папка могла исчезнуть, а файл на её месте — стать исходником. Диск читают в своём потоке: молчащая
+        // сетевая папка не должна держать этот. Версию проекта запоминают до чтения.
+        let snapshot = Arc::clone(enlisted.snapshot());
+        let place: PlaceCheck = Box::new(move || snapshot.check_place());
+        let now = (host.project_turn(), host.revision());
+        self.carried.as_mut()?.guarded = Some(now);
+        self.start_look(host, Purpose::Admission, Some(place));
         None
     }
 

@@ -64,8 +64,15 @@ pub(super) fn files(
                 }
                 line.colored_label(config.theme.text_secondary, folder);
                 // Своя у каждой папки: право, открытое в соседней, об этой ничего не говорит.
-                if view.closed_folders.contains(folder) {
-                    line.colored_label(config.theme.text_secondary, words::FOLDER_OFF);
+                let mark = match view.silent_folders.contains(folder) {
+                    true => Some(words::FOLDER_SILENT),
+                    false => view
+                        .closed_folders
+                        .contains(folder)
+                        .then_some(words::FOLDER_OFF),
+                };
+                if let Some(mark) = mark {
+                    line.colored_label(config.theme.text_secondary, mark);
                 }
             });
         });
@@ -78,10 +85,13 @@ pub(super) fn files(
             folders,
         }));
     }
-    if !folders.is_empty() {
+    if !folders.is_empty() && view.silent_folders.is_empty() {
         for told in view.rulings.iter().filter_map(words::folder_unused) {
             hint(ui, config, told);
         }
+    }
+    if !view.silent_folders.is_empty() {
+        hint(ui, config, words::SILENT_MEANS);
     }
     for problem in &view.problems {
         hint(

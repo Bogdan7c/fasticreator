@@ -63,6 +63,8 @@ pub enum RunEvent {
     Shelved(Box<Shelved>),
     /// Ролик дописан и ждёт слова, чтобы встать на место.
     ReadyToPlace,
+    /// Готовое встало поверх лежавшего там файла.
+    Replaced,
     Finished,
     Cancelled,
     Failed(HelperFailure),
@@ -72,9 +74,11 @@ impl RunEvent {
     /// Кончилась ли на этом работа исполнителя.
     pub(super) const fn is_last(&self) -> bool {
         match self {
-            Self::Progress(_) | Self::Unimproved(_) | Self::Shelved(_) | Self::ReadyToPlace => {
-                false
-            }
+            Self::Progress(_)
+            | Self::Unimproved(_)
+            | Self::Shelved(_)
+            | Self::ReadyToPlace
+            | Self::Replaced => false,
             Self::Finished | Self::Cancelled | Self::Failed(_) => true,
         }
     }
@@ -126,9 +130,16 @@ impl ExportSnapshot {
         self.request.check(&self.project)
     }
 
-    /// Одно место на диске: остальное с мига заказа не меняется.
-    pub(crate) fn check_destination(&self) -> Result<(), ExportValidationError> {
-        self.request.check_destination(&self.project)
+    /// Одно место на диске, без исходников: остальное с мига заказа не меняется.
+    pub(crate) fn check_place(&self) -> Result<(), ExportValidationError> {
+        self.request.check_place()
+    }
+
+    /// Пути исходников этого монтажа, как они в нём записаны. Диска не читает.
+    pub(crate) fn source_paths(&self) -> Vec<String> {
+        let sources = self.project.media_sources().iter();
+        let paths = sources.filter_map(|source| source.asset_path().map(str::to_owned));
+        paths.collect()
     }
 
     /// Тот же заказ ещё раз: меняется только папка, в которую теперь разрешили писать, и файл, который согласились заменить. `None` — нового согласия нет, а прежнее осталось о прежнем файле.
@@ -239,6 +250,10 @@ struct Course {
     /// Клипы, которые пойдут в файл без улучшения.
     unimproved: Vec<Unimproved>,
     late_cancel: LateCancel,
+    /// Просил ли остановить человек или программа. Сторож и остановка самой очереди сюда не пишут: у них свои слова.
+    is_cancel_asked: bool,
+    /// Помощник сказал, что поставил файл поверх лежавшего там.
+    is_replaced: bool,
     /// Готовое в кеше, которое пойдёт в этот файл. Занято с мига, когда заказ приняли, и до конца попытки, чем бы она ни кончилась.
     kept: Option<Arc<KeptForExport>>,
 }
@@ -249,6 +264,8 @@ impl Attempt {
             phase: ExportPhase::Queued,
             unimproved: Vec::new(),
             late_cancel: LateCancel::NotAsked,
+            is_cancel_asked: false,
+            is_replaced: false,
             kept: Some(Arc::new(gates.keep_for_export())),
         })))
     }
@@ -384,8 +401,18 @@ pub enum LateCancel {
     NotAsked,
     /// Отмена опоздала: файл уже записан.
     Written,
-    /// Опоздала, а писали поверх файла, который согласились заменить: прежнего больше нет.
+    /// Опоздала, а готовое встало поверх лежавшего там файла: прежнего больше нет.
     Replaced,
+}
+
+impl LateCancel {
+    const fn of(is_replaced: bool) -> Self {
+        if is_replaced {
+            Self::Replaced
+        } else {
+            Self::Written
+        }
+    }
 }
 
 /// Почему повтор не записали.
@@ -647,7 +674,7 @@ impl ExportQueue {
         }
         job.given_up = Some(why);
         let id = job.id;
-        self.cancel(id);
+        self.halt(id);
     }
 
     fn job_of(&mut self, attempt: &Attempt) -> Option<&mut ExportJob> {
@@ -668,7 +695,55 @@ impl ExportQueue {
         }
     }
 
+    /// Просьба человека или программы остановить видео. Опоздала — об этом говорят: кнопку нажимали у идущего.
     pub fn cancel(&mut self, id: ExportJobId) {
+        let Some(job) = self.job_mut(id) else {
+            return self.came_too_late(id);
+        };
+        job.attempt.course().is_cancel_asked = true;
+        if job.phase == ExportPhase::Succeeded {
+            return self.came_too_late(id);
+        }
+        self.halt(id);
+    }
+
+    /// Видео дописалось раньше, чем дошла просьба об отмене. Итог, который ещё не забрали, поправляют; забранный говорят заново.
+    fn came_too_late(&mut self, id: ExportJobId) {
+        let job = self.jobs.iter().find(|job| job.id == id);
+        // Строку без списка перед глазами могли уже забыть: тогда остаётся только непрочитанный итог.
+        let job = job.filter(|job| job.phase == ExportPhase::Succeeded);
+        let late = match job.map(|job| job.attempt.course()) {
+            Some(mut course) => {
+                if course.late_cancel != LateCancel::NotAsked {
+                    return;
+                }
+                course.late_cancel = LateCancel::of(course.is_replaced);
+                Some(course.late_cancel)
+            }
+            None => None,
+        };
+        let untold = self.news.iter_mut().filter(|(own, _)| *own == id);
+        for (_, news) in untold {
+            if let ExportNews::Finished { late_cancel, .. } = news {
+                if *late_cancel == LateCancel::NotAsked {
+                    *late_cancel = late.unwrap_or(LateCancel::Written);
+                }
+                return;
+            }
+        }
+        let (Some(job), Some(late_cancel)) = (job, late) else {
+            return;
+        };
+        let news = ExportNews::Finished {
+            file: file_label(&job.snapshot.request),
+            unimproved: job.unimproved(),
+            late_cancel,
+        };
+        self.news.push((id, news));
+    }
+
+    /// Останавливает незаконченное, кто бы ни велел.
+    fn halt(&mut self, id: ExportJobId) {
         let Some(job) = self.jobs.iter_mut().find(|job| job.id == id) else {
             return;
         };
@@ -689,7 +764,7 @@ impl ExportQueue {
     pub fn stop_all(&mut self, patience: Duration) {
         let unfinished = self.jobs.iter().filter(|job| job.phase.is_unfinished());
         for id in unfinished.map(ExportJob::id).collect::<Vec<_>>() {
-            self.cancel(id);
+            self.halt(id);
         }
         if let Some((_, run)) = &mut self.active {
             run.cancel_within(patience);
@@ -820,22 +895,25 @@ impl ExportQueue {
                 self.shelved.push(*own);
                 return;
             }
+            RunEvent::Replaced => {
+                job.attempt.course().is_replaced = true;
+                return;
+            }
             // Отвечает на это [`Self::advance`]: строке тут меняться не в чем.
             RunEvent::ReadyToPlace => return,
             RunEvent::Finished => {
                 let unimproved = job.unimproved();
-                // Отменили, а помощник уже поставил файл на место: он готов, и человеку это говорят прямо.
-                let late_cancel = if job.phase != ExportPhase::Cancelling {
-                    LateCancel::NotAsked
-                } else if matches!(
-                    job.snapshot.request.publishing.if_taken,
-                    IfTaken::ReplaceThis(_)
-                ) {
-                    LateCancel::Replaced
-                } else {
-                    LateCancel::Written
+                // Отменили, а помощник уже поставил файл на место: он готов, и человеку это говорят прямо. Что стало с лежавшим
+                // там файлом, знает помощник, а не данное ему разрешение.
+                let late_cancel = {
+                    let mut course = job.attempt.course();
+                    let is_late =
+                        job.phase == ExportPhase::Cancelling && course.is_cancel_asked;
+                    if is_late {
+                        course.late_cancel = LateCancel::of(course.is_replaced);
+                    }
+                    course.late_cancel
                 };
-                job.attempt.course().late_cancel = late_cancel;
                 let news = ExportNews::Finished {
                     file,
                     unimproved,

@@ -18,6 +18,7 @@ mod consent;
 mod input;
 mod listed;
 mod refusals;
+mod survey;
 
 pub use carrier::{ExportWorker, OwnerReads};
 pub use consent::FileView;
@@ -53,7 +54,9 @@ use protocol::{
     ActsOn, Capability, CapabilityKind, ClientId, HistoryEffect, JobId, JobInput, Priority,
     Refusal, RefusalCode, Revision, Right, Value, VariantId,
 };
+use media_engine::export::FileId;
 use refusals::{not_here, not_startable};
+use survey::Follow;
 use serde_json::json;
 use std::{
     collections::HashSet,
@@ -159,8 +162,20 @@ impl ExportActions {
         owner: OwnerReads,
         patience: Duration,
     ) -> std::io::Result<ExportWorker> {
+        let follow: Follow = Arc::new(FileId::followed);
+        self.carry_over(follow, host, owner, patience)
+    }
+
+    /// То же над подставным диском: проверки заводят исходник, который молчит.
+    fn carry_over(
+        &self,
+        follow: Follow,
+        host: &Host,
+        owner: OwnerReads,
+        patience: Duration,
+    ) -> std::io::Result<ExportWorker> {
         let hands = (self.desk.clone(), self.origins.clone());
-        ExportWorker::start(host, hands, owner, patience)
+        ExportWorker::start(host, hands, owner, patience, follow)
     }
 
     /// Работа ядра, которая стоит за этой строкой списка, пока та ждёт или пишется.

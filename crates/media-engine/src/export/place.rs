@@ -36,6 +36,14 @@ pub enum IfTaken {
     Refuse,
 }
 
+/// Куда встал готовый файл.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Landed {
+    OnAFreePlace,
+    /// Поверх лежавшего там файла: прежнего больше нет.
+    OverAFile,
+}
+
 /// Чем готовый файл встаёт на своё место.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Landing {
@@ -85,6 +93,40 @@ impl FileMark {
         let Identity { device, number } = file;
         format!("{device}/{number}/{bytes}/{modified:?}/{changed:?}")
     }
+}
+
+/// Который это файл, как бы его ни звали и какими ссылками к нему ни шли.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileId(Identity);
+
+impl FileId {
+    /// Что лежит в конце всех ссылок этого пути. `Ok(None)` — там ничего нет. Ошибка — узнать не вышло, и это не то же самое,
+    /// что «ничего». Ходит на диск и ждёт его сколько угодно.
+    pub fn followed(path: &Path) -> io::Result<Option<Self>> {
+        let real = match path.canonicalize() {
+            Ok(real) => real,
+            Err(error) if is_absent(&error) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        // Имени нет только у корня, а это не файл.
+        let Some(name) = real.file_name() else {
+            return Ok(None);
+        };
+        let folder = Folder::open(folder_of(&real), Links::Follow)?;
+        match folder.mark(name) {
+            Some(mark) => Ok(Some(Self(mark.file))),
+            // Только что был на месте: что там теперь, неизвестно.
+            None => Err(io::Error::other("the file changed while it was being looked at")),
+        }
+    }
+}
+
+/// Значит ли эта ошибка, что по пути ничего нет.
+fn is_absent(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+    )
 }
 
 /// Идти ли в папку по ссылке.
@@ -225,7 +267,7 @@ impl UnfinishedFile {
     /// Ставит готовое на место. Передумать можно до самого переезда: право отозвали или человек нажал «Отмена», пока дописывался
     /// хвост и сверялась папка. Дальше файл есть, и просьба о нём уже ничего не меняет.
     pub(crate) fn publish_unless(self, cancel: &AtomicBool) -> Result<()> {
-        self.publish_when(|| true, cancel)
+        self.publish_when(|| true, cancel).map(drop)
     }
 
     /// То же, но о переезде спрашивают ещё и `may_place`: зовут его один раз, до сверок с диском. Ответа ждут сколько угодно долго — редактор бывает занят, — и всё, на чём стоит переезд
@@ -235,7 +277,7 @@ impl UnfinishedFile {
         #[cfg_attr(not(test), expect(unused_mut))] mut self,
         may_place: impl FnOnce() -> bool,
         cancel: &AtomicBool,
-    ) -> Result<()> {
+    ) -> Result<Landed> {
         if !may_place() {
             return Err(EngineError::Cancelled);
         }
@@ -245,7 +287,8 @@ impl UnfinishedFile {
             return Err(not_written(&self.target, &gone));
         }
         let place = self.target.file_name().unwrap_or_default();
-        let landing = self.terms.if_taken.landing(self.folder.mark(place));
+        let lies = self.folder.mark(place);
+        let landing = self.terms.if_taken.landing(lies);
         let taken = || EngineError::PlaceTaken(self.target.clone());
         // Вплотную к переезду. Чужую замену ровно между сверкой и переименованием не заметить: переезда «только поверх того самого» система не умеет.
         let landing = landing.ok_or_else(taken)?;
@@ -266,7 +309,11 @@ impl UnfinishedFile {
             let target = self.target.display();
             eprintln!("Экспорт {target} готов, но временный файл рядом с ним не удалился: {error}");
         }
-        Ok(())
+        Ok(if lies.is_some() && landing == Landing::Over {
+            Landed::OverAFile
+        } else {
+            Landed::OnAFreePlace
+        })
     }
 }
 

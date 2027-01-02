@@ -191,7 +191,7 @@ impl Enlisted {
         &self.attempt
     }
 
-    pub fn snapshot(&self) -> &ExportSnapshot {
+    pub fn snapshot(&self) -> &Arc<ExportSnapshot> {
         &self.snapshot
     }
 
