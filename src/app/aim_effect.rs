@@ -1,6 +1,6 @@
 //! Эффект, брошенный на картинку: на лице он едет за лицом, на предмете обрезан по его силуэту, а мимо них достаётся
 //! всему клипу.
-use super::{EditorApp, creative_actions::EffectDestination};
+use super::EditorApp;
 use crate::{
     library::CreativeEntry,
     model::{
@@ -34,7 +34,7 @@ impl EditorApp {
             return;
         };
         let dropped = DroppedTable { clip, hand, moment };
-        let destination = EffectDestination::Clips(vec![clip]);
+        let destination = self.drop_destination(clip);
         // Таблицу сначала прочтут, и встанет она позже.
         if let CreativeEntry::Lut(key) = entry {
             return self.put_library_lut(key, destination, Some(dropped));
@@ -55,12 +55,10 @@ impl EditorApp {
         self.attach(Dropped::Effect { clip, effect }, hand, moment);
     }
 
-    /// Открывает ручки эффекта, который встал на клип. Клип выбирает, только когда выбран не он: вместе с картинкой бывает выбран её
-    /// звук, и терять его незачем.
+    /// Открывает ручки эффекта, который встал на клип. Клип выбирает, только когда он не выделен: среди выделенных выделение
+    /// не сбивают — вместе с картинкой бывает выбран её звук, а эффект бросают и на несколько клипов разом.
     pub(super) fn reveal_placed(&mut self, clip: ClipId, effect: EffectId) {
-        let document = self.controller.document();
-        let subject = document.sole_subject(self.state.selection().clips());
-        if subject.is_none_or(|subject| subject.id() != clip) {
+        if !self.state.is_clip_selected(clip) {
             self.state.select_clip(clip);
         }
         self.state.reveal_effect(clip, effect);

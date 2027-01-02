@@ -46,11 +46,13 @@ pub(in crate::ui) fn with_open_correction<R>(
     act: impl FnOnce(&OpenCorrection<'_>) -> R,
 ) -> Option<R> {
     let at = document.shown_time(state.player.playhead());
-    let whole = InspectorSelection::from_project(*document, state.selection(), at);
+    let whole = InspectorSelection::from_project(*document, state.selection(), at)
+        .with_narrowed(state.effect_choice.narrowed(state.selection()));
     if tabs::shown(context, &whole) != InspectorTab::Color {
         return None;
     }
-    let selection = whole.part(EffectTarget::Picture);
+    let part = whole.part(EffectTarget::Picture);
+    let selection = part.narrowed().unwrap_or(part);
     let clips = EditedClips::of(&selection)?;
     let offered = EffectKind::from(BuiltInEffect::Correction);
     let owner = match chosen_of(&state.effect_choice, &clips)? {

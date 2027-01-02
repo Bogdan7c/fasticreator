@@ -1,7 +1,14 @@
 //! Эффект под мышью глазами человека: виден в кадре, но не в документе.
 use crate::{
     app::{editing_tests::Window, own_effects::tests::Shop},
-    model::ids::ClipId,
+    editor::DocumentOrigin,
+    model::{
+        ids::ClipId,
+        media::MediaKind,
+        project::{ClipSpec, Speed, TrackKind},
+        time::Time,
+    },
+    test_support::DirectEdits as _,
 };
 use egui::{Modifiers, accesskit::Role};
 use egui_kittest::kittest::Queryable as _;
@@ -105,4 +112,36 @@ fn hover_previews_can_be_switched_off_and_the_choice_is_kept() {
     assert!(!shop.window.app().workspace.settings().hover_previews);
     point_at_tile(&mut shop.window, BLUR);
     assert_eq!(shop.drawn(clip), 0);
+}
+
+#[test]
+fn a_tile_shows_its_effect_on_every_selected_clip_of_the_frame() {
+    let mut shop = Shop::new();
+    // Две картинки друг над другом: обе под курсором плеера.
+    let lower = shop.window.video(0);
+    let mut project = shop.window.app().document().clone();
+    let spec = project.clip(lower).unwrap();
+    let media = spec.media_source().unwrap();
+    let range = spec.timeline();
+    let track = project.add_track(TrackKind::Video, "V9");
+    let video = MediaKind::Video;
+    let speed = Speed::NORMAL;
+    let spec = ClipSpec::media_stream("over", media, video, range, Time::ZERO, speed);
+    let upper = project.add_clip(track, spec).unwrap();
+    shop.window
+        .app()
+        .replace_document(project, DocumentOrigin::New);
+    shop.window
+        .app()
+        .state
+        .set_selection(&[lower, upper], false);
+    shop.window.settle();
+    let revision = shop.window.app().controller.revision();
+    point_at_tile(&mut shop.window, BLUR);
+    assert_eq!([shop.drawn(lower), shop.drawn(upper)], [1, 1]);
+    assert_eq!(layers(&shop.window), 0, "слоя поверх монтажа нет");
+
+    leave(&mut shop.window);
+    assert_eq!([shop.drawn(lower), shop.drawn(upper)], [0, 0]);
+    assert_eq!(shop.window.app().controller.revision(), revision);
 }
