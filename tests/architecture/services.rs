@@ -3,13 +3,17 @@
 //!
 //! Службу в окне выдаёт одно из трёх:
 //! - свой поток (`thread::Builder`, `thread::spawn`);
-//! - опрос по таймеру кадра: срок из `config.background` в просьбе перерисовать окно;
+//! - опрос по таймеру кадра: срок из `config.background` в просьбе перерисовать окно, под своим ли он именем или отложен под другое, или срок постоянным числом. О конце
+//!   дела окну говорит тот, кто его делал (`engine::answering::Answering`);
 //! - исполнитель, которого окно держит у себя: `dyn` в `src/app/services.rs`;
 //! - просьба, ответа на которую ждут в кадре: `Request::Act`. Просят через `WindowController::order`.
 //!
 //! И на диск окно не ходит: он умеет зависнуть, а вместе с ним завис бы кадр. Это два запрета. Сам поход виден по имени (`fs`, `is_file`,
 //! `metadata`), в `src/app` и в `src/ui`. А поход через чужой крейт виден по типу, у которого каждый вопрос — это диск ([`DISK_TYPES`]): таких у столов
 //! окна нет вовсе, им достаётся память о том же, например `KnownModels`.
+//!
+//! Кадр ходит и не только по `src/app` и `src/ui`: снимки, которые окно строит, пока открыта страница, собирают в `session` ([`FRAME_VIEWS`]). Там диска нет так же: пути читают
+//! вместе с правами, а снимок берёт готовое. Чужих функций, которые читают диск внутри себя, это правило не видит.
 //!
 //! А сама служба ходит на диск только через `Tools`: у `Craft::make` они есть, у `Craft::order` — нет, и заказчик не ждёт того, что должен делать
 //! поток работ. Поэтому `fs`, `File` и `canonicalize` не пишут ни в службах, ни в образце. Файлы, где живут сами инструменты, названы здесь.
@@ -67,7 +71,15 @@ const LOOKS: &[&str] = &[
     "try_exists",
 ];
 /// Типы, у которых любой вопрос — поход на диск. В окне им места нет: диском занята служба, а окно спрашивает то, что она запомнила.
-const DISK_TYPES: &[&str] = &["ModelLibrary", "ModelShelf", "StoredModels", "FileStamp"];
+const DISK_TYPES: &[&str] = &[
+    "DiskFiles",
+    "ModelLibrary",
+    "ModelShelf",
+    "StoredModels",
+    "FileStamp",
+];
+/// Что вне окна строит снимки для его кадра.
+const FRAME_VIEWS: &[&str] = &["src/session/door/view.rs"];
 /// Где окну собирают его исполнителей и отдают их службам.
 const ASSEMBLY: &[&str] = &["src/app/services.rs", "src/app/mod.rs"];
 /// Инструменты служб: здесь диску и место.
@@ -82,6 +94,8 @@ const HELPERS: &str = "src/session/works/helpers.rs";
 /// Чем запускают команду. У потока `spawn` всегда с телом, а у команды скобки пусты.
 const STARTS: &[&str] = &["spawn", "output", "status"];
 const PANELS: &str = "src/ui/";
+/// Где окно берёт свои сроки.
+const CONFIG: &str = "config";
 
 /// Потоки, которые службами не бывают: без них окно не ответит человеку или системе.
 const OWN_THREADS: &[(&str, &str)] = &[
@@ -99,6 +113,8 @@ const OWN_THREADS: &[(&str, &str)] = &[
 ];
 
 /// Сроки, по которым окно меняет только то, что рисует.
+///
+/// Дело, которого ждёт окно, сюда не вписывают: о его конце окну обязаны сказать.
 const OWN_TIMERS: &[(&str, &str)] = &[
     (
         "diagnostics_interval",
@@ -113,6 +129,9 @@ const OWN_EXECUTORS: &[(&str, &str)] = &[
     ("VoiceInput", "микрофон открыт, только пока запись видна"),
     ("ExportRunner", "очередь экспорта общая с клиентами"),
     ("ModelLibrary", "каталог моделей общий со службами"),
+    // Миниатюры карточек и полоски клипов. Просят их по тому, что видно в этом окне, лежат они в его текстурах, и без окна не нужны никому: ни файлов, ни проекта они
+    // не меняют. Ничего другого у этого исполнителя и не попросить: `MediaIntent` знает одну просьбу.
+    ("MediaProvider", "картинки того, что видно в этом окне"),
     // Что под мышью, отвечают ещё до решения человека, и в проект оно не идёт.
     ("ObjectFinding", "наведение под рукой"),
     ("SurfaceFinding", "наведение под рукой"),
@@ -128,12 +147,12 @@ pub fn check(code: &[SourceFile], document: &[SourceFile], findings: &mut Vec<Fi
     for file in code {
         let mut found = Vec::new();
         if file.path.starts_with(WINDOW) {
-            scan(&file.trees, &file.path, &mut found);
+            scan(&file.trees, &file.path, Within::Statement, &mut found);
             scan_for_names(&file.trees, &[LOOKS], &mut found);
             if !ASSEMBLY.contains(&file.path.as_str()) {
                 scan_for_names(&file.trees, &[DISK_TYPES], &mut found);
             }
-        } else if file.path.starts_with(PANELS) {
+        } else if file.path.starts_with(PANELS) || FRAME_VIEWS.contains(&file.path.as_str()) {
             scan_for_names(&file.trees, &[LOOKS, DISK_TYPES], &mut found);
         } else if WORKS.iter().any(|own| file.path.starts_with(own)) {
             if !TOOLS.contains(&file.path.as_str()) {
@@ -159,16 +178,29 @@ pub fn check(code: &[SourceFile], document: &[SourceFile], findings: &mut Vec<Fi
     }
 }
 
-fn scan(trees: &[Tree], file: &str, found: &mut Vec<(String, u32)>) {
+/// Где стоит имя.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Within {
+    /// В теле: там значение откладывают под своё имя.
+    Statement,
+    /// В скобках вызова: там его кому-то отдают.
+    Call,
+}
+
+fn scan(trees: &[Tree], file: &str, within: Within, found: &mut Vec<(String, u32)>) {
     for (at, tree) in trees.iter().enumerate() {
-        if let Tree::Group { trees, .. } = tree {
-            scan(trees, file, found);
+        if let Tree::Group { open, trees } = tree {
+            let within = match open {
+                '{' => Within::Statement,
+                _ => Within::Call,
+            };
+            scan(trees, file, within, found);
             continue;
         }
         let Tree::Ident { name, line } = tree else {
             continue;
         };
-        // Имя, которое стоит через знак после этого: `thread::Builder`, `background.poll_interval`.
+        // Имя, которое стоит через знак после этого: `thread::Builder`, `background.surface_settle`.
         let after = |sign: &str| {
             let is_joined = trees.get(at + 1).is_some_and(|next| next.is_punct(sign));
             let next = trees.get(at + 2).filter(|_| is_joined);
@@ -183,9 +215,23 @@ fn scan(trees: &[Tree], file: &str, found: &mut Vec<(String, u32)>) {
             "Request" if after("::") == Some("Act") => {
                 found.push(("Request::Act".to_owned(), *line));
             }
-            "background" => {
-                if let Some(timer) = after(".").filter(|timer| !is_named(OWN_TIMERS, timer)) {
+            "background" => match after(".") {
+                Some(timer) if !is_named(OWN_TIMERS, timer) => {
                     found.push((format!("background.{timer}"), *line));
+                }
+                // Отложили все сроки сразу, и по имени не видно, который из них просят. Отдать их сторожу, у которого свой поток, можно: он окна не спрашивает.
+                None if within == Within::Statement && is_field_of(CONFIG, trees, at) => {
+                    found.push((format!("{CONFIG}.background"), *line));
+                }
+                _ => {}
+            },
+            // Срок, записанный числом: ждут не мига, который известен заранее, а ответа. Посчитанный срок так не выглядит.
+            "request_repaint_after" => {
+                if let Some(Tree::Group { trees, .. }) = trees.get(at + 1)
+                    && let [Tree::Ident { name, .. }] = &trees[..]
+                    && !name.contains(char::is_lowercase)
+                {
+                    found.push((format!("request_repaint_after({name})"), *line));
                 }
             }
             "dyn" if file == EXECUTORS => {
@@ -197,6 +243,13 @@ fn scan(trees: &[Tree], file: &str, found: &mut Vec<(String, u32)>) {
             _ => {}
         }
     }
+}
+
+/// Стоит ли имя после `owner.`.
+fn is_field_of(owner: &str, trees: &[Tree], at: usize) -> bool {
+    let before = |steps: usize| at.checked_sub(steps).map(|place| &trees[place]);
+    before(1).is_some_and(|dot| dot.is_punct("."))
+        && before(2).is_some_and(|name| name.is_ident(owner))
 }
 
 /// `command.spawn()` и ему подобное: точка, имя и пустые скобки.

@@ -5,7 +5,7 @@
 //! событий. Кадр нужен только для вопроса, и тогда окно показывают.
 mod finishing;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 use super::EditorApp;
 use crate::{
@@ -64,6 +64,7 @@ impl EditorApp {
             // Итог работы и ответ полки ставит на место окно, и слова о неудаче — тоже его.
             self.follow_ended_works();
             self.follow_shelves();
+            self.follow_leaving_voices();
         }
         self.pump_save();
         if self.close_if_allowed() {
@@ -79,13 +80,12 @@ impl EditorApp {
         }
     }
 
-    /// Через сколько заглянуть в [`Self::follow_closing`] снова. Вопрос решается и без ответа: доделалась работа, проект записала другая программа.
+    /// Через сколько заглянуть в [`Self::follow_closing`], даже если никто не позовёт. Срок здесь один: сколько ещё молчать о затянувшемся деле. Обо всём остальном цикл
+    /// событий будят: доделали работу, записали проект, за человека решила другая программа.
     pub(crate) fn looks_at_closing_in(&self, closing: Closing) -> Option<Duration> {
-        let pace = &self.config.background;
         match closing {
-            Closing::NotAsked | Closing::Done => None,
-            Closing::Underway => Some(pace.poll_interval),
-            Closing::PersonDecides => Some(pace.question_check_interval),
+            Closing::Underway => self.stays_silent_for(),
+            Closing::NotAsked | Closing::PersonDecides | Closing::Done => None,
         }
     }
 
@@ -108,13 +108,13 @@ impl EditorApp {
     /// Просьба закрыть окно от системы или из меню. Вопрос об экспорте идёт первым, но сам
     /// экспорт живёт до настоящего закрытия: от вопроса о правках ещё можно отказаться.
     pub(super) fn request_close(&mut self) {
-        self.keep_voice_take_now();
+        self.keep_voice_take_soon();
         if matches!(self.close, CloseState::FinishesWorks(_)) {
             // Просьба повторилась: окно и так закроется, как только доделает начатое.
             return;
         }
         // Вопрос о правках уже на экране: второй поверх него только запутал бы.
-        if self.save.question().is_some() {
+        if self.save.question().is_some() && self.unsaved_voice().is_none() {
             self.part_with_the_project();
         } else if self.has_exports() {
             self.close = CloseState::AsksAboutExport;
@@ -177,7 +177,8 @@ impl EditorApp {
         self.last_work.stop_accepting();
         self.door.close();
         self.follow_others();
-        if self.save.has_new_work() {
+        // Последний взгляд перед тем, что уже не вернуть: программы не станет вместе со всем, что живёт только в памяти.
+        if self.save.has_new_work() || self.unsaved_voice().is_some() {
             // Окно остаётся, и дверь следующий кадр откроет снова.
             self.engine_ports.resume();
             self.last_work.accept_again();

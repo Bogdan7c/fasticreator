@@ -52,7 +52,7 @@ rtrb = "0.4.1"
 
 [features]
 # Видеокарта, сгенерированные файлы и чтение пикселей для проверок других крейтов.
-test-support = ["gpu/readback"]
+test-support = ["gpu/readback", "free-place/test-support"]
 
 [dev-dependencies]
 half = "2"

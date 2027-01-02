@@ -42,7 +42,6 @@ pub(super) enum Loss {
     TermPassed,
     WornRole,
     RoleList,
-    Memory,
     /// Одна из строк прав.
     Grant,
     /// Файл прежней версии, без ролей.
@@ -50,13 +49,12 @@ pub(super) enum Loss {
 }
 
 impl Loss {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 7] = [
         Self::FolderList,
         Self::Term,
         Self::TermPassed,
         Self::WornRole,
         Self::RoleList,
-        Self::Memory,
         Self::Grant,
         Self::OldVersion,
     ];

@@ -6,14 +6,14 @@
 //! provider boundary.
 
 // Импортируем владельца приложения: test module — sibling и проверяет его private flow.
-use super::EditorApp;
+use super::{EditorApp, asleep::Sleeper, library_media::LIBRARY_MEDIA_REQUESTS_PER_FRAME};
 use crate::test_support::DirectEdits;
 // Импортируем helper настоящего headless UI-кадра.
 use super::tests::run_frame;
 // Импортируем production config: thumbnail policy принадлежит приложению.
 use crate::config::AppConfig;
 // Импортируем capabilities provider-а: request не должен быть отклонён до записи.
-use crate::media::capability::MediaCapabilities;
+use crate::media::capability::{Capability, MediaCapabilities, MediaFeature, UnavailableReason};
 // Импортируем события и отмену для полного MediaProvider contract.
 use crate::media::event::{CancelReason, MediaEvent};
 // Импортируем часы и trait настоящей media boundary.
@@ -117,4 +117,52 @@ fn library_thumbnail_request_carries_resolved_source_metadata_to_provider() {
     );
     // Provider получает intrinsic portrait geometry, а не geometry проекта.
     assert_eq!(source.frame_size(), Some(portrait));
+}
+
+/// Исполнитель, который миниатюр не рисует и говорит об этом сразу: ответа, который разбудил бы окно, не будет ни одного.
+struct NoThumbnails;
+
+impl MediaProvider for NoThumbnails {
+    fn capabilities(&self) -> MediaCapabilities {
+        let absent = Capability::Unsupported(UnavailableReason::EngineMissing);
+        MediaCapabilities::all_supported().with(MediaFeature::Thumbnails, absent)
+    }
+
+    fn submit(&mut self, _request: &MediaRequest, _now: MediaClock) {
+        unreachable!("служба отказывает сама");
+    }
+
+    fn drain(&mut self, _now: MediaClock, _out: &mut Vec<MediaEvent>) {}
+
+    fn cancel(&mut self, _request: RequestId, _reason: CancelReason, _now: MediaClock) {}
+}
+
+/// За кадр окно просит не больше четырёх миниатюр, и к остальным карточкам его зовёт первый же ответ. Отказ сразу ответом не будет: он не занимает места, и каждая карточка
+/// узнаёт о нём без движения руки.
+#[test]
+fn every_visible_card_gets_its_turn_without_a_hand() {
+    const CARDS: usize = 8 * LIBRARY_MEDIA_REQUESTS_PER_FRAME;
+    let mut project = Fixture::load(FixtureId::EmptyProject).into_project();
+    for number in 0..CARDS {
+        let name = format!("scene {number}.mp4");
+        let streams = MediaStreams::only(MediaKind::Video);
+        let spec = MediaSourceSpec::new(&name, streams, Time::from_ticks(10));
+        let spec = spec.with_path(&format!("/media/{name}"));
+        project.add_source(spec).unwrap();
+    }
+    let mut app = EditorApp::for_tests_with_project(AppConfig::default(), project);
+    app.media = MediaService::new(Box::new(NoThumbnails));
+    // Первый же кадр: следующие могли бы прийти и сами, и очередь до карточек дошла бы случайно.
+    let mut window = Sleeper::with(app);
+    let app = &window.app;
+    let cards: Vec<_> = app.visible_library_media.iter().collect();
+    assert!(
+        cards.len() > LIBRARY_MEDIA_REQUESTS_PER_FRAME,
+        "на экране их слишком мало: {}",
+        cards.len()
+    );
+    for card in cards {
+        assert!(app.library_media.is_unavailable(*card), "{card:?} ждёт");
+    }
+    window.falls_asleep();
 }

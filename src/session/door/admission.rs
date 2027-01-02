@@ -7,13 +7,34 @@ use super::{
     roles::{self, Role},
 };
 use channel::Door;
-use kernel::{Charter, DiskFiles, Host, Rights};
+use kernel::{Charter, DiskFiles, Host, RealPath, Rights};
 use protocol::ConnectorId;
 use std::{
     collections::BTreeMap,
     path::Path,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
+
+/// Права коннектора, как их прочли при последней их перемене: всё, что про них показывает окно, берётся отсюда.
+#[derive(Clone, Default)]
+pub(super) struct CardRights {
+    pub rights: Rights,
+    /// Папки программы с настоящими путями, прочитанными тогда же. `None` — папку не прочесть.
+    pub folders: Vec<(String, Option<RealPath>)>,
+}
+
+impl CardRights {
+    fn read(charter: &Charter) -> Self {
+        let real = |folder: &String| {
+            let path = RealPath::find(&DiskFiles, Path::new(folder));
+            (folder.clone(), path.ok())
+        };
+        Self {
+            folders: charter.folders.iter().flatten().map(real).collect(),
+            rights: roles::read_rights(charter.clone()),
+        }
+    }
+}
 
 pub(super) struct Admission {
     host: Host,
@@ -27,7 +48,7 @@ struct Listed {
     told: BTreeMap<ConnectorId, Charter>,
     /// Права каждого коннектора из списка, и выключенного, с папками такими, какими их прочли. Окно берёт их отсюда: само оно
     /// диск не читает и не расходится с ядром.
-    read: BTreeMap<ConnectorId, (Charter, Rights)>,
+    read: BTreeMap<ConnectorId, (Charter, CardRights)>,
     /// Список поменялся, а окну об этом ещё не сказали.
     is_unshown: bool,
 }
@@ -95,11 +116,11 @@ impl Admission {
         self.lock().connectors.list().to_vec()
     }
 
-    /// Права коннектора, какими их прочли при последней их перемене.
-    pub fn rights(&self, id: &ConnectorId) -> Rights {
+    /// Права коннектора, какими их прочли при последней их перемене. Диск здесь не читают: окно берёт это каждый кадр.
+    pub fn rights(&self, id: &ConnectorId) -> CardRights {
         let listed = self.lock();
         let read = listed.read.get(id);
-        read.map(|(_, rights)| rights.clone()).unwrap_or_default()
+        read.map(|(_, known)| known.clone()).unwrap_or_default()
     }
 
     pub fn roles(&self) -> Vec<Role> {
@@ -134,9 +155,9 @@ impl Listed {
         }
         for (id, charter) in &wanted {
             if self.told.get(id) != Some(charter)
-                && let Some((_, rights)) = self.read.get(id)
+                && let Some((_, known)) = self.read.get(id)
             {
-                host.set_rights(id, rights.clone());
+                host.set_rights(id, known.rights.clone());
             }
         }
         self.told = wanted;
@@ -150,11 +171,11 @@ impl Listed {
         let roles = self.connectors.roles();
         for connector in self.connectors.list() {
             let charter = roles::charter(connector, roles);
-            let rights = match former.remove(&connector.id) {
-                Some((known, rights)) if known == charter => rights,
-                _ => Rights::read_charter(&DiskFiles, charter.clone()),
+            let read = match former.remove(&connector.id) {
+                Some((known, read)) if known == charter => read,
+                _ => CardRights::read(&charter),
             };
-            self.read.insert(connector.id.clone(), (charter, rights));
+            self.read.insert(connector.id.clone(), (charter, read));
         }
     }
 }

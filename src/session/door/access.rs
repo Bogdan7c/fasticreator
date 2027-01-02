@@ -1,5 +1,6 @@
 //! Права коннектора словами, которыми выбирает человек: ступень, срок, папки, вывод. Хранятся при этом сами выдачи: то, что
 //! ступенью не описать, остаётся как есть и зовётся «своё».
+use super::{DoorAction, RightChoice, connectors::Connector};
 use protocol::{Decision, Grant, Right, Scope};
 
 /// Права, которых не называет ни ступень, ни переключатели: их выдают по одному в полном списке.
@@ -242,6 +243,73 @@ impl Access {
             });
         }
         grants
+    }
+
+    /// Что показывает карточка, когда человек выбрал ступень `level`. Ступень заменяет всё, что ниже неё: настройки, заготовки, свои эффекты, сети и выданное сверх — в её исходное. Срок и папки
+    /// человек выбрал сам, их берут с программы, и более ранний срок строк не продлевают.
+    pub fn stepped(before: Option<&Self>, level: Level, connector: &Connector) -> Self {
+        let until = [before.and_then(|own| own.until), connector.until];
+        Self {
+            until: until.into_iter().flatten().min(),
+            folders: connector.folders.clone(),
+            ..Self::usual(level)
+        }
+    }
+
+    /// Чего карточка просит, когда человек тронул её первый уровень: было `before` (`None` — права по-своему), стало `self`.
+    /// Ступень заменяет все выдачи, а ручка под нею называет только свои права — остального она не пересобирает.
+    pub fn page_edits(&self, before: Option<&Self>, connector: &Connector) -> Vec<DoorAction> {
+        let stays = before.filter(|own| own.level == self.level);
+        let Some(before) = stays else {
+            return vec![DoorAction::ChooseStep {
+                connector: connector.id.clone(),
+                grants: self.grants_over(before, &connector.grants),
+            }];
+        };
+        let edits = self.turned(before).into_iter();
+        edits
+            .map(|(right, choice)| DoorAction::SetRight {
+                connector: connector.id.clone(),
+                right,
+                choice,
+            })
+            .collect()
+    }
+
+    /// Что тронутые ручки говорят о своих правах. Порядок такой, что оборванная на середине правка оставляет меньше прав,
+    /// а не больше: смотреть разрешают раньше, чем менять, а отбирают наоборот.
+    fn turned(&self, before: &Self) -> Vec<(Right, RightChoice)> {
+        let choice = |allowed: bool| match allowed {
+            true => RightChoice::Allow,
+            false => RightChoice::Usual,
+        };
+        let mut turned = Vec::new();
+        if self.export != before.export {
+            let said = match self.export {
+                Decision::Allow => RightChoice::Allow,
+                Decision::Ask => RightChoice::Ask,
+                Decision::Deny => RightChoice::Deny,
+            };
+            turned.push((Right::Export, said));
+        }
+        let (was, now) = (before.settings, self.settings);
+        let see = (was.sees() != now.sees()).then_some((Right::ReadSettings, choice(now.sees())));
+        let change = (was.changes() != now.changes())
+            .then_some((Right::ChangeSettings, choice(now.changes())));
+        match now.changes() {
+            true => turned.extend(see.into_iter().chain(change)),
+            false => turned.extend(change.into_iter().chain(see)),
+        }
+        for (was, now, right) in [
+            (before.shelves, self.shelves, Right::ChangeShelves),
+            (before.own_effects, self.own_effects, Right::CompileShaders),
+            (before.models, self.models, Right::Network),
+        ] {
+            if was != now {
+                turned.push((right, choice(now.is_yes())));
+            }
+        }
+        turned
     }
 
     /// Те же выдачи и ещё эти права. Ступени такой нет, и окно назовёт её «своей».

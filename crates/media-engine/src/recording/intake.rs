@@ -21,9 +21,14 @@ pub(super) struct FeedMaker {
 }
 
 impl FeedMaker {
-    /// Открыть устройство — это иногда и секунды ожидания. Прежде чем оно начнёт слушать, спрашивают ещё раз.
-    pub(super) fn may_listen(&self) -> Result<()> {
+    /// Сейчас попросят систему открыть устройство: что-то могло измениться, пока о нём узнавали.
+    pub(super) fn may_open(&self) -> Result<()> {
         self.shared.may_open()
+    }
+
+    /// Открыть устройство — это иногда и секунды ожидания. Прежде чем оно начнёт слушать, спрашивают ещё раз, и это последний шаг: дальше устройство открыто.
+    pub(super) fn may_listen(&self) -> Result<()> {
+        listens(&self.shared)
     }
 
     pub(super) fn feed(&self, sample_rate: u32, channels: u16) -> Feed {
@@ -31,6 +36,15 @@ impl FeedMaker {
         // Получатель ждёт в этом же потоке и до нас никуда не денется.
         let _ = self.heard.send(heard);
         feed
+    }
+}
+
+fn listens(shared: &Shared) -> Result<()> {
+    shared.may_open()?;
+    if shared.device.lets_in() {
+        Ok(())
+    } else {
+        Err(EngineError::MicrophoneSilent)
     }
 }
 
@@ -58,7 +72,7 @@ pub(super) fn listen<Source>(
     let light = Light::on(shared);
     // Дошло сюда не сразу: файл заводил диск. Отменили, запретили или согласие за это время устарело — устройства не открывают вовсе.
     let opened = shared.may_open().and_then(|()| open(maker));
-    let opened = opened.and_then(|source| shared.may_open().map(|()| source));
+    let opened = opened.and_then(|source| listens(shared).map(|()| source));
     let opened = opened.and_then(|(source, sample_rate)| {
         let heard = receiver.try_recv();
         let heard = heard.map_err(|_| EngineError::Microphone("источник не дал звука".into()))?;
@@ -74,29 +88,42 @@ pub(super) fn listen<Source>(
     };
     let limit = stock_for.as_secs_f64() * f64::from(sample_rate);
     let stock = Arc::new(Stock::new(limit as usize));
-    let _ = shared.stock.set(stock.clone());
     let closing = Closing(&stock, gauge);
     let told = ready.send(Ok(Opened {
         sample_rate,
         stock: stock.clone(),
     }));
+    if told.is_err() {
+        // Поток записи не дождался и ушёл: слушать не для кого, и сказанным это не считают. Знак гаснет после устройства.
+        drop(source);
+        drop(light);
+        return;
+    }
+    let _ = shared.sample_rate.set(sample_rate);
+    let _ = shared.stock.set(stock.clone());
     let mut intake = Intake {
         heard,
         taken: 0,
         gap: None,
         bars: Bars::new(sample_rate),
     };
-    // Поток записи не дождался и ушёл: слушать не для кого.
-    while told.is_ok() && gauge.failure().is_none() && !shared.must_close() {
+    while gauge.failure().is_none() && !shared.must_close() {
         std::thread::sleep(DRAIN_INTERVAL);
         intake.take(&stock, shared);
     }
+    if shared.cutoff.is_due() {
+        // Оборвали со стороны — то же, что отменили: сказанного это не трогает, а голос, записанный на одном отсчёте, на диске не остаётся, даже если окну ещё долго не до него.
+        shared.is_cancelled.store(true, Ordering::SeqCst);
+    }
+    // Закрывается устройство, когда может, а сказанное до этого мига уже у карты: забирают его, не дожидаясь.
+    intake.take(&stock, shared);
+    shared.device.is_heard_out();
     gauge.is_closing();
     drop(source);
-    // Микрофон закрыт на самом деле, а не «велели закрыть».
-    drop(light);
     intake.take(&stock, shared);
     intake.lose(gauge.tail(), &stock, shared);
+    // Микрофон закрыт на самом деле, а не «велели закрыть». И всё услышанное уже посчитано: погас знак — о том, сказано ли что-нибудь, больше не передумают.
+    drop(light);
     drop(closing);
 }
 
@@ -105,14 +132,14 @@ struct Light<'a>(&'a Shared);
 
 impl<'a> Light<'a> {
     fn on(shared: &'a Shared) -> Self {
-        shared.is_microphone_open.store(true, Ordering::SeqCst);
+        shared.device.is_asked();
         Self(shared)
     }
 }
 
 impl Drop for Light<'_> {
     fn drop(&mut self) {
-        self.0.is_microphone_open.store(false, Ordering::SeqCst);
+        self.0.device.is_shut();
         (self.0.wake)();
     }
 }

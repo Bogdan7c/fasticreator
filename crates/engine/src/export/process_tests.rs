@@ -1,5 +1,5 @@
 //! Связь с помощником. Вместо него сценарии оболочки: видеокарта не нужна.
-use super::super::queue::{ExportNews, ExportPhase, ExportQueue};
+use super::super::queue::{ExportNews, ExportPhase, ExportQueue, LateCancel};
 use super::super::request::{
     ExportRequest,
     tests::{demo, request},
@@ -77,7 +77,8 @@ fn helper_receives_the_whole_task_and_its_words_reach_the_queue() {
         news,
         [ExportNews::Finished {
             file,
-            unimproved: Vec::new()
+            unimproved: Vec::new(),
+            late_cancel: LateCancel::NotAsked
         }]
     );
     let task: ExportTask = serde_json::from_slice(&std::fs::read(copy).unwrap()).unwrap();
@@ -104,7 +105,15 @@ fn clips_left_unimproved_are_told_with_the_ready_file() {
     }];
     assert_eq!(queue.jobs()[0].unimproved(), unimproved);
     let file = "movie.mp4".to_owned();
-    assert_eq!(news, [ExportNews::Finished { file, unimproved }]);
+    let late_cancel = LateCancel::NotAsked;
+    assert_eq!(
+        news,
+        [ExportNews::Finished {
+            file,
+            unimproved,
+            late_cancel
+        }]
+    );
     std::fs::remove_dir_all(folder).unwrap();
 }
 
@@ -288,11 +297,17 @@ fn a_published_file_is_a_success_whatever_happened_next() {
         }
         let news = wait(&mut queue, |phase| *phase == ExportPhase::Succeeded);
         let file = "movie.mp4".to_owned();
+        let late_cancel = if is_cancelled {
+            LateCancel::Written
+        } else {
+            LateCancel::NotAsked
+        };
         assert_eq!(
             news,
             [ExportNews::Finished {
                 file,
-                unimproved: Vec::new()
+                unimproved: Vec::new(),
+                late_cancel
             }]
         );
         assert_eq!(names(&folder), ["movie.mp4"]);

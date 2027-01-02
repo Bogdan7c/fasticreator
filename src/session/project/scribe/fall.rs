@@ -17,7 +17,7 @@ use crate::{
 use std::{
     io::ErrorKind,
     panic::{AssertUnwindSafe, catch_unwind},
-    sync::{Arc, atomic::Ordering, mpsc::Receiver},
+    sync::{Arc, mpsc::Receiver},
 };
 
 /// За что писарь взялся.
@@ -41,7 +41,13 @@ impl Desk {
     /// О деле рассказано всё.
     pub(super) fn has_told(&mut self) {
         if self.deed.take().is_some() {
-            self.unfinished.fetch_sub(1, Ordering::AcqRel);
+            self.is_done_with_one();
+        }
+    }
+
+    fn is_done_with_one(&mut self) {
+        if self.unfinished.ends() {
+            (self.tell)(Told::IsFree);
         }
     }
 
@@ -70,7 +76,7 @@ impl Desk {
             }
             Deed::Look => {}
         }
-        self.unfinished.fetch_sub(1, Ordering::AcqRel);
+        self.is_done_with_one();
     }
 
     /// Кладёт копию. Споткнулся на ней — идёт дальше: пока её клали, рука могла писать файл, и бросать запись из-за копии нельзя. А человек видит, что копии нет.

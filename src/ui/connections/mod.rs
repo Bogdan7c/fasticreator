@@ -35,7 +35,7 @@ use egui::{
     Align, ComboBox, Frame, Label, Layout, Margin, RichText, Sense, Stroke, TextEdit, Ui, Vec2,
     WidgetInfo, WidgetType,
 };
-use protocol::{ConnectorId, Decision, Reach, Revision};
+use protocol::{ConnectorId, Decision, Grant, Reach, Revision};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const SEGMENTS_WIDTH: f32 = 350.0;
@@ -373,6 +373,11 @@ fn program_bounds(
 fn term(ui: &mut Ui, config: &AppConfig, view: &ConnectorView, asked: &mut Vec<ConnectionsAction>) {
     let mut until = view.connector.until;
     bounds::works(ui, config, &mut until);
+    let ends_sooner =
+        |grant: &Grant| grant.decision != Decision::Deny && grant.scope.until.is_some();
+    if view.connector.grants.iter().any(ends_sooner) {
+        hint(ui, config, words::OWN_TERMS);
+    }
     if until != view.connector.until {
         let connector = view.connector.id.clone();
         asked.push(ConnectionsAction::Ask(DoorAction::SetUntil {
@@ -404,33 +409,16 @@ fn steps(
     let Some(level) = level else {
         return program_bounds(ui, config, view, asked);
     };
-    let is_chosen = before.as_ref().map(|access| access.level) != Some(level);
-    if is_chosen {
-        // Ступень заменяет всё, что ниже неё на карточке: настройки, заготовки, свои эффекты, сети и выданное сверх — в её исходное. Срок и папки человек выбрал сам, их берут с программы, и
-        // более ранний срок строк не продлевают.
-        let until = [access.until, view.connector.until];
-        access = Access {
-            until: until.into_iter().flatten().min(),
-            folders: view.connector.folders.clone(),
-            ..Access::usual(level)
-        };
+    if before.as_ref().map(|access| access.level) != Some(level) {
+        access = Access::stepped(before.as_ref(), level, &view.connector);
     }
     if level > Level::NoAccess {
         limits(ui, config, view, &mut access, asked);
     } else {
         program_bounds(ui, config, view, asked);
     }
-    if is_chosen {
-        asked.push(ConnectionsAction::Ask(DoorAction::ChooseStep {
-            connector: view.connector.id.clone(),
-            grants: access.grants_over(before.as_ref(), &view.connector.grants),
-        }));
-    } else if before.as_ref() != Some(&access) {
-        asked.push(ConnectionsAction::Ask(DoorAction::SetGrants {
-            connector: view.connector.id.clone(),
-            grants: access.grants_over(before.as_ref(), &view.connector.grants),
-        }));
-    }
+    let edits = access.page_edits(before.as_ref(), &view.connector);
+    asked.extend(edits.into_iter().map(ConnectionsAction::Ask));
 }
 
 /// Имя коннектора: им редактор называет программу в просьбах.

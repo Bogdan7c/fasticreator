@@ -1,17 +1,19 @@
 //! Мир меняется посреди работы (правила 1 и 4 раздела «Five mistakes we do not repeat» в `AGENTS.md`).
 //!
-//! Проверка одна на все службы реестра. Работу каждой держат в двух местах ([`Moment`]): когда за неё взялись, но считать не начали, и когда всё посчитано, но ещё не сдано. Пока она стоит, случается
-//! одна перемена ([`Change`]), и просит об этом то чужая программа, то окно, которое своё повторяет само. Потом работу отпускают и требуют одного и того же, чьей бы она ни была:
+//! Проверка одна на все службы реестра. Работу каждой держат ([`Moment`]), когда за неё взялись, но считать не начали, и когда всё посчитано, но ещё не сдано. Отмену и отзыв права пробуют ещё и у
+//! каждого последнего слова: диск ответил на всё, и дальше сам необратимый шаг. А падает исполнитель и посреди дела. Пока работа стоит, случается одна перемена ([`Change`]), и просит об этом то чужая программа, то окно, которое своё повторяет само. Потом работу отпускают и требуют одного и того же, чьей бы она ни была:
 //!
 //! - кончилась за срок, и исход назван;
 //! - то, что человек решил позже просьбы, цело, а соседние ветки и другой проект не тронуты;
 //! - «готово» — значит, сделано и всё остальное: уступить руке и молча бросить заказ нельзя ([`rest`](super::proof::rest));
 //! - запись в истории одна или ни одной, и одна отмена возвращает всё как было;
 //! - не принятая работа не оставила ни файла, ни черновика;
+//! - чтения не говорят «идёт» о работе, которой больше нет;
 //! - ни одну работу не исполнили дважды.
 //!
 //! Новая служба встаёт сюда сама, вместе со строкой в реестре. Чем её работу можно испортить, она говорит в своём стенде ([`midst`](super::proof::midst)), а промолчать не может: проверка красная. Перемена, которая к
 //! службе не относится, названа вместе с причиной: [`Change::spares`].
+mod fallen;
 mod verdict;
 mod world;
 
@@ -22,8 +24,14 @@ use crate::session::works::proof::{
     midst::{Facts, Files, is_same_place},
     rest::undone,
 };
-use std::panic::{AssertUnwindSafe, catch_unwind};
-use world::World;
+use std::{
+    panic::{AssertUnwindSafe, catch_unwind},
+    sync::OnceLock,
+};
+use world::{Calm, Company, World};
+
+/// Столько последних слов и столько мест посреди дела пробуют у одной работы. Остальные такие же, только позже.
+const PLACES_TRIED: usize = 6;
 
 /// Что случается посреди работы.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,6 +60,8 @@ enum Change {
     Restless,
     /// То же, и посреди правок просьбу снимают.
     RestlessGivenUp,
+    /// Исполнитель упал.
+    Fallen,
 }
 
 /// Кто просит.
@@ -68,6 +78,8 @@ struct Subject {
     capability: protocol::Capability,
     about: About,
     facts: Facts,
+    calm: OnceLock<Calm>,
+    said_when_done: OnceLock<fallen::Said>,
 }
 
 impl Subject {
@@ -76,7 +88,25 @@ impl Subject {
             capability: service.capability(),
             about: service.about(),
             facts: service.facts(),
+            calm: OnceLock::new(),
+            said_when_done: OnceLock::new(),
         }
+    }
+
+    /// Что говорят чтения всех служб, когда её работа кончилась удачно.
+    fn said_when_done(&self) -> &fallen::Said {
+        self.said_when_done.get_or_init(|| {
+            let world = World::of(self, Moment::Nowhere, Asker::Program, Company::Everyone);
+            world.says_when_done()
+        })
+    }
+
+    /// Как её работа идёт без помех. Узнают один раз и только те, кому это нужно.
+    fn calm(&self) -> Calm {
+        *self.calm.get_or_init(|| {
+            let world = World::of(self, Moment::Nowhere, Asker::Program, Company::Alone);
+            world.runs_in_peace()
+        })
     }
 
     /// Ещё одна такая же служба. У каждого случая своя: занятое одной работой помнит сама служба, и два мира делили бы его.
@@ -132,6 +162,29 @@ impl Change {
         }
     }
 
+    /// Где стоит работа, когда это случается.
+    fn moments(self, own: &Subject) -> Vec<Moment> {
+        let mut moments = vec![Moment::Begun, Moment::Ready];
+        match self {
+            Self::Stopped | Self::Right => {
+                let calm = own.calm();
+                moments.extend(spread(calm.last_words).map(Moment::LastWord));
+                moments.extend(calm.is_handed_in.then_some(Moment::HandIn));
+            }
+            Self::Fallen => moments.extend(spread(own.calm().steps).map(Moment::Step)),
+            _ => {}
+        }
+        moments
+    }
+
+    /// Кто ещё нужен в этом мире.
+    fn company(self) -> Company {
+        match self {
+            Self::Fallen => Company::Everyone,
+            _ => Company::Alone,
+        }
+    }
+
     /// Правят ли ещё и после того, как работу отпустили.
     fn is_restless(self) -> bool {
         matches!(self, Self::Restless | Self::RestlessGivenUp)
@@ -152,6 +205,13 @@ impl Change {
     }
 }
 
+/// Которые из `count` пробуют: первое, последнее и поровну между ними.
+fn spread(count: usize) -> impl Iterator<Item = usize> {
+    let tried = count.min(PLACES_TRIED);
+    let gaps = tried.saturating_sub(1).max(1);
+    (0..tried).map(move |number| 1 + number * (count - 1) / gaps)
+}
+
 /// Проверяет одну перемену у всех служб. Упавшие не мешают остальным: в сообщении все сразу.
 fn survives(change: Change) {
     let mut wrong = Vec::new();
@@ -165,9 +225,11 @@ fn survives(change: Change) {
             continue;
         }
         let mut cases = Vec::new();
+        let moments = change.moments(&own);
         for case in 0..change.cases(&trial) {
             for asker in change.askers(&own) {
-                cases.extend([Moment::Begun, Moment::Ready].map(|moment| (case, asker, moment)));
+                let moments = moments.iter();
+                cases.extend(moments.map(|moment| (case, asker, *moment)));
             }
         }
         services_tried += 1;
@@ -176,7 +238,14 @@ fn survives(change: Change) {
         let failed = std::thread::scope(|scope| {
             let own = &own;
             let running = cases.into_iter().map(|(case, asker, moment)| {
-                let run = move || World::of(own, moment, asker).meets(change, case);
+                let company = change.company();
+                let run = move || {
+                    let world = World::of(own, moment, asker, company);
+                    let is_tried = world.meets(moment, change, case);
+                    // Взявшись и досчитав, работа сюда приходит всегда. А сколько раз она по дороге обратится к делу, решают и часы.
+                    let may_miss = matches!(moment, Moment::Step(number) if number > 1);
+                    assert!(is_tried || may_miss, "работа сюда не дошла");
+                };
                 let name = format!("{id}, {asker:?}, {moment:?}, случай {case}");
                 (name, scope.spawn(run))
             });

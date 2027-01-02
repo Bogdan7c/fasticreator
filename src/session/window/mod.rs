@@ -14,12 +14,12 @@ mod held;
 mod tests;
 mod told;
 
-pub use held::HeldVoice;
+pub use held::{DeviceSigns, HeldVoice};
 pub use told::{Walk, WindowTold, in_passing, moment};
 
 use super::project::{Asker, Errands};
 use described::{CONTROLS, PAUSE, PLAY, POINT, RECORD, SEEK, STATE, STOP_RECORDING, VOICE};
-use held::{MicrophoneLight, Stopped, VoiceBoard};
+use held::{Stopped, VoiceBoard};
 use kernel::{Acted, Actions, Asked, Reading, ReadingAsked, Readings, reasons};
 use operations::Content;
 use protocol::{
@@ -137,9 +137,9 @@ impl WindowDesk {
         self.board.raise(client).is_some()
     }
 
-    /// Началась запись, чьей бы она ни была: индикатор её устройства.
-    pub fn listens(&self, light: MicrophoneLight) {
-        self.board.listens(light);
+    /// Началась запись, чьей бы она ни была: что говорит её устройство.
+    pub fn listens(&self, signs: DeviceSigns) {
+        self.board.listens(signs);
     }
 
     fn told(&self) -> Result<Arc<WindowTold>, Refusal> {

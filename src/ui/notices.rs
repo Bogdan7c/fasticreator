@@ -310,6 +310,8 @@ pub(crate) const MICROPHONE_STILL_CLOSES: &str =
     "The microphone is still closing after the last recording. Try again in a moment.";
 pub(crate) const VOICE_PROJECT_CLOSED: &str = "The project of this recording is closed.";
 pub(crate) const VOICE_PLACE_GONE: &str = "The place this recording was made for has been removed.";
+pub(crate) const VOICE_TOO_SHORT: &str =
+    "The recording is shorter than one frame, so it is not on the timeline.";
 pub(crate) const RECORDING_STUTTERED: &str =
     " Playback stuttered while recording: check that the voice is in time.";
 /// Заголовок окна `name`, пока открыт микрофон.
@@ -685,6 +687,17 @@ pub const WORKS_CLOSE_KEEP: &str = "Keep Working";
 pub const WORKS_CLOSE_STOP: &str = "Stop and Close";
 /// Просьба к личной полке — не работа службы, и своего слова у неё нет.
 pub const WRITING_TO_SHELVES: &str = "Saving to your library";
+
+/// Диск не отвечает, и сказанное пока живёт только в памяти: столько секунд. Ноль — всё на диске, но устройство ещё не отпустило, и дубля нет.
+pub fn voice_only_in_memory(seconds: f64) -> String {
+    if seconds <= 0.0 {
+        return "Finishing your voice recording".to_owned();
+    }
+    format!(
+        "Saving your voice recording: {:.0} s of it are not on the disk yet",
+        seconds.ceil()
+    )
+}
 
 /// `doing` — чем заняты работы, которых ждут.
 pub fn works_close_question(doing: &[&str]) -> String {

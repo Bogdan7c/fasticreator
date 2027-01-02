@@ -16,7 +16,7 @@ use crate::{
     export::RunEvent,
 };
 use egui::{Rect, Shape};
-use std::thread::JoinHandle;
+use std::{path::Path, thread::JoinHandle};
 
 /// Сколько жизней и действий проходят без переменных окружения. Не настройка: это объём самой проверки.
 const LIVES: u64 = 30;
@@ -114,10 +114,10 @@ struct BeforeStop {
 }
 
 /// Связи одной программы: пока одна ждёт ответа, следующая просьба идёт другой.
-struct Program {
+pub(super) struct Program {
     connector: String,
     secret: String,
-    free: Vec<Client>,
+    pub(super) free: Vec<Client>,
 }
 
 struct Room {
@@ -162,13 +162,21 @@ const LISTENS_AFTER_STOP: &str = "программе ответили «оста
 const HIDDEN_IN_VIEW: &str = "окно перед человеком отвечает программе «скрыто»";
 
 impl Program {
-    fn client(&mut self, bench: &mut Bench) -> Client {
+    pub(super) fn client(&mut self, bench: &mut Bench) -> Client {
         let free = self.free.pop();
         free.unwrap_or_else(|| bench.enter(&self.connector, &self.secret))
     }
+
+    /// Права те же, что в [`voice_grants`].
+    pub(super) fn set_voice_rights(&self, bench: &mut Bench, folder: &Path, more: &[Right]) {
+        let grants = voice_grants(folder, more);
+        let connector = ConnectorId::new(self.connector.clone()).unwrap();
+        let host = bench.window.app().controller.host().clone();
+        host.set_rights(&connector, Rights::read(&DiskFiles, grants));
+    }
 }
 
-fn program(bench: &mut Bench, name: &str, grants: Vec<Grant>) -> Program {
+pub(super) fn program(bench: &mut Bench, name: &str, grants: Vec<Grant>) -> Program {
     let (connector, secret) = bench.connector(name, grants);
     Program {
         connector,
@@ -216,7 +224,7 @@ fn paint(shape: &Shape, clip: Rect, seen: &mut Vec<Painted>) {
 }
 
 /// Права программы с микрофоном и без него.
-fn voice_grants(folder: &std::path::Path, more: &[Right]) -> Vec<Grant> {
+pub(super) fn voice_grants(folder: &Path, more: &[Right]) -> Vec<Grant> {
     let access = Access {
         folders: vec![folder.display().to_string()],
         ..Access::usual(Level::Edit)
@@ -465,11 +473,14 @@ impl Room {
         viewport.occluded = Some(is_occluded);
     }
 
-    fn set_voice_rights(&mut self, more: &[Right]) {
-        let grants = voice_grants(self.folder.path(), more);
-        let connector = protocol::ConnectorId::new(self.voice.connector.clone()).unwrap();
-        let host = self.app().controller.host().clone();
-        host.set_rights(&connector, kernel::Rights::read(&kernel::DiskFiles, grants));
+    fn sets_voice_rights(&mut self, more: &[Right]) {
+        let Self {
+            voice,
+            bench,
+            folder,
+            ..
+        } = self;
+        voice.set_voice_rights(bench, folder.path(), more);
     }
 
     /// Нажатие целиком в одном кадре. Очередь стенда нарисовала бы по кадру на каждое событие, и случившееся между ними
@@ -562,8 +573,8 @@ impl Room {
                 self.app().stand_screen.fate = fate;
             }
             Act::Covered => self.app().stand_screen.covers_the_name = true,
-            Act::RightTaken => self.set_voice_rights(&[]),
-            Act::RightBack => self.set_voice_rights(&[Right::Microphone]),
+            Act::RightTaken => self.sets_voice_rights(&[]),
+            Act::RightBack => self.sets_voice_rights(&[Right::Microphone]),
             Act::NewProject => self.send(false, "project.new", json!({})),
             Act::DeviceOpens => {
                 let mut state = self.microphone.state();
@@ -632,29 +643,28 @@ fn live(seed: u64) -> Life {
     run(acts)
 }
 
-/// Выбрасывает действия кусками, всё меньшими, пока беда держится.
-fn shorten(mut failed: Failed) -> Failed {
-    let mut size = failed.chain.len() / 2;
+/// Выбрасывает действия кусками, всё меньшими, пока беда держится. `again` проживает цепочку заново и отвечает, случилась ли та же.
+pub(super) fn shortest<A: Clone, F>(
+    (mut chain, mut finding): (Vec<A>, F),
+    again: impl Fn(Vec<A>) -> Option<(Vec<A>, F)>,
+) -> (Vec<A>, F) {
+    let mut size = chain.len() / 2;
     while size > 0 {
         let mut start = 0;
-        while start < failed.chain.len() {
-            let mut shorter = failed.chain.clone();
+        while start < chain.len() {
+            let mut shorter = chain.clone();
             shorter.drain(start..(start + size).min(shorter.len()));
-            let life = run(shorter);
-            match life.finding {
-                Some(finding) if finding.kind == failed.finding.kind => {
-                    failed.chain = life.chain;
-                    failed.finding = finding;
-                }
-                _ => start += size,
+            match again(shorter) {
+                Some(same) => (chain, finding) = same,
+                None => start += size,
             }
         }
         size /= 2;
     }
-    failed
+    (chain, finding)
 }
 
-fn number(name: &str) -> Option<u64> {
+pub(super) fn number(name: &str) -> Option<u64> {
     let written = std::env::var(name).ok()?;
     Some(
         written
@@ -693,10 +703,15 @@ fn a_program_never_listens_unnamed_and_the_window_never_lies_about_it() {
         }
     }
     let told: Vec<String> = side_by_side(found, |failed| {
-        let failed = shorten(failed);
+        let kind = failed.finding.kind;
+        let (chain, finding) = shortest((failed.chain, failed.finding), |acts| {
+            let life = run(acts);
+            let same = life.finding.filter(|own| own.kind == kind);
+            same.map(|finding| (life.chain, finding))
+        });
         format!(
-            "— {} (FASTICREATOR_VOICE_FROM={} FASTICREATOR_VOICE_LIVES=1)\n  {}\n  действия: {:?}",
-            failed.finding.kind, failed.seed, failed.finding.told, failed.chain
+            "— {kind} (FASTICREATOR_VOICE_FROM={} FASTICREATOR_VOICE_LIVES=1)\n  {}\n  действия: {chain:?}",
+            failed.seed, finding.told
         )
     });
     assert!(

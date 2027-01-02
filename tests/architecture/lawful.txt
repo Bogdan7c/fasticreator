@@ -43,7 +43,7 @@ irreversible | crates/media-engine/src/cutouts/film.rs | места | 1 | сво
 irreversible | crates/media-engine/src/export/folder.rs | места | 2 | crates/media-engine/src/export/place.rs::a_file_that_appeared_meanwhile_is_not_replaced | готовое видео встаёт на место; свой черновик убирают
 irreversible | crates/media-engine/src/export/folder_elsewhere.rs | места | 2 | crates/media-engine/src/export/place.rs::a_file_that_appeared_meanwhile_is_not_replaced | то же там, где папку не держат открытой
 irreversible | crates/media-engine/src/films/trial.rs | места | 1 | своё | пробная плёнка
-irreversible | crates/media-engine/src/recording/draft.rs | места | 2 | crates/media-engine/src/recording/tests/losses.rs::a_file_taken_over_by_someone_else_is_left_to_them | запись голоса: уходит, только если под именем всё ещё она
+irreversible | crates/media-engine/src/recording/draft.rs | места | 3 | crates/media-engine/src/recording/tests/losses.rs::a_file_taken_over_by_someone_else_is_left_to_them | запись голоса: уходит, только если под именем всё ещё она
 irreversible | crates/media-engine/src/smooth/shelf.rs | места | 3 | своё | полка плавного замедления
 irreversible | crates/media-engine/src/stacks/make.rs | места | 1 | своё | полка готовых кадров
 irreversible | crates/media-engine/src/stacks/shelf.rs | места | 6 | своё | полка готовых кадров

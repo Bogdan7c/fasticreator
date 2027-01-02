@@ -313,13 +313,16 @@ impl drafts::Draft for Lazy {
         self.0.place()
     }
 
-    fn publish(self: Box<Self>) -> Result<drafts::Placed, Refusal> {
+    fn publish(
+        self: Box<Self>,
+        last_word: &drafts::LastWord<'_>,
+    ) -> Result<drafts::Placed, kernel::NotPublished> {
         std::thread::sleep(self.1);
-        self.0.publish()
+        self.0.publish(last_word)
     }
 }
 
-/// Готовое, которое переезжает долго.
+/// Готовое, которое переезжает долго: стоит оно уже после последнего слова.
 struct Slow(drafts::Ready, Gate);
 
 impl drafts::Draft for Slow {
@@ -327,10 +330,16 @@ impl drafts::Draft for Slow {
         self.0.place()
     }
 
-    fn publish(self: Box<Self>) -> Result<drafts::Placed, Refusal> {
+    fn publish(
+        self: Box<Self>,
+        last_word: &drafts::LastWord<'_>,
+    ) -> Result<drafts::Placed, kernel::NotPublished> {
         let Self(draft, gate) = *self;
-        gate.pass();
-        draft.publish()
+        draft.publish(&|| {
+            last_word()?;
+            gate.pass();
+            Ok(())
+        })
     }
 }
 
@@ -719,6 +728,8 @@ pub struct Stock {
     pub is_cursed: AtomicBool,
     /// Кладёт в ключ ревизию: так делать нельзя.
     pub is_fickle: AtomicBool,
+    /// Дело зовётся номером клипа, а не тем, что названо входом.
+    pub is_deaf: AtomicBool,
     /// Заготавливает только для дорожек, которые слышно, хотя входом этого не называет: на заготовку это не влияет.
     pub is_for_audible: AtomicBool,
     /// Другая служба того же рода.
@@ -817,6 +828,9 @@ impl craft::Craft for Stocking {
             let mut key = clip.name().to_owned();
             if stock.is_fickle.load(Ordering::SeqCst) {
                 key = format!("{key}@{}", film.revision.0);
+            }
+            if stock.is_deaf.load(Ordering::SeqCst) {
+                key = clip.id().value().to_string();
             }
             let wanted = craft::Wanted::new(key, || {
                 let errand = StockErrand {

@@ -1,4 +1,6 @@
 //! Служба без её типов: такой её держит ряд. Здесь всё, что одинаково у каждой: описание для клиентов, заказ, приём готового.
+#[cfg(test)]
+use super::proof::halted::Passing;
 use super::{
     craft::{
         About, Answers, Asking, Craft, Edit, End, Goods, Inputs, Occupation, Ordered, PriorEdit,
@@ -428,9 +430,21 @@ impl<Own: Craft> Service for Of<Own> {
         let inputs = |document: &Project, knowledge: &Knowledge| {
             inputs_of(&self.0, &parcel.errand, (document, knowledge)).versions()
         };
+        let last_word = || {
+            #[cfg(test)]
+            self.0.passes(Passing::LastWord, run.id());
+            match run.should_stop() {
+                true => Err(NotPublished::Stopped),
+                false => Ok(()),
+            }
+        };
         let (made, is_outdated, is_for_good) = {
             let order = (parcel.about, parcel.order_of(&run));
-            let underway = Underway::new((host, &run), desk, order, &inputs);
+            let underway = Underway::new((host, &run), desk, order, &inputs, &last_word);
+            #[cfg(test)]
+            let step = || self.0.passes(Passing::Step, run.id());
+            #[cfg(test)]
+            let underway = underway.watched_by(&step);
             let making = AssertUnwindSafe(|| self.0.make(&parcel.errand, &underway));
             // Слова паники уже в потоке ошибок.
             let made = catch_unwind(making).unwrap_or_else(|_| Err(crashed()));
@@ -463,7 +477,7 @@ impl<Own: Craft> Service for Of<Own> {
             Goods::Replacing { mut told, file } => {
                 // Прежнего файла после этого нет. Входы сверены вместе с разрешением, и новая сверка могла бы только отнять рассказ о том, что уже случилось. По той же
                 // причине и сомнения диска — предупреждение, а не отказ.
-                match drafts::publish_over(file, begin) {
+                match drafts::publish_over(file, begin, &last_word) {
                     Ok(replaced) => {
                         let warning = replaced.warning();
                         told.extend(warning.map(|warning| (WARNING.to_owned(), warning)));
@@ -476,7 +490,8 @@ impl<Own: Craft> Service for Of<Own> {
             Goods::Usual { files, end } if files.is_empty() => (Ok(Vec::new()), end),
             Goods::Usual { files, end } => {
                 own_files(host, &run, &files);
-                let placed = drafts::publish(files, begin, || host.begin_next_file(&run));
+                let next = || host.begin_next_file(&run);
+                let placed = drafts::publish(files, begin, next, &last_word);
                 (placed, end)
             }
         };
@@ -521,6 +536,8 @@ impl<Own: Craft> Service for Of<Own> {
                 (told, Some(learned))
             }
         };
+        #[cfg(test)]
+        self.0.passes(Passing::HandIn, run.id());
         if placed.is_empty() && !is_for_good && run.should_stop() {
             // Всё посчитанное — в ответе, и отменённому он ни к чему. А о сделанном навсегда говорят как есть.
             finish_as(host, run, Outcome::Stopped);
@@ -577,6 +594,8 @@ impl<Own: Craft> Of<Own> {
         let inputs = |document: &Project, knowledge: &Knowledge| {
             inputs_of(&self.0, &parcel.errand, (document, knowledge)).versions()
         };
+        #[cfg(test)]
+        self.0.passes(Passing::HandIn, run.id());
         host.finish_job_editing(
             run,
             &JobEdit {

@@ -16,7 +16,7 @@ use crate::{
     },
     test_support::{DirectEdits as _, TempDir, sample_effect},
 };
-use media_engine::recording::{leave_unfinished, unfinished_in};
+use media_engine::recording::{leave_restored, leave_unfinished, sign_of, unfinished_in};
 use protocol::{JobId, VariantId};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -459,7 +459,10 @@ fn services() -> Vec<Act> {
         Act {
             name: "voice.restore",
             // Возвращённой записи на прежнем месте уже нет, поэтому у каждой дороги она своя.
-            input: |_, scene| json!({ "file": leave_unfinished(&scene.out(VOICES), 1) }),
+            input: |_, scene| {
+                let file = leave_unfinished(&scene.out(VOICES), 1);
+                json!({ "file": file, "sign": sign_of(&file) })
+            },
             apart: NOT_GRANTED,
             ..PLAIN
         },
@@ -477,10 +480,7 @@ fn services() -> Vec<Act> {
         },
         Act {
             name: "voice.set_aside",
-            input: |_, scene| {
-                let file = leave_unfinished(&scene.out(VOICES), 1);
-                json!({ "file": media_engine::recording::restore(&file, &|_| false).unwrap() })
-            },
+            input: |_, scene| json!({ "file": leave_restored(&scene.out(VOICES), 1) }),
             apart: NOT_GRANTED,
             ..PLAIN
         },

@@ -19,14 +19,17 @@ use crate::{
         shelves::Shelves,
         solids::{KeptShelf, PaperPhysics},
     },
+    model::project::Project,
     session::works::{
         asker::Asker,
         fake::{self, NoCard},
         proof::{Stage, Trial, midst::Files},
+        tools::Tools,
     },
-    test_support::{TempDir, sample_effect},
+    test_support::{TempDir, sample_effect, sample_files},
 };
-use media_engine::films::FilmTrial;
+use effect_catalog::Effect;
+use media_engine::films::{FilmFormat, FilmTrial};
 use protocol::{Refusal, VariantId};
 use serde_json::json;
 use std::{
@@ -101,7 +104,10 @@ fn stage(input: protocol::Value, change: impl FnOnce(&mut Stage)) -> Trial {
 }
 
 pub(super) fn measure() -> Trial {
-    stage(json!({ "formats": ["hevc"] }), |_| ()).reading(ABOUT_THE_CARD)
+    stage(json!({ "formats": ["hevc"] }), |_| ())
+        .reading(ABOUT_THE_CARD)
+        // Этим форматом не записалось: виноват может быть и он сам.
+        .brought_by(|tools, _| tools.ahead.known.films.suspect(FilmFormat::Hevc))
 }
 
 pub(super) fn proxy_try() -> Trial {
@@ -110,35 +116,46 @@ pub(super) fn proxy_try() -> Trial {
 
 /// Эффект, которого программа не знает, уже понадобился.
 pub(super) fn effect_check() -> Trial {
-    let effect = sample_effect();
-    let effect = effect
-        .settings()
-        .expect("образец взят из каталога")
-        .effect();
+    let settings = sample_effect();
+    let settings = settings.settings().expect("образец взят из каталога");
+    let effect = settings.effect();
     stage(json!(CheckInput::of(effect)), |stage| {
         let known = &stage.tools.ahead.known.effects;
         known.seek(Sought::Montage, vec![Arc::clone(effect)]);
     })
     .reading(ABOUT_THE_CARD)
+    // В библиотеке появился ещё один: без пробы у него не будет плитки.
+    .brought_by(|tools, _| {
+        let mut files = sample_files();
+        files.description.push_str("\n# другой\n");
+        let other = Effect::from_files(files).expect("переписан только комментарий");
+        let known = &tools.ahead.known.effects;
+        known.seek(Sought::Library, vec![Arc::new(other)]);
+    })
 }
 
 /// Просьба о кадрах отрезка ждёт места.
 pub(super) fn postponed_forget() -> Trial {
     stage(json!({ "request": 1 }), |stage| {
-        let input = json!({ "range": { "start": "0s", "end": "3s" } });
-        let request = Request {
-            variant: VariantId::MAIN,
-            input: serde_json::from_value(input).unwrap(),
-            begun: None,
-        };
-        let asker = Waiting::New(Asker::Owner);
-        let postponed = &stage.tools.ahead.known.postponed;
-        let number = postponed.waits(asker, request, Lack::Room(0), None);
-        assert_eq!(number, Some(1));
+        waits_for_room(&stage.tools, &stage.film)
     })
     .reading(Files::None(
         "снимает просьбу, которую помнит сама программа",
     ))
+}
+
+/// Просьба о трёх секундах ждёт места в кеше. В подставном оно есть, поэтому подготовка возьмётся за неё сама, при первом же взгляде.
+pub(super) fn waits_for_room(tools: &Tools, _: &Project) {
+    let input = json!({ "range": { "start": "0s", "end": "3s" } });
+    let request = Request {
+        variant: VariantId::MAIN,
+        input: serde_json::from_value(input).unwrap(),
+        begun: None,
+    };
+    let asker = Waiting::New(Asker::Owner);
+    let postponed = &tools.ahead.known.postponed;
+    let number = postponed.waits(asker, request, Lack::Room(0), None);
+    assert_eq!(number, Some(1));
 }
 
 /// Проект сохранили под другим именем, а рядом с прежним лежит его физика.
@@ -169,7 +186,14 @@ pub(super) fn physics_move() -> Trial {
         kept = Some(folders);
     });
     let folders = kept.expect("стенд собран");
+    let (former, now) = (at(former), at(now));
     trial
         .reading(Files::None("физику рядом с проектом пишет сама программа"))
         .within(folders.folder)
+        // Проект только что сохранили под другим именем.
+        .brought_by(move |tools, _| {
+            let physics = &tools.ahead.known.physics;
+            physics.opens(Some(&former), &[]);
+            physics.has_moved(&former, &now);
+        })
 }

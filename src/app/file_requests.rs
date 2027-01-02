@@ -191,8 +191,6 @@ impl EditorApp {
         if confirm::show_file_dialog_wait(ui, &self.config) {
             self.save.give_up_on_dialog();
         }
-        ui.ctx()
-            .request_repaint_after(self.config.background.poll_interval);
     }
 
     /// Пока читают открываемый проект, править нечего. Обычно это мгновение, и говорят о нём, только когда оно затянулось: иначе окно

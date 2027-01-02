@@ -11,8 +11,8 @@ use crate::{
     session::services::media::{
         import::{IMPORT, MediaImportInput},
         unfinished::{
-            DISCARD, FIND, FindInput, FoundVoice, RESTORE, RestoredFile, SET_ASIDE, UnwantedVoice,
-            VoiceFile, found_in, look_again_in, restored_in,
+            DISCARD, FIND, FindInput, FoundVoice, RESTORE, RestoredFile, SET_ASIDE, ShownVoice,
+            found_in, look_again_in, restored_in,
         },
     },
     ui::{
@@ -43,6 +43,8 @@ enum Asking {
 #[derive(Debug, Default)]
 pub(super) struct UnfinishedVoices {
     found: Vec<FoundVoice>,
+    /// Найденные, пока вопрос о прежних уже на экране: о них спросят следом. Вопрос под рукой не растёт, и отвечают только о прочитанном.
+    found_since: Vec<FoundVoice>,
     asking: Asking,
     /// Где уже искали: вопрос о папке задают один раз за запуск.
     looked_in: Vec<PathBuf>,
@@ -56,6 +58,15 @@ impl UnfinishedVoices {
     /// Занят ли человек этим вопросом.
     pub(super) fn is_asked(&self) -> bool {
         self.asking != Asking::Nothing && !self.found.is_empty()
+    }
+
+    /// О каких файлах сейчас спрашивают.
+    #[cfg(test)]
+    pub(super) fn shown_files(&self) -> Vec<PathBuf> {
+        self.found
+            .iter()
+            .map(|own| own.file.clone().into())
+            .collect()
     }
 }
 
@@ -106,6 +117,8 @@ impl EditorApp {
         let wait = look_again_in(result.as_ref());
         let UnfinishedVoices {
             found,
+            found_since,
+            asking,
             put_off,
             look_again_at,
             ..
@@ -114,8 +127,14 @@ impl EditorApp {
         let new = found_in(result.as_ref()).into_iter();
         let new = new.filter(|own| !put_off.contains(&own.file));
         for own in new {
-            if found.iter().all(|known| known.file != own.file) {
+            let mut known = found.iter().chain(&*found_since);
+            if known.any(|known| known.file == own.file) {
+                continue;
+            }
+            if *asking == Asking::Nothing {
                 found.push(own);
+            } else {
+                found_since.push(own);
             }
         }
     }
@@ -162,7 +181,7 @@ impl EditorApp {
         let variant = self.controller.variant();
         for own in found {
             let found = PathBuf::from(&own.file);
-            let input = VoiceFile::of(own.file);
+            let input = ShownVoice::of(own);
             let work = self.controller.order(RESTORE, &input);
             // В библиотеку она ложится следом сама, даже если окно к тому мигу свёрнуто.
             let next = move |told: &Value| {
@@ -182,7 +201,7 @@ impl EditorApp {
             UnwantedAnswer::Keep => self.unfinished_voices.asking = Asking::WhatToDo,
             UnwantedAnswer::ToTrash => {
                 for own in self.take_unfinished_voices() {
-                    let input = UnwantedVoice::of(own);
+                    let input = ShownVoice::of(own);
                     self.ask_work(DISCARD, &input, AskedFor::DiscardedVoice);
                 }
             }
@@ -191,8 +210,10 @@ impl EditorApp {
 
     /// Вопрос решён.
     fn take_unfinished_voices(&mut self) -> Vec<FoundVoice> {
-        self.unfinished_voices.asking = Asking::Nothing;
-        std::mem::take(&mut self.unfinished_voices.found)
+        let own = &mut self.unfinished_voices;
+        own.asking = Asking::Nothing;
+        let next = std::mem::take(&mut own.found_since);
+        std::mem::replace(&mut own.found, next)
     }
 
     /// Запись снова обычная: она ложится в библиотеку открытого проекта, а на монтаж её ставит человек.
@@ -201,6 +222,9 @@ impl EditorApp {
             JobState::Done { result } => restored_in(result.as_ref()),
             _ => None,
         };
+        if is_about_another(&ending.state) {
+            return self.another_voice_is_in_place();
+        }
         let Some(file) = restored else {
             if ending.is_same_project {
                 return self.state.notify(notices::VOICE_NOT_RESTORED);
@@ -222,13 +246,19 @@ impl EditorApp {
     /// когда его откроют. Заказывают это сразу, и следующих кадров оно не ждёт.
     pub(super) fn set_voices_of_the_former_project_aside(&mut self) {
         let mut aside = Vec::new();
+        let order = &self.controller;
         for asked in &self.asked_works {
-            if let AskedFor::RestoredVoice(voice) = &asked.what
-                && !self.controller.has_done(&voice.import)
-            {
-                let next = |told: &Value| restored_in(Some(told)).map(RestoredFile::of);
-                let order = &self.controller;
-                aside.push(order.order_with_result_of(&asked.work, SET_ASIDE, next));
+            match &asked.what {
+                AskedFor::RestoredVoice(voice) if !order.has_done(&voice.import) => {
+                    let next = |told: &Value| restored_in(Some(told)).map(RestoredFile::of);
+                    aside.push(order.order_with_result_of(&asked.work, SET_ASIDE, next));
+                }
+                // Уже вернули, и окно об этом сказало, а в библиотеку она ещё летит.
+                AskedFor::LandingVoice(file) if !order.has_done(&asked.work) => {
+                    let file = RestoredFile::of(file.to_string_lossy().into_owned());
+                    aside.push(order.order(SET_ASIDE, &file));
+                }
+                _ => {}
             }
         }
         for work in aside {
@@ -253,15 +283,21 @@ impl EditorApp {
     }
 
     pub(super) fn end_voice_discarding(&mut self, ending: &Ending) {
-        let another = reasons::VOICE_ANOTHER_RECORDING;
         self.state.notify(match &ending.state {
             JobState::Done { .. } => notices::VOICE_IN_TRASH,
-            JobState::Failed { refusal } if refusal.reason.as_deref() == Some(another) => {
-                // Этой записи человек не видел: о ней спросят, как о любой другой.
-                self.unfinished_voices.looked_in.clear();
-                notices::ANOTHER_VOICE_IN_PLACE
-            }
+            state if is_about_another(state) => return self.another_voice_is_in_place(),
             _ => notices::VOICE_NOT_IN_TRASH,
         });
     }
+
+    /// Под этим именем уже другая запись. Её человек не видел: о ней спросят, как о любой другой.
+    fn another_voice_is_in_place(&mut self) {
+        self.unfinished_voices.looked_in.clear();
+        self.state.notify(notices::ANOTHER_VOICE_IN_PLACE);
+    }
+}
+
+fn is_about_another(state: &JobState) -> bool {
+    let another = reasons::VOICE_ANOTHER_RECORDING;
+    matches!(state, JobState::Failed { refusal } if refusal.reason.as_deref() == Some(another))
 }

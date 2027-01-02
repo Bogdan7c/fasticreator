@@ -365,6 +365,9 @@ const CASES: &[Case] = &[
                 "\nfn probe() { std::thread::Builder::new(); }\n\
                  fn asks(app: &EditorApp, context: &egui::Context) {\n    \
                  context.request_repaint_after(app.config.background.tracking_interval);\n}\n\
+                 fn later(app: &EditorApp) -> Duration {\n    \
+                 let pace = &app.config.background;\n    pace.tracking_interval\n}\n\
+                 fn again(context: &egui::Context) { context.request_repaint_after(ASKED_EVERY); }\n\
                  fn waits(app: &EditorApp, action: Action) {\n    \
                  app.session.handle(app.link, RequestId(0), Request::Act(action));\n}\n",
             ),
@@ -376,6 +379,8 @@ const CASES: &[Case] = &[
         expected: &[
             "новое нарушение: service | src/app/preview.rs | thread",
             "новое нарушение: service | src/app/preview.rs | background.tracking_interval",
+            "новое нарушение: service | src/app/preview.rs | config.background",
+            "новое нарушение: service | src/app/preview.rs | request_repaint_after(ASKED_EVERY)",
             "новое нарушение: service | src/app/preview.rs | Request::Act",
             "новое нарушение: service | src/app/services.rs | dyn BeatCounting",
         ],
@@ -412,6 +417,14 @@ const CASES: &[Case] = &[
             "\nfn wanted(path: &std::path::Path) -> bool { path.exists() }\n",
         )],
         expected: &["новое нарушение: service | src/session/services/relink.rs | exists"],
+    },
+    Case {
+        title: "снимок двери для кадра читает диск: замолчавшая сетевая папка заморозила бы окно",
+        changes: &[Change::Append(
+            "src/session/door/view.rs",
+            "\nfn probe(folder: &std::path::Path) { drop(kernel::RealPath::find(&kernel::DiskFiles, folder)); }\n",
+        )],
+        expected: &["новое нарушение: service | src/session/door/view.rs | DiskFiles"],
     },
     Case {
         title: "служба сама соглашается заменить чужой файл",

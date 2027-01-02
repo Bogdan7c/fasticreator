@@ -32,6 +32,8 @@ pub(super) enum AskedFor {
     UnfinishedVoices,
     /// Вернуть одну из них.
     RestoredVoice(RestoredVoice),
+    /// Ввезти возвращённую: вот этот файл. О самом ввозе говорит [`Self::Files`], а здесь помнят, что у записи ещё нет проекта.
+    LandingVoice(PathBuf),
     /// Отложить возвращённую для проекта, который уже закрыли.
     VoiceSetAside,
     /// Убрать её в корзину.
@@ -107,7 +109,7 @@ impl EditorApp {
                 AskedFor::Subtitles(order) => self.end_subtitles(order, ending),
                 AskedFor::OtherFile(order) => self.end_other_file(&order, ending),
                 // О каждом уже сказано.
-                AskedFor::Files(_) => {}
+                AskedFor::Files(_) | AskedFor::LandingVoice(_) => {}
                 AskedFor::Room => self.end_clearing(ending.state),
                 AskedFor::UnfinishedVoices => self.end_voice_search(ending),
                 AskedFor::RestoredVoice(voice) => self.end_voice_restoring(voice, ending),

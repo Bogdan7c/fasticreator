@@ -9,7 +9,6 @@ use super::{
     roles::{self, Places, RightChoice, Role, RoleId},
 };
 use channel::{Origin, Pass, SecretPrint};
-use kernel::{DiskFiles, Rights};
 use protocol::{ConnectorId, Decision, Grant, Right, Scope, Secret};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -44,9 +43,9 @@ pub struct Connector {
     pub folders: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<RoleId>,
-    /// Разрешения на файлы, выключенные тем, что человек убрал последнюю папку ([`roles::move_to`]): новая папка их
-    /// возвращает. Любое другое его слово о праве эту память стирает.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    /// Так прежде помнили выключенное уборкой папки. Теперь помнит сама строка ([`roles::move_to`]): прочитанное отсюда
+    /// переносят в строки ([`roles::remember_in_rows`]) и больше не пишут.
+    #[serde(default, skip_serializing)]
     pub lost_with_folder: Vec<Grant>,
     #[serde(default, skip_serializing_if = "EngineeringLine::is_settled")]
     pub engineering: EngineeringLine,
@@ -396,7 +395,6 @@ impl Connectors {
     ) -> Result<(), ConnectorsError> {
         self.edit(id, |connector| {
             connector.grants = grants;
-            connector.lost_with_folder.clear();
             // У «No access» разрешающих строк нет, и срок программы взять не с чего: он остаётся прежним.
             let mut grants = connector.grants.iter();
             if grants.any(|grant| grant.decision != Decision::Deny) {
@@ -414,16 +412,10 @@ impl Connectors {
     ) -> Result<(), ConnectorsError> {
         self.edit(id, |connector| {
             let former = connector.folders.clone();
-            // Забывают лишь то, о чём сказано заново: тумблер под ступенью файлов не называет, и ответ, запомненный при уборке папки, он не отменяет.
-            let named: BTreeSet<Right> = grants.iter().map(|grant| grant.right).collect();
-            connector
-                .lost_with_folder
-                .retain(|lost| !named.contains(&lost.right));
             connector.grants = keeping_denials(&connector.grants, grants);
             roles::remember_bounds(connector);
-            // Выдачи без единой папки о списке не говорят: папки принадлежат программе и остаются на карточке, пока их не уберут там же. При роли список и есть то, где действует её слово,
-            // поэтому без своих выдач на файлы он пустеет.
-            if connector.folders.is_empty() && connector.role.is_none() {
+            // Выдачи без единой папки о списке не говорят: папки принадлежат программе и остаются, пока их не уберут по имени.
+            if connector.folders.is_empty() {
                 connector.folders = former;
             }
             connector.decide_engineering_if_named();
@@ -445,9 +437,8 @@ impl Connectors {
                 .filter(|folder| !connector.folders.contains(folder));
             let added: Vec<String> = added.cloned().collect();
             roles::move_to(connector, folders);
-            // У ступени файлы идут вместе с нею: выключенное уборкой папки помнить незачем, добавленная папка открывает их заново, а убранная не открывает ничего.
+            // У ступени файлы идут вместе с нею: то из чтения и записи, о чём своей строки нет, добавленная папка открывает.
             if is_step {
-                connector.lost_with_folder.clear();
                 open_unsaid_files(connector, added);
             }
         })
@@ -458,11 +449,8 @@ impl Connectors {
         id: &ConnectorId,
         until: Option<u64>,
     ) -> Result<(), ConnectorsError> {
-        self.edit(id, |connector| {
-            // Общий срок, записанный на самих строках (файл правят и руками), сначала переезжает на программу: иначе новый срок не мог бы его продлить. Права от этого не меняются.
-            roles::remember_term(connector);
-            connector.until = until;
-        })
+        // Свои сроки строк (файл правят и руками) правка не называет и не трогает: карточка говорит, что они есть.
+        self.edit(id, |connector| connector.until = until)
     }
 
     /// Своё слово коннектора об одном праве.
@@ -478,9 +466,6 @@ impl Connectors {
             if !roles::choose(&mut connector.grants, right, choice, places) {
                 return Err(ConnectorsError::NoFolder);
             }
-            connector
-                .lost_with_folder
-                .retain(|lost| lost.right != right);
             connector.decide_engineering_if_named();
             Ok(())
         })
@@ -558,7 +543,6 @@ impl Connectors {
             let changed = listing.connector(from)?;
             changed.role = Some(id);
             changed.grants = kept;
-            changed.lost_with_folder.clear();
             // Обязательная сверка: роль — только другая запись тех же прав.
             let changed = changed.clone();
             if allowed_now(&changed, &listing.roles) != before {
@@ -637,7 +621,6 @@ fn dress(connector: &mut Connector, role: Option<RoleId>) {
             .retain(|grant| grant.decision == Decision::Deny);
     }
     connector.role = role;
-    connector.lost_with_folder.clear();
 }
 
 /// Ступень без папок файловых выдач не заводит, поэтому добавленная папка открывает их здесь — и только в себе: остальные названы не этим действием. То из чтения и записи, о чём у программы уже
@@ -680,7 +663,7 @@ fn keeping_denials(former: &[Grant], grants: Vec<Grant>) -> Vec<Grant> {
 /// Что сейчас можно программе по каждому праву — словами ядра. Порядок папок смысла не меняет.
 fn allowed_now(connector: &Connector, roles: &[Role]) -> Vec<(Right, Decision, Vec<Grant>)> {
     let charter = roles::charter(connector, roles);
-    let rights = Rights::read_charter(&DiskFiles, charter);
+    let rights = roles::read_rights(charter);
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
@@ -796,6 +779,7 @@ fn read_list(bytes: &[u8]) -> Result<Listing, String> {
     }
     for connector in &mut connectors {
         roles::drop_unseen_folders(connector);
+        roles::remember_in_rows(connector);
     }
     Ok(Listing {
         connectors,
@@ -867,3 +851,7 @@ fn limit(grants: &mut [Grant], right: Right, most: Option<u64>) {
     let own = grants.iter_mut().filter(|grant| grant.right == right);
     own.for_each(|grant| grant.scope.most_bytes = most);
 }
+
+#[cfg(test)]
+#[path = "law_tests.rs"]
+mod law;

@@ -1,18 +1,26 @@
 //! Поток записи: берёт сказанное из запаса и кладёт на диск.
 //!
 //! Всё, что диск ещё не подтвердил, остаётся в памяти. Поэтому отказ диска сказанного не уносит: файл закрывают на том, что в нём точно есть, а продолжение начинают в новом файле
-//! с того же места, с небольшим нахлёстом. Отказали и все остальные места — запись кончается сразу, и человек узнаёт об этом тогда же.
+//! с того же места, с небольшим нахлёстом. Отказали и все остальные места — запись кончается сразу, и человек узнаёт об этом тогда же. А если хоть одно из них не отказало, а молчит,
+//! сказанное ждёт его в памяти, сколько бы ни пришлось: выбросить его вправе только человек.
 use super::{
     RecordingRules, Shared, TakePart,
     draft::{Broken, Draft},
-    shelf::Shelf,
+    shelf::{SILENT, Shelf},
     stock::{Block, Next, Stock},
 };
 use crate::{error::EngineError, time::MediaTime};
-use std::{collections::VecDeque, sync::atomic::Ordering, time::Instant};
+use std::{
+    collections::VecDeque,
+    sync::atomic::Ordering,
+    time::{Duration, Instant},
+};
 
 /// Нахлёст соседних файлов одной записи в секундах. На монтаже их границу ставят на кадр, а длиннее секунды кадра не бывает. Не настройка: это условие стыка.
 const OVERLAP_SECONDS: u32 = 1;
+
+/// Как часто ждущий диска смотрит, не отменили ли запись. Не настройка: ни на что, кроме расторопности, не влияет.
+const LOOKS_EVERY: Duration = Duration::from_millis(20);
 
 /// Файл, в который пишут, или уже закрытый.
 struct Reel {
@@ -96,25 +104,32 @@ impl Writer<'_> {
             self.change(&broken, &mut reel, &mut closed, &kept)
         });
         let mut confirm_at = Instant::now() + self.rules.confirm_every;
+        // Сколько отсчётов звука ждут файла в памяти.
+        let mut homeless = 0;
         let interrupted = loop {
             let patience = confirm_at.saturating_duration_since(Instant::now());
             match self.stock.next(patience) {
                 Next::Over(why) => break why,
                 Next::Nothing => {}
                 Next::Block(block) => {
+                    homeless += block.sound();
                     if give_up.is_ok() {
-                        kept.push(block.clone());
+                        kept.push(block);
                         give_up = self.write(&mut reel, &mut closed, &kept);
                     } else {
                         kept.pass(&block);
                     }
-                    self.stock.is_written(&block);
                 }
             }
             if give_up.is_ok() && Instant::now() >= confirm_at {
                 give_up = self.confirm(&mut reel, &mut closed, &mut kept);
                 confirm_at = Instant::now() + self.rules.confirm_every;
             }
+            if reel.is_some() || give_up.is_err() {
+                // Сказанное в файле или пропало: запас свободен.
+                self.stock.is_written(std::mem::take(&mut homeless));
+            }
+            self.note_saved(reel.as_ref(), &closed);
             if let Err(error) = &give_up {
                 trouble.get_or_insert_with(|| error.clone());
                 self.shared.stop.store(true, Ordering::Release);
@@ -132,6 +147,14 @@ impl Writer<'_> {
             holes: kept.holes,
             interrupted: trouble.or(interrupted),
         }
+    }
+
+    /// Сколько от начала записи уже на накопителе: остальное живёт только в памяти.
+    fn note_saved(&self, reel: Option<&Reel>, closed: &[Reel]) {
+        let saved = closed.iter().chain(reel).map(Reel::saved_to).max();
+        self.shared
+            .saved
+            .store(saved.unwrap_or(0), Ordering::Release);
     }
 
     /// Дописывает в файл всё, чего в нём ещё нет.
@@ -155,7 +178,9 @@ impl Writer<'_> {
         closed: &mut Vec<Reel>,
         kept: &mut Kept,
     ) -> Result<(), EngineError> {
-        let Some(own) = reel else { return Ok(()) };
+        let Some(own) = reel else {
+            return self.look_for_a_place_again(reel, closed, kept);
+        };
         if let Err(broken) = own.draft.confirm() {
             self.change(&broken, reel, closed, kept)?;
         }
@@ -171,7 +196,14 @@ impl Writer<'_> {
         closed: &mut Vec<Reel>,
         kept: &Kept,
     ) -> Result<(), EngineError> {
-        while let Some(own) = reel {
+        loop {
+            let Some(own) = reel else {
+                if kept.end == 0 || !self.waits_for_the_disk() {
+                    return Ok(());
+                }
+                self.look_for_a_place_again(reel, closed, kept)?;
+                continue;
+            };
             match own.draft.finish() {
                 Ok(()) => return Ok(()),
                 Err(broken) if own.saved_to() == kept.end => {
@@ -182,7 +214,18 @@ impl Writer<'_> {
                 Err(broken) => self.change(&broken, reel, closed, kept)?,
             }
         }
-        Ok(())
+    }
+
+    /// Даёт молчащему диску время. `false` — запись отменили, и ждать нечего.
+    fn waits_for_the_disk(&self) -> bool {
+        let until = Instant::now() + self.rules.confirm_every;
+        while !self.shared.is_unwanted() {
+            if Instant::now() >= until {
+                return true;
+            }
+            std::thread::sleep(LOOKS_EVERY);
+        }
+        false
     }
 
     const fn overlap(&self) -> u64 {
@@ -200,8 +243,31 @@ impl Writer<'_> {
         eprintln!("Запись голоса продолжают в новом файле: {}", broken.why());
         if let Some(mut own) = reel.take() {
             own.draft.seal(broken);
-            closed.push(own);
+            self.part_with(own, closed);
         }
+        self.look_for_a_place(broken.why(), reel, closed, kept)
+    }
+
+    /// Места так и не нашлось, но какой-то диск ещё не отказал, а промолчал. Его спрашивают снова.
+    fn look_for_a_place_again(
+        &self,
+        reel: &mut Option<Reel>,
+        closed: &mut Vec<Reel>,
+        kept: &Kept,
+    ) -> Result<(), EngineError> {
+        let Some(why) = self.shelf.hears_the_silent_out() else {
+            return Ok(());
+        };
+        self.look_for_a_place(&why, reel, closed, kept)
+    }
+
+    fn look_for_a_place(
+        &self,
+        why: &EngineError,
+        reel: &mut Option<Reel>,
+        closed: &mut Vec<Reel>,
+        kept: &Kept,
+    ) -> Result<(), EngineError> {
         for folder in self.shelf.folders() {
             let saved_to = closed.iter().map(Reel::saved_to).max().unwrap_or(0);
             let from = saved_to.saturating_sub(self.overlap()).max(kept.begin());
@@ -223,9 +289,21 @@ impl Writer<'_> {
             };
             eprintln!("Запись голоса здесь не продолжить: {}", broken.why());
             next.draft.seal(&broken);
-            closed.push(next);
+            self.part_with(next, closed);
         }
-        Err(broken.why().clone())
+        if self.shelf.has_silent() {
+            eprintln!("Запись голоса ждёт в памяти: диск не отвечает");
+            return Ok(());
+        }
+        Err(why.clone())
+    }
+
+    fn part_with(&self, reel: Reel, closed: &mut Vec<Reel>) {
+        if reel.draft.is_silent() {
+            self.shelf.loses_reach_of(&reel.draft);
+        }
+        closed.push(reel);
+        self.note_saved(None, closed);
     }
 }
 
@@ -304,20 +382,35 @@ impl Written {
         let time = |samples: u64| MediaTime::from_samples(samples as i64, sample_rate);
         let mut trouble = self.interrupted;
         let mut parts = Vec::new();
-        let mut missing = self.holes;
+        let mut missing = Vec::new();
+        // Сказанное, которое лежит на замолчавшем диске.
+        let mut aside: Vec<(u64, u64)> = Vec::new();
         let mut saved_to = 0;
         let mut saved: Vec<(u64, u64)> = Vec::new();
         let mut spare: Vec<Reel> = Vec::new();
+        let mut out_of_reach: Option<EngineError> = None;
         for Reel { mut draft, from } in self.reels {
             draft.recheck();
+            if draft.is_silent() {
+                shelf.loses_reach_of(&draft);
+            }
             // Нового сверх прежних в нём нет. Нужен ли он, видно, когда улягутся все: неподтверждённого могло не оказаться больше нигде.
             if draft.confirmed() == 0 || from + draft.confirmed() <= saved_to {
                 spare.push(Reel { draft, from });
                 continue;
             }
             let settled = shelf.settle(draft);
-            let left = settled.spare.into_iter();
-            spare.extend(left.map(|draft| Reel { draft, from }));
+            let mut is_out_of_reach = false;
+            for draft in settled.spare {
+                if draft.is_silent() {
+                    shelf.loses_reach_of(&draft);
+                    // Подтверждённое лежит в этом файле и не пропало, хотя в дубль сейчас не попадёт. Сам файл не трогают.
+                    out_of_reach = Some(draft.failure(SILENT));
+                    aside.push((from, from + draft.confirmed()));
+                    is_out_of_reach = true;
+                }
+                spare.push(Reel { draft, from });
+            }
             match settled.placed {
                 Ok(placed) => {
                     missing.push((saved_to, from.max(saved_to)));
@@ -331,6 +424,7 @@ impl Written {
                         identity: placed.identity,
                     });
                 }
+                Err(_) if is_out_of_reach => {}
                 Err(error) => {
                     eprintln!("Запись голоса не сохранена: {error}");
                     trouble.get_or_insert(error);
@@ -343,10 +437,16 @@ impl Written {
             }
         }
         missing.push((saved_to, self.length));
+        if parts.is_empty() {
+            trouble = trouble.or(out_of_reach);
+        }
+        // Тишина на месте пропавшего — пропажа, в каком бы файле она ни лежала.
+        let mut lost = self.holes;
+        lost.extend(without(missing, &aside));
         Saved {
             parts,
             length: time(saved_to),
-            lost: covered(missing),
+            lost: covered(lost),
             interrupted: trouble,
         }
     }
@@ -365,6 +465,16 @@ fn is_within((from, to): (u64, u64), spans: &[(u64, u64)]) -> bool {
     reached >= to
 }
 
+/// Эти отрезки без того, что накрывают другие.
+fn without(mut spans: Vec<(u64, u64)>, others: &[(u64, u64)]) -> Vec<(u64, u64)> {
+    for (from, to) in others {
+        let cut = |(start, end): (u64, u64)| [(start, end.min(*from)), (start.max(*to), end)];
+        spans = spans.into_iter().flat_map(cut).collect();
+        spans.retain(|(start, end)| start < end);
+    }
+    spans
+}
+
 /// Сколько отсчётов в этих отрезках. Общее у них считают один раз.
 fn covered(mut spans: Vec<(u64, u64)>) -> u64 {
     spans.sort_unstable();
@@ -381,7 +491,8 @@ fn covered(mut spans: Vec<(u64, u64)>) -> u64 {
 mod tests {
     use super::*;
     use crate::recording::{
-        tests::{folders, losses::BadDisk, scratch, shelf, sound_in, spoken},
+        stand::BadDisk,
+        tests::{folders, scratch, shelf, sound_in, spoken},
         unfinished_in,
     };
     use std::{

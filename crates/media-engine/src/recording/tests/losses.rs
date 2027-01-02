@@ -1,160 +1,24 @@
 //! Беды диска и карты. Простая модель знает о каждом поданном отсчёте, и каждый обязан либо лежать в файле на своём месте, либо быть посчитан пропавшим.
 use super::*;
-use crate::recording::wav::{HEADER_BYTES, is_marked, rate_in};
+use crate::recording::{
+    stand::{BadDisk, Then, Trouble},
+    wav::{HEADER_BYTES, is_marked, rate_in},
+};
 use std::ops::Range;
 
 /// Тысяча отсчётов в секунду: счёт тот же, а ждать недолго.
-const SLOW_RATE: u32 = 1000;
-
-/// Что с диском после отказа.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-enum Then {
-    /// Снова здоров: отказ был один.
-    #[default]
-    Heals,
-    /// Места нет. Написанное раньше менять можно.
-    StaysFull,
-    /// Не принимает больше ничего.
-    IsDead,
-}
-
-/// Чего ждать от диска.
-#[derive(Default)]
-struct Trouble {
-    /// Столько байт ещё примет, а на следующем откажет.
-    bytes_left: Option<u64>,
-    then: Then,
-    /// Столько раз откажется подтвердить.
-    refuses_to_confirm: u32,
-    /// Молчит, пока не отпустят.
-    hangs: bool,
-    /// Сколько файлов на нём завели.
-    created: u32,
-}
-
-#[derive(Clone, Default)]
-pub(in crate::recording) struct BadDisk(Arc<(Mutex<Trouble>, std::sync::Condvar)>);
-
-impl BadDisk {
-    fn trouble(&self) -> MutexGuard<'_, Trouble> {
-        self.0.0.lock().unwrap()
-    }
-
-    fn change(&self, change: impl FnOnce(&mut Trouble)) {
-        change(&mut self.trouble());
-        self.0.1.notify_all();
-    }
-
-    /// Столько раз откажется подтвердить написанное.
-    pub(in crate::recording) fn refuse_to_confirm(&self, times: u32) {
-        self.change(|own| own.refuses_to_confirm = times);
-    }
-
-    fn answer(&self) -> MutexGuard<'_, Trouble> {
-        let hung = self.0.1.wait_while(self.trouble(), |own| own.hangs);
-        hung.unwrap()
-    }
-}
-
-struct BadFile {
-    disk: BadDisk,
-    file: Box<dyn DiskFile>,
-}
-
-impl BadFile {
-    /// Сколько из этих байт диск примет.
-    fn accepts(&self, bytes: usize) -> usize {
-        let mut trouble = self.disk.answer();
-        let Some(left) = &mut trouble.bytes_left else {
-            return bytes;
-        };
-        let accepted = bytes.min(*left as usize);
-        *left -= accepted as u64;
-        if accepted < bytes && trouble.then == Then::Heals {
-            trouble.bytes_left = None;
-        }
-        accepted
-    }
-
-    /// На полном диске написанное раньше менять ещё можно: нового места это не просит.
-    fn accepts_rewrite(&self, bytes: usize) -> usize {
-        let is_full = self.disk.answer().then == Then::StaysFull;
-        if is_full { bytes } else { self.accepts(bytes) }
-    }
-}
-
-impl Disk for BadDisk {
-    fn create(&self, path: &Path) -> io::Result<Box<dyn DiskFile>> {
-        self.answer().created += 1;
-        Ok(Box::new(BadFile {
-            disk: self.clone(),
-            file: RealDisk.create(path)?,
-        }))
-    }
-}
-
-fn full() -> io::Error {
-    io::ErrorKind::StorageFull.into()
-}
-
-impl DiskFile for BadFile {
-    fn append(&mut self, bytes: &[u8]) -> io::Result<()> {
-        let accepted = self.accepts(bytes.len());
-        self.file.append(&bytes[..accepted])?;
-        if accepted == bytes.len() {
-            Ok(())
-        } else {
-            Err(full())
-        }
-    }
-
-    fn rewrite(&mut self, at: u64, bytes: &[u8]) -> io::Result<()> {
-        let accepted = self.accepts_rewrite(bytes.len());
-        self.file.rewrite(at, &bytes[..accepted])?;
-        if accepted == bytes.len() {
-            Ok(())
-        } else {
-            Err(full())
-        }
-    }
-
-    fn read(&mut self, at: u64, into: &mut [u8]) -> io::Result<()> {
-        self.file.read(at, into)
-    }
-
-    fn confirm(&mut self) -> io::Result<()> {
-        let mut trouble = self.disk.answer();
-        if trouble.refuses_to_confirm > 0 {
-            trouble.refuses_to_confirm -= 1;
-            return Err(io::Error::other("the drive does not answer"));
-        }
-        drop(trouble);
-        self.file.confirm()
-    }
-
-    fn length(&mut self) -> io::Result<u64> {
-        self.file.length()
-    }
-
-    fn clear(&mut self) -> io::Result<()> {
-        self.file.clear()
-    }
-
-    fn identity(&self) -> Option<FileIdentity> {
-        self.file.identity()
-    }
-}
+pub(super) const SLOW_RATE: u32 = 1000;
 
 /// Источник, который ведёт проверка, и всё, что она в него подала.
-struct Bench {
-    home: PathBuf,
-    disk: BadDisk,
-    recorder: Recorder,
+pub(super) struct Bench {
+    pub(super) home: PathBuf,
+    pub(super) disk: BadDisk,
+    pub(super) recorder: Recorder,
     feed: Arc<Mutex<Option<Feed>>>,
     gauge: Arc<Gauge>,
     began: Instant,
     /// Что стоит на каждом месте записи. `None` — потеряла карта.
-    model: Vec<Option<f32>>,
+    pub(super) model: Vec<Option<f32>>,
 }
 
 /// Открытый источник: закрывают его вместе с этим.
@@ -167,9 +31,26 @@ impl Drop for Held {
 }
 
 impl Bench {
-    fn new(name: &str, stock: Duration) -> Self {
+    pub(super) fn new(name: &str, stock: Duration) -> Self {
+        Self::with(
+            name,
+            RecordingRules {
+                stock,
+                confirm_every: Duration::from_millis(15),
+                lead_in: Duration::ZERO,
+                disk_answers_within: LONG,
+                device_answers_within: LONG,
+            },
+        )
+    }
+
+    pub(super) fn with(name: &str, rules: RecordingRules) -> Self {
+        Self::on(BadDisk::default(), name, rules)
+    }
+
+    /// Запись на этом диске: беда у него могла быть и до неё.
+    pub(super) fn on(disk: BadDisk, name: &str, rules: RecordingRules) -> Self {
         let home = scratch(name);
-        let disk = BadDisk::default();
         let feed = Arc::new(Mutex::new(None));
         let own = feed.clone();
         let (tell, told) = mpsc::channel();
@@ -177,10 +58,6 @@ impl Bench {
             *own.lock().unwrap() = Some(maker.feed(SLOW_RATE, 1));
             tell.send(maker.gauge.clone()).unwrap();
             Ok((Held(own), SLOW_RATE))
-        };
-        let rules = RecordingRules {
-            stock,
-            confirm_every: Duration::from_millis(15),
         };
         let place = (folders(&home), Arc::new(disk.clone()) as Arc<dyn Disk>);
         let recorder = Recorder::start_with(place, rules, (Cutoff::never(), silent_wake()), open);
@@ -198,7 +75,7 @@ impl Bench {
     }
 
     /// Говорят столько отсчётов подряд. Каждый отличается от всех остальных.
-    fn says(&mut self, samples: usize) {
+    pub(super) fn says(&mut self, samples: usize) {
         let at = self.model.len();
         let value = |index: usize| (index + 1) as f32 / (1 << 23) as f32;
         let said: Vec<f32> = (at..at + samples).map(value).collect();
@@ -220,18 +97,38 @@ impl Bench {
         self.says(1);
     }
 
+    /// Ждёт, пока на здоровом диске не окажется всё сказанное. Ещё не взятого у карты движок и не считает, поэтому сперва ждут его. `false` — запись кончилась сама: раньше мог отказать диск.
+    pub(super) fn catches_up(&self) -> bool {
+        let patience = Instant::now() + Duration::from_secs(20);
+        let said = self.model.len() as u64;
+        let stock = &self.recorder.shared.stock;
+        let is_taken = || stock.get().is_some_and(|stock| stock.length() >= said);
+        loop {
+            if is_over(&self.recorder.phase()) {
+                return false;
+            }
+            let is_going = self.recorder.is_microphone_open() && is_taken();
+            if is_going && self.recorder.unsaved() == Some(MediaTime::ZERO) {
+                return true;
+            }
+            let left = self.recorder.unsaved();
+            assert!(Instant::now() < patience, "не записано {left:?}");
+            sleep(Duration::from_millis(1));
+        }
+    }
+
     /// Ждёт, пока поток микрофона всё заберёт.
-    fn is_heard(&self) {
+    pub(super) fn is_heard(&self) {
         sleep(Duration::from_millis(40));
     }
 
-    fn ends(&self) -> RecordingPhase {
+    pub(super) fn ends(&self) -> RecordingPhase {
         self.recorder.finish();
         wait_for(&self.recorder, is_over)
     }
 
     /// Сверяет итог с моделью: каждый отсчёт на своём месте или посчитан.
-    fn is_accounted_for(&self, phase: &RecordingPhase, note: &str) {
+    pub(super) fn is_accounted_for(&self, phase: &RecordingPhase, note: &str) {
         let parts: &[TakePart] = match phase {
             RecordingPhase::Finished(take) => &take.parts,
             _ => &[],
@@ -293,7 +190,7 @@ impl Bench {
         }
     }
 
-    fn working(&self) -> Vec<PathBuf> {
+    pub(super) fn working(&self) -> Vec<PathBuf> {
         let folders = ["usual", "rescued"].map(|name| self.home.join(name));
         let entries = folders.iter().filter_map(|own| std::fs::read_dir(own).ok());
         let paths = entries.flatten().map(|entry| entry.unwrap().path());
@@ -304,12 +201,13 @@ impl Bench {
 impl Drop for Bench {
     fn drop(&mut self) {
         self.disk.change(|own| *own = Trouble::default());
+        self.disk.calls.heal();
         let _ = std::fs::remove_dir_all(&self.home);
     }
 }
 
 /// Места и отсчёты готового файла. Заголовок обязан обещать ровно их.
-fn sound_of(part: &TakePart, note: &str) -> (Range<usize>, Vec<f32>) {
+pub(super) fn sound_of(part: &TakePart, note: &str) -> (Range<usize>, Vec<f32>) {
     let bytes = std::fs::read(&part.path).unwrap();
     let (head, sound) = bytes.split_at(HEADER_BYTES as usize);
     assert_eq!(rate_in(head), Some(SLOW_RATE), "{note}: заголовок испорчен");
@@ -500,8 +398,7 @@ fn random_recording(seed: u64) {
         if matches!(act, 4..=6 | 24..=26) {
             // Файлы портят только у идущей записи: готовый дубль человек вправе и стереть.
             bench.disk.change(|own| *own = Trouble::default());
-            sleep(Duration::from_millis(20));
-            if is_over(&bench.recorder.phase()) {
+            if !bench.catches_up() {
                 break;
             }
         }

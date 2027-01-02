@@ -2,14 +2,16 @@
 //! передумать. Нынешний проект всё это время цел и открыт, а сменится он, только когда новый прочитан и проверен.
 use super::{Person, ProjectDesk, SaveEvent};
 use crate::{
+    engine::answering::Answering,
     project_file::LoadError,
     session::project::{Leaving, ProjectFile, ProjectHome, PutAside, Wanted},
 };
 use kernel::NoEdits;
+use media_engine::playback::Wake;
 use std::{
     io::{Error, ErrorKind},
     path::{Path, PathBuf},
-    sync::mpsc::{Receiver, TryRecvError, sync_channel},
+    sync::mpsc::{Receiver, TryRecvError, channel},
     time::Instant,
 };
 
@@ -32,12 +34,17 @@ struct Reading {
 }
 
 /// Тот, кто читает.
-#[derive(Default)]
 pub(super) struct Reader {
+    wake: Wake,
     now: Option<Reading>,
 }
 
 impl Reader {
+    /// `wake` зовут, когда прочитано или читать больше некому.
+    pub const fn waking(wake: Wake) -> Self {
+        Self { wake, now: None }
+    }
+
     pub const fn is_reading(&self) -> bool {
         self.now.is_some()
     }
@@ -60,11 +67,12 @@ impl Reader {
     /// держит только себя, а замок у них общий ([`ProjectHome::read`]).
     fn begin(&mut self, home: ProjectHome, wanted: Wanted) -> Result<Receiver<Answer>, Error> {
         self.give_up(&home);
-        let (tell, answer) = sync_channel(1);
+        let (tell, answer) = channel();
+        let telling = Answering::new(tell, self.wake.clone());
         std::thread::Builder::new()
             .name("project-reader".to_owned())
             // Передумали — рассказывать некому, и файл здесь же отпустят.
-            .spawn(move || drop(tell.send(home.read(wanted))))?;
+            .spawn(move || telling.answer(home.read(wanted)))?;
         Ok(answer)
     }
 }

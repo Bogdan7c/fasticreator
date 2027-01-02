@@ -9,7 +9,10 @@ use crate::{
         media::{MediaKind, MediaSourceSpec, MediaStreams},
         project::Place,
     },
-    session::works::proof::{halted::Halt, midst::Midst},
+    session::works::{
+        proof::{halted::Halt, midst::Midst},
+        tools::Tools,
+    },
 };
 use document::project_file::{changed, relocate, relocated};
 use media_engine::test_support::media;
@@ -40,10 +43,32 @@ pub(super) struct World<'a> {
     book: TempDir,
     /// Сами эти файлы.
     pub read: Vec<PathBuf>,
+    /// Память служб этого мира.
+    pub tools: Tools,
+}
+
+/// Кто ещё служит в этом мире.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Company {
+    /// Никого: остальным до перемены дела нет.
+    Alone,
+    /// Все. Сами они за дело не берутся, но на чтения отвечают: об одной работе рассказывает иногда и соседняя служба.
+    Everyone,
+}
+
+/// Как идёт работа, которой никто не мешает.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Calm {
+    /// Сколько раз служба обратилась к своей работе.
+    pub steps: usize,
+    /// Сколько раз прозвучало последнее слово.
+    pub last_words: usize,
+    /// Отдают ли готовое ядру. Заменивший файл рассказывает о сделанном, и отвергнуть этого уже нельзя.
+    pub is_handed_in: bool,
 }
 
 /// Просьба, которой ждут.
-enum Awaited<'a> {
+pub(super) enum Awaited<'a> {
     Job(JobId),
     Ticket {
         ticket: Ticket,
@@ -53,7 +78,7 @@ enum Awaited<'a> {
 }
 
 impl<'a> World<'a> {
-    pub fn of(own: &'a Subject, moment: Moment, asker: Asker) -> Self {
+    pub fn of(own: &'a Subject, moment: Moment, asker: Asker, company: Company) -> Self {
         let served = own.served();
         let (Trial::On(stage) | Trial::Beside(stage)) = served.own.trial() else {
             unreachable!("подставы в реестре нет");
@@ -68,18 +93,25 @@ impl<'a> World<'a> {
         };
         let halt = Halt::at(moment);
         let input = stage.input.clone();
-        let service = (served.halted)(&halt);
+        let mut served = vec![(served.halted)(&halt)];
+        if company == Company::Everyone {
+            let idle = Halt::at(Moment::Nowhere);
+            let others = services::all().into_iter();
+            let others = others.filter(|other| other.own.capability().id != own.capability.id);
+            served.extend(others.map(|other| (other.halted)(&idle)));
+        }
         let (_, media, track) = spoken_film();
         let ground = Ground {
             limits: ClientSettings::default(),
             film: (stage.film, media, track),
-            served: vec![service],
+            served,
             chosen: stage.settings,
         };
         let mut tools = stage.tools;
         tools.drafts = DraftBook::at(book.path().to_owned());
         Self {
             own,
+            tools: tools.clone(),
             bench: Bench::on(ground, |own| *own = tools),
             halt,
             asker,
@@ -91,14 +123,58 @@ impl<'a> World<'a> {
         }
     }
 
-    /// Ведёт случай от просьбы до конца и сверяет всё, что обещано каждому.
-    pub fn meets(self, change: Change, case: usize) {
+    /// Ведёт работу, которой никто не мешает. Своих файлов служба при этом не тронет, не спросив последнего слова: без него просьбу, снятую под самый конец, не услышал бы никто.
+    pub fn runs_in_peace(self) -> Calm {
+        let before = self.files();
+        let (_, awaited) = self.asks();
+        let state = self.end(&awaited);
+        assert!(
+            matches!(state, JobState::Done { .. }),
+            "ей никто не мешал, а она {state:?}"
+        );
+        let now = self.files();
+        let mut touched = before.iter();
+        let touched = touched.find(|(path, content)| now.get(*path) != Some(*content));
+        let last_words = self.halt.last_words();
+        if let Some((path, _)) = touched {
+            assert!(
+                last_words > 0,
+                "{path:?} уже не тот, а последнего слова перед этим не спросили"
+            );
+        }
+        Calm {
+            steps: self.halt.steps(),
+            last_words,
+            is_handed_in: self.halt.is_handed_in(),
+        }
+    }
+
+    /// Ждёт, пока работа встанет у ворот. `false` — кончилась раньше: сколько раз она обратится к своему делу, зависит и от часов.
+    fn stands_at_the_gate(&self, awaited: &Awaited<'_>) -> bool {
+        let deadline = Instant::now() + PATIENCE;
+        while !self.halt.is_reached() {
+            if self.state(awaited).is_over() {
+                return self.halt.is_reached();
+            }
+            assert!(Instant::now() < deadline, "до ворот работа не дошла");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        true
+    }
+
+    /// Ведёт случай от просьбы до конца и сверяет всё, что обещано каждому. Ответ — дошла ли работа до названного места: иначе проверено не было ничего.
+    pub fn meets(self, moment: Moment, change: Change, case: usize) -> bool {
         if change == Change::Undone {
             self.edits_what_it_will_undo();
         }
         let files_before = self.files();
+        let is_about_readings = change == Change::Fallen;
+        let silent = is_about_readings.then(|| self.readings());
         let (link, awaited) = self.asks();
-        self.halt.wait_for_work();
+        if !self.stands_at_the_gate(&awaited) {
+            return false;
+        }
+        let busy = is_about_readings.then(|| self.readings());
         let before = self.document_of(VariantId::MAIN);
         let other = self.changes((change, case), link, &awaited);
         let told = self.looks(&before, files_before);
@@ -115,15 +191,25 @@ impl<'a> World<'a> {
         println!("{change:?} {case}: {id}, {asker:?}: {state:?}");
         let ended = Ended {
             change,
+            moment,
             state,
             link,
             edits,
         };
         self.judges(&told, &ended);
+        if let (Some(silent), Some(mut busy)) = (silent, busy) {
+            let done = self.own.said_when_done();
+            busy.retain(|said| !silent.contains(said) && !done.contains(said));
+            // За брошенное просьбой служба в программе берётся и сама. Здесь ей этого не давали, чтобы не смешать счёт правок.
+            self.halt.lets_it_begin();
+            self.bench.engine.attention().stir();
+            self.says_no_longer(&busy);
+        }
         if let Some(other) = other {
             let touched = changed(&other, &self.document_of(VariantId::MAIN)).unwrap();
             assert!(touched.is_empty(), "тронули другой проект: {touched:?}");
         }
+        true
     }
 
     pub fn revision(&self) -> u64 {
@@ -165,7 +251,7 @@ impl<'a> World<'a> {
         }
     }
 
-    fn asks(&self) -> (Link, Awaited<'_>) {
+    pub fn asks(&self) -> (Link, Awaited<'_>) {
         let action = self.own.capability.id.as_str();
         let bench = &self.bench;
         match self.asker {
@@ -220,10 +306,14 @@ impl<'a> World<'a> {
         }
     }
 
-    fn end(&self, awaited: &Awaited<'_>) -> JobState {
+    pub fn end(&self, awaited: &Awaited<'_>) -> JobState {
+        self.comes_to_end(|| self.state(awaited))
+    }
+
+    pub fn comes_to_end(&self, state: impl Fn() -> JobState) -> JobState {
         let deadline = Instant::now() + PATIENCE;
         loop {
-            let state = self.state(awaited);
+            let state = state();
             if state.is_over() {
                 return state;
             }
@@ -288,6 +378,7 @@ impl<'a> World<'a> {
                 Awaited::Ticket { ticket, .. } => ticket.give_up(&bench.host.session(), link),
             },
             Change::Restless | Change::RestlessGivenUp => self.nudges(0),
+            Change::Fallen => self.halt.breaks(),
         }
         None
     }

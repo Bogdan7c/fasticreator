@@ -9,6 +9,7 @@ use crate::engine::recorder::{VoiceOrder, folders_for};
 use crate::model::ids::TrackId;
 use crate::model::project::{MediaPlace, OtherTakes, Project};
 use crate::model::time::TimeRange;
+use crate::session::window::DeviceSigns;
 use crate::state::player::{PlayOrder, TransportAction};
 use crate::state::voice::VoiceView;
 use crate::terminal::say;
@@ -20,6 +21,10 @@ use std::time::{Duration, Instant};
 
 /// Столько окно вправе простоять, чтобы дубль встал сразу: обычному диску хватает с избытком, а человек задержки не видит. Не настройка: дубль не пропадёт при любом ответе.
 const UNNOTICED: Duration = Duration::from_millis(200);
+/// Столько ждут молчащий диск, когда окно закрывает система: от неё самой осталось несколько секунд, и надо успеть записать голос в другом месте.
+const HURRIED_DISK_ANSWERS_WITHIN: Duration = Duration::from_millis(1500);
+/// Как часто смотреть, не дописались ли записи, когда дальше ждать уже нечего.
+const LOOKS_EVERY: Duration = Duration::from_millis(10);
 
 impl EditorApp {
     /// Кнопка записи: начинает, а повторное нажатие заканчивает. Во время отсчёта — отменяет, и просьбу программы, которая ещё ждёт, тоже.
@@ -83,9 +88,13 @@ impl EditorApp {
         }
         let run = self.microphone.start(order, cutoff);
         let voice = VoiceRecording::new(run, begun);
-        self.window_teller.desk().listens(voice.light());
+        let signs = DeviceSigns {
+            light: voice.light(),
+            speech: voice.speech(),
+        };
+        self.window_teller.desk().listens(signs.clone());
         if let StartedBy::Program { held, .. } = voice.started_by() {
-            held.listens(voice.light());
+            held.listens(signs);
         }
         self.state.voice = Some(voice.view());
         self.voice = Some(voice);
@@ -105,13 +114,13 @@ impl EditorApp {
         }
     }
 
-    /// Заканчивает запись, а во время отсчёта отменяет её.
+    /// Заканчивает запись, а во время отсчёта отменяет её. Чем из двух это будет, решает сказанное, а не то, докуда дошли кадры окна.
     pub(super) fn wind_up_voice_recording(&mut self) {
         match &self.voice {
             None => {
                 self.cancel_asked_voice();
             }
-            Some(voice) if voice.is_rolling() => self.finish_voice_recording(),
+            Some(voice) if voice.is_speaking() => self.finish_voice_recording(),
             Some(voice) if !voice.is_finishing() => self.cancel_voice_recording(),
             _ => {}
         }
@@ -126,12 +135,12 @@ impl EditorApp {
         self.state.notify(notices::RECORDING_CANCELLED);
     }
 
-    /// Дальше будет другой проект, экспорт или закрытие окна: сказанное встаёт на место прямо сейчас.
+    /// Дальше будет другой проект или экспорт: сказанное встаёт на место прямо сейчас.
     pub(super) fn keep_voice_take_now(&mut self) {
         self.keep_voice_take(self.last_work.voice_is_kept_until());
     }
 
-    /// Дальше будет другой монтаж или ветка того же проекта. Ждать файл незачем: адрес дубля записан, и туда он встанет, когда допишется.
+    /// Дальше будет другой монтаж, ветка того же проекта или закрытие окна: оно само дождётся записанного. Ждать файл незачем: адрес дубля записан, и туда он встанет, когда допишется.
     pub(super) fn keep_voice_take_soon(&mut self) {
         self.keep_voice_take(Instant::now() + UNNOTICED);
     }
@@ -141,7 +150,7 @@ impl EditorApp {
             None => {
                 self.cancel_asked_voice();
             }
-            Some(voice) if voice.is_rolling() || voice.is_finishing() => {
+            Some(voice) if voice.is_speaking() || voice.is_finishing() => {
                 self.place_voice_now(until);
             }
             Some(_) => self.cancel_voice_recording(),
@@ -152,10 +161,15 @@ impl EditorApp {
     pub(super) fn keep_voice_at_the_end(&mut self) {
         // Микрофон ещё не включали: сохранять нечего.
         self.cancel_asked_voice();
-        let is_counting = |voice: &mut VoiceRecording| !voice.is_rolling() && !voice.is_finishing();
+        let is_counting =
+            |voice: &mut VoiceRecording| !voice.is_speaking() && !voice.is_finishing();
         let asked = self.turn_of_request();
+        // Система ждать не будет: молчащий диск меняют на запасной раньше, чем велит настройка.
+        let runs = self.voice.iter().chain(&self.leaving_voices);
+        runs.for_each(|voice| voice.hurries(HURRIED_DISK_ANSWERS_WITHIN));
         let Some(mut voice) = self.voice.take_if(is_counting) else {
-            return self.place_voice_now(self.last_work.voice_is_kept_until());
+            self.place_voice_now(self.last_work.voice_is_kept_until());
+            return self.wait_for_leaving_voices();
         };
         self.state.voice = None;
         if let LastWord::Take(take) = voice.finish_now(asked, self.last_work.voice_is_kept_until())
@@ -169,6 +183,15 @@ impl EditorApp {
                 kept.collect::<Vec<_>>().join(", ")
             ));
         }
+    }
+
+    /// Записи, которых окно не дождалось раньше. Сколько даст система, столько их и ждут.
+    fn wait_for_leaving_voices(&mut self) {
+        let until = self.last_work.voice_is_kept_until();
+        while self.unsaved_voice().is_some() && Instant::now() < until {
+            std::thread::sleep(LOOKS_EVERY);
+        }
+        self.follow_leaving_voices();
     }
 
     fn place_voice_now(&mut self, until: Instant) {
@@ -186,7 +209,7 @@ impl EditorApp {
         };
         match last_word {
             LastWord::Take(take) => self.place_voice_take(&take, voice),
-            LastWord::Failed(error) => self.report_voice_failure(&error, &voice),
+            LastWord::Failed(error) => self.report_voice_failure(&error, voice),
             LastWord::StillSaving => {
                 // Отпускают, а не ждут: зависший диск держал бы и окно. Микрофон уже закрывают, а дубль встанет на место, когда допишется.
                 self.leaving_voices.push(voice);
@@ -235,7 +258,7 @@ impl EditorApp {
     /// имени оно не встанет.
     fn halt_voice_without_right(&mut self) {
         match &self.voice {
-            Some(voice) if voice.is_rolling() => self.finish_voice_recording(),
+            Some(voice) if voice.is_speaking() => self.finish_voice_recording(),
             Some(voice) if !voice.is_finishing() => {
                 self.cancel_voice_recording();
                 self.state.notify(notices::RECORDING_RIGHT_TAKEN);
@@ -260,7 +283,7 @@ impl EditorApp {
         {
             self.halt_voice_without_right();
         }
-        self.follow_leaving_voices(context);
+        self.follow_leaving_voices();
         self.advance_voice(context);
         self.state.microphone_is_open = self.is_microphone_open();
     }
@@ -294,7 +317,7 @@ impl EditorApp {
         // Отсчёт, волна и ожидание файла меняются сами, без ввода.
         context.request_repaint();
         let mut is_over = false;
-        if voice.is_rolling() && !voice.is_microphone_open() {
+        if voice.is_speaking() && !voice.is_microphone_open() {
             // Микрофон отключился сам. Говорить больше некому, даже если файл ещё дописывается.
             voice.finish(asked);
             is_over = true;
@@ -330,16 +353,17 @@ impl EditorApp {
             }
             Some(VoiceStep::Failed(error)) => {
                 if let Some(voice) = self.end_voice_recording() {
-                    self.report_voice_failure(&error, &voice);
+                    self.report_voice_failure(&error, voice);
                 }
             }
         }
     }
 
-    /// Пускает монтаж с места записи. В самом его конце играть нечего: голос пишется в тишине.
+    /// Пускает монтаж с места записи. В самом его конце играть нечего: голос пишется в тишине. И поздно его пускать, если без единого кадра уже давно говорят.
     fn start_accompaniment(&mut self) -> Accompaniment {
         let end = self.controller.document().content_duration();
-        if self.state.player.playhead() >= end {
+        let is_late = self.voice.as_ref().is_some_and(VoiceRecording::is_late);
+        if is_late || self.state.player.playhead() >= end {
             return Accompaniment::Nothing;
         }
         self.route_playback_transport(TransportAction::Play(PlayOrder::FROM_HERE));

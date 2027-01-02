@@ -14,21 +14,17 @@ use crate::{
     },
     ui::notices,
 };
-use egui::Context;
 use kernel::reasons;
 use media_engine::{
     error::EngineError,
     recording::{RecordingPhase, Take, TakePart},
+    time::MediaTime,
 };
 use protocol::{ObjectId, Refusal, RefusalCode, window::VoiceRecordingEnd};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    time::Duration,
 };
-
-/// Как часто спрашивать о файле, который дописывается уже без окна. Не настройка: диска этот вопрос не касается.
-const ASKED_EVERY: Duration = Duration::from_millis(50);
 
 /// Которая это запись по счёту с запуска окна.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -77,34 +73,47 @@ enum KeptAside {
     Refused,
     /// Программа, которая записывала, лишилась права: вот чем отказано.
     RightTaken(Refusal),
+    /// Сказанное короче одного кадра: клипа из него не выйдет.
+    ShorterThanFrame,
 }
 
 impl EditorApp {
-    /// Запись не нужна. Слушать устройство перестаёт не сразу, и до тех пор она уходит той же дорогой, что и остановленная: индикатор горит, а второй рядом не начать.
+    /// Запись не нужна. Слушать устройство перестаёт не сразу, и до тех пор она уходит той же дорогой, что и остановленная: индикатор горит, а второй рядом не начать. Сказали что-нибудь в
+    /// самый последний миг — дубль из неё всё-таки будет.
     pub(super) fn let_voice_go(&mut self, mut voice: VoiceRecording) {
         voice.abandon();
-        if voice.is_microphone_open() {
+        if !voice.is_gone() {
             self.leaving_voices.push(voice);
         }
     }
 
-    /// Записи, которых окно не дождалось: файл дописался — дубль встаёт на место, как встал бы и сразу.
-    pub(super) fn follow_leaving_voices(&mut self, context: &Context) {
-        if self.leaving_voices.is_empty() {
-            return;
-        }
-        context.request_repaint_after(ASKED_EVERY);
+    /// Сколько сказанного ещё не на диске: закройся программа сейчас, его не станет. `None` — записано всё, или человек решил не ждать.
+    pub(super) fn unsaved_voice(&self) -> Option<MediaTime> {
+        let runs = self.voice.iter().chain(&self.leaving_voices);
+        let unsaved = runs.filter_map(VoiceRecording::unsaved);
+        unsaved.reduce(MediaTime::saturating_add)
+    }
+
+    /// Человек закрывает окно, зная, что сказанное ещё не записано.
+    pub(super) fn give_unsaved_voice_up(&mut self) {
+        let runs = self.voice.iter_mut().chain(&mut self.leaving_voices);
+        runs.for_each(VoiceRecording::is_given_up);
+    }
+
+    /// Записи, которых окно не дождалось: файл дописался — дубль встаёт на место, как встал бы и сразу. Окно будит сама запись: и когда закрыт микрофон, и когда дописан файл. Кадра для этого
+    /// не нужно: закрытие окна зовёт её и само.
+    pub(super) fn follow_leaving_voices(&mut self) {
         // Отменённой место не нужно: её держат ради микрофона, и жест ей не помеха.
-        let is_gone = |voice: &VoiceRecording| voice.is_cancelled() && !voice.is_microphone_open();
-        self.leaving_voices.retain(|voice| !is_gone(voice));
+        self.leaving_voices.retain(|voice| !voice.is_gone());
         if self.controller.gesture_active() {
             return;
         }
         for voice in std::mem::take(&mut self.leaving_voices) {
             match voice.phase() {
-                _ if voice.is_cancelled() => self.leaving_voices.push(voice),
+                // Пустой дубль отменённой записи уберёт она сама.
+                _ if voice.is_kept_for_its_light() => self.leaving_voices.push(voice),
                 RecordingPhase::Finished(take) => self.place_voice_take(&take, voice),
-                RecordingPhase::Failed(error) => self.report_voice_failure(&error, &voice),
+                RecordingPhase::Failed(error) => self.report_voice_failure(&error, voice),
                 RecordingPhase::Opening | RecordingPhase::Recording => {
                     self.leaving_voices.push(voice);
                 }
@@ -113,7 +122,7 @@ impl EditorApp {
     }
 
     /// Дубля нет. Если что-то успели сказать, человек узнаёт, сколько пропало и где лежит остальное.
-    pub(super) fn report_voice_failure(&mut self, error: &EngineError, voice: &VoiceRecording) {
+    pub(super) fn report_voice_failure(&mut self, error: &EngineError, mut voice: VoiceRecording) {
         eprintln!("Запись голоса: {error}");
         self.voice_lost = voice.lost();
         self.voice_end = Some(VoiceRecordingEnd::Failed {
@@ -137,6 +146,11 @@ impl EditorApp {
         said.push_str(&notices::voice_lost(voice.lost()));
         self.state.notify(said);
         self.offer_what_is_left(&left);
+        if voice.is_microphone_open() {
+            // Записи нет, а система устройства ещё не отпустила.
+            voice.is_told_about();
+            self.leaving_voices.push(voice);
+        }
     }
 
     pub(super) fn place_voice_take(&mut self, take: &Take, voice: VoiceRecording) {
@@ -233,6 +247,9 @@ impl EditorApp {
             let why = notices::engine_error_text(trouble);
             return self.tell_where_it_is(&take.parts, &why);
         }
+        if voice.has_speech() {
+            return self.keep_aside(take, &take.parts, KeptAside::ShorterThanFrame);
+        }
         // Файл уберут в стороне: диск бывает медленным.
         self.let_voice_go(voice);
         self.voice_end = Some(VoiceRecordingEnd::NothingSaid);
@@ -244,13 +261,17 @@ impl EditorApp {
             || Refusal::new(RefusalCode::NotAllowedHere).because(reasons::VOICE_NOT_PLACED);
         let refusal = match &why {
             KeptAside::RightTaken(refusal) => refusal.clone(),
-            KeptAside::ProjectClosed | KeptAside::PlaceGone | KeptAside::Refused => not_placed(),
+            KeptAside::ProjectClosed
+            | KeptAside::PlaceGone
+            | KeptAside::Refused
+            | KeptAside::ShorterThanFrame => not_placed(),
         };
         self.voice_end = Some(VoiceRecordingEnd::Failed { refusal });
         let mut said = match why {
             KeptAside::RightTaken(_) => notices::RECORDING_RIGHT_TAKEN.to_owned(),
             KeptAside::ProjectClosed => notices::VOICE_PROJECT_CLOSED.to_owned(),
             KeptAside::PlaceGone => notices::VOICE_PLACE_GONE.to_owned(),
+            KeptAside::ShorterThanFrame => notices::VOICE_TOO_SHORT.to_owned(),
             KeptAside::Refused => self.state.last_notice.clone().unwrap_or_default(),
         };
         said.push_str(&notices::voice_lost(take.lost));

@@ -23,6 +23,14 @@ impl Block {
             Self::Silence(length) => *length,
         }
     }
+
+    /// Сколько места он занимает в запасе: тишина ничего не весит.
+    pub(super) fn sound(&self) -> usize {
+        match self {
+            Self::Sound(samples) => samples.len(),
+            Self::Silence(_) => 0,
+        }
+    }
 }
 
 /// Что взяли из запаса.
@@ -49,6 +57,8 @@ struct State {
     held: usize,
     /// Сколько не поместилось за всю запись.
     spilled: u64,
+    /// Сколько прошло всего: и звука, и тишины на месте пропавшего.
+    passed: u64,
     is_closed: bool,
     trouble: Option<EngineError>,
 }
@@ -76,6 +86,7 @@ impl Stock {
             state.blocks.push_back(Block::Sound(kept_sound.to_vec()));
         }
         state.spilled += spilled.len() as u64;
+        state.passed += kept as u64;
         state.silence(spilled.len() as u64);
         self.changed.notify_all();
         kept
@@ -100,6 +111,11 @@ impl Stock {
         self.lock().spilled
     }
 
+    /// Сколько длится запись от первого отсчёта.
+    pub(super) fn length(&self) -> u64 {
+        self.lock().passed
+    }
+
     /// Следующий кусок. Звук из него занимает запас и дальше, пока не скажут [`Stock::is_written`].
     pub(super) fn next(&self, patience: Duration) -> Next {
         let until = Instant::now() + patience;
@@ -120,17 +136,16 @@ impl Stock {
         }
     }
 
-    /// Взятый кусок уже в файле.
-    pub(super) fn is_written(&self, block: &Block) {
-        if let Block::Sound(samples) = block {
-            let mut state = self.lock();
-            state.held = state.held.saturating_sub(samples.len());
-        }
+    /// Столько взятого звука уже в файле: место в запасе свободно.
+    pub(super) fn is_written(&self, samples: usize) {
+        let mut state = self.lock();
+        state.held = state.held.saturating_sub(samples);
     }
 }
 
 impl State {
     fn silence(&mut self, length: u64) {
+        self.passed += length;
         match self.blocks.back_mut() {
             _ if length == 0 => {}
             // Диск молчит долго: одна длинная тишина, а не тысячи коротких.
@@ -155,12 +170,13 @@ mod tests {
         assert_eq!(stock.put(&[0.3; 10]), 0);
         stock.put_silence(7);
         assert_eq!(stock.spilled(), 12, "пропавшее раньше считает другой");
+        assert_eq!(stock.length(), 3 + 4 + 10 + 7, "место есть у всего");
         let Next::Block(first) = stock.next(AT_ONCE) else {
             panic!("запас пуст");
         };
         assert_eq!(first, Block::Sound(vec![0.1; 3]));
         assert_eq!(stock.put(&[0.4]), 0, "взятое ещё не записано");
-        stock.is_written(&first);
+        stock.is_written(first.sound());
         assert_eq!(stock.put(&[0.5; 4]), 3);
         stock.close(None);
         let rest = [

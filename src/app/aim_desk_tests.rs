@@ -209,17 +209,18 @@ fn a_title_dropped_on_a_face_stands_above_it_and_follows_it_in_one_undo() {
 #[test]
 fn a_drop_undone_by_the_last_frame_stops_its_search() {
     let mut window = stage();
+    // Ролик лежит на диске, и служба взвешивает его сама, даже у свёрнутого окна. Подставной помощник без приказа молчит, и взвешивание не кончилось бы никогда.
+    window.app().fake_cache_maker.state().always = Some(Ok(()));
     drop_tile(&mut window, "Title", ON_FACE, Modifiers::NONE);
-    assert!(
-        !window.app().controller.unfinished_works().is_empty(),
-        "путь ещё ищут"
-    );
+    // Незаконченной бывает и чужая работа, поэтому спрашивают того, кто ищет.
+    ordered(&mut window);
     window.minimizes_to_wait();
     window.press(Modifiers::CTRL, Key::Z);
     assert!(dropped(&window).is_none());
     window.wait_while_minimized("поиск остановлен", |app| {
         app.controller.unfinished_works().is_empty()
     });
+    assert!(window.app().fake_tracker.state().orders.is_empty());
 }
 
 /// Тот же миг монтажа показывает кадр ролика на полсекунды позже.

@@ -29,6 +29,8 @@ pub(super) struct Told {
 /// Чем всё кончилось.
 pub(super) struct Ended {
     pub change: Change,
+    /// Где работа стояла, когда случилась перемена.
+    pub moment: Moment,
     pub state: JobState,
     /// От чьего имени просили.
     pub link: Link,
@@ -54,7 +56,7 @@ impl World<'_> {
     }
 
     /// Окну о снятой просьбе отвечают сразу, а работа узнаёт об этом на своём потоке чуть позже. Мир сверяют, когда кончилась и она: иначе сделанного напоследок никто не увидел бы.
-    fn comes_to_rest(&self) {
+    pub fn comes_to_rest(&self) {
         let deadline = Instant::now() + PATIENCE;
         while !self.still_going().is_empty() {
             let left = self.still_going();
@@ -76,13 +78,21 @@ impl World<'_> {
             let why = refusal.reason.as_deref();
             let why = why.or_else(|| refusal.missing_right.map(|_| "нет права"));
             assert!(why.is_some(), "отказ без причины: {refusal:?}");
-            assert_ne!(why, Some(reasons::CRASHED), "служба упала: {refusal:?}");
+            let is_fallen = why == Some(reasons::CRASHED);
+            assert!(
+                !is_fallen || *change == Change::Fallen,
+                "служба упала: {refusal:?}"
+            );
             let is_closed = why == Some("session.closing");
             assert!(!is_closed, "программу никто не закрывал");
         }
         let is_done = ended.is_done();
-        // Файл уже убрали или переименовали: назад этого не взять, и об этом говорят как есть.
-        let was_too_late = is_done && told.files != told.files_before;
+        // Файл уже убрали или переименовали: назад этого не взять, и об этом говорят как есть. Но у последнего слова передумать ещё не поздно.
+        let is_in_time = matches!(ended.moment, Moment::LastWord(_));
+        // Поставленное на место здесь видно не всегда: полку моделей, например, стенд держит в памяти.
+        let is_placed = ended.moment == Moment::HandIn && self.halt.last_words() > 0;
+        let is_moved = is_placed || told.files != told.files_before;
+        let was_too_late = is_done && !is_in_time && is_moved;
         match change {
             // Отказались или сделали остальное — решает служба, а решённое рукой сверят ниже.
             Change::ByHand => assert_ne!(*state, JobState::Cancelled, "просьбу никто не снимал"),
@@ -98,6 +108,10 @@ impl World<'_> {
             Change::Stopped => {
                 let is_stopped = *state == JobState::Cancelled;
                 assert!(is_stopped || was_too_late, "просьбу сняли, а она {state:?}");
+            }
+            Change::Fallen => {
+                let is_named = matches!(state, JobState::Failed { .. });
+                assert!(is_named, "исполнитель упал, а она {state:?}");
             }
             // Чем именно кончится, решает служба: важно, что исход назван и мир цел.
             Change::Undone
@@ -189,7 +203,11 @@ impl World<'_> {
         }
         // Человек файлов не трогал, работу не приняли — значит, не тронула их и она.
         let is_about_files = matches!(ended.change, Change::Swapped | Change::Removed);
-        let may_be_partial = self.midst.may_stop_halfway.is_some();
+        // До первого последнего слова не сделано ещё ничего, и наполовину сделанного здесь не бывает. А упавшему после него сделанного не вернуть.
+        let is_untouched = matches!(ended.moment, Moment::Begun | Moment::LastWord(1));
+        let may_be_partial = self.midst.may_stop_halfway.is_some() && !is_untouched;
+        let fell_too_late = ended.change == Change::Fallen && self.halt.last_words() > 0;
+        let may_be_partial = may_be_partial || fell_too_late;
         if !ended.is_done() && !is_about_files && !may_be_partial {
             let moved = told.files_before.iter();
             let mut moved = moved.filter(|(path, content)| told.files.get(*path) != Some(*content));

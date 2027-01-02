@@ -326,9 +326,10 @@ fn a_device_that_does_not_let_go_is_not_called_stopped() {
     desk.holds_voice(&held);
     let is_on = Arc::new(std::sync::atomic::AtomicBool::new(true));
     let light = Arc::clone(&is_on);
-    held.listens(Arc::new(move || {
-        light.load(std::sync::atomic::Ordering::SeqCst)
-    }));
+    held.listens(DeviceSigns {
+        light: Arc::new(move || light.load(std::sync::atomic::Ordering::SeqCst)),
+        speech: Arc::new(|| false),
+    });
     let stops = || port.perform(&asked, STOP_RECORDING, &Value::Null);
     assert_eq!(
         stops().map(drop),

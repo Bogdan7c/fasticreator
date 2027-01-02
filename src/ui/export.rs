@@ -24,6 +24,7 @@ use draft::{ExportDraft, refusal_text};
 pub use draft::{OpenedFrom, RowFile};
 use egui::{CornerRadius, Frame, Id, Margin, ProgressBar, Stroke, Ui};
 pub(crate) use outcome::ExportsReport;
+use outcome::late_cancel_of;
 use std::path::{Path, PathBuf};
 use unimproved::{former_note, unimproved_text};
 
@@ -207,6 +208,12 @@ impl ExportUiState {
         self.refuse_because(refusal_text(error));
     }
 
+    /// Выбранного формата кадра в проекте больше нет: не начинают ничего, а список кадров собирают заново, чтобы человек выбрал.
+    pub fn refuse_gone_frame(&mut self, project: &Project) {
+        self.draft.drop_gone_frames(project);
+        self.refuse_because(FRAME_IS_GONE.to_owned());
+    }
+
     /// Экспорт не начат по причине, которой форма не знает: её слова уже подобраны.
     pub fn refuse_because(&mut self, text: String) {
         self.refusal = Some(text);
@@ -220,6 +227,9 @@ impl ExportUiState {
         self.question = None;
     }
 }
+
+const FRAME_IS_GONE: &str =
+    "The chosen frame format no longer exists. Check the frames and export again.";
 
 /// Намерения окна экспорта и его списка задач.
 #[derive(Debug, Clone, PartialEq)]
@@ -391,10 +401,14 @@ fn show_export_tasks(
             request.quality.label(),
         );
         let (mut phase, progress) = export_phase(job.phase());
-        if *job.phase() == ExportPhase::Succeeded
-            && let Some(left) = unimproved_text(&job.unimproved())
-        {
-            phase = format!("{phase}. {left}");
+        if *job.phase() == ExportPhase::Succeeded {
+            // Список на виду, и строка говорит сама: отмена опоздала, файл уже на месте.
+            if let Some(late) = late_cancel_of(&title.to_string_lossy(), job.late_cancel()) {
+                phase = format!("{phase}. The cancel came too late: {late}.");
+            }
+            if let Some(left) = unimproved_text(&job.unimproved()) {
+                phase = format!("{phase}. {left}");
+            }
         }
         let is_in_sight = task_row(
             ui,
