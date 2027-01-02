@@ -419,3 +419,28 @@ fn only_its_own_drafts_are_cleared_away() {
     assert!(!ours.exists());
     assert!(theirs.iter().all(|path| path.exists()));
 }
+
+/// Один щелчок, который называет два права, — одна просьба и одна запись: половиной она не сохраняется.
+#[test]
+fn a_click_that_names_two_rights_is_one_write() {
+    let folder = TempDir::new("door-one-click");
+    let program = Program::over(&folder);
+    let (helper, _) = program.add("Helper", Level::Edit);
+    let open = Access {
+        settings: SettingsAccess::Change,
+        ..Access::usual(Level::Edit)
+    };
+    program.let_do(&helper, open.clone());
+    let closed = Access {
+        settings: SettingsAccess::Closed,
+        ..open.clone()
+    };
+    let record = program.seen(&helper).connector;
+    let mut asked = closed.page_edits(Some(&open), &record);
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    let former = program.desk.view().revision;
+    done(&program, asked.remove(0));
+    assert_eq!(program.desk.view().revision, former + 1);
+    let rights = program.rights_in_the_core(&helper);
+    assert!(!has(&rights, Right::ReadSettings) && !has(&rights, Right::ChangeSettings));
+}

@@ -86,6 +86,8 @@ const FRAME_VIEWS: &[&str] = &[
     "src/session/door/admission.rs",
     "src/session/door/connectors.rs",
     "src/session/door/roles.rs",
+    "src/session/door/errand.rs",
+    "src/session/door/meet.rs",
 ];
 /// Где окну собирают его исполнителей и отдают их службам.
 const ASSEMBLY: &[&str] = &["src/app/services.rs", "src/app/mod.rs"];

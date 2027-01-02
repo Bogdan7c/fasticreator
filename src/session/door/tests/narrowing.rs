@@ -408,3 +408,38 @@ fn no_removal_ever_widens_what_a_program_may() {
     }
     assert!(removals > 100, "{removals}");
 }
+
+/// «All rights» показывает действующее: вопрос, который помнит только убранную папку, не выдаёт себя за нынешний ответ.
+#[test]
+fn a_question_left_from_a_removed_folder_is_not_shown_as_the_answer() {
+    let places = Places::new(TempDir::new("door-spoken-files"));
+    let storage = TempDir::new("door-spoken");
+    let [first, _] = &places.named;
+    let program = Program::over(&storage);
+    let own = writer_of(&program, first, Decision::Ask);
+    // Свои права, без роли: то, что переключатели называют словом самой программы.
+    let connector = own.clone();
+    done(
+        &program,
+        DoorAction::Wear {
+            connector,
+            role: None,
+        },
+    );
+    let said = |program: &Program| {
+        let spoken = program.seen(&own).spoken;
+        let writing = spoken
+            .iter()
+            .filter(|grant| grant.right == Right::WriteFiles);
+        writing.map(|grant| grant.decision).collect::<Vec<_>>()
+    };
+    let grants = vec![Grant {
+        decision: Decision::Ask,
+        ..file_grant(Right::WriteFiles, &[first])
+    }];
+    let connector = own.clone();
+    done(&program, DoorAction::SetGrants { connector, grants });
+    assert_eq!(said(&program), [Decision::Ask]);
+    set_folders(&program, &own, &[]);
+    assert_eq!(said(&program), [Decision::Deny]);
+}

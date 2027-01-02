@@ -523,8 +523,12 @@ fn judge_said(
     let files = world.files();
     for (key @ (right, at, time), was) in &before.0 {
         let chosen = choices.iter().find(|(named, _)| named == right);
-        let Some(wanted) = chosen.and_then(|(_, choice)| choice.decision()) else {
-            continue;
+        // Чего ждут, называют здесь сами: взятое у проверяемого кода повторило бы его ошибку.
+        let wanted = match chosen.map(|(_, choice)| *choice) {
+            Some(RightChoice::Deny) => Decision::Deny,
+            Some(RightChoice::Ask) => Decision::Ask,
+            Some(RightChoice::Allow) => Decision::Allow,
+            Some(RightChoice::Usual) | None => continue,
         };
         let file = at.map(|at| files[at].as_str());
         let is_outside = file.is_some_and(|file| !is_listed(file, &record.folders));
