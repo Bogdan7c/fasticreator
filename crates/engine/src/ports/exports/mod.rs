@@ -46,6 +46,7 @@ use kernel::{
     Readings, ResultIs, Taken, WeakHost, WhenClientLeaves, reasons,
 };
 use listed::{LINE, Origin, Origins};
+use media_engine::export::FileId;
 use operations::{
     Access,
     wire::{Around, ids::Numbered as _},
@@ -54,9 +55,7 @@ use protocol::{
     ActsOn, Capability, CapabilityKind, ClientId, HistoryEffect, JobId, JobInput, Priority,
     Refusal, RefusalCode, Revision, Right, Value, VariantId,
 };
-use media_engine::export::FileId;
 use refusals::{not_here, not_startable};
-use survey::Follow;
 use serde_json::json;
 use std::{
     collections::HashSet,
@@ -64,6 +63,7 @@ use std::{
     sync::{Arc, OnceLock},
     time::Duration,
 };
+pub(super) use survey::Follow;
 
 pub const EXPORT: &str = "export.video";
 pub const RETRY: &str = "export.retry";
@@ -167,7 +167,7 @@ impl ExportActions {
     }
 
     /// То же над подставным диском: проверки заводят исходник, который молчит.
-    fn carry_over(
+    pub(super) fn carry_over(
         &self,
         follow: Follow,
         host: &Host,

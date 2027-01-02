@@ -1,14 +1,16 @@
 //! Экспорт работой ядра: закреплённая версия, ход, отмена, итог и общая с окном очередь.
 use super::*;
+use crate::ports::exports::Follow;
 use crate::{
     export::{ExportAudio, ExportFormat, ExportQuality, ExportRequest, RunEvent},
     helper_channel::HelperFailure,
 };
 use media_engine::{
     error::EngineError,
-    export::{IfTaken, Publishing},
+    export::{FileId, IfTaken, Publishing},
     reshape::SpareSpace,
 };
+use std::sync::atomic::AtomicBool;
 
 pub(super) const TO_EXPORT: [Right; 4] = [
     Right::ReadProject,
@@ -254,6 +256,96 @@ fn a_file_that_became_a_source_is_not_replaced_at_the_last_word() {
     bench.runner.send(RunEvent::Cancelled);
     let refusal = refusal_of(&program, job);
     assert_eq!(reason(&refusal), reasons::EXPORT_OVER_SOURCE);
+}
+
+/// Исходник на диске, который перестал отвечать, пока не подняли `is_silent`, отвечает как есть. Дальше — молчит навсегда.
+fn falls_silent(source: &Path) -> (Follow, Arc<AtomicBool>) {
+    let (source, is_silent) = (source.to_owned(), Arc::new(AtomicBool::new(false)));
+    let silent = Arc::clone(&is_silent);
+    let follow: Follow = Arc::new(move |path| {
+        if path == source && silent.load(Ordering::Acquire) {
+            loop {
+                std::thread::park();
+            }
+        }
+        FileId::followed(path)
+    });
+    (follow, is_silent)
+}
+
+/// Стол, на котором экспорт ведут над подставным диском и с коротким терпением.
+fn over_disk(source: &Path, follow: Follow, patience: Duration) -> Bench {
+    let video = MediaStreams::only(MediaKind::Video);
+    let mut bench = Bench::new(film_of(source, video, 6.0));
+    // Прежний поток уходит раньше, чем придёт свой.
+    bench.worker = None;
+    let owner = OwnerReads::TheList;
+    let carried = bench
+        .exports
+        .carry_over(follow, &bench.host, owner, patience);
+    bench.worker = Some(carried.unwrap());
+    bench
+}
+
+/// Заказывает замену лежащего файла: исходники сверяют только тогда, когда есть что потерять.
+fn replacing(bench: &Bench, program: &Program, name: &str) -> u64 {
+    let path = target(bench, name);
+    std::fs::write(&path, "former").unwrap();
+    let input = json!({ "path": path, "if_exists": "replace" });
+    job_of(&program.act(name, "export.video", input).unwrap())
+}
+
+/// Исходник молчит навсегда. Видео кончается неудачей с причиной, следующее идёт своим чередом, а закрытие не ждёт диска.
+#[test]
+fn a_silent_source_holds_neither_the_next_video_nor_closing() {
+    let source = media_engine::test_support::counter();
+    let (follow, is_silent) = falls_silent(&source);
+    is_silent.store(true, Ordering::Release);
+    let mut bench = over_disk(&source, follow, Duration::from_millis(400));
+    let program = bench.program("maker", &TO_EXPORT);
+    let held = replacing(&bench, &program, "held.mp4");
+    let next = json!({ "path": target(&bench, "next.mp4") });
+    let next = job_of(&program.act("next", "export.video", next).unwrap());
+    let refusal = refusal_of(&program, held);
+    assert_eq!(refusal.details["why"], "file_silent");
+    // Следующему заменять нечего, и молчащий диск ему не помеха.
+    wait_for_start(&bench, 1);
+    bench.runner.send(RunEvent::Finished);
+    program.wait_for_job(next, JobState::is_over);
+    assert_eq!(bench.runner.script().started.len(), 1);
+    let kept = std::fs::read_to_string(target(&bench, "held.mp4")).unwrap();
+    assert_eq!(kept, "former");
+    // Закрывают посреди сверки, которая не кончится никогда.
+    replacing(&bench, &program, "last.mp4");
+    std::thread::sleep(Duration::from_millis(50));
+    let began = Instant::now();
+    bench.worker = None;
+    assert!(
+        began.elapsed() < Duration::from_secs(20),
+        "закрытие ждёт диска"
+    );
+}
+
+/// Диск замолчал, пока помощник писал. Слова ему не дают, и прежний файл цел.
+#[test]
+fn a_source_that_fell_silent_while_writing_gets_no_last_word() {
+    let source = media_engine::test_support::counter();
+    let (follow, is_silent) = falls_silent(&source);
+    let bench = over_disk(&source, follow, Duration::from_millis(400));
+    let program = bench.program("maker", &TO_EXPORT);
+    let job = replacing(&bench, &program, "film.mp4");
+    wait_for_start(&bench, 1);
+    is_silent.store(true, Ordering::Release);
+    bench.runner.send(RunEvent::ReadyToPlace);
+    let deadline = Instant::now() + PATIENCE;
+    while bench.runner.script().cancelled == 0 {
+        assert!(Instant::now() < deadline, "помощника не остановили");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(bench.runner.script().placed, 0, "слово дали вслепую");
+    bench.runner.send(RunEvent::Cancelled);
+    let refusal = refusal_of(&program, job);
+    assert_eq!(refusal.details["why"], "file_silent");
 }
 
 /// Заказ считается начатым и пока ждёт в ядре, и пока пишется: служба по нему решает, можно ли уходить.

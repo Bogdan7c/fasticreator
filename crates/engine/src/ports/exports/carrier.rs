@@ -346,7 +346,9 @@ impl Carrier {
                     self.desk.queue().abandon(&carried.attempt, why);
                 }
             }
-            Purpose::Word { read } => Self::answer_the_helper(&self.desk, host, carried, &read, verdict),
+            Purpose::Word { read } => {
+                Self::answer_the_helper(&self.desk, host, carried, &read, verdict)
+            }
         }
         None
     }

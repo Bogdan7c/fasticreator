@@ -907,8 +907,7 @@ impl ExportQueue {
                 // там файлом, знает помощник, а не данное ему разрешение.
                 let late_cancel = {
                     let mut course = job.attempt.course();
-                    let is_late =
-                        job.phase == ExportPhase::Cancelling && course.is_cancel_asked;
+                    let is_late = job.phase == ExportPhase::Cancelling && course.is_cancel_asked;
                     if is_late {
                         course.late_cancel = LateCancel::of(course.is_replaced);
                     }

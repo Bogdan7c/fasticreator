@@ -96,6 +96,73 @@ fn a_file_written_before_the_cancel_arrived_is_a_success() {
     assert_eq!(*queue.jobs()[0].phase(), ExportPhase::Succeeded);
 }
 
+/// Отмену нажали в миг готовности: строка уже успешна, а человек всё равно слышит, что опоздал, и пропал ли прежний файл. Это
+/// верно и когда об успехе уже рассказали, и когда ещё нет.
+#[test]
+fn a_cancel_pressed_as_the_video_became_ready_is_answered() {
+    for (is_replaced, is_told) in [(false, false), (false, true), (true, false), (true, true)] {
+        let (mut queue, runner) = queue();
+        let project = demo();
+        let request = request(&project, "/tmp/a.mp4");
+        let begun = queue.submit_watched(request, &project, FilmStyle::default(), &shelves());
+        let (id, _) = begun.unwrap();
+        queue.poll();
+        if is_replaced {
+            runner.send(RunEvent::Replaced);
+        }
+        runner.send(RunEvent::Finished);
+        queue.advance();
+        if is_told {
+            queue.take_news();
+        }
+        queue.cancel(id);
+        let late_cancel = if is_replaced {
+            LateCancel::Replaced
+        } else {
+            LateCancel::Written
+        };
+        let file = "a.mp4".to_owned();
+        let news = ExportNews::Finished {
+            file,
+            unimproved: Vec::new(),
+            late_cancel,
+        };
+        assert_eq!(
+            queue.poll(),
+            [news],
+            "заменён {is_replaced}, рассказано {is_told}"
+        );
+        assert_eq!(queue.jobs()[0].late_cancel(), late_cancel);
+        // Второе нажатие нового не говорит.
+        queue.cancel(id);
+        assert_eq!(queue.poll(), []);
+    }
+}
+
+/// Остановить решил сторож, а не человек: об опоздавшей отмене не говорят.
+#[test]
+fn a_video_the_watchdog_gave_up_on_is_not_called_a_late_cancel() {
+    let (mut queue, runner) = queue();
+    let project = demo();
+    let request = request(&project, "/tmp/a.mp4");
+    let begun = queue.submit_watched(request, &project, FilmStyle::default(), &shelves());
+    let (_, attempt) = begun.unwrap();
+    queue.poll();
+    queue.give_up(&attempt);
+    assert_eq!(attempt.phase(), ExportPhase::Cancelling);
+    runner.send(RunEvent::Replaced);
+    runner.send(RunEvent::Finished);
+    let file = "a.mp4".to_owned();
+    assert_eq!(
+        queue.poll(),
+        [ExportNews::Finished {
+            file,
+            unimproved: Vec::new(),
+            late_cancel: LateCancel::NotAsked
+        }]
+    );
+}
+
 #[test]
 fn cancel_waits_for_the_runner_and_ignores_late_progress() {
     let (mut queue, runner) = queue();

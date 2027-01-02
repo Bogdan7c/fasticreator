@@ -316,6 +316,26 @@ fn a_published_file_is_a_success_whatever_happened_next() {
     std::fs::remove_dir_all(folder).unwrap();
 }
 
+/// Помощник сказал, что поставил файл поверх лежавшего: опоздавшая отмена так и говорит, чем бы ни кончился сам помощник.
+#[test]
+fn a_replacement_the_helper_reports_reaches_who_cancelled_too_late() {
+    let folder = folder("export-replaced");
+    let publishes = format!("{}\nmv {DRAFT} movie.mp4", begins_in(&folder));
+    let mut queue = queue(&format!(
+        "{publishes}\necho '\"replaced\"'\necho '{{\"progress\":1.0}}'\nexec sleep 60"
+    ));
+    submit(&mut queue, &folder.join("movie.mp4"));
+    wait(
+        &mut queue,
+        |phase| matches!(phase, ExportPhase::Running { progress } if *progress == 1.0),
+    );
+    let id = queue.jobs()[0].id();
+    queue.cancel(id);
+    wait(&mut queue, |phase| *phase == ExportPhase::Succeeded);
+    assert_eq!(queue.jobs()[0].late_cancel(), LateCancel::Replaced);
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
 #[test]
 fn crashed_helper_is_a_failure_and_leaves_no_debris() {
     let folder = folder("export-crash");

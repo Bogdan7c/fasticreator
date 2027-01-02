@@ -657,9 +657,10 @@ fn a_file_the_open_project_stands_on_is_never_replaced() {
     let writing = job_of(&writing.unwrap());
     wait_for_start(&bench, 3);
     let film = film_from(&[&other]);
+    let stopped_before = bench.runner.script().cancelled;
     bench.host.open(Opened::new(film)).unwrap();
     let deadline = Instant::now() + PATIENCE;
-    while bench.runner.script().cancelled == 0 {
+    while bench.runner.script().cancelled == stopped_before {
         assert!(
             Instant::now() < deadline,
             "исходник открытого проекта заменят"

@@ -116,7 +116,9 @@ impl FileId {
         match folder.mark(name) {
             Some(mark) => Ok(Some(Self(mark.file))),
             // Только что был на месте: что там теперь, неизвестно.
-            None => Err(io::Error::other("the file changed while it was being looked at")),
+            None => Err(io::Error::other(
+                "the file changed while it was being looked at",
+            )),
         }
     }
 }
@@ -665,6 +667,29 @@ mod tests {
         assert_eq!(refused, Err(EngineError::Cancelled));
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "прежнее");
         assert_eq!(left_in(&folder), ["film.mp4"]);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// «Заменён» говорят по тому, что сделали, а не по тому, что разрешили: согласный на замену файл могли унести.
+    #[test]
+    fn only_a_file_that_lay_there_is_called_replaced() {
+        let folder = folder("landed");
+        let target = folder.join("film.mp4");
+        std::fs::write(&target, "прежнее").unwrap();
+        let agreed = Publishing {
+            if_taken: IfTaken::ReplaceThis(FileMark::at(&target).unwrap()),
+            ..CAREFUL
+        };
+        let file = written(&target, agreed).unwrap();
+        let cancel = AtomicBool::new(false);
+        assert_eq!(file.publish_when(|| true, &cancel), Ok(Landed::OverAFile));
+        std::fs::remove_file(&target).unwrap();
+        for terms in [agreed, Publishing::default()] {
+            let file = written(&target, terms).unwrap();
+            let landed = file.publish_when(|| true, &cancel);
+            assert_eq!(landed, Ok(Landed::OnAFreePlace));
+            std::fs::remove_file(&target).unwrap();
+        }
         std::fs::remove_dir_all(folder).unwrap();
     }
 
