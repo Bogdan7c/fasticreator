@@ -89,6 +89,7 @@ struct Ready {
 pub(super) fn press_everything(demo: &Demo, hands: usize, proven: BTreeSet<String>) -> Found {
     let files = around::files();
     let states = states::all(demo, &files);
+    let started_at = std::time::Instant::now();
     let found = Mutex::new(Found::knowing(proven));
     let left = Mutex::new(VecDeque::from_iter(&states));
     std::thread::scope(|scope| {
@@ -106,8 +107,18 @@ pub(super) fn press_everything(demo: &Demo, hands: usize, proven: BTreeSet<Strin
             hand.join().expect("рука обхода");
         }
     });
+    eprintln!(
+        "COUNTED first {} seconds {:?}",
+        found.lock().unwrap().pressed.len(),
+        started_at.elapsed()
+    );
     again::try_again((demo, &files), &states, hands, &found);
     let mut found = found.into_inner().unwrap();
+    eprintln!(
+        "COUNTED presses {} seconds {:?}",
+        found.pressed.len(),
+        started_at.elapsed()
+    );
     found.forget_what_was_reached();
     found
 }
@@ -141,11 +152,13 @@ pub(super) fn started<'scope>(
     hand.spawn_scoped(scope, work).expect("поток обхода")
 }
 
-/// Обходит одно место. Упало — место назовут, а остальное обойдут: одно сломанное состояние не должно стоить целого обхода.
-pub(super) fn survive(found: &Mutex<Found>, place: &str, walk: impl FnOnce()) {
-    if catch_unwind(AssertUnwindSafe(walk)).is_err() {
+/// Обходит одно место. Упало — место назовут, а остальное обойдут: одно сломанное состояние не должно стоить целого обхода. Отвечает, устояло ли: упавшее окно дальше не годится.
+pub(super) fn survive(found: &Mutex<Found>, place: &str, walk: impl FnOnce()) -> bool {
+    let is_whole = catch_unwind(AssertUnwindSafe(walk)).is_ok();
+    if !is_whole {
         found.lock().unwrap().fallen.insert(place.to_owned());
     }
+    is_whole
 }
 
 /// Состояние окна и нажатое в нём по дороге.
@@ -341,11 +354,12 @@ impl<'a> Explorer<'a> {
             (false, false) => Rank::First,
         };
         let place = Place { kind, rank };
+        let is_spare_known = found.knows_spare_names(&control.deeds);
         let record = found.record(&place);
-        let is_proven = control
-            .deeds
-            .iter()
-            .all(|name| record.proven.contains(name));
+        let mut names = control.deeds.iter();
+        let is_whole = names.all(|name| record.proven.contains(name));
+        // Запасное имя доказало такое же управление — своего довольно одного.
+        let is_proven = is_whole || is_spare_known && record.proves_any_of(&control.deeds);
         let is_wanted = record.times == 0 || !is_proven && record.times < tries;
         record.times += usize::from(is_wanted);
         let is_silent = !record.proves_any_of(&control.deeds) && !control.deeds.is_empty();

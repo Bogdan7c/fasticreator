@@ -112,6 +112,8 @@ pub(super) struct Found {
     pub(super) rows: BTreeMap<Kind, Record>,
     /// До чего довело хоть одно нажатие.
     pub(super) reached: BTreeSet<String>,
+    /// До чего руку доводят другие проверки.
+    elsewhere: BTreeSet<String>,
     /// Нажатия, которые обещали имя и ни до чего не довели.
     pub(super) empty: Vec<Empty>,
     /// Где ещё видели управление, на которое больше не жмут: там оно, может быть, и сработает. Копить все места незачем.
@@ -145,6 +147,7 @@ impl Found {
     /// До этих имён руку уже доводят другие проверки.
     pub(super) fn knowing(reached: BTreeSet<String>) -> Self {
         Self {
+            elsewhere: reached.clone(),
             reached,
             ..Self::default()
         }
@@ -208,7 +211,11 @@ impl Found {
                 let panels = before.get(opener).cloned().unwrap_or_default();
                 for own in inside {
                     let known = stands.entry(own.clone()).or_default();
-                    known.extend(panels.iter().cloned());
+                    // Одинаково подписанное в чужой панели — уже другая кнопка: меню повторяют разделы одной.
+                    let whole = |panel: &str| panel.split('/').next().map(str::to_owned);
+                    let here: BTreeSet<_> = known.iter().map(|own| whole(own)).collect();
+                    let same = panels.iter().filter(|panel| here.contains(&whole(panel)));
+                    known.extend(same.cloned());
                 }
             }
             if stands == before {
@@ -266,6 +273,12 @@ impl Found {
         let records = self.known.iter().chain(&self.second);
         let mut alike = records.filter(|((_, own), _)| own == names);
         alike.any(|(_, record)| record.proven.contains(name))
+    }
+
+    /// Доказаны ли все эти имена хоть кем-нибудь из таких же управлений или другой проверкой. По этому же судят и правила.
+    pub(super) fn knows_spare_names(&self, names: &[String]) -> bool {
+        let mut names_left = names.iter();
+        names_left.all(|name| self.elsewhere.contains(name) || self.proves_together(names, name))
     }
 
     /// Имена, которые называют сами управления.

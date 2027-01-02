@@ -78,23 +78,40 @@ pub(super) fn try_again(
     hands: usize,
     found: &Mutex<Found>,
 ) {
-    let left = Mutex::new(unproven(found));
+    let left = unproven(found);
+    // Сначала обычным щелчком там, где его ещё не трогали: чаще всего дело было в состоянии окна. По состояниям, а не по управлениям: окно на каждое состояние открывают одно.
+    let mut by_state: BTreeMap<&str, Vec<&Empty>> = BTreeMap::new();
+    for place in left.iter().flat_map(|own| &own.seen) {
+        by_state.entry(&place.state).or_default().push(place);
+    }
+    let by_state = Mutex::new(VecDeque::from_iter(by_state));
+    each_hand(hands, || {
+        let next = || by_state.lock().unwrap().pop_front();
+        while let Some((name, places)) = next() {
+            let mut explorer = Explorer::new(demo, files, found);
+            for place in places {
+                if is_proven(found, place) {
+                    continue;
+                }
+                let is_whole = survive(found, name, || {
+                    explorer.clicks(state_of(states, place), place);
+                });
+                if !is_whole {
+                    explorer.leave();
+                }
+            }
+        }
+    });
+    let left = Mutex::new(left);
     each_hand(hands, || {
         let next = || left.lock().unwrap().pop_front();
         while let Some(own) = next() {
             survive(found, &own.name(), || {
                 let mut explorer = Explorer::new(demo, files, found);
-                // Сначала обычным щелчком там, где его ещё не трогали: чаще всего дело было в состоянии окна.
-                let is_proven = own.seen.iter().any(|place| {
+                let mut tried = own.tried.iter().take(PLACES);
+                let _ = tried.any(|place| {
                     explorer.leave();
-                    explorer.clicks(state_of(states, place), place)
-                });
-                if is_proven {
-                    return;
-                }
-                let _ = own.tried.iter().take(PLACES).any(|place| {
-                    explorer.leave();
-                    explorer.insists(state_of(states, place), place)
+                    is_proven(found, place) || explorer.insists(state_of(states, place), place)
                 });
             });
         }
@@ -118,6 +135,16 @@ pub(super) fn each_hand(hands: usize, work: impl Fn() + Sync) {
             hand.join().expect("рука обхода");
         }
     });
+}
+
+/// Доказало ли оно уже хоть что-то из обещанного.
+fn is_proven(found: &Mutex<Found>, place: &Empty) -> bool {
+    let place = &place.step.place;
+    found
+        .lock()
+        .unwrap()
+        .record(place)
+        .proves_any_of(&place.kind.1)
 }
 
 fn state_of<'a>(states: &'a [State], place: &Empty) -> &'a State {

@@ -1,6 +1,9 @@
 Button «Clear. Nothing to clear» [cache.clear]	кеш обхода пуст; app::settings_desk::tests::the_storage_page_shows_and_clears_what_is_on_disk
 Button «Keep the last minute. Nothing is being recorded» []	чёрный ящик в обходе выключен
+Button «Make # clips. *» [graphic.place_rows]	сначала ручке выбирают колонку; app::row_tests::one_click_makes_a_clip_of_every_row
+Button «Make # videos…. *» [export.video]	сначала ручке выбирают колонку; то же, что для клипов, а сам заказ проверяет app::row_tests::videos_go_through_the_export_window_with_their_names
 Button «Measure again. Already measuring» [cache.measure]	видеокарты в обходе нет, и измерение не кончается
+Button «Previous row. There are no more rows» []	показана первая строка: дальше ходят кнопкой «Next row»
 Button «Reset Rotation. A formula sets this control. Click the chain to change it.» [*]	поворотом правит формула: своё значение не трогают, и так и задумано
 Button «Save. Type a name first.» [shelf.put]	имя ещё не набрано: с именем кнопку нажимают проверки полок
 Button «Take changes. There is nothing to take.» [variant.accept]	ветки не разошлись: принимать нечего

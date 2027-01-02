@@ -74,7 +74,7 @@ effect_folder.rename	inspector/color
 effect_folder.set_enabled	inspector/color
 effect_folder.set_order	inspector/color
 export.retry	export
-export.video	export top_bar
+export.video	export top_bar table
 format.add	viewer
 format.fit	inspector/video
 format.forget	inspector/video inspector
@@ -131,13 +131,13 @@ mask.set_settings	inspector/video inspector/color
 mask.show_object	inspector/video inspector/color
 masks.cut_out	inspector/video
 masks.pick	viewer
-material.place	library/media
+material.place	library/media library/audio
 media.fix_speech	library/captions
 media.import	library/audio library/graphics library/media
-media.remove	library/media timeline
+media.remove	library/media library/audio timeline
 media.set_color	inspector/color library/media
 media.source.relink	library/media
-models.fetch	inspector/video library/captions settings/tracking
+models.fetch	inspector/video inspector/color library/captions settings/tracking
 motion.add	inspector/video library/effects
 motion.change	inspector/video
 motion.remove	inspector/video inspector/audio

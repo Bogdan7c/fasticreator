@@ -22,7 +22,10 @@ use crate::{
         tree::{put, settings_of, tree_of},
     },
     state::{
-        key_desk::KeyView, row_maker::TableHalf, timeline::TimelineTool, title_tool::TextSelection,
+        key_desk::KeyView,
+        row_maker::{RowsBecome, TableHalf},
+        timeline::TimelineTool,
+        title_tool::TextSelection,
     },
     test_support::TempDir,
     workspace::{Setting, every_setting},
@@ -307,6 +310,20 @@ fn tables(demo: &Demo, files: &TempDir) -> Vec<State> {
             app.state.rows.half = half;
         })
     };
+    // С выделенной графикой к таблице добавляется вторая половина: клип или ролик на каждую строку.
+    let graphic = pictures(&demo.project)[0];
+    let rows_become = move |what: RowsBecome| {
+        State::new(
+            format!("таблица, строки станут {what:?}"),
+            move |window| {
+                choose(window, &[graphic]);
+                let app = window.app();
+                app.open_table(table);
+                app.state.rows.half = TableHalf::Rows;
+                app.state.rows.turns_into = what;
+            },
+        )
+    };
     // У таблицы из файла свои управления: идти ли за ним и где его искать.
     let file = json!({ "path": files.file("gone.csv"), "is_followed": true });
     let input = json!({ "table": format!("table:{}", table.value()), "file": file });
@@ -315,6 +332,8 @@ fn tables(demo: &Demo, files: &TempDir) -> Vec<State> {
     vec![
         of_half(TableHalf::Cells),
         of_half(TableHalf::Rows),
+        rows_become(RowsBecome::Clips),
+        rows_become(RowsBecome::Videos),
         of_half(TableHalf::Cells).of(followed),
     ]
 }

@@ -13,7 +13,7 @@ Button «Fractions: by the numbers» [table.set_decimal_mark]	так и стои
 Button «F» [*]	палитра egui: меняет вид чисел или кладёт цвет в буфер обмена, а имя досталось ей от строки цвета
 Button «More effect actions» [transition.set_kind]	app::transition_tests::a_knob_of_a_transition_turns_the_picture_and_is_undone_at_once
 Button «Object» [mask.add mask.show_object]	app::object_desk::tests::a_click_within_one_frame_is_not_lost
-Button «Original» [player.seek]	app::originals_tests::one_click_shows_the_range_at_full_size_and_plays_it_when_ready
+Button «Original» [player.seek]	app::originals::tests::one_click_shows_the_range_at_full_size_and_plays_it_when_ready
 Button «Play range» [player.play]	app::range_tests::range_plays_once_and_stops_on_its_end
 Button «Prepare now» [cache.prepare]	app::frames_desk::tests::by_hand_renders_the_range_that_was_asked_for
 Button «Record a movement by hand» [knob.record]	app::record_tests::a_dragged_clip_records_its_path
