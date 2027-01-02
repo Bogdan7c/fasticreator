@@ -26,8 +26,9 @@ use crate::{
         proof::{Stage, Trial, midst::Files},
         tools::Tools,
     },
-    test_support::{TempDir, sample_effect},
+    test_support::{TempDir, sample_effect, sample_files},
 };
+use effect_catalog::Effect;
 use media_engine::films::{FilmFormat, FilmTrial};
 use protocol::{Refusal, VariantId};
 use serde_json::json;
@@ -118,16 +119,18 @@ pub(super) fn effect_check() -> Trial {
     let settings = sample_effect();
     let settings = settings.settings().expect("образец взят из каталога");
     let effect = settings.effect();
-    let awaited = Arc::clone(effect);
     stage(json!(CheckInput::of(effect)), |stage| {
         let known = &stage.tools.ahead.known.effects;
         known.seek(Sought::Montage, vec![Arc::clone(effect)]);
     })
     .reading(ABOUT_THE_CARD)
-    // Его ждёт и библиотека: без пробы плитка не появится.
-    .brought_by(move |tools, _| {
+    // В библиотеке появился ещё один: без пробы у него не будет плитки.
+    .brought_by(|tools, _| {
+        let mut files = sample_files();
+        files.description.push_str("\n# другой\n");
+        let other = Effect::from_files(files).expect("переписан только комментарий");
         let known = &tools.ahead.known.effects;
-        known.seek(Sought::Library, vec![Arc::clone(&awaited)]);
+        known.seek(Sought::Library, vec![Arc::new(other)]);
     })
 }
 

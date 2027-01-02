@@ -728,6 +728,8 @@ pub struct Stock {
     pub is_cursed: AtomicBool,
     /// Кладёт в ключ ревизию: так делать нельзя.
     pub is_fickle: AtomicBool,
+    /// Дело зовётся номером клипа, а не тем, что названо входом.
+    pub is_deaf: AtomicBool,
     /// Заготавливает только для дорожек, которые слышно, хотя входом этого не называет: на заготовку это не влияет.
     pub is_for_audible: AtomicBool,
     /// Другая служба того же рода.
@@ -826,6 +828,9 @@ impl craft::Craft for Stocking {
             let mut key = clip.name().to_owned();
             if stock.is_fickle.load(Ordering::SeqCst) {
                 key = format!("{key}@{}", film.revision.0);
+            }
+            if stock.is_deaf.load(Ordering::SeqCst) {
+                key = clip.id().value().to_string();
             }
             let wanted = craft::Wanted::new(key, || {
                 let errand = StockErrand {

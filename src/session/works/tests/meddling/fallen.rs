@@ -15,22 +15,26 @@ pub(super) type Said = Vec<(String, Value)>;
 const SETTLES_WITHIN: Duration = Duration::from_millis(100);
 
 impl World<'_> {
-    /// Что отвечают сейчас чтения всех служб.
+    /// Что отвечают сейчас чтения всех служб. Миров у проверки несколько, и версии документа у каждого свои: нынешнюю называют словом.
     pub fn readings(&self) -> Said {
         let all = services::all();
         let names = all.iter().flat_map(|served| served.own.readings());
         let said = names.flat_map(|reading| {
-            let told = self.bench.reads(self.bench.owner, &reading.id, json!({}));
+            let name = reading.id;
+            let told = self.bench.reads(self.bench.owner, &name, json!({}));
             let lines = match told {
                 Ok(Value::Array(lines)) => lines,
                 Ok(line) => vec![line],
                 // Отказ не скажет «идёт»: отвечать здесь не о чем.
                 Err(_) => Vec::new(),
             };
-            let name = reading.id;
             lines.into_iter().map(move |line| (name.clone(), line))
         });
-        said.collect()
+        let mut said: Said = said.collect();
+        let now = json!(self.revision());
+        said.iter_mut()
+            .for_each(|(_, line)| names_the_revision(line, &now));
+        said
     }
 
     /// Что чтения говорят, когда такая же работа дошла до конца без помех.
@@ -118,7 +122,8 @@ impl World<'_> {
 
     /// Исполнитель падает над делом, за которое служба взялась сама. Ответ — дошла ли работа до названного места.
     fn falls_by_itself(self, done: &Said) -> bool {
-        let mut told = self.readings();
+        // Причину взяться за дело приводят уже после этого взгляда: «ещё не готово», которого здесь нет, сказано о нём.
+        let silent = self.readings();
         let job = self.begins_itself().expect("такая же только что бралась");
         let deadline = Instant::now() + PATIENCE;
         while !self.halt.is_reached() {
@@ -128,17 +133,30 @@ impl World<'_> {
             assert!(Instant::now() < deadline, "до ворот работа не дошла");
             std::thread::sleep(Duration::from_millis(1));
         }
-        told.extend(self.readings());
+        let mut told = self.readings();
         self.halt.breaks();
         self.halt.open();
         let state = self.comes_to_end(|| self.bench.job(job).state);
         // Сделанное до падения могло сделать её и ненужной: тогда её сняли раньше, чем она упала.
         let is_done = matches!(state, JobState::Done { .. });
         assert!(!is_done, "исполнитель упал, а она {state:?}");
-        // Сказанное до работы — тоже о ней: «ещё не готово» ждало её же. Больше за неё не возьмутся, и ждать нечего.
-        told.retain(|said| !done.contains(said));
+        told.retain(|said| !silent.contains(said) && !done.contains(said));
         self.says_no_longer(&told);
         true
+    }
+}
+
+/// Ставит слово вместо номера нынешней версии документа, где бы он ни стоял.
+fn names_the_revision(line: &mut Value, now: &Value) {
+    match line {
+        Value::Array(items) => items
+            .iter_mut()
+            .for_each(|item| names_the_revision(item, now)),
+        Value::Object(fields) => fields
+            .values_mut()
+            .for_each(|item| names_the_revision(item, now)),
+        own if own == now => *own = json!("нынешняя"),
+        _ => {}
     }
 }
 

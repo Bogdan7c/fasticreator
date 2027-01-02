@@ -170,7 +170,10 @@ pub fn trial_of_hearing() -> Trial {
     ];
     let lacks = lacks(&["tracks/clips/motions"], &more);
     let trial = Stage::of(film, json!(HearInput::of_clip(drum)), [&*lacks]);
-    trial.reading(Files::OfTheFilm)
+    trial.reading(Files::OfTheFilm).beyond_key(
+        "round",
+        "рисунок повторяется, и на слух один круг от другого не отличить: расслышанное в одном годится и для другого",
+    )
 }
 
 /// Монтаж с рисунком и таблицей из этих файлов, и больше в нём ничего.

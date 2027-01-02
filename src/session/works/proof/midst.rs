@@ -54,6 +54,8 @@ pub struct Midst {
     pub watched: Vec<PathBuf>,
     /// Что должно случиться, чтобы служба взялась за дело без просьбы. Не сказано — хватает и самого монтажа, или сама она не берётся никогда: проверка это видит.
     pub brings: Option<Brings>,
+    /// Вход, о котором ключ молчит: его имя и почему. Решает он одну только сдачу, а сделанное при прежнем годится и при новом.
+    pub beyond_key: Option<(&'static str, &'static str)>,
     /// Папка, которую держит сам стенд.
     home: Option<TempDir>,
 }
@@ -66,6 +68,12 @@ impl Trial {
     #[must_use]
     pub fn by_hand(self, edits: impl IntoIterator<Item = (Place, EditorCommand)>) -> Self {
         self.saying(|midst| midst.by_hand.extend(edits))
+    }
+
+    /// Вход, которого нет в ключе дела нарочно.
+    #[must_use]
+    pub fn beyond_key(self, input: &'static str, why: &'static str) -> Self {
+        self.saying(|midst| midst.beyond_key = Some((input, why)))
     }
 
     /// Что приводит службу к делу без просьбы.

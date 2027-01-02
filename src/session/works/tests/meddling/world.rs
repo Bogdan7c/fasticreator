@@ -200,6 +200,9 @@ impl<'a> World<'a> {
         if let (Some(silent), Some(mut busy)) = (silent, busy) {
             let done = self.own.said_when_done();
             busy.retain(|said| !silent.contains(said) && !done.contains(said));
+            // За брошенное просьбой служба в программе берётся и сама. Здесь ей этого не давали, чтобы не смешать счёт правок.
+            self.halt.lets_it_begin();
+            self.bench.engine.attention().stir();
             self.says_no_longer(&busy);
         }
         if let Some(other) = other {
