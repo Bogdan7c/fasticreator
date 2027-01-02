@@ -77,10 +77,10 @@ Owner's rule (02.01.2027). The goal is to need an outside model less and less, w
 
 1. **A finding is closed twice:** the code is fixed, and a general check learns to catch the whole kind. The proof is that the check is red on the old code. When no cheap check exists, the journal says so and why.
 2. **Fix the kind, not the scenario.** Before the fix, list the neighbouring paths that answer the same question or do the same thing. Fixes themselves were a frequent source of new findings.
-3. **The author does not review their own work.** A change that saves or deletes the person's work, changes rights, opens a device or does anything else that cannot be undone is read before the merge by a fresh agent of the strongest available Claude model that has not seen the author's reasoning, with the questions from the journal. Everything else gets the ordinary self-review.
+3. **The author does not review their own work.** A change that saves or deletes the person's work, changes rights, opens a device or does anything else that cannot be undone is read before the merge by a fresh agent of the strongest available Claude model that has not seen the author's reasoning, with the questions from the journal. One wide read per change; after that only the fixes are read again. A rare finding that loses no work and opens no access goes to `docs/backlog.md`. Everything else gets the ordinary self-review.
 4. **Reading does not find everything.** Code from point 3 is also tested by going through its calls to the outside one by one: each call fails, hangs, returns damaged data, and the program is killed before and after it.
 5. **A new rule needs a new kind.** First try to sharpen an existing rule or check. A rule or check that has caught nothing for two stages is removed or merged.
-6. **Count it.** The journal keeps how many findings were caught by our own checks, by our readers and only by an outside review. If the last number does not fall, the process is wrong, not the people.
+6. **Count it.** The journal keeps how many findings were caught by our own checks, by our readers and only by an outside review. If the last number does not fall, the process is wrong, not the people. An outside model still reads irreversible code until the journal shows that it finds nothing serious.
 
 ## GPU-first, CPU-orchestrated
 
@@ -154,11 +154,16 @@ Owner's rule (25.12.2026). A stage (`docs/motion.md` and later plans) is split i
 1. **Before a stage:** research the pains of the leading tools, show mock-ups and the list of steps, get the owner's yes.
 2. **Each step:** implement, run the tests, check by hand in the live window (kwin-mcp), fix every bug and oddity found, check
    again. When all is well, merge into `main`, push to GitHub and go straight to the next step without asking.
+   If the step touches anything that cannot be undone ("The process learns from every finding", point 3), its design is read
+   before the code is written and its code before the merge.
 3. **Stop and ask only at a product fork:** what the product does, its UI, UX or abilities, when the approved plan and
    mock-ups do not answer it. Technical choices are made without the owner and explained in the report.
 4. **End of a stage:** build a demo project by hand in the live window that shows every new ability, fix the bugs and
    oddities found on the way, check again, and leave the window open: the owner tries it. The next stage waits for them.
-5. Never merge a step with failing tests or an unchecked live window: say what is wrong instead.
+   Look through the journal in `docs/core/review-loop.md`: what the checks caught, what only outsiders caught, which rule or check
+   to sharpen and which to remove. Tell the owner the numbers in plain words.
+5. Never merge a step with failing tests, an unchecked live window or irreversible code nobody but its author has read: say what
+   is wrong instead.
 6. **Bugs in older parts, unrelated to the step:** fix small ones at once in a separate commit with a test; put large ones in
    `docs/backlog.md`. A critical one, which blocks the work or can damage a project, is fixed at once whatever its size.
 7. The live check starts without asking, even if the owner is at the computer. On their "stop", hands off at once.
