@@ -213,7 +213,7 @@ fn a_silent_folder_holds_no_click_and_no_start() {
     // Убранную папку не читают: права без неё встают, хотя диск так и молчит.
     program.does(granted.without_folders());
     wait("права без папки", || {
-        program.rights_in_the_core(&id) != []
+        !program.rights_in_the_core(&id).is_empty()
     });
     mark(&client, "2s").unwrap();
     assert_eq!(program.folders_shown(&id), Vec::<String>::new());
