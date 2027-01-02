@@ -243,6 +243,11 @@ impl ProjectDesk {
             || [asked, waiting, stuck, checked].contains(&Some(PendingIntent::CloseWindow))
     }
 
+    /// Разрешено ли уже закрыть окно, а разрешение ещё не забрали.
+    pub fn is_close_approved(&self) -> bool {
+        self.close_approved
+    }
+
     /// Разрешение закрыть окно. Выдаётся один раз.
     pub fn take_close_approval(&mut self) -> bool {
         std::mem::take(&mut self.close_approved)

@@ -26,6 +26,8 @@ pub struct ConnectionsPage {
     pub secret: Option<NewSecret>,
     /// Почему последняя просьба не прошла.
     pub problem: Option<String>,
+    /// О неудаче ещё не рассказали: страницу с нею не рисовали.
+    pub is_problem_unseen: bool,
     /// Номер списка программ, который сейчас на странице: правку по устаревшему снимку дверь не примет.
     pub seen: Option<u64>,
     /// Чьи правки отменяют.

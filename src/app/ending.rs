@@ -7,7 +7,7 @@
 //! Одно исключение: диск полон, и работу не положить никуда или только туда, где её сотрёт перезагрузка. Тогда окно остаётся и
 //! спрашивает, пока система не убьёт его сама.
 use super::{EditorApp, close::CloseState};
-use crate::ui::notices::HoldsTheWindow;
+use crate::ui::notices::{self, HoldsTheWindow};
 use crate::{
     ending::{
         AtTheEnd, DISK_ANSWERS_WITHIN, HURRIED_PLACE_ANSWERS_WITHIN, Kept, LastSave, NotSafe, Stop,
@@ -294,6 +294,9 @@ impl EditorApp {
         self.last_work.stop_accepting();
         self.door.close();
         self.follow_others();
+        if self.door.is_unsaved() {
+            say(format_args!("{}", notices::RIGHTS_CLOSE_QUESTION));
+        }
         // Дубль голоса и правка чужой программы вышли уже после первой записи.
         if let Err(why) = self.last_work.keep() {
             // Окно остаётся, и дверь следующий кадр откроет снова.

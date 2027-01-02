@@ -258,6 +258,10 @@ impl SaveFlow {
         self.desk.is_closing()
     }
 
+    pub fn is_close_approved(&self) -> bool {
+        self.desk.is_close_approved()
+    }
+
     pub fn take_close_approval(&mut self) -> bool {
         self.desk.take_close_approval()
     }

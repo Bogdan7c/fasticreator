@@ -4,6 +4,7 @@
 //! Свёрнутому окну система кадров не даёт, а закрыть его могут и тогда. Поэтому закрытие ведёт не кадр: [`EditorApp::close_is_asked`] и [`EditorApp::follow_closing`] зовёт цикл
 //! событий. Кадр нужен только для вопроса, и тогда окно показывают.
 mod finishing;
+mod rights;
 #[cfg(test)]
 pub(super) mod tests;
 mod voice;
@@ -15,6 +16,7 @@ use crate::{
     workspace::SettingsHome,
 };
 use finishing::Finishing;
+pub(super) use rights::DoorAtClosing;
 use std::time::Duration;
 pub(super) use voice::VoiceAtClosing;
 
@@ -23,6 +25,8 @@ pub(super) enum CloseState {
     Open,
     /// Идёт экспорт: пользователь решает, бросить его или остаться.
     AsksAboutExport,
+    /// Отнятое у чужих программ не записалось: пользователь решает, закрыть всё равно или остаться.
+    AsksAboutRights,
     /// Доделывают то, что закрытие оборвало бы.
     FinishesWorks(Finishing),
     /// Движок остановлен, окну отправлена команда закрыться.
@@ -85,7 +89,9 @@ impl EditorApp {
     /// событий будят: доделали работу, записали проект, за человека решила другая программа.
     pub(crate) fn looks_at_closing_in(&self, closing: Closing) -> Option<Duration> {
         match closing {
-            Closing::Underway => self.stays_silent_for(),
+            Closing::Underway => self
+                .stays_silent_for()
+                .or_else(|| self.waits_for_the_door_for()),
             Closing::NotAsked | Closing::PersonDecides | Closing::Done => None,
         }
     }
@@ -98,8 +104,10 @@ impl EditorApp {
     }
 
     fn asks_before_closing(&self) -> bool {
-        self.close == CloseState::AsksAboutExport
-            || self.asks_about_works()
+        matches!(
+            self.close,
+            CloseState::AsksAboutExport | CloseState::AsksAboutRights
+        ) || self.asks_about_works()
             || self.homeless.is_some()
             || self.save.question().is_some()
             || self.save.asks_now()
@@ -115,6 +123,8 @@ impl EditorApp {
     pub(super) fn request_close(&mut self) {
         if self.close == CloseState::Open && !self.save.is_closing() {
             self.takes_voice_back();
+            // Прежнее «закрыть всё равно» касалось прежней просьбы.
+            self.door_close = DoorAtClosing::default();
         }
         self.goes_on_closing();
     }
@@ -124,6 +134,10 @@ impl EditorApp {
         self.keep_voice_take_soon();
         if matches!(self.close, CloseState::FinishesWorks(_)) {
             // Просьба повторилась: окно и так закроется, как только доделает начатое.
+            return;
+        }
+        if self.close == CloseState::AsksAboutRights {
+            // Вопрос уже на экране.
             return;
         }
         // Вопрос о правках уже на экране: второй поверх него только запутал бы.
@@ -181,7 +195,7 @@ impl EditorApp {
     /// Разрешили закрыть — останавливает всё и отвечает `true`.
     fn close_if_allowed(&mut self) -> bool {
         self.follow_works_before_close();
-        if !self.save.take_close_approval() {
+        if self.holds_for_the_door() || !self.save.take_close_approval() {
             return false;
         }
         // После этого править больше некому. Правка, успевшая раньше, без спроса не пропадёт.
