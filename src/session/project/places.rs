@@ -31,6 +31,7 @@ mod tour;
 
 #[cfg(test)]
 pub use disk::Step;
+use document::disk::{self as door, Op};
 use leftovers::PLACES_ANSWER_WITHIN;
 pub use leftovers::{Doubt, LeftOver, Offered, Search};
 pub use lifetime::Lifetime;
@@ -112,7 +113,8 @@ impl Place {
 
     /// Решает само место, а не то, чья это папка: в память кладут и проекты, а живая система держит в ней и личную папку.
     fn lifetime(&self) -> Lifetime {
-        (self.lives)(&self.folder)
+        let ask = || Ok((self.lives)(&self.folder));
+        door::touch(Op::AskDisk, &self.folder, ask).unwrap_or(Lifetime::Unknown)
     }
 
     /// Кладёт копию под именем проекта. Прежних копий не затирает: занято — рядом встаёт «имя 2».
@@ -175,7 +177,7 @@ impl Place {
             let mut name = fit_name(OsStr::new(visible(name)), room).into_owned();
             name.push(ending);
             let place = self.folder.join(name);
-            match options.open(&place) {
+            match door::File::open_as(&options, Op::Create, &place) {
                 Ok(_) => return Ok(place),
                 Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
                 Err(error) => return Err(error.into()),
@@ -194,19 +196,19 @@ impl Place {
         // В других местах о проекте не спрашивают: его диск, может быть, и завис.
         let project = work.former();
         let project = project.filter(|_| self.kind == Kind::BesideProject);
-        let theirs = project.and_then(|path| fs::metadata(path).ok());
+        let theirs = project.and_then(|path| door::metadata(path).ok());
         OWNER & theirs.map_or(OWNER, |file| file.mode()) | OWNER_READS
     }
 
     fn prepare(&self) -> io::Result<()> {
         match self.kind {
             Kind::BesideProject => Ok(()),
-            Kind::Own => fs::create_dir_all(&self.folder),
+            Kind::Own => door::create_dir_all(&self.folder),
             Kind::Temporary => {
                 if let Some(ours) = self.folder.parent() {
                     make_private(ours)?;
                 }
-                fs::create_dir_all(&self.folder)
+                door::create_dir_all(&self.folder)
             }
         }
     }
@@ -251,7 +253,7 @@ fn make_private(folder: &Path) -> io::Result<()> {
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    match builder.create(folder) {
+    match door::touch(Op::MakeFolder, folder, || builder.create(folder)) {
         Err(error) if error.kind() != ErrorKind::AlreadyExists => return Err(error),
         Ok(()) | Err(_) => {}
     }
@@ -266,7 +268,7 @@ fn make_private(folder: &Path) -> io::Result<()> {
 fn is_private(folder: &Path) -> io::Result<bool> {
     use std::os::unix::fs::MetadataExt as _;
     // Ссылке не верят: ведёт она куда угодно.
-    let known = folder.symlink_metadata()?;
+    let known = door::symlink_metadata(folder)?;
     let is_ours = known.uid() == rustix::process::getuid().as_raw();
     Ok(known.is_dir() && is_ours && known.mode() & 0o077 == 0)
 }
@@ -274,7 +276,7 @@ fn is_private(folder: &Path) -> io::Result<bool> {
 /// Здесь временная папка у каждого пользователя своя.
 #[cfg(not(unix))]
 fn is_private(folder: &Path) -> io::Result<bool> {
-    Ok(folder.symlink_metadata()?.is_dir())
+    Ok(door::symlink_metadata(folder)?.is_dir())
 }
 
 /// Работа, которую не удалось записать нигде.
@@ -294,7 +296,7 @@ pub struct Lost {
 impl Lost {
     /// `None` — записки уже нет.
     fn at(note: &Path) -> Result<Option<Self>, UnreadNote> {
-        match fs::read(note) {
+        match door::read(note) {
             Ok(bytes) => serde_json::from_slice(&bytes)
                 .map(Some)
                 .map_err(|_| UnreadNote),
@@ -528,7 +530,7 @@ impl SafePlaces {
     /// Убирает записку о пропаже, если в ней сказано именно это.
     pub fn forget_lost(note: &Path, lost: &Lost) -> io::Result<()> {
         match Lost::at(note) {
-            Ok(Some(now)) if now == *lost => fs::remove_file(note),
+            Ok(Some(now)) if now == *lost => door::remove_file(note),
             Ok(_) => Ok(()),
             // О той ли она пропаже, теперь не узнать.
             Err(UnreadNote) => Err(ErrorKind::InvalidData.into()),

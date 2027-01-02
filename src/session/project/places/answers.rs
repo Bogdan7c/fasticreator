@@ -16,9 +16,9 @@ use crate::{
     saving::KeepsDiscarded,
     terminal::say,
 };
+use document::disk;
 use serde::{Deserialize, Serialize};
 use std::{
-    fs,
     path::Path,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -164,7 +164,7 @@ impl SafePlaces {
             .flat_map(|place| answers_in(&place.folder).known)
         {
             if answer.covers(work)
-                && let Err(error) = fs::remove_file(path)
+                && let Err(error) = disk::remove_file(path)
             {
                 say(format_args!("An answer about a kept copy stays: {error}"));
             }

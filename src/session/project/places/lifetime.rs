@@ -4,9 +4,10 @@ use super::SafePlaces;
 use super::Step;
 use crate::terminal::say;
 use document::atomic_file::reaches_the_disk;
-use std::path::Path;
+use document::disk::{self, Op};
 #[cfg(not(target_os = "linux"))]
-use std::{fs, io::ErrorKind, path::PathBuf};
+use std::path::PathBuf;
+use std::{io::ErrorKind, path::Path};
 
 /// Сколько копия проживёт на своём месте.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,7 +74,7 @@ pub(super) fn lifetime_on_disk(folder: &Path) -> Lifetime {
     /// Номера файловых систем в памяти: tmpfs и ramfs. Их назначило ядро Linux.
     const IN_MEMORY: [u32; 2] = [0x0102_1994, 0x8584_58f6];
     for folder in folder.ancestors() {
-        match rustix::fs::statfs(folder) {
+        match disk::touch(Op::AskDisk, folder, || Ok(rustix::fs::statfs(folder)?)) {
             Ok(disk) => {
                 let kind = u32::try_from(disk.f_type);
                 return match kind.is_ok_and(|kind| IN_MEMORY.contains(&kind)) {
@@ -81,7 +82,7 @@ pub(super) fn lifetime_on_disk(folder: &Path) -> Lifetime {
                     false => Lifetime::Lasting,
                 };
             }
-            Err(rustix::io::Errno::NOENT) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
             Err(_) => return Lifetime::Unknown,
         }
     }
@@ -95,7 +96,7 @@ pub(super) fn lifetime_on_disk(folder: &Path) -> Lifetime {
     // Ссылок среди временных папок хватает: в macOS это и сама `/tmp`.
     let real = folder
         .ancestors()
-        .find_map(|folder| match fs::canonicalize(folder) {
+        .find_map(|folder| match disk::canonicalize(folder) {
             Err(error) if error.kind() == ErrorKind::NotFound => None,
             found => Some(found),
         });
@@ -104,7 +105,7 @@ pub(super) fn lifetime_on_disk(folder: &Path) -> Lifetime {
     };
     let temporary = ["/tmp", "/var/tmp"].map(PathBuf::from);
     let mut temporary = temporary.into_iter().chain([std::env::temp_dir()]);
-    match temporary.any(|own| fs::canonicalize(own).is_ok_and(|own| real.starts_with(own))) {
+    match temporary.any(|own| disk::canonicalize(own).is_ok_and(|own| real.starts_with(own))) {
         true => Lifetime::UntilRestart,
         false => Lifetime::Lasting,
     }

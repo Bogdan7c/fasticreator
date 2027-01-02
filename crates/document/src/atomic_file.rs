@@ -9,6 +9,7 @@
 //! («документ не собирается», «версия не поддерживается») живёт у владельца формата.
 
 // Импортируем отпечаток: им различаются укороченные имена.
+use crate::disk;
 use sha2::{Digest as _, Sha256};
 // Импортируем имя файла, которое не обязано быть текстом.
 use std::borrow::Cow;
@@ -16,7 +17,7 @@ use std::ffi::{OsStr, OsString};
 // Импортируем работу с файлами: создание временного файла и его переименование.
 use std::fs::{self, Metadata, OpenOptions};
 // Импортируем запись байтов (содержимое пишется целиком и сбрасывается на диск) и отказы системы.
-use std::io::{self, Write};
+use std::io;
 // Импортируем пути: модуль работает с путями, а не со строками.
 use std::path::{Path, PathBuf};
 // Импортируем счётчик: он различает временные файлы внутри одного процесса.
@@ -129,7 +130,7 @@ pub fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<SystemTime> {
 
 /// То же, но файл видит один хозяин: в нём названы его папки.
 pub fn replace_private(path: &Path, bytes: &[u8]) -> io::Result<SystemTime> {
-    let (temporary, mut file) = new_draft(path.parent().unwrap_or(Path::new(".")))?;
+    let (temporary, mut file) = draft_in(path.parent().unwrap_or(Path::new(".")))?;
     #[cfg(unix)]
     let closed = file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600));
     #[cfg(not(unix))]
@@ -138,7 +139,7 @@ pub fn replace_private(path: &Path, bytes: &[u8]) -> io::Result<SystemTime> {
         .and_then(|()| file.write_all(bytes))
         .and_then(|()| file.sync_all());
     drop(file);
-    let moved = written.and_then(|()| fs::rename(&temporary, path));
+    let moved = written.and_then(|()| disk::rename(&temporary, path));
     if moved.is_err() {
         discard_temporary(&temporary);
     }
@@ -149,7 +150,7 @@ pub fn replace_private(path: &Path, bytes: &[u8]) -> io::Result<SystemTime> {
 
 /// То же, но права файлу даёт сосед `like`, каким бы ни был прежний: рассказ о закрытом файле закрыт так же, как и он сам.
 pub fn replace_like(path: &Path, bytes: &[u8], like: &Path) -> std::io::Result<SystemTime> {
-    let look = fs::metadata(like)?;
+    let look = disk::metadata(like)?;
     let agreed = || Ok::<(), std::convert::Infallible>(());
     put(path, bytes, Some(&look), agreed).map_err(|refused| match refused {
         ReplaceError::Disk(error) => error,
@@ -164,7 +165,7 @@ pub fn replace_if<Why>(
     may_replace: impl FnOnce() -> Result<(), Why>,
 ) -> Result<SystemTime, ReplaceError<Why>> {
     // Прежнего могло и не быть: тогда права новому раздаёт система.
-    let former = fs::metadata(path).ok();
+    let former = disk::metadata(path).ok();
     put(path, bytes, former.as_ref(), may_replace)
 }
 
@@ -181,15 +182,20 @@ pub use reaching::{is_unconfirmed, reaches_the_disk};
 #[cfg(feature = "test-support")]
 pub use free_place::test_support;
 
+/// Черновик для тех, кто пишет не проект и не копию: у двери к диску их не считают.
+pub fn new_draft(folder: &Path) -> std::io::Result<(PathBuf, fs::File)> {
+    draft_in(folder).map(|(draft, file)| (draft, file.into_inner()))
+}
+
 /// Заводит в папке черновик: файл, которого там ещё не было. В уже лежащий не пишут никогда, даже в похожий на свой: он мог остаться вторым
 /// именем готового файла.
-pub fn new_draft(folder: &Path) -> std::io::Result<(PathBuf, fs::File)> {
+fn draft_in(folder: &Path) -> std::io::Result<(PathBuf, disk::File)> {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     loop {
         let number = COUNTER.fetch_add(1, Ordering::Relaxed);
         // Точка в начале прячет черновик от слежения за папкой.
         let draft = folder.join(format!(".{}-{number}.part", std::process::id()));
-        match fs::File::create_new(&draft) {
+        match disk::File::create_new(&draft) {
             Ok(file) => return Ok((draft, file)),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(error),
@@ -208,12 +214,12 @@ fn put_new_if(
     bytes: &[u8],
     may_put: &dyn Fn() -> io::Result<()>,
 ) -> io::Result<SystemTime> {
-    let (temporary, mut file) = new_draft(path.parent().unwrap_or(Path::new(".")))?;
+    let (temporary, mut file) = draft_in(path.parent().unwrap_or(Path::new(".")))?;
     let written = file.write_all(bytes).and_then(|()| file.sync_all());
     drop(file);
     let settled = written
         .and_then(|()| may_put())
-        .and_then(|()| settle(&temporary, path));
+        .and_then(|()| disk::touch_moving((&temporary, path), || settle(&temporary, path)));
     // После переезда убирать нечего. А не легло или черновик остался рядом с готовым — лишний файл там не нужен.
     discard_temporary(&temporary);
     // Черновик мог остаться рядом с готовым; готового это не портит, и убрать его уже пробовали.
@@ -255,7 +261,7 @@ fn claim_and_fill(
     draft: impl FnOnce() -> io::Result<PathBuf>,
     may_put: &dyn Fn() -> io::Result<()>,
 ) -> io::Result<SystemTime> {
-    let claim = fs::File::create_new(path)?;
+    let claim = disk::File::create_new(path)?;
     let ours = claim.metadata().map(|own| Look::of(&own));
     // Файл закрыт до переезда: открытый Windows заменить не даст.
     drop(claim);
@@ -274,7 +280,7 @@ fn fill_the_claim(
     let moved = draft().and_then(|draft| {
         // Пока писали черновик, наше пустое могли убрать и положить своё.
         let replaced = match is_still_claimed(path, &ours) {
-            true => may_put().and_then(|()| fs::rename(&draft, path)),
+            true => may_put().and_then(|()| disk::rename(&draft, path)),
             false => Err(io::ErrorKind::AlreadyExists.into()),
         };
         replaced.inspect_err(|_| discard_temporary(&draft))
@@ -289,8 +295,7 @@ fn fill_the_claim(
 
 /// Лежит ли там всё тот же пустой файл, которым заняли имя.
 fn is_still_claimed(path: &Path, ours: &Look) -> bool {
-    path.symlink_metadata()
-        .is_ok_and(|now| is_our_claim(ours, &Look::of(&now)))
+    disk::symlink_metadata(path).is_ok_and(|now| is_our_claim(ours, &Look::of(&now)))
 }
 
 /// Каким файл выглядит для системы.
@@ -346,7 +351,7 @@ fn put<Why>(
         return Err(ReplaceError::Refused(why));
     }
     // Заменяем целевой файл одним действием: читатель видит либо прежний файл, либо новый.
-    if let Err(error) = fs::rename(&temporary, path) {
+    if let Err(error) = disk::rename(&temporary, path) {
         // Временный файл после неудачной замены не нужен.
         discard_temporary(&temporary);
         // Сообщаем причину отказа вызывающему коду.
@@ -375,7 +380,7 @@ fn write_temporary(
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     }
     // Создаём временный файл: отсутствие каталога и запрет доступа видны здесь.
-    let mut file = options.open(temporary)?;
+    let mut file = disk::File::open_as(&options, disk::Op::Create, temporary)?;
     // Пишем содержимое целиком.
     let written = file.write_all(bytes).and_then(|()| {
         if let Some(look) = look {
@@ -396,7 +401,7 @@ fn write_temporary(
 // Отказ удаления основную причину не подменяет: вызывающему коду важно именно она.
 fn discard_temporary(temporary: &Path) {
     // Файла может уже не быть: это не ошибка.
-    let _ = fs::remove_file(temporary);
+    let _ = disk::remove_file(temporary);
 }
 
 // Заводит временный файл рядом с целевым, пишет в него и говорит, где он лежит. После неудачи следов не остаётся.

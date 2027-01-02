@@ -5,9 +5,10 @@ use super::{
     FILE_EXTENSION, Kind, Place, SafePlaces, UNSAVED, folders::folders_in, old_note::NOTE,
 };
 use crate::{session::project::names::is_project_name, terminal::say};
+use document::disk;
 use std::{
     collections::BTreeSet,
-    fs, io,
+    io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
 };
@@ -92,7 +93,7 @@ impl Place {
             return Ok(BTreeSet::new());
         }
         let mut names = BTreeSet::new();
-        for entry in fs::read_dir(&self.folder)? {
+        for entry in disk::read_dir(&self.folder)? {
             // Имя, которого не записать текстом, дали не мы.
             names.extend(entry?.file_name().into_string().ok());
         }

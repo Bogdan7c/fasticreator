@@ -14,6 +14,7 @@ use super::{
     print::{FilePrint, Found},
     raise_counter,
 };
+use crate::disk;
 use crate::{
     file_lock::{FileLock, NoLock},
     model::project::Project,
@@ -284,7 +285,7 @@ impl OwnFile {
         if !found.is_still_at(&self.real) {
             return Removal::NotOurs;
         }
-        match std::fs::remove_file(&self.real) {
+        match disk::remove_file(&self.real) {
             Ok(()) => Removal::Removed,
             Err(why) => Removal::Refused(why.kind()),
         }
@@ -414,7 +415,7 @@ impl Guard {
 
 /// Куда ведёт путь на самом деле. Файла ещё нет — раскрывают его папку.
 pub fn real_place(path: &Path) -> PathBuf {
-    if let Ok(real) = path.canonicalize() {
+    if let Ok(real) = disk::canonicalize(path) {
         return real;
     }
     let (folder, name) = (path.parent(), path.file_name());
@@ -423,7 +424,7 @@ pub fn real_place(path: &Path) -> PathBuf {
         true => Path::new("."),
         false => folder,
     });
-    let folder = folder.and_then(|folder| folder.canonicalize().ok());
+    let folder = folder.and_then(|folder| disk::canonicalize(folder).ok());
     match (folder, name) {
         (Some(folder), Some(name)) => folder.join(name),
         _ => path.to_owned(),

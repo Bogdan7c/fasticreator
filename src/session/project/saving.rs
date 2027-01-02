@@ -14,6 +14,7 @@ use crate::{
         ProjectWriter, WhileWanted, WorkMarks, WriteError,
     },
 };
+use document::disk;
 use kernel::{Cause, Host, ProjectSave, ProjectTurn};
 use std::{
     io,
@@ -245,10 +246,10 @@ impl PhysicsLeft {
 /// Могла ли рядом с этим файлом проекта остаться физика. Папки нет, а сам проект на месте — её там и не было. Нет и проекта, или диск не отвечает — он, скорее всего, отключён: о таком месте
 /// помнят, иначе после перезапуска спросить о нём будет не у кого.
 fn may_have_physics(project: &Path) -> bool {
-    match std::fs::metadata(folder_beside(project)) {
+    match disk::metadata(folder_beside(project)) {
         Ok(folder) => folder.is_dir(),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            !project.try_exists().unwrap_or(false)
+            !disk::exists(project).unwrap_or(false)
         }
         Err(_) => true,
     }

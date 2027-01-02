@@ -19,10 +19,10 @@ use crate::{
     session::project::copies::{Contents, FormerAnswer, Identity},
     terminal::say,
 };
+use document::disk;
 use document::file_lock::FileLock;
 use std::{
     collections::BTreeSet,
-    fs,
     io::ErrorKind,
     path::{Path, PathBuf},
     sync::{
@@ -108,7 +108,7 @@ impl SafePlaces {
             .flat_map(|place| answers_in(&place.folder).known)
         {
             if !left.iter().any(|work| answer.covers(work))
-                && let Err(error) = fs::remove_file(path)
+                && let Err(error) = disk::remove_file(path)
             {
                 say(format_args!("A spare answer about a copy stays: {error}"));
             }
@@ -195,7 +195,7 @@ impl Place {
             if !now.is_some_and(|now| is_spare(copy, &now)) || !held.is_still_at(copy) {
                 return;
             }
-            match fs::remove_file(copy) {
+            match disk::remove_file(copy) {
                 Ok(()) => OldNote::forget(copy),
                 Err(error) => say(format_args!("{} stays: {error}", copy.display())),
             }
@@ -240,7 +240,7 @@ fn take_over(copy: &Path, places: &SafePlaces) {
 /// Убирает то, что осталось от недописанной копии: пустой файл под её именем и записку, за которой ничего нет.
 fn sweep(copy: &Path) {
     // `None` — здесь лежит работа, или не узнать, что лежит.
-    let blank = || match fs::metadata(copy) {
+    let blank = || match disk::metadata(copy) {
         Ok(file) => (file.is_file() && file.len() == 0).then_some(true),
         Err(error) => (error.kind() == ErrorKind::NotFound).then_some(false),
     };
@@ -253,7 +253,7 @@ fn sweep(copy: &Path) {
         return;
     };
     let is_gone = match blank() {
-        Some(true) => fs::remove_file(copy).is_ok(),
+        Some(true) => disk::remove_file(copy).is_ok(),
         Some(false) => true,
         None => false,
     };

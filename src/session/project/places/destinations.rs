@@ -13,11 +13,9 @@ use crate::{
     session::project::within,
     terminal::say,
 };
+use document::disk;
 use serde::{Deserialize, Serialize};
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 /// Чем кончаются имена этих записок.
 const ENDING: &str = ".saved-to";
@@ -78,7 +76,7 @@ impl SafePlaces {
             .flat_map(|place| destinations_in(&place.folder).known)
         {
             if !left.iter().any(|work| note.is_about(work))
-                && let Err(error) = fs::remove_file(path)
+                && let Err(error) = disk::remove_file(path)
             {
                 say(format_args!(
                     "A spare note about a saved project stays: {error}"

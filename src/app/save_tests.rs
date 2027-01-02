@@ -47,6 +47,7 @@ mod branding;
 mod close;
 mod consent;
 mod doubts;
+mod every_fault;
 mod fallen;
 mod foreign;
 mod identity;

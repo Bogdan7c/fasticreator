@@ -47,6 +47,8 @@ pub mod slow_file;
 #[cfg(test)]
 mod tests;
 mod tidying;
+#[cfg(test)]
+pub mod trial;
 
 pub use aside::{Leaving, Left, NotSafe, PutAside};
 pub use beside::Beside;
@@ -74,11 +76,11 @@ use described::{
     IfExists, NEW, NewInput, OPEN, OpenInput, SAVE, SAVE_AS, SaveAsInput, Source, read,
     why_not_written,
 };
+use document::disk;
 use kernel::{Acted, Actions, Asked, Cause, Host, WeakHost, reasons};
 use operations::Access;
 use protocol::{Capability, FileState, Refusal, RefusalCode, Right, Value};
 use std::{
-    io::ErrorKind,
     path::Path,
     sync::{Arc, OnceLock},
 };
@@ -130,7 +132,9 @@ impl ProjectActions {
         let exists = || not_here(reasons::FILE_EXISTS).in_field("path");
         let to = match input.if_exists {
             // Последнее слово — в миг самой замены: файл мог появиться и после этого взгляда.
-            IfExists::Refuse if !self.home.is_at(path) && path.exists() => return Err(exists()),
+            IfExists::Refuse if !self.home.is_at(path) && disk::exists(&path).unwrap_or(false) => {
+                return Err(exists());
+            }
             IfExists::Refuse => Destination::free(path),
             // Согласие — на то, что лежит там в миг просьбы.
             IfExists::Replace => match FilePrint::on_disk(path) {
@@ -184,11 +188,7 @@ impl ProjectActions {
             Err(NotWritten::File(error)) => Err(not_written(&error)),
             // Один счёт по просьбе не пишут.
             Err(NotWritten::Counter(_)) => Err(Refusal::new(RefusalCode::Failed)),
-            Err(NotWritten::Silent) => {
-                let path = self.home.lives_at().unwrap_or_default();
-                let kind = ErrorKind::TimedOut;
-                Err(not_written(&WriteError::Write { path, kind }))
-            }
+            Err(why @ NotWritten::Silent) => Err(because_not_written(why.to_string())),
         }
     }
 }
@@ -293,8 +293,12 @@ const fn reason_of(trouble: FileTrouble) -> &'static str {
 }
 
 fn not_written(error: &WriteError) -> Refusal {
+    because_not_written(why_not_written(error))
+}
+
+fn because_not_written(why: String) -> Refusal {
     let refusal = Refusal::new(RefusalCode::Failed).because(reasons::FILE_NOT_WRITTEN);
-    refusal.with("why", why_not_written(error))
+    refusal.with("why", why)
 }
 
 fn not_ours(trouble: FileTrouble) -> Refusal {

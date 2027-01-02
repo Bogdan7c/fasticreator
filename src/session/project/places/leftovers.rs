@@ -21,11 +21,12 @@ use crate::{
     session::project::copies::{Contents, Identity},
     terminal::say,
 };
+use document::disk;
 use document::file_lock::{FileLock, NoLock};
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet},
-    fmt, fs,
+    fmt,
     io::ErrorKind,
     path::{Path, PathBuf},
     sync::{
@@ -514,7 +515,10 @@ impl Place {
 
     /// Пропало ли это до сих пор. Работа нашлась — записка своё отслужила.
     fn is_still_lost(&self, note: &Path, lost: &Lost, files: &BTreeSet<PathBuf>) -> bool {
-        let is_here = lost.copy.as_ref().is_some_and(|copy| copy.exists());
+        let is_here = lost
+            .copy
+            .as_ref()
+            .is_some_and(|copy| disk::exists(copy).unwrap_or(false));
         let is_in_file = || {
             lost.marks.own().is_some_and(|mark| {
                 any_file(
@@ -546,7 +550,7 @@ impl Place {
         if known.former_answer.is_some() {
             return None;
         }
-        let written_at = match fs::metadata(&path).and_then(|file| file.modified()) {
+        let written_at = match disk::metadata(&path).and_then(|file| file.modified()) {
             Ok(written_at) => written_at,
             // Копию только что убрали.
             Err(error) if error.kind() == ErrorKind::NotFound => return None,

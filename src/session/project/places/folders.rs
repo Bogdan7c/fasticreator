@@ -9,10 +9,8 @@ use super::{
     notes::{Notes, notes_in, write_note},
 };
 use crate::{project_file::FilePrint, session::project::within, terminal::say};
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use document::disk;
+use std::path::{Path, PathBuf};
 
 /// Чем кончаются имена записей о папках.
 const FOLDER: &str = ".folder";
@@ -35,7 +33,7 @@ pub(super) struct Noted {
 impl Noted {
     /// Копия легла. Записи уже нет — её возвращают.
     pub fn is_still_there(&self) {
-        if !self.record.exists() {
+        if !disk::exists(&self.record).unwrap_or(false) {
             write_note(&self.record, &self.folder);
         }
     }
@@ -80,7 +78,7 @@ impl SafePlaces {
         let lasts = |lifetime| lifetime == Lifetime::Lasting;
         let must_last = lasts(self.lifetime_of(copy));
         self.known().any(|place| {
-            let is_noted = place.folder.join(name_of(folder)).exists();
+            let is_noted = disk::exists(place.folder.join(name_of(folder))).unwrap_or(false);
             is_noted && (!must_last || lasts(place.lifetime()))
         })
     }
@@ -88,8 +86,8 @@ impl SafePlaces {
     /// Копий в этой папке точно нет: она просмотрена вся. `is_empty` смотрит на неё ещё раз, когда записи уже не стало: пока её убирали, копия могла и лечь.
     pub(super) fn forgets_folder(&self, folder: &Path, is_empty: impl Fn() -> bool) {
         let records = self.known().map(|place| place.folder.join(name_of(folder)));
-        for record in records.filter(|record| record.exists()) {
-            if fs::remove_file(&record).is_ok() && !is_empty() {
+        for record in records.filter(|record| disk::exists(record).unwrap_or(false)) {
+            if disk::remove_file(&record).is_ok() && !is_empty() {
                 write_note(&record, folder);
             }
         }

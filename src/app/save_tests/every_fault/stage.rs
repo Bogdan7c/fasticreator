@@ -1,0 +1,637 @@
+//! Одна жизнь программы со сбоем и то, что от неё осталось на диске.
+//!
+//! Правки только прибавляют метки, поэтому работу узнают по их числу: в третьей есть всё, что было во второй.
+use super::*;
+use crate::{
+    app::{UnsavedAnswer, close::Closing},
+    session::project::{FileChoice, SafePlaces},
+    ui::confirm::{CopyAnswer, HomelessAnswer},
+};
+use document::disk::watched::Watched;
+use std::{
+    fmt::Write as _,
+    path::Path,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+/// Что делает человек.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Story {
+    /// Правит файл, копия ложится по сроку, сохраняет и закрывает окно.
+    Saves,
+    /// Новый проект с копией записывает в первый раз, потом ещё раз и закрывает.
+    SavesAs,
+    /// Проект сохраняет себя сам, а окно закрывают сразу после правки.
+    SavesItself,
+    /// Правит, программу убивают, следующий запуск предлагает копию, её открывают и сохраняют.
+    Crashes,
+    /// Закрывает и говорит «не сохранять».
+    Declines,
+    /// Файл изменила другая программа, и человек открывает её версию.
+    OpensTheirs,
+}
+
+/// Закон нарушен.
+#[derive(Debug)]
+pub struct Broken {
+    pub why: String,
+    pub plan: Option<Plan>,
+}
+
+pub struct Lived {
+    pub broken: Option<Broken>,
+    pub faults: Vec<Plan>,
+    /// Дошло ли до обращения, которое ломали.
+    pub has_met: bool,
+}
+
+/// Дольше этого программа не вправе молчать: дальше она повисла.
+const ANSWERS_WITHIN: Duration = Duration::from_secs(20);
+/// Столько ждут диска, который молчит: настоящих сроков здесь ждать некогда.
+const DISK_IS_SILENT_AFTER: Duration = Duration::from_millis(80);
+/// Меток в чужом проекте: своих столько не бывает.
+const THEIRS: u32 = 9;
+
+pub struct Stage {
+    folder: TempDir,
+    trial: Arc<Trial>,
+    watched: Option<Watched>,
+    places: SafePlaces,
+    app: Option<EditorApp>,
+    film: PathBuf,
+    plan: Option<Plan>,
+    /// Сколько меток в открытом проекте.
+    work: usize,
+    /// О какой работе программа сказала, что она в безопасности.
+    promised: usize,
+    /// От какой работы отказались. Об этой и о той, что раньше, молчат.
+    declined: usize,
+    told: String,
+    broken: Option<String>,
+}
+
+fn theirs() -> Vec<u8> {
+    static THEIR_FILM: std::sync::LazyLock<Vec<u8>> =
+        std::sync::LazyLock::new(|| super::super::foreign::foreign(THEIRS));
+    THEIR_FILM.clone()
+}
+
+fn work_at(path: &Path) -> Option<usize> {
+    Some(load_document(path).ok()?.document.markers().len())
+}
+
+impl Stage {
+    pub fn lives(story: Story, plan: Option<Plan>) -> Lived {
+        let mut stage = Self::before(story, plan);
+        stage.plays(story);
+        let faults = stage.trial.faults();
+        let has_met = stage.trial.has_met();
+        stage.is_judged();
+        let (told, plan) = (std::mem::take(&mut stage.told), stage.plan.clone());
+        if std::env::var_os("FASTICREATOR_TELL").is_some() {
+            println!("{plan:?}\n{told}");
+        }
+        let broken = stage.broken.take().map(|why| Broken { why, plan });
+        Lived {
+            broken,
+            faults,
+            has_met,
+        }
+    }
+
+    /// Всё, что было до сбоя: файл с одной меткой, если он у проекта есть.
+    fn before(story: Story, plan: Option<Plan>) -> Self {
+        let folder = TempDir::new("every-fault");
+        for name in ["own", "films"] {
+            fs::create_dir(folder.file(name)).unwrap();
+        }
+        let root = folder.path().canonicalize().unwrap();
+        let film = root.join("films/film.fcreator");
+        let places = SafePlaces::within(&root.join("own"));
+        let places = places.on_disk(|| DISK_IS_SILENT_AFTER * 2, |_, _| Ok(()));
+        let has_file = !matches!(story, Story::SavesAs | Story::Declines);
+        if has_file {
+            let mut app = app_with_files(None, Some(film.clone()), writer());
+            edit_document(&mut app, 1.0);
+            super::super::foreign::save(&mut app);
+        }
+        let (trial, watched) = Trial::over(&root, (film.clone(), theirs()), plan.clone());
+        let mut stage = Self {
+            folder,
+            trial,
+            watched: Some(watched),
+            places,
+            app: None,
+            film,
+            plan,
+            work: usize::from(has_file),
+            promised: usize::from(has_file),
+            declined: 0,
+            told: String::new(),
+            broken: None,
+        };
+        stage.app = Some(stage.window());
+        if has_file {
+            stage.opens_the_film();
+        }
+        stage
+    }
+
+    fn window(&self) -> EditorApp {
+        let mut app = app_with_files(Some(self.film.clone()), Some(self.film.clone()), writer());
+        app.controller.home().waits_for_writes(DISK_IS_SILENT_AFTER);
+        app.keep_copies_in(self.places.clone());
+        app
+    }
+
+    fn plays(&mut self, story: Story) {
+        match story {
+            Story::Saves => {
+                self.edits();
+                self.copy_is_due();
+                self.edits();
+                self.saves();
+                self.closes(UnsavedAnswer::Save);
+            }
+            Story::SavesAs => {
+                self.edits();
+                self.copy_is_due();
+                self.edits();
+                self.saves();
+                self.edits();
+                self.saves();
+                self.closes(UnsavedAnswer::Save);
+            }
+            Story::SavesItself => {
+                self.acts("сохраняет себя сам", |app| {
+                    app.save.save_itself(ON)
+                });
+                self.edits();
+                self.acts("вышел срок автосохранения", |app| {
+                    app.save.time_is_up()
+                });
+                self.settles();
+                self.edits();
+                self.closes(UnsavedAnswer::Save);
+            }
+            Story::Crashes => {
+                self.edits();
+                self.copy_is_due();
+                self.edits();
+                self.copy_is_due();
+                self.crashes();
+                self.opens_the_offered();
+                self.saves();
+                self.closes(UnsavedAnswer::Save);
+            }
+            Story::Declines => {
+                self.edits();
+                self.copy_is_due();
+                self.edits();
+                self.closes(UnsavedAnswer::Discard);
+                self.starts_again();
+            }
+            Story::OpensTheirs => {
+                self.edits();
+                fs::write(&self.film, theirs()).unwrap();
+                // В файле чужое, и своё прежнее теперь есть только в памяти.
+                self.promised = 0;
+                self.saves();
+                self.opens_theirs();
+                self.closes(UnsavedAnswer::Save);
+            }
+        }
+        self.leaves();
+    }
+
+    /// Делает что-нибудь, если есть кому.
+    fn acts<T>(&mut self, what: &str, act: impl FnOnce(&mut EditorApp) -> T) -> Option<T> {
+        if self.trial.is_over() || self.broken.is_some() {
+            return None;
+        }
+        let _ = writeln!(self.told, "{what}");
+        self.app.as_mut().map(act)
+    }
+
+    fn breaks(&mut self, why: impl Into<String>) {
+        if !self.trial.is_over() {
+            self.broken.get_or_insert(why.into());
+        }
+    }
+
+    fn opens_the_film(&mut self) {
+        let film = self.film.clone();
+        self.acts("открывает проект", |app| {
+            app.apply_file_choice(FileMenuChoice::OpenRecent(film));
+            let until = Instant::now() + ANSWERS_WITHIN;
+            while app.save.opening().is_some() && Instant::now() < until {
+                app.pump_save();
+                std::thread::sleep(Duration::from_micros(200));
+            }
+        });
+        self.follows();
+    }
+
+    fn edits(&mut self) {
+        let next = self.work as f64 + 1.0;
+        if self
+            .acts("правит", |app| edit_document(app, next))
+            .is_some()
+        {
+            self.work += 1;
+        }
+    }
+
+    /// Работа теперь та, что открыта.
+    fn follows(&mut self) {
+        if let Some(app) = &self.app {
+            self.work = app.document().markers().len();
+        }
+    }
+
+    /// Ждёт, пока начатое кончится. Диск, который молчит, начатого не кончит никогда: тогда довольно и срока.
+    fn settles(&mut self) {
+        let is_silent = self
+            .plan
+            .as_ref()
+            .is_some_and(|plan| plan.fault == Fault::Silent);
+        let trial = self.trial.clone();
+        let is_settled = self.acts("ждёт", |app| {
+            let until = Instant::now() + ANSWERS_WITHIN;
+            while app.save.is_waiting() && !trial.is_over() {
+                if Instant::now() > until {
+                    return false;
+                }
+                if is_silent && trial.has_met() {
+                    let soon = Instant::now() + DISK_IS_SILENT_AFTER * 4;
+                    while app.save.is_waiting() && Instant::now() < soon {
+                        app.pump_save();
+                        std::thread::sleep(Duration::from_micros(500));
+                    }
+                    return true;
+                }
+                app.pump_save();
+                std::thread::sleep(Duration::from_micros(200));
+            }
+            app.pump_save();
+            true
+        });
+        if is_settled == Some(false) {
+            self.breaks("запись так и не кончилась");
+        }
+        self.tells_state();
+    }
+
+    fn tells_state(&mut self) {
+        let Some(app) = &self.app else { return };
+        let _ = writeln!(
+            self.told,
+            "  {:?}, вопрос {:?}, беда {:?}, сказано {:?}",
+            app.controller.save_state(),
+            app.save.question(),
+            app.save.stuck(),
+            app.state.last_notice,
+        );
+    }
+
+    fn saves(&mut self) {
+        self.acts("Ctrl+S", |app| {
+            app.apply_file_choice(FileMenuChoice::Save);
+        });
+        self.settles();
+        self.is_it_saved();
+    }
+
+    /// Сказано «сохранено» — значит, в файле эта работа и лежит.
+    fn is_it_saved(&mut self) {
+        let is_told = self.acts("смотрит, сохранено ли", |app| {
+            app.controller.look();
+            app.controller.save_state() == SaveState::Saved
+        });
+        if is_told == Some(true) {
+            let lies = work_at(&self.film);
+            if lies == Some(self.work) {
+                self.promised = self.work;
+            } else if !self.is_swapped() {
+                self.breaks(format!("сказано «сохранено», а в файле {lies:?}"));
+            }
+        }
+    }
+
+    /// Вышел срок страховочной копии. О том, что её нет нигде, программа говорит сама.
+    fn copy_is_due(&mut self) {
+        self.acts("вышел срок копии", |app| {
+            app.save.copy_is_due()
+        });
+        self.settles();
+        let is_safe = self.acts("смотрит, есть ли копия", |app| {
+            !app.controller.home().is_homeless(app.controller.host())
+        });
+        if is_safe == Some(true) && !self.is_silent_now() {
+            self.promised = self.work;
+        }
+    }
+
+    /// Закрывает окно и отвечает на всё, о чём спросят.
+    fn closes(&mut self, about_work: UnsavedAnswer) {
+        let Some(mut closing) = self.acts("закрывает окно", EditorApp::close_is_asked)
+        else {
+            return;
+        };
+        let asked = Instant::now();
+        let mut answers = 0;
+        loop {
+            if self.trial.is_over() || self.broken.is_some() {
+                return;
+            }
+            if asked.elapsed() > ANSWERS_WITHIN {
+                return self.breaks("окно не закрывается");
+            }
+            match closing {
+                Closing::Done => break,
+                Closing::NotAsked => return,
+                Closing::Underway => std::thread::sleep(Duration::from_micros(200)),
+                Closing::PersonDecides if answers == 4 => return,
+                Closing::PersonDecides => {
+                    answers += 1;
+                    if !self.answers(about_work) {
+                        return;
+                    }
+                }
+            }
+            closing = match self.app.as_mut() {
+                Some(app) => app.follow_closing(),
+                None => return,
+            };
+        }
+        let _ = writeln!(self.told, "окно закрылось");
+        if self.declined < self.work {
+            self.promised = self.work;
+        }
+        if let Some(app) = &self.app {
+            app.controller.home().finish_chores(ANSWERS_WITHIN);
+        }
+    }
+
+    /// Отвечает на то, что на экране. `false` — окно остаётся.
+    fn answers(&mut self, about_work: UnsavedAnswer) -> bool {
+        self.tells_state();
+        let Some(app) = self.app.as_mut() else {
+            return false;
+        };
+        if let Some(held) = app.homeless.clone() {
+            let _ = writeln!(self.told, "  {held:?}");
+            if held.copy().is_none() {
+                // Сказано прямо: закроешь — пропадёт.
+                self.declined = self.declined.max(self.work);
+            }
+            app.answer_homeless(HomelessAnswer::CloseAnyway);
+            return true;
+        }
+        if app.save.question().is_some() {
+            let _ = writeln!(self.told, "  отвечает {about_work:?}");
+            if about_work == UnsavedAnswer::Discard {
+                self.declined = self.work;
+            }
+            app.apply_unsaved_answer(about_work);
+            return true;
+        }
+        if app.save.stuck().is_some() {
+            app.answer_file_question(FileChoice::Later);
+        }
+        false
+    }
+
+    fn opens_theirs(&mut self) {
+        let is_asked = self.acts("открывает чужую версию", |app| {
+            let is_asked = app.save.stuck().is_some();
+            if is_asked {
+                app.answer_file_question(FileChoice::OpenTheirs);
+            }
+            is_asked
+        });
+        if is_asked != Some(true) {
+            return;
+        }
+        let mine = self.work;
+        let trial = self.trial.clone();
+        self.acts("ждёт чужую версию", |app| {
+            let until = Instant::now() + ANSWERS_WITHIN;
+            let is_done = |app: &EditorApp| app.save.opening().is_none() && !app.save.is_waiting();
+            // Сначала кладут свою копию и только потом открывают.
+            let began = Instant::now();
+            while Instant::now() < until && !trial.is_over() {
+                app.pump_save();
+                if is_done(app) && began.elapsed() > DISK_IS_SILENT_AFTER {
+                    break;
+                }
+                std::thread::sleep(Duration::from_micros(200));
+            }
+        });
+        self.tells_state();
+        self.follows();
+        if self.work != mine && !self.trial.is_over() {
+            // Своя версия ушла с экрана: обещали, что она лежит копией.
+            self.promised = mine;
+            self.work = 0;
+        }
+    }
+
+    /// Программы не стало. Дальше диск о ней не знает, а следующий запуск — та же жизнь, и ломают её так же.
+    fn crashes(&mut self) {
+        if self.trial.is_over() || self.broken.is_some() {
+            return;
+        }
+        let _ = writeln!(self.told, "программу убили");
+        self.promised = self.promised.max(self.best_on_disk());
+        self.app_is_gone();
+        self.trial.begins_again();
+        self.starts_again();
+    }
+
+    fn starts_again(&mut self) {
+        if self.trial.is_over() || self.broken.is_some() {
+            return;
+        }
+        if self.app.is_some() {
+            self.app_is_gone();
+            self.trial.begins_again();
+        }
+        let _ = writeln!(self.told, "следующий запуск");
+        self.app = Some(self.window());
+        let trial = self.trial.clone();
+        self.acts("ищет оставшееся", |app| {
+            let until = Instant::now() + ANSWERS_WITHIN;
+            while app.left_over.is_searching() && Instant::now() < until && !trial.is_over() {
+                app.follow_left_over();
+                std::thread::sleep(Duration::from_micros(200));
+                if trial.has_met()
+                    && until - Instant::now() < ANSWERS_WITHIN - Duration::from_secs(1)
+                {
+                    // Кто-то молчит: человек вечно не ждёт.
+                    break;
+                }
+            }
+        });
+        self.follows();
+    }
+
+    fn opens_the_offered(&mut self) {
+        let is_offered = self.acts("открывает предложенное", |app| {
+            let is_offered = !app.left_over.to_be_offered().is_empty();
+            if is_offered {
+                app.answer_copy_question(CopyAnswer::Open);
+                let until = Instant::now() + ANSWERS_WITHIN;
+                while app.save.opening().is_some() && Instant::now() < until {
+                    app.pump_save();
+                    std::thread::sleep(Duration::from_micros(200));
+                }
+            }
+            is_offered
+        });
+        if is_offered == Some(false) {
+            // Не предложили — судить об этом будут в конце.
+            self.opens_the_film();
+        }
+        self.follows();
+    }
+
+    fn is_swapped(&self) -> bool {
+        self.trial.has_met()
+            && self
+                .plan
+                .as_ref()
+                .is_some_and(|plan| plan.fault == Fault::Swapped)
+    }
+
+    fn is_silent_now(&self) -> bool {
+        self.trial.has_met()
+            && self
+                .plan
+                .as_ref()
+                .is_some_and(|plan| plan.fault == Fault::Silent)
+    }
+
+    /// Самое позднее, что лежит на диске: в файле или в копии.
+    fn best_on_disk(&self) -> usize {
+        let folders = ["films", "own/Unsaved projects"];
+        let files = folders
+            .iter()
+            .filter_map(|name| fs::read_dir(self.folder.file(name)).ok());
+        let paths = files.flatten().map(|entry| entry.unwrap().path());
+        let works = paths.filter(|path| path.extension().is_some_and(|kind| kind == "fcreator"));
+        let works = works.filter(|path| fs::read(path).unwrap() != theirs());
+        works.filter_map(|path| work_at(&path)).max().unwrap_or(0)
+    }
+
+    fn app_is_gone(&mut self) {
+        self.trial.ends();
+        self.places.wait_for_late_copies();
+        self.places.wait_until_tidied();
+        if let Some(app) = self.app.take() {
+            app.controller.home().wait_until_tidy();
+        }
+    }
+
+    fn leaves(&mut self) {
+        let was_stopped = self.trial.is_over();
+        let fault = self
+            .plan
+            .as_ref()
+            .map(|plan| plan.fault)
+            .filter(|_| self.trial.has_met());
+        self.app_is_gone();
+        match fault {
+            Some(Fault::KilledBefore | Fault::KilledAfter) if was_stopped => {}
+            // Питание пропадает и само, и после того, как всё будто бы кончилось хорошо.
+            _ => self.trial.loses_power(),
+        }
+        // Сторож своё отслужил: судят уже об исправном диске.
+        drop(self.watched.take());
+        let _ = writeln!(
+            self.told,
+            "на диске {}, обещано {}",
+            self.best_on_disk(),
+            self.promised
+        );
+    }
+
+    /// Следующие запуски, уже без сбоев.
+    fn is_judged(&mut self) {
+        if self.broken.is_some() {
+            return;
+        }
+        let spoilt = self
+            .plan
+            .as_ref()
+            .is_some_and(|plan| matches!(plan.fault, Fault::Spoilt(_)));
+        let required = match self.is_swapped() || spoilt {
+            // Чужая рука могла забрать и последнее: судят по тому, что от неё осталось.
+            true => self.best_on_disk(),
+            false => self.promised.max(self.best_on_disk()),
+        };
+        for launch in 1..=2 {
+            let mut app = self.window();
+            let until = Instant::now() + ANSWERS_WITHIN;
+            while app.left_over.is_searching() && Instant::now() < until {
+                app.follow_left_over();
+                std::thread::sleep(Duration::from_micros(200));
+            }
+            self.places.wait_until_tidied();
+            let offered = app.left_over.to_be_offered();
+            let works: Vec<_> = offered.iter().map(|path| work_at(path)).collect();
+            let lies = fs::read(&self.film)
+                .ok()
+                .filter(|inside| *inside != theirs());
+            let in_file = lies.and_then(|_| work_at(&self.film));
+            let _ = writeln!(
+                self.told,
+                "запуск {launch}: в файле {in_file:?}, предлагает {works:?}"
+            );
+            let best = works
+                .iter()
+                .flatten()
+                .copied()
+                .chain(in_file)
+                .max()
+                .unwrap_or(0);
+            if best < required.saturating_sub(0) && !(required <= self.declined) {
+                self.broken = Some(format!("пропала работа {required}: осталась {best}"));
+                return;
+            }
+            if works.contains(&Some(THEIRS as usize)) {
+                self.broken = Some("чужое предложили как своё".to_owned());
+                return;
+            }
+            let is_doubtful = is_doubtful(&app);
+            let stale = works.iter().flatten().find(|work| {
+                in_file.is_some_and(|in_file| in_file >= **work) || **work <= self.declined
+            });
+            if let Some(stale) = stale
+                && !is_doubtful
+                && !spoilt
+            {
+                self.broken = Some(format!(
+                    "предложили лишнее: {stale}, в файле {in_file:?}, отказались от {}",
+                    self.declined
+                ));
+                return;
+            }
+            app.controller.home().wait_until_tidy();
+        }
+    }
+}
+
+fn is_doubtful(app: &EditorApp) -> bool {
+    app.left_over.question_text().contains("could not be read")
+}
+
+const ON: Autosaving = Autosaving {
+    is_on: true,
+    every: Duration::from_secs(600),
+};
+
+fn writer() -> Box<AtomicProjectWriter> {
+    Box::new(AtomicProjectWriter::new())
+}

@@ -2,9 +2,9 @@
 //!
 //! Имя хранит папка, и сбрасывают её отдельно. Умеют это не все: многие сетевые и съёмные диски отвечают «так не умею», а Windows не даёт этого вовсе — там за переезд отвечает сама
 //! файловая система. Это не беда: остаётся верить сброшенному файлу, который по своему имени и читается. А настоящая ошибка диска — беда, и называется она так же.
+use crate::disk;
 use std::{
     fmt,
-    fs::{self, File},
     io::{self, ErrorKind},
     path::Path,
 };
@@ -35,7 +35,7 @@ pub fn is_unconfirmed(error: &io::Error) -> bool {
 /// Подтверждает, что файл, который лежит здесь сейчас, переживёт обрыв питания. Ошибка — подтверждения нет.
 pub fn reaches_the_disk(path: &Path) -> io::Result<()> {
     #[cfg(not(windows))]
-    let file = File::open(path)?;
+    let file = disk::File::open(path)?;
     // Без права писать Windows содержимого не сбросит.
     #[cfg(windows)]
     let file = File::options().write(true).open(path)?;
@@ -64,14 +64,14 @@ pub(super) fn folder_remembers(path: &Path) -> io::Result<()> {
 fn sync_folder(folder: &Path) -> io::Result<()> {
     #[cfg(any(test, feature = "test-support"))]
     faults::meet(folder)?;
-    fs::File::open(folder).and_then(|folder| folder.sync_all())
+    disk::File::open(folder).and_then(|folder| folder.sync_all())
 }
 
 #[cfg(not(unix))]
 fn sync_folder(folder: &Path) -> io::Result<()> {
     #[cfg(any(test, feature = "test-support"))]
     faults::meet(folder)?;
-    let _ = fs::exists(folder);
+    let _ = disk::exists(folder);
     Ok(())
 }
 

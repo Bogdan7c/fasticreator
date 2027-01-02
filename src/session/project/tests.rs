@@ -718,7 +718,9 @@ fn ending_one_project_does_not_remove_the_copy_of_the_next() {
     let copy = copy.unwrap().path().to_owned();
     // Весь проект лежит в своём файле, кроме счёта номеров: его в конце дописывают.
     let film = desk.file("film.fcreator");
+    let survivor = offered::Survivor::of(&copy);
     desk.act(SAVE_AS, json!({ "path": film })).unwrap();
+    survivor.is_still_there();
     desk.mark(2.0);
     desk.session.undo(desk.owner).unwrap();
     assert_eq!(desk.host.file_state(), FileState::Saved);

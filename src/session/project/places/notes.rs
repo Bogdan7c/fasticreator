@@ -4,9 +4,9 @@
 //! ([`destinations`](super::destinations)).
 use crate::terminal::say;
 use document::atomic_file::replace_private;
+use document::disk;
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
-    fs,
     io::ErrorKind,
     path::{Path, PathBuf},
 };
@@ -43,7 +43,7 @@ impl<Note> Notes<Note> {
             say(format_args!(
                 "A damaged note about a kept copy is forgotten: it will be asked about again"
             ));
-            if let Err(error) = fs::remove_file(path) {
+            if let Err(error) = disk::remove_file(path) {
                 say(format_args!("It stays: {error}"));
             }
         }
@@ -58,7 +58,7 @@ impl<Note> Notes<Note> {
 /// Читает записки, имена которых кончаются на `ending`. Папки нет — нет и записок, а не прочлась сама папка — она же и названа среди того, чего диск не отдал.
 pub(super) fn notes_in<Note: DeserializeOwned>(folder: &Path, ending: &str) -> Notes<Note> {
     let mut notes = Notes::default();
-    let entries = match fs::read_dir(folder) {
+    let entries = match disk::read_dir(folder) {
         Ok(entries) => entries,
         Err(error) if error.kind() == ErrorKind::NotFound => return notes,
         Err(_) => {
@@ -74,7 +74,7 @@ pub(super) fn notes_in<Note: DeserializeOwned>(folder: &Path, ending: &str) -> N
         if !path.to_str().is_some_and(|name| name.ends_with(ending)) {
             continue;
         }
-        match fs::read(&path) {
+        match disk::read(&path) {
             Ok(bytes) => match serde_json::from_slice(&bytes) {
                 Ok(note) => notes.known.push((path, note)),
                 Err(_) => notes.damaged.push(path),

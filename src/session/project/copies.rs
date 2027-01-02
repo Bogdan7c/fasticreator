@@ -25,9 +25,9 @@ use crate::{
     },
     terminal::say,
 };
+use document::disk;
 use kernel::{Host, Moment, ProjectTurn, Whole};
 use std::{
-    fs,
     io::{self, ErrorKind},
     path::{Path, PathBuf},
     sync::{Arc, OnceLock},
@@ -502,7 +502,7 @@ impl KeptCopy {
             return told(!self.work.cover_all(&in_file));
         }
         // Файл записала программа, которая отметок не ставит. Остаются часы, и врут они редко. Чего не узнать, того и не утверждают.
-        let written_at = |file: &Path| fs::metadata(file).ok()?.modified().ok();
+        let written_at = |file: &Path| disk::metadata(file).ok()?.modified().ok();
         told(
             written_at(former)
                 .is_some_and(|file| written_at(&self.path).is_some_and(|own| file > own)),

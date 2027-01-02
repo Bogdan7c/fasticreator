@@ -9,13 +9,13 @@ use super::{
     own_file::real_place,
     read::read_record,
 };
+use crate::disk::{self, Metadata};
 use serde::{
     Deserialize, Deserializer as _, Serialize,
     de::{Error as _, IgnoredAny, MapAccess, Visitor},
 };
 use std::{
     fmt,
-    fs::{File, Metadata},
     io::{BufReader, ErrorKind},
     ops::Range,
     path::{Path, PathBuf},
@@ -114,7 +114,7 @@ pub enum Unread {
 impl Head {
     /// Читает первые строки файла, сколько бы он ни весил.
     pub fn read(path: &Path) -> Result<Self, Unread> {
-        let file = File::open(path).map_err(|error| match error.kind() {
+        let file = disk::File::open(path).map_err(|error| match error.kind() {
             ErrorKind::NotFound => Unread::Gone,
             kind => Unread::Refused(kind),
         })?;

@@ -6,6 +6,7 @@
 //! Саму замену выполняет общий модуль [`crate::atomic_file`]: тот же способ использует
 //! файл настроек рабочего пространства. Здесь остаётся только язык ошибок файла проекта.
 
+use crate::disk;
 use std::cell::Cell;
 // Импортируем пути: исполнитель записи работает с путями, а не со строками.
 use std::io::{self, ErrorKind};
@@ -60,7 +61,7 @@ impl Over {
                 Lies::Gone => Err(not_written(path, ErrorKind::NotFound)),
             },
             // Ссылка в никуда тоже занимает имя.
-            Self::Nothing if path.symlink_metadata().is_ok() => Err(WriteError::PlaceTaken {
+            Self::Nothing if disk::symlink_metadata(path).is_ok() => Err(WriteError::PlaceTaken {
                 path: path.to_owned(),
             }),
             Self::Nothing => Ok(()),

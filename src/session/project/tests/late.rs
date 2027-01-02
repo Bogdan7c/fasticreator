@@ -101,8 +101,16 @@ fn a_new_copy_that_grew_old_while_it_was_written_is_withdrawn() {
         keeping.join().unwrap()
     });
     assert_eq!(kept.unwrap_err(), NotKept::Outdated);
-    let left: Vec<_> = fs::read_dir(&folder).unwrap().collect();
-    assert!(left.is_empty(), "{left:?}");
+    // Пока копию писали, записка о новом месте была ещё нужна. Её уберёт следующий запуск.
+    let left = || {
+        let left = fs::read_dir(&folder).unwrap();
+        let left = left.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+        left.collect::<Vec<_>>()
+    };
+    let is_note = |name: &String| name.ends_with(".saved-to");
+    assert!(left().iter().all(is_note), "{:?}", left());
+    desk.home.safe_places().untold(&[]);
+    assert!(left().is_empty(), "{:?}", left());
 }
 
 /// Более новая работа в безопасности, только если переживёт перезагрузку и если она того же проекта. Иначе старая копия нужна.

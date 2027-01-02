@@ -27,6 +27,7 @@ use super::tables::table_of;
 use super::text::text_presentation_of;
 use super::tracking::{FollowFile, follow_of, object_of};
 use super::{label::CopyLabel, marks::WorkMarks};
+use crate::disk;
 use crate::file_stamp::ContentMark;
 use crate::model::blend::BlendMode;
 use crate::model::copies::{Copies, ZoneNumber};
@@ -46,7 +47,6 @@ use crate::model::source_color::SourceColor;
 use crate::model::speech_fixes::SpeechFix;
 use crate::model::text::TextPresentation;
 use effect_catalog::Role;
-use std::fs;
 // Импортируем путь: причины отказа называют файл.
 use std::path::{Path, PathBuf};
 // Импортируем системное время: время сохранения берётся у файла.
@@ -146,7 +146,7 @@ pub fn load_document(path: &Path) -> Result<LoadedProject, LoadError> {
     } = decoded;
     // Время сохранения берём у самого файла.
     // Если метаданные недоступны, время остаётся неизвестным: выдумывать его нельзя.
-    let written_at = fs::metadata(path)
+    let written_at = disk::metadata(path)
         // Отсутствие метаданных не мешает открыть документ.
         .ok()
         // Из метаданных нужно именно время последнего изменения.
@@ -182,7 +182,7 @@ pub fn load_document(path: &Path) -> Result<LoadedProject, LoadError> {
 /// Отпечаток снят с тех же байтов, из которых собран документ: второе чтение застало бы уже другие.
 pub(super) fn read_record(path: &Path) -> Result<(Decoded, FilePrint), LoadError> {
     // Читаем файл целиком: разбор целого текста даёт точные позиции ошибок.
-    let bytes = fs::read(path)
+    let bytes = disk::read(path)
         // Причина отказа чтения остаётся типизированной: интерфейс сам подберёт слова.
         .map_err(|error| LoadError::Read {
             // Путь, по которому читали файл.
