@@ -18,6 +18,22 @@ struct Now {
     /// Программу убьют за миг до этого шага.
     dies_before: Option<Step>,
     is_dead: bool,
+    /// Файл, который подменят, пока диск подтверждает, что тот до него дошёл, и чем.
+    swaps: Option<(PathBuf, Vec<u8>)>,
+}
+
+/// Папка в памяти компьютера: перезагрузка её сотрёт.
+pub(super) const IN_MEMORY: &str = "memory";
+
+pub(super) fn is_in_memory(path: &Path) -> bool {
+    path.iter().any(|part| part == IN_MEMORY)
+}
+
+fn lives(folder: &Path) -> Lifetime {
+    match is_in_memory(folder) {
+        true => Lifetime::UntilRestart,
+        false => Lifetime::Lasting,
+    }
 }
 
 impl CopiesDisk {
@@ -28,7 +44,7 @@ impl CopiesDisk {
         let disk = Self::default();
         let own = folder.file("own");
         let more = has_more.then(|| folder.file(SHARED));
-        let places = SafePlaces::of(Some(own.clone()), more).that_live(Lifetime::Lasting);
+        let places = SafePlaces::of(Some(own.clone()), more).that_answer(lives);
         let (waiting, acting) = (disk.clone(), disk.clone());
         let patience = move || match waiting.is_held() {
             true => GIVES_UP_IN,
@@ -37,6 +53,9 @@ impl CopiesDisk {
         let clock = clock.clone();
         let places = places.searched_for(HELD_AT_MOST).at(move || clock.now());
         let places = places.on_disk(patience, move |step, path| {
+            if step == Step::Confirm {
+                acting.swaps(path);
+            }
             acting.comes_to(step, path.starts_with(&own))
         });
         (disk, places)
@@ -71,6 +90,22 @@ impl CopiesDisk {
             std::panic::resume_unwind(Box::new("программу убили"));
         }
         Ok(())
+    }
+
+    /// Пока диск отвечал, на месте файла оказалось другое.
+    fn swaps(&self, file: &Path) {
+        let mut now = self.0.0.lock().unwrap();
+        if let Some((_, theirs)) = now.swaps.take_if(|(planned, _)| planned == file) {
+            fs::write(file, theirs).unwrap();
+        }
+    }
+
+    /// Подменит `file`, когда диск попросят его подтвердить. `None` — не подменит ничего. Отвечает, успели ли подменить по прежней просьбе.
+    pub fn will_swap(&self, plan: Option<(PathBuf, Vec<u8>)>) -> bool {
+        let mut now = self.0.0.lock().unwrap();
+        let is_done = now.swaps.is_none();
+        now.swaps = plan;
+        is_done
     }
 
     fn becomes(&self, change: impl FnOnce(&mut Now)) {

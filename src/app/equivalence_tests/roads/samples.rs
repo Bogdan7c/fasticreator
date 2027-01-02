@@ -480,7 +480,10 @@ fn services() -> Vec<Act> {
         },
         Act {
             name: "voice.set_aside",
-            input: |_, scene| json!({ "file": leave_restored(&scene.out(VOICES), 1) }),
+            input: |_, scene| {
+                let file = leave_restored(&scene.out(VOICES), 1);
+                json!({ "file": file, "sign": sign_of(&file) })
+            },
             apart: NOT_GRANTED,
             ..PLAIN
         },

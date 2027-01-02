@@ -13,7 +13,11 @@ use crate::{
 };
 use egui::{Key, Modifiers};
 use egui_kittest::kittest::Queryable as _;
-use media_engine::recording::stand::{StandMicrophone, samples_in};
+use media_engine::recording::{
+    MicrophoneSign,
+    stand::{StandMicrophone, Sulk, Then, samples_in},
+};
+use media_engine::time::MediaTime;
 use std::{
     collections::BTreeSet,
     path::PathBuf,
@@ -30,6 +34,8 @@ pub(in crate::app) struct Talker {
     lead_in: usize,
     /// Номера всего сказанного.
     pub said: BTreeSet<usize>,
+    /// То из него, что он согласился потерять.
+    pub let_go: BTreeSet<usize>,
 }
 
 impl Talker {
@@ -42,6 +48,7 @@ impl Talker {
             stand,
             lead_in: countdown as usize * 1000,
             said: BTreeSet::new(),
+            let_go: BTreeSet::new(),
         }
     }
 
@@ -78,8 +85,7 @@ impl Drop for Talker {
     fn drop(&mut self) {
         // Повисшие потоки держали бы проверку до конца.
         self.stand.disk.change(|own| own.hangs = false);
-        self.stand.falls_silent(false);
-        self.stand.hangs_half_open(false);
+        self.stand.sulks(Sulk::Nowhere);
     }
 }
 
@@ -122,9 +128,9 @@ impl Stage {
     /// Человек нажал запись, и с тех пор окну не дали ни одного кадра.
     fn starts_unseen(&mut self) {
         // Нажатие рисует кадры: устройство открывается только после них.
-        self.talker.stand.falls_silent(true);
+        self.talker.stand.sulks(Sulk::Opening { is_heard: false });
         self.window.press(Modifiers::NONE, Key::R);
-        self.talker.stand.falls_silent(false);
+        self.talker.stand.sulks(Sulk::Nowhere);
         self.talker.is_heard();
     }
 
@@ -301,64 +307,140 @@ fn the_end_of_the_system_session_saves_the_voice_elsewhere() {
     stage.all_is_kept();
 }
 
-/// Система открыла микрофон и повисла на просьбе слушать. Запись кончается в срок, но знак горит, и второй рядом не начать: слушает ли устройство, не знает никто. Ответила система — знак гаснет.
+/// Система замолчала об устройстве: не открывает его или открыла и повисла на просьбе слушать. Запись кончается в срок. Слушает ли устройство, не знает никто, и знак говорит так и есть, а следующая
+/// запись идёт как обычно: система даёт открыть устройство ещё раз. Не даёт — сказано почему. Ответила о прежнем — знак гаснет.
 #[test]
-fn a_microphone_stuck_half_open_keeps_its_sign_on() {
-    let mut stage = Stage::new("voice-half-open", 0);
-    let app = stage.window.app();
-    app.change_settings(|own| own.voice.microphone_answers_within_seconds = 2);
-    stage.talker.stand.hangs_half_open(true);
-    stage.window.press(Modifiers::NONE, Key::R);
-    stage
-        .window
-        .wait_until("срока", |window| window.app().voice.is_none());
-    let notice = stage.window.app().state.last_notice.clone().unwrap();
-    assert!(notice.contains("does not answer"), "{notice}");
-    assert!(stage.window.app().is_microphone_open(), "знак погас");
-    stage.window.press(Modifiers::NONE, Key::R);
-    let app = stage.window.app();
-    assert!(
-        app.voice.is_none(),
-        "вторая запись рядом с открытым микрофоном"
-    );
-    assert_eq!(
-        app.state.last_notice.as_deref(),
-        Some(notices::MICROPHONE_STILL_CLOSES)
-    );
-    stage.talker.stand.hangs_half_open(false);
-    stage.window.wait_until("конца", |window| {
-        window.app().leaving_voices.is_empty()
-    });
-    assert!(!stage.window.app().is_microphone_open());
-    stage.starts_unseen();
-    assert!(stage.talker.says(1000));
-    stage.window.press(Modifiers::NONE, Key::R);
-    stage
-        .window
-        .wait_until("дубля", |window| !voices(window).is_empty());
-    stage.all_is_kept();
+fn a_microphone_that_does_not_answer_is_named_and_hinders_nobody() {
+    for how in [Sulk::Opening { is_heard: false }, Sulk::Starting] {
+        let mut stage = Stage::new("voice-device", 0);
+        let app = stage.window.app();
+        app.change_settings(|own| own.voice.microphone_answers_within_seconds = 2);
+        stage.talker.stand.sulks(how);
+        stage.window.press(Modifiers::NONE, Key::R);
+        stage
+            .window
+            .wait_until("срока", |window| window.app().voice.is_none());
+        let app = stage.window.app();
+        let notice = app.state.last_notice.clone().unwrap();
+        assert!(notice.contains("does not answer"), "{notice}");
+        assert_eq!(app.microphone(), MicrophoneSign::DoesNotAnswer, "{how:?}");
+        assert!(app.window_title().contains("Microphone does not answer"));
+        stage.talker.stand.answers_only_anew();
+        stage.window.press(Modifiers::NONE, Key::R);
+        stage.talker.is_heard();
+        assert_eq!(stage.window.app().microphone(), MicrophoneSign::On);
+        assert!(stage.talker.says(1000));
+        stage.window.press(Modifiers::NONE, Key::R);
+        stage
+            .window
+            .wait_until("дубля", |window| !voices(window).is_empty());
+        stage.all_is_kept();
+        stage.window.wait_until("конца второй", |window| {
+            window.app().leaving_voices.len() == 1
+        });
+        let app = stage.window.app();
+        assert_eq!(app.microphone(), MicrophoneSign::DoesNotAnswer);
+        stage.talker.stand.sulks(Sulk::Nowhere);
+        stage.window.wait_until("конца", |window| {
+            window.app().leaving_voices.is_empty()
+        });
+        assert_eq!(stage.window.app().microphone(), MicrophoneSign::Off);
+    }
 }
 
-/// Микрофон не отвечает. Об этом говорят, знак гаснет, и следующая запись идёт как обычно.
+/// Запись кончена и стоит на монтаже, а система устройства не отпускает. Пока не вышел срок, оно ещё закрывается, и вторую рядом не начать. Вышел — ждать больше нечего, а второго открытия система может
+/// и не дать: тогда причина названа.
 #[test]
-fn a_silent_microphone_is_named_and_the_next_recording_goes_on() {
-    let mut stage = Stage::new("voice-device", 0);
-    let app = stage.window.app();
-    app.change_settings(|own| own.voice.microphone_answers_within_seconds = 2);
-    stage.talker.stand.falls_silent(true);
-    stage.window.press(Modifiers::NONE, Key::R);
+fn a_microphone_that_never_lets_go_keeps_its_sign_but_not_the_words() {
+    let mut stage = Stage::new("voice-never", 0);
     stage
-        .window
-        .wait_until("срока", |window| window.app().voice.is_none());
-    let notice = stage.window.app().state.last_notice.clone().unwrap();
-    assert!(notice.contains("does not answer"), "{notice}");
-    assert!(!stage.window.app().is_microphone_open());
-    stage.talker.stand.falls_silent(false);
+        .talker
+        .stand
+        .waits_for_the_device(Duration::from_millis(1500));
+    stage.window.app().microphone = Box::new(stage.talker.stand.clone());
     stage.starts_unseen();
+    stage.talker.stand.sulks(Sulk::Closing);
     assert!(stage.talker.says(1000));
     stage.window.press(Modifiers::NONE, Key::R);
     stage
         .window
         .wait_until("дубля", |window| !voices(window).is_empty());
     stage.all_is_kept();
+    assert_eq!(stage.window.app().microphone(), MicrophoneSign::On);
+    stage.window.press(Modifiers::NONE, Key::R);
+    let app = stage.window.app();
+    assert!(app.voice.is_none(), "устройство ещё закрывается");
+    assert!(app.state.shows_notice(notices::MICROPHONE_STILL_CLOSES));
+    stage.window.wait_until("срока", |window| {
+        window.app().microphone() == MicrophoneSign::DoesNotAnswer
+    });
+    // Устройство одно, и прежнее его так и держит.
+    stage.talker.stand.answers_only_anew();
+    stage.window.press(Modifiers::NONE, Key::R);
+    stage.window.wait_until("отказа", |window| {
+        let app = window.app();
+        app.voice.is_none() && !app.state.shows_notice(notices::MICROPHONE_STILL_CLOSES)
+    });
+    let notice = stage.window.app().state.last_notice.clone().unwrap();
+    assert!(notice.contains("No microphone"), "{notice}");
+    assert_eq!(
+        stage.window.app().microphone(),
+        MicrophoneSign::DoesNotAnswer
+    );
+}
+
+/// Отсчёт лёг на диск, а на сказанном после него диск отказал. Дубля не вышло, есть только файл с отсчётом. Человеку называют и его, и то, чего в нём нет.
+#[test]
+fn words_lost_behind_a_saved_countdown_are_named() {
+    let mut stage = Stage::new("voice-behind-countdown", 1);
+    stage.starts_unseen();
+    assert!(stage.talker.says(900));
+    stage.window.wait_until("отсчёта на диске", |window| {
+        window.app().unsaved_voice() == Some(MediaTime::ZERO)
+    });
+    stage.talker.stand.disk.change(|own| {
+        own.bytes_left = Some(0);
+        own.then = Then::IsDead;
+    });
+    assert!(stage.talker.says(1500));
+    stage.window.wait_until("конца записи", |window| {
+        let app = window.app();
+        app.voice.is_none() && app.leaving_voices.is_empty()
+    });
+    let seen = stage.window.app().words_seen.join(" ");
+    for wanted in ["is kept in", "1.50 s of sound is lost"] {
+        assert!(seen.contains(wanted), "{wanted}: {seen}");
+    }
+    assert!(!seen.contains("Export"), "{seen}");
+}
+
+/// Под монтаж говорят, а кадр с концом отсчёта пришёл позже первого слова. Монтаж пускают с того места, где он был бы вовремя: сказанное до кадра не уходит за край клипа.
+#[test]
+fn a_late_frame_lets_the_montage_catch_up() {
+    for late in [150, 400] {
+        let mut stage = Stage::new("voice-late-montage", 0);
+        // Под этот голос и говорят.
+        stage.starts_unseen();
+        stage.talker.says(9000);
+        stage.window.press(Modifiers::NONE, Key::R);
+        stage.window.wait_until("первого дубля", |window| {
+            !voices(window).is_empty()
+        });
+        stage.starts_unseen();
+        stage.talker.says(1000);
+        std::thread::sleep(Duration::from_millis(late));
+        stage.window.harness.step();
+        stage.window.harness.step();
+        let app = stage.window.app();
+        assert!(app.state.player.is_playing(), "{late}: монтаж не пустили");
+        let at = app.state.player.playhead().as_secs_f64();
+        let wanted = late as f64 / 1000.0;
+        assert!(at >= wanted - 0.05, "{late}: играют с {at}");
+        stage.window.press(Modifiers::NONE, Key::R);
+        stage.window.wait_until("второго дубля", |window| {
+            let app = window.app();
+            app.voice.is_none() && app.leaving_voices.is_empty()
+        });
+        stage.all_is_kept();
+    }
 }

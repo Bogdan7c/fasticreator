@@ -112,6 +112,7 @@ impl Stock {
     }
 
     /// Сколько длится запись от первого отсчёта.
+    #[cfg(test)]
     pub(super) fn length(&self) -> u64 {
         self.lock().passed
     }

@@ -120,8 +120,8 @@ pub struct SavePoint {
     baseline: Arc<Project>,
     // Есть ли у документа файл: записан в этой сессии или прочитан из файла.
     written: bool,
-    /// Это спасённая работа: документ лежит в копии, и пока его не записали в файл, он не сохранён, с чем бы ни совпал.
-    is_rescued: bool,
+    /// Работы нет в своём файле, с чем бы документ ни совпал: её спасли копией и файла у неё ещё нет, или в файле теперь чужое, или его самого не стало. Пока её не записали, она не сохранена.
+    is_nowhere: bool,
     // Кэш сравнения: текущий документ отличается от эталона.
     dirty: bool,
     /// Сверен ли документ с файлом. Нет — признак выше стоит на всякий случай, и сверка ждёт своей очереди.
@@ -154,7 +154,7 @@ impl SavePoint {
             baseline: Arc::new(document.clone()),
             // Файла ещё нет: состояние «никогда не сохранялся».
             written: false,
-            is_rescued: false,
+            is_nowhere: false,
             // Правок ещё не было.
             dirty: false,
             is_compared: true,
@@ -177,7 +177,7 @@ impl SavePoint {
     /// значит «он сохранён».
     pub fn rescued(document: &Project) -> Self {
         Self {
-            is_rescued: true,
+            is_nowhere: true,
             dirty: true,
             ..Self::new(document)
         }
@@ -191,7 +191,7 @@ impl SavePoint {
             baseline: Arc::new(document.clone()),
             // Документ пришёл из файла: файл у него есть.
             written: true,
-            is_rescued: false,
+            is_nowhere: false,
             // Прочитанный документ совпадает с файлом по определению.
             dirty: false,
             is_compared: true,
@@ -318,6 +318,7 @@ impl SavePoint {
         self.saved_at = Some(written_at);
         // Прежний отказ больше не действует: запись удалась.
         self.failed = false;
+        self.is_nowhere = false;
         // Результат применён.
         true
     }
@@ -348,6 +349,24 @@ impl SavePoint {
         true
     }
 
+    /// На диске увидели, что в файле этой работы больше нет. «Сохранено» значит «лежит в файле сейчас», а не «когда-то записали», поэтому дальше она не сохранена, даже если её не правили.
+    /// Ответ — было ли это новостью.
+    pub(crate) const fn leaves_its_file(&mut self) -> bool {
+        let is_news = self.written && !self.is_nowhere;
+        if is_news {
+            self.is_nowhere = true;
+            (self.dirty, self.is_compared) = (true, true);
+        }
+        is_news
+    }
+
+    /// Чужую запись отменили: в файле снова лежит то, что в нём оставили. Отличается ли от этого документ, сверят, как после всякой записи.
+    pub(crate) fn returns_to_its_file(&mut self, document: &Project) {
+        if self.written && std::mem::take(&mut self.is_nowhere) {
+            self.refresh_knowing(document, None);
+        }
+    }
+
     // Пересчитываем признак «есть несохранённые изменения» после перехода документа.
     #[cfg(test)]
     pub(crate) fn refresh(&mut self, document: &Project) {
@@ -358,8 +377,8 @@ impl SavePoint {
     /// То же, но сверять документы здесь не станут: это обход. Ответ приносят готовым, а нет его или он о другом файле —
     /// документ пока считают несохранённым, и [`Self::waiting_to_compare`] попросит сверить.
     pub(super) fn refresh_knowing(&mut self, document: &Project, known: Option<&IsSaved>) {
-        if self.is_rescued && !self.written {
-            // Сверять не с чем: файла нет.
+        if self.is_nowhere {
+            // Сверять не с чем: в файле её нет.
             (self.dirty, self.is_compared) = (true, true);
             return;
         }
@@ -606,6 +625,27 @@ mod tests {
         assert!(point.complete_write(begin.ticket, SystemTime::UNIX_EPOCH, &current));
         // Документ новее записанного снимка: состояние остаётся «есть несохранённые изменения».
         assert_eq!(point.state(), SaveState::Dirty);
+    }
+
+    /// Файл подменили или удалили. Документ прежний, но сохранённым он больше не зовётся, сколько его ни правь и ни отменяй, пока его не запишут заново.
+    #[test]
+    fn work_that_left_its_file_is_not_saved() {
+        let document = empty_project();
+        let mut point = SavePoint::from_file(&document, None);
+        assert_eq!(point.state(), SaveState::Saved);
+        assert!(point.leaves_its_file() && !point.leaves_its_file());
+        assert_eq!(point.state(), SaveState::Dirty);
+        point.refresh(&document);
+        assert_eq!(point.state(), SaveState::Dirty, "отмена файла не вернёт");
+        point.returns_to_its_file(&document);
+        assert_eq!(point.state(), SaveState::Saved, "чужую запись отменили");
+        assert!(point.leaves_its_file());
+        assert!(point.begin_count(&document).is_none());
+        let begin = point.begin_write(&document, None);
+        assert!(point.complete_write(begin.ticket, SystemTime::UNIX_EPOCH, &document));
+        assert_eq!(point.state(), SaveState::Saved);
+        // А файла, которого и не было, не теряют.
+        assert!(!SavePoint::new(&document).leaves_its_file());
     }
 
     // Проверяем, что ответ прежней записи не трогает состояние текущей.

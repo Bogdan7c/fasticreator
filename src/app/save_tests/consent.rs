@@ -17,7 +17,7 @@ fn save_while_another_writes(path: &Path, theirs: &[u8]) -> (EditorApp, mpsc::Se
     let (proceed, permission) = mpsc::channel();
     let gated = GatedWriter {
         started,
-        proceed: permission,
+        proceed: permission.into(),
     };
     let mut app = app_with_files(None, Some(path.to_owned()), Box::new(gated));
     edit_document(&mut app, 1.0);

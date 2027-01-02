@@ -6,9 +6,13 @@
 //!
 //! Уходя, хозяин соседний файл убирает. Остаётся он только после падения и ничего не значит: следующий хозяин займёт его и уберёт
 //! за собой. Права у него те же, что у самого файла: кому можно открыть проект, тому можно увидеть и то, что он занят.
-use crate::{atomic_file, file_look};
+use crate::{
+    atomic_file,
+    disk::{self, File, Op, TryLockError},
+    file_look,
+};
 use std::{
-    fs::{self, File, OpenOptions, TryLockError},
+    fs::OpenOptions,
     io::{self, ErrorKind},
     path::{Path, PathBuf},
 };
@@ -124,7 +128,7 @@ impl Drop for FileLock {
             self.file = None;
         }
         // Не убралось — не беда: пустой файл никого не держит.
-        let _ = fs::remove_file(&self.path);
+        let _ = disk::remove_file(&self.path);
     }
 }
 
@@ -159,10 +163,10 @@ enum Whose {
 /// Открывает файл замка `path`, соседа файла `film`. `None` — его как раз убрали: пробуют снова.
 fn open(path: &Path, film: &Path) -> Result<Option<(File, Whose)>, NoLock> {
     let options = kept_in_place(OpenOptions::new().read(true).write(true));
-    match options.clone().create_new(true).open(path) {
+    match File::open_as(options.clone().create_new(true), Op::Create, path) {
         Ok(file) => {
             // Самого файла может ещё и не быть.
-            if let Ok(film) = fs::metadata(film) {
+            if let Ok(film) = disk::metadata(film) {
                 file_look::take_after(&file, &film);
             }
             return Ok(Some((file, Whose::Ours)));
@@ -172,10 +176,13 @@ fn open(path: &Path, film: &Path) -> Result<Option<(File, Whose)>, NoLock> {
         Err(error) => return Err(NoLock::Unavailable(error)),
     }
     let is_refused = |error: &io::Error| error.kind() == ErrorKind::PermissionDenied;
-    let opened = match options.open(path) {
-        Err(error) if is_refused(&error) => kept_in_place(OpenOptions::new().read(true))
-            .open(path)
-            .map(|file| (file, Whose::ReadOnly)),
+    let opened = match File::open_as(&options, Op::Read, path) {
+        Err(error) if is_refused(&error) => File::open_as(
+            &kept_in_place(OpenOptions::new().read(true)),
+            Op::Read,
+            path,
+        )
+        .map(|file| (file, Whose::ReadOnly)),
         opened => opened.map(|file| (file, Whose::Shared)),
     };
     match opened {
@@ -221,21 +228,22 @@ fn may_pass(why: &NoLock) -> bool {
 fn is_same_file(file: &File, path: &Path) -> bool {
     use std::os::unix::fs::MetadataExt as _;
     let place =
-        |known: io::Result<fs::Metadata>| known.ok().map(|known| (known.dev(), known.ino()));
+        |known: io::Result<std::fs::Metadata>| known.ok().map(|known| (known.dev(), known.ino()));
     let own = place(file.metadata());
-    own.is_some() && own == place(fs::metadata(path))
+    own.is_some() && own == place(disk::metadata(path))
 }
 
 /// Здесь открытый файл из-под имени не уводят: см. [`kept_in_place`].
 #[cfg(not(unix))]
 fn is_same_file(_: &File, path: &Path) -> bool {
-    path.exists()
+    disk::exists(path).unwrap_or(false)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_support::TempDir;
+    use std::fs;
 
     fn is_taken(path: &Path) -> bool {
         let is_told = FileLock::is_taken(path);

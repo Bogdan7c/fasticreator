@@ -7,7 +7,7 @@ use crate::{
         settings::{FrameSize, ProjectSettings},
     },
     project_file::{
-        AtomicProjectWriter, FilePrint, Over, ProjectWriter, load_document, save_document,
+        AtomicProjectWriter, FilePrint, Grounds, ProjectWriter, load_document, save_document,
     },
 };
 use crate::{
@@ -38,6 +38,7 @@ use std::{
 
 mod certain;
 mod copies;
+mod found_again;
 mod free;
 mod late;
 mod lines;
@@ -45,6 +46,7 @@ mod meanwhile;
 mod offered;
 mod opening;
 mod parting;
+mod proven;
 
 /// Дольше этого ничего здесь не ждут: проверка обязана упасть, а не зависнуть.
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -271,7 +273,12 @@ fn a_file_is_written_only_where_and_how_it_was_allowed() {
 struct AnotherWritesFirst(Mutex<Option<Vec<u8>>>);
 
 impl ProjectWriter for AnotherWritesFirst {
-    fn write(&self, path: &Path, bytes: &[u8], over: Over) -> Result<SystemTime, WriteError> {
+    fn write(
+        &self,
+        path: &Path,
+        bytes: &[u8],
+        over: Grounds<'_>,
+    ) -> Result<SystemTime, WriteError> {
         if let Some(theirs) = self.0.lock().unwrap().take() {
             std::fs::write(path, theirs).unwrap();
         }
@@ -682,7 +689,7 @@ fn a_copy_in_use_is_cleaned_away_later() {
     let copy = desk.home.safe_places().keep_calmly(work).unwrap();
     desk.home.is_kept_in(copy.clone(), turn);
     assert_eq!(Work::of(&desk.host, &desk.home).copies().len(), 1);
-    let busy = desk.home.take_turn(copy.file().real());
+    let busy = desk.home.occupies(copy.file().real());
     let film = desk.file("film.fcreator");
     desk.act(SAVE_AS, json!({ "path": film })).unwrap();
     desk.clean_up();
@@ -712,12 +719,14 @@ fn ending_one_project_does_not_remove_the_copy_of_the_next() {
     let copy = copy.unwrap().path().to_owned();
     // Весь проект лежит в своём файле, кроме счёта номеров: его в конце дописывают.
     let film = desk.file("film.fcreator");
+    let survivor = offered::Survivor::of(&copy);
     desk.act(SAVE_AS, json!({ "path": film })).unwrap();
+    survivor.is_still_there();
     desk.mark(2.0);
     desk.session.undo(desk.owner).unwrap();
     assert_eq!(desk.host.file_state(), FileState::Saved);
     // Файл занят, и счёт ждёт своей очереди. Тут и открывают копию.
-    let busy = Mutex::new(Some(desk.home.take_turn(&film)));
+    let busy = Mutex::new(Some(desk.home.occupies(&film)));
     let open_the_copy = || {
         if let Some(turn) = busy.lock().unwrap().take() {
             let next = desk.home.read(copy.clone()).unwrap();

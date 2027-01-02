@@ -7,7 +7,7 @@ use crate::{
     },
     editor::EditorAction,
     preferences::VoiceSettings,
-    session::services::media::fake::thrown,
+    session::services::media::fake::is_thrown_from,
 };
 use media_engine::recording::{LostSound, TakePart, leave_unfinished};
 use protocol::{JobState, MakeVariant, ObjectId, VariantId, window::VoiceRecordingEnd};
@@ -65,7 +65,7 @@ fn a_lost_microphone_is_shown_at_once_even_under_the_hand() {
     let mut booth = Booth::new();
     let (opened, started) = booth.roll();
     booth.speak(1.0, 0.5);
-    assert!(booth.window.app().state.microphone_is_open);
+    assert!(booth.window.app().state.microphone.is_lit());
     // Рука держит мышь в стороне от всего: жест живёт, пока кнопка нажата.
     let aside = egui::Pos2::new(2.0, 2.0);
     booth.window.harness.hover_at(aside);
@@ -78,7 +78,7 @@ fn a_lost_microphone_is_shown_at_once_even_under_the_hand() {
     booth.microphone.state().phase = RecordingPhase::Finished(take);
     booth.window.settle();
     assert_eq!(booth.stage(), Some(VoiceStage::Saving));
-    assert!(!booth.window.app().state.microphone_is_open);
+    assert!(!booth.window.app().state.microphone.is_lit());
     assert!(!booth.window.app().state.player.is_playing());
     assert!(
         booth.voices().is_empty(),
@@ -102,14 +102,14 @@ fn a_take_the_disk_holds_lands_later_where_it_was_said() {
     booth.window.settle();
     assert_eq!(booth.stage(), None);
     assert_eq!(booth.notice(), notices::RECORDING_STILL_SAVED);
-    assert!(booth.window.app().state.microphone_is_open);
+    assert!(booth.window.app().state.microphone.is_lit());
     // Вторую рядом с ним не начинают.
     booth.key(Key::R);
     assert_eq!(booth.stage(), None);
     assert_eq!(booth.notice(), notices::MICROPHONE_STILL_CLOSES);
     booth.microphone.state().holds_on = false;
     booth.window.harness.step();
-    assert!(!booth.window.app().state.microphone_is_open);
+    assert!(!booth.window.app().state.microphone.is_lit());
 
     let take = booth.take(opened, started - opened + 1.0);
     booth.microphone.state().phase = RecordingPhase::Finished(take);
@@ -178,14 +178,14 @@ fn a_cancelled_recording_is_seen_until_the_device_lets_go() {
         assert_eq!(booth.stage(), None);
         assert_eq!(booth.notice(), notices::RECORDING_CANCELLED);
         booth.window.harness.step();
-        assert!(booth.window.app().state.microphone_is_open);
+        assert!(booth.window.app().state.microphone.is_lit());
         booth.key(Key::R);
         assert_eq!(booth.stage(), None, "вторая запись рядом с первой");
         assert_eq!(booth.notice(), notices::MICROPHONE_STILL_CLOSES);
         assert!(!booth.file().exists(), "файл отменённой остался");
         booth.microphone.state().holds_on = false;
         booth.window.harness.step();
-        assert!(!booth.window.app().state.microphone_is_open);
+        assert!(!booth.window.app().state.microphone.is_lit());
         assert!(booth.window.app().leaving_voices.is_empty());
         booth.record(0.0, 1.0);
         assert_eq!(booth.voices().len(), 1);
@@ -249,7 +249,7 @@ fn an_unwanted_recording_goes_to_the_trash_after_a_second_question() {
     }
     booth
         .window
-        .wait_until("корзины", |_| thrown(&path).exists());
+        .wait_until("корзины", |_| is_thrown_from(path.parent().unwrap()));
     assert!(!path.exists());
     booth.window.wait_until("ответа", |window| {
         window.app().state.last_notice.as_deref() == Some(notices::VOICE_IN_TRASH)
@@ -302,7 +302,7 @@ fn a_recording_that_was_never_shown_is_not_removed() {
     booth.window.click("Move to trash");
     booth.window.wait_until("нового вопроса", is_asked);
     booth.window.settle();
-    assert!(path.exists() && !thrown(&path).exists());
+    assert!(path.exists() && !is_thrown_from(path.parent().unwrap()));
     booth.window.harness.get_by_label_contains("0:07");
     // А эту он видел.
     booth.window.click(notices::DISCARD_VOICES);
@@ -310,7 +310,7 @@ fn a_recording_that_was_never_shown_is_not_removed() {
     booth.window.click("Move to trash");
     booth
         .window
-        .wait_until("корзины", |_| thrown(&path).exists());
+        .wait_until("корзины", |_| is_thrown_from(path.parent().unwrap()));
 }
 
 /// Пока человек читал вопрос, нашлась ещё одна. Вопрос под рукой не растёт, ответ относится к прочитанному, а о новой спрашивают следом.

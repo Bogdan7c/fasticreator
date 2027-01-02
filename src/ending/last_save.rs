@@ -10,8 +10,8 @@ use crate::{
     project_file::AtomicProjectWriter,
     refusal_words::not_kept_text,
     session::project::{
-        Destination, LOOKS_EVERY, Lost, NotSafe, NotWritten, PLACE_ANSWERS_WITHIN, ProjectHome,
-        SafePlaces, Work, has_nothing_to_lose, in_time, within,
+        Destination, LOOKS_EVERY, Lost, NotKept, NotSafe, NotWritten, PLACE_ANSWERS_WITHIN,
+        ProjectHome, SafePlaces, Work, has_nothing_to_lose, in_time, within,
     },
     terminal::say,
 };
@@ -178,6 +178,17 @@ impl LastSave {
         };
         let (host, home) = (self.host.clone(), self.home.clone());
         if has_nothing_to_lose(self.host.file_state()) {
+            // «Сохранено» — это о файле, а не о памяти: пока проект был открыт, его могли подменить и удалить.
+            let (seen_by, kept_by) = (home.clone(), host.clone());
+            let about = host.project_turn();
+            let seen = in_time(&is_over, move || {
+                seen_by.looks_into_its_file(&kept_by, about)
+            });
+            if seen.is_none() {
+                home.has_left_its_file(&host, about);
+            }
+        }
+        if has_nothing_to_lose(self.host.file_state()) {
             if may_write {
                 // Работа человека в файле; остаться мог один счёт номеров, и без него ничего не пропадёт.
                 let _ = in_time(&is_over, move || count(&host, &home));
@@ -200,7 +211,7 @@ impl LastSave {
             time.without_the_disk(|| saving.prepare());
         }
         let written = in_time(&is_over, move || {
-            let stored = saving.carry_out(&host, home.writer());
+            let stored = saving.carry_out(&host, &*home.writer());
             stored.map_err(NotWritten::from)
         });
         match written {
@@ -215,6 +226,7 @@ impl LastSave {
         let (why, copy) = match why {
             NotSafe::Nowhere(why) => (why, None),
             NotSafe::UntilRestart { copy, why } => (why, Some(copy.clone())),
+            NotSafe::OnlyByHand { copy } => (&NotKept::NoPlace, Some(copy.clone())),
         };
         let lost = Lost {
             project: work.name().to_owned(),

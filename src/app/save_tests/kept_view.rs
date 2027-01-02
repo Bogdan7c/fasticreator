@@ -47,6 +47,7 @@ fn preview_quality_is_kept_by_the_file_and_is_not_an_edit() {
     assert!(!app.controller.save_in_progress());
 
     app.apply_file_choice(FileMenuChoice::New);
+    wait_for_save(&mut app);
     assert_eq!(
         app.controller.view().preview_quality(),
         PreviewQuality::Full

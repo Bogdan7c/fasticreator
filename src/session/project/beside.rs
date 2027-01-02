@@ -15,6 +15,7 @@ use crate::{
         place::{Documents, Evidence, Hold, Homestead, Neighbour, NoDocuments},
     },
 };
+use document::disk;
 use document::{
     file_lock::{FileLock, NoLock},
     file_stamp::FileStamp,
@@ -110,7 +111,7 @@ fn home_of(own: &OwnPlace) -> &Path {
 /// Файлы проектов, у которых папка с физикой та же самая, что и у нашего.
 fn neighbour_files(own: &OwnPlace) -> io::Result<Vec<PathBuf>> {
     let ours = folder_beside(&own.path);
-    let files = std::fs::read_dir(home_of(own))?.map(|entry| Ok(entry?.path()));
+    let files = disk::read_dir(home_of(own))?.map(|entry| Ok(entry?.path()));
     let mut files = files.collect::<io::Result<Vec<_>>>()?;
     files.retain(|path| {
         is_project_name(path) && folder_beside(path) == ours && !own.file.is_at(path)

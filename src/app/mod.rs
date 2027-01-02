@@ -207,6 +207,7 @@ mod voice_actions;
 mod voice_cleaning;
 mod voice_recording;
 mod voice_takes;
+mod voice_trouble;
 mod waking;
 // Общий маршрут кнопок, shortcut-ов и context menu к существующим владельцам состояния.
 mod cache_desk;
@@ -254,8 +255,8 @@ use crate::session::{
     EnginePorts, Keeper,
     door::{DoorDesk, OwnerIs},
     project::{
-        Beside, Errands, KeptCopy, Leaving, Next, ProjectActions, ProjectHome, Replacement,
-        SafePlaces, SaveEvent, UnsavedChoice,
+        Beside, BesideItsFile, Errands, KeptCopy, Leaving, Next, NotSafe, ProjectActions,
+        ProjectHome, Replacement, SafePlaces, SaveEvent, UnsavedChoice,
     },
     screen::ScreenPort,
     services::ahead::Ahead,
@@ -276,6 +277,8 @@ pub struct EditorApp {
     close: close::CloseState,
     /// Окно собирались закрыть, но то, чего ждали, сорвалось. Цикл событий об этом ещё не знает.
     closing_is_called_off: bool,
+    /// Беды записи голоса, слов о которых человек ещё не видел.
+    unseen_trouble: voice_trouble::UnseenTrouble,
     /// Последняя запись, если закроет окно система.
     last_work: ending::LastWork,
     /// Что осталось с прошлых запусков: о копиях и о пропавшем человеку ещё не сказали.
@@ -283,7 +286,7 @@ pub struct EditorApp {
     /// Записи голоса, которые остались недописанными.
     unfinished_voices: unfinished_voices::UnfinishedVoices,
     /// Система просит закончить, а работу не положить никуда: что с ней делать, решает человек.
-    homeless: Option<crate::ending::NotSafe>,
+    homeless: Option<notices::HoldsTheWindow>,
     /// Версия всей работы, при которой об этом спросили впервые.
     homeless_asked_at: Option<u64>,
     /// Проигрыватель проверок: тест двигает его часы временем кадра.
@@ -325,6 +328,9 @@ pub struct EditorApp {
     voice_lost: media_engine::recording::LostSound,
     /// Чем кончилась прошлая запись голоса в этом проекте: об этом спрашивает программа, которая её начала.
     voice_end: Option<protocol::window::VoiceRecordingEnd>,
+    /// Сообщения, которые дошли до экрана: чего в кадре не было, того человек не видел.
+    #[cfg(test)]
+    words_seen: Vec<String>,
     /// Движение, которое сейчас ведут рукой.
     hand: record_desk::Hand,
     #[cfg(test)]
@@ -708,7 +714,7 @@ impl EditorApp {
         let save = SaveFlow::new(
             &host,
             &home,
-            Box::new(AtomicProjectWriter::new()),
+            Arc::new(AtomicProjectWriter::new()),
             Box::new(SystemFilePicker::default()),
             Arc::new(move || waker.wake()),
         )?;
@@ -749,6 +755,7 @@ impl EditorApp {
             keeper: None,
             close: close::CloseState::Open,
             closing_is_called_off: false,
+            unseen_trouble: Default::default(),
             last_work: ending::LastWork::of(
                 controller.host().clone(),
                 controller.home().clone(),
@@ -801,6 +808,8 @@ impl EditorApp {
             take_turns: voice_takes::TakeTurns::default(),
             voice_lost: Default::default(),
             voice_end: None,
+            #[cfg(test)]
+            words_seen: Vec::new(),
             hand: record_desk::Hand::default(),
             #[cfg(test)]
             fake_microphone: services.fake_microphone,
@@ -937,7 +946,7 @@ impl EditorApp {
                 lost: Vec::new(),
                 seen: None,
                 marks: Default::default(),
-                is_older_than_its_file: false,
+                beside_its_file: crate::session::project::BesideItsFile::Newest,
                 untied: Vec::new(),
                 physics_left_at: Vec::new(),
             })),
@@ -953,7 +962,12 @@ impl EditorApp {
             Next::File(file) => file.lost.clone(),
             Next::New(_) => Vec::new(),
         };
-        self.controller.replace_project(next, leaving.into())?;
+        let mut leaving = leaving.into();
+        // Где прежняя работа, человек должен знать, кто бы ни просил сменить проект. Скажут ему об этом, когда копию сверят уже после смены.
+        self.save.is_about_to_leave(&mut leaving);
+        self.controller
+            .replace_project(next, leaving)
+            .inspect_err(|_| self.save.has_not_left())?;
         self.set_voices_of_the_former_project_aside();
         self.save.is_settled(&self.controller, lost);
         // Всё, что человек выбрал и открыл, было в прежнем проекте.
@@ -1045,6 +1059,8 @@ impl EditorApp {
         // Заменяем поток целиком: выбор файла и исполнитель записи приходят из теста. Сам он не сохраняет, пока не попросят.
         let (host, home) = (self.controller.host(), self.controller.home());
         let waker = self.controller.waker();
+        let writer: Arc<dyn ProjectWriter> = Arc::from(writer);
+        home.writes_with(writer.clone());
         let wake = Arc::new(move || waker.wake());
         self.save = SaveFlow::new(host, home, writer, picker, wake).unwrap();
         self.change_settings(|own| own.autosave = false);
@@ -1206,7 +1222,9 @@ impl EditorApp {
         self.follow_kept_physics();
         self.forget_drafts(ui.ctx());
         // Собираем панели по плану компоновки: их размеры и видимость задаёт пользователь.
+        let painted = self.state.last_notice.clone();
         layout::show_panels(self, ui);
+        self.follow_voice_trouble(painted.as_deref(), ui.ctx());
         self.refuse_unreadable_program();
         self.follow_mask_wish();
         self.catch_up_scopes(ui.ctx());
@@ -1259,6 +1277,12 @@ impl EditorApp {
         self.send_off_hand_wishes(ui.ctx());
         // Запись могла начаться прямо сейчас: применяем её последствия в этом же кадре.
         self.flush_save_events();
+        #[cfg(test)]
+        if let Some(words) = &self.state.last_notice
+            && self.words_seen.last() != Some(words)
+        {
+            self.words_seen.push(words.clone());
+        }
         if let Some(left) = self.state.fade_notice(frame_time) {
             ui.ctx().request_repaint_after(left);
         }
@@ -1527,15 +1551,6 @@ impl EditorApp {
 
     /// Отказать может только замена проекта: тогда в окне всё по-прежнему.
     fn apply_save_event(&mut self, event: SaveEvent) -> Result<(), Refusal> {
-        let kept = event.kept_copy().map(std::path::Path::to_owned);
-        self.carry_out_save_event(event)?;
-        // Открыт уже другой проект, а где прежняя работа, человек должен знать, кто бы об этом ни просил.
-        kept.map_or(Ok(()), |copy| {
-            self.carry_out_save_event(SaveEvent::VersionKept { copy })
-        })
-    }
-
-    fn carry_out_save_event(&mut self, event: SaveEvent) -> Result<(), Refusal> {
         // Текст готовим до переноса полей: он зависит от пути и числа недоступных источников.
         let text = notices::save_event_text(&event);
         if let SaveEvent::OpenFailed { path, .. } = &event {
@@ -1546,13 +1561,13 @@ impl EditorApp {
             // Прочитанный файл заменяет документ: он уже проверен целиком.
             SaveEvent::ProjectOpened { file, leaving } => {
                 let opened_from = file.path.clone();
-                let is_older_than_its_file = file.is_older_than_its_file;
+                let beside_its_file = file.beside_its_file;
                 let untied = file.untied.clone();
                 self.replace_project(Next::File(file), leaving)?;
                 let rescued = self.controller.home().rescued_from();
                 let former = rescued.as_ref().and_then(KeptCopy::former);
                 let mut name = picker::project_name_from_path(former.unwrap_or(&opened_from));
-                if is_older_than_its_file {
+                if beside_its_file != BesideItsFile::Newest {
                     // Под этим именем лежит работа поновее: предложить его под сохранение — предложить её затереть.
                     name = notices::rescued_name(&name);
                 }
@@ -1575,9 +1590,10 @@ impl EditorApp {
                     Some(FileTrouble::LockUnreadable) => Some(notices::LOCK_UNREADABLE_TITLE),
                     Some(FileTrouble::ChangedOutside { .. }) | None => None,
                 };
-                let rescued = rescued.map(|_| match is_older_than_its_file {
-                    true => notices::RESCUED_IS_OLDER_HINT,
-                    false => notices::RESCUED_HINT,
+                let rescued = rescued.map(|_| match beside_its_file {
+                    BesideItsFile::Newest => notices::RESCUED_HINT,
+                    BesideItsFile::Older => notices::RESCUED_IS_OLDER_HINT,
+                    BesideItsFile::Unknown => notices::RESCUED_MAY_BE_OLDER_HINT,
                 });
                 let news = elsewhere.into_iter().chain(rescued).map(str::to_owned);
                 let losses = news.chain(fonts).chain(effects).chain(untied);
@@ -1615,6 +1631,20 @@ impl EditorApp {
                     // Путь бывает длиннее самой полосы.
                     let path = copy.display().to_string();
                     self.state.notify_with(text, path);
+                }
+                return Ok(());
+            }
+            // Закрыть окно не даёт диск: что делать, решает человек, и слова об этом — в вопросе.
+            SaveEvent::DiskHoldsTheWindow { path, kept } => {
+                self.homeless = Some(notices::HoldsTheWindow::silent(path, kept));
+                self.homeless_asked_at = None;
+            }
+            SaveEvent::DiskIsSilent {
+                kept: Ok(copy) | Err(NotSafe::OnlyByHand { copy }),
+                ..
+            } => {
+                if let Some(text) = text {
+                    self.state.notify_with(text, copy.display().to_string());
                 }
                 return Ok(());
             }

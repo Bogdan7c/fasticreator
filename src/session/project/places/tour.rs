@@ -5,9 +5,10 @@ use super::{
     FILE_EXTENSION, Kind, Place, SafePlaces, UNSAVED, folders::folders_in, old_note::NOTE,
 };
 use crate::{session::project::names::is_project_name, terminal::say};
+use document::disk;
 use std::{
     collections::BTreeSet,
-    fs, io,
+    io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
 };
@@ -37,20 +38,25 @@ impl SafePlaces {
             arrives,
             looks,
         });
-        for place in first {
-            tour.send(place);
+        // Объявляют сразу все: первое могло бы ответить раньше, чем дошли до второго, и показаться последним.
+        let first: Vec<_> = first
+            .into_iter()
+            .map(|place| ((tour.arrives)(&place), place))
+            .collect();
+        for (ticket, place) in first {
+            tour.send(place, ticket);
         }
     }
 }
 
 impl<Arrives, Looks> Tour<Arrives, Looks> {
-    fn send<Ticket>(self: &Arc<Self>, place: Place)
+    fn send<Ticket>(self: &Arc<Self>, place: Place, ticket: Ticket)
     where
         Ticket: Send + 'static,
         Arrives: Fn(&Place) -> Ticket + Send + Sync + 'static,
         Looks: Fn(&Place, Ticket) + Send + Sync + 'static,
     {
-        let (ticket, tour) = ((self.arrives)(&place), self.clone());
+        let tour = self.clone();
         #[cfg(test)]
         let busy = self.places.tidying.begin();
         let looking = std::thread::Builder::new()
@@ -59,9 +65,11 @@ impl<Arrives, Looks> Tour<Arrives, Looks> {
                 #[cfg(test)]
                 let _busy = busy;
                 if place.kind != Kind::BesideProject && place.is_trusted().unwrap_or(false) {
-                    for folder in folders_in(&place.folder).known {
+                    for (_, folder) in folders_in(&place.folder).known {
                         if tour.is_new(&folder) {
-                            tour.send(tour.places.beside(&folder));
+                            let place = tour.places.beside(&folder);
+                            let ticket = (tour.arrives)(&place);
+                            tour.send(place, ticket);
                         }
                     }
                 }
@@ -85,7 +93,7 @@ impl Place {
             return Ok(BTreeSet::new());
         }
         let mut names = BTreeSet::new();
-        for entry in fs::read_dir(&self.folder)? {
+        for entry in disk::read_dir(&self.folder)? {
             // Имя, которого не записать текстом, дали не мы.
             names.extend(entry?.file_name().into_string().ok());
         }
@@ -103,9 +111,11 @@ impl Place {
             name.strip_suffix(NOTE)
         });
         let is_ours = self.kind != Kind::BesideProject;
+        // Так macOS называет служебного соседа файла на чужом диске.
+        const BESIDE_ON_MAC: &str = "._";
         let named = names.iter().map(String::as_str).filter(move |name| {
-            let is_visible = !name.starts_with('.') && is_project_name(Path::new(name));
-            is_visible && (is_ours || is_named_as_copy(name))
+            let is_project = !name.starts_with(BESIDE_ON_MAC) && is_project_name(Path::new(name));
+            is_project && (is_ours || is_named_as_copy(name))
         });
         let all: BTreeSet<_> = noted.chain(named).collect();
         all.into_iter().map(|name| self.folder.join(name))

@@ -34,7 +34,7 @@ impl ProjectWriter for Falling {
         &self,
         path: &Path,
         bytes: &[u8],
-        over: Over,
+        over: Grounds<'_>,
     ) -> Result<SystemTime, crate::project_file::WriteError> {
         if self.0.load(Ordering::Acquire) {
             resume_unwind(Box::new("пишущий упал"));

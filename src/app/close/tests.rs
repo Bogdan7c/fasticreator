@@ -62,10 +62,11 @@ fn sounds_in(film: &Path) -> usize {
 #[test]
 fn a_minimized_window_closes_without_a_single_frame() {
     let folder = TempDir::new("close-unseen");
-    let (mut window, film, _) = opened(&folder);
+    let (mut window, film, calls) = opened(&folder);
     let app = window.app();
-    // Терять нечего: окно закрывается в ответ на саму просьбу.
-    assert_eq!(app.close_is_asked(), Closing::Done);
+    // Терять нечего, но верят не себе, а файлу: в него заглядывают, и окно закрывается, как только диск ответил.
+    assert_eq!(app.close_is_asked(), Closing::Underway);
+    closes_unseen(app, &calls);
     assert_eq!(app.close_is_asked(), Closing::Done, "просьба повторилась");
 
     // Правку автосохранение допишет, и человека для этого звать незачем.
@@ -198,8 +199,9 @@ fn a_work_that_fails_calls_the_closing_off() {
     window.settle();
     let told = window.app().state.last_notice.clone().unwrap();
     assert!(told.contains("ubtitles"), "{told}");
-    // Терять больше нечего.
-    assert_eq!(window.app().close_is_asked(), Closing::Done);
+    // Терять больше нечего: заглянут в файл и закроют.
+    assert_eq!(window.app().close_is_asked(), Closing::Underway);
+    closes_unseen(window.app(), &calls);
 }
 
 /// Держит окно только то, что оборванным пропало бы целиком. Расшифровка, скачивание и кадры впрок кладут готовое на диск по частям и в другой раз продолжают.

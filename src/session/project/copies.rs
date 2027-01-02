@@ -13,20 +13,21 @@
 use super::{
     ProjectHome,
     home::{Reached, Taken},
-    places::{Lifetime, OldNote, SafePlaces, UnreadNote},
+    places::{OldNote, SafePlaces, UnreadNote},
+    proof::Claim,
     queue::{NewestSafe, SnapshotNumber},
-    tidying::Confirmed,
 };
 use crate::{
     project_file::{
-        AtomicProjectWriter, Consent, DEFAULT_FILE_NAME, FilePrint, Head, LoadedProject, Locks,
-        NotStored, OwnFile, PreparedCopy, ProjectRecord, Removal, Unread, WorkMarks, WriteError,
+        AtomicProjectWriter, Consent, CopyLabel, DEFAULT_FILE_NAME, FilePrint, Head, LoadedProject,
+        Locks, NotStored, OwnFile, PreparedCopy, ProjectRecord, Removal, Unread, WorkMark,
+        WorkMarks, WriteError, load_document, real_place,
     },
     terminal::say,
 };
+use document::disk;
 use kernel::{Host, Moment, ProjectTurn, Whole};
 use std::{
-    fs,
     io::{self, ErrorKind},
     path::{Path, PathBuf},
     sync::{Arc, OnceLock},
@@ -176,12 +177,12 @@ impl Work {
 
     /// Она лежит в этой копии, и перезагрузку та переживёт. Впервые ли: нет — значит, лежит она в надёжном месте уже или лежит и более новая, и ещё одна копия ни к чему.
     pub(super) fn is_safe_in(&self, copy: &KeptCopy) -> bool {
-        let confirmed = Confirmed::in_copy(self.turn, copy, Lifetime::Lasting);
-        self.newest_safe.reach(self.number, confirmed)
+        self.newest_safe
+            .reach(self.number, Claim::in_copy(self.turn, copy))
     }
 
     /// Где лежит самая новая работа этого проекта. Там ли она до сих пор, надо ещё спросить.
-    pub(super) fn newest(&self) -> Option<Confirmed> {
+    pub(super) fn newest(&self) -> Option<Claim> {
         self.newest_safe.place()
     }
 
@@ -198,7 +199,7 @@ impl Work {
     /// Она и сейчас там, и беречь эту незачем. Спрашивает диск: стёрли ту — и эта снова последнее, что есть.
     pub(super) fn is_needless(&self, places: &SafePlaces) -> bool {
         let newest = self.newest().filter(|_| self.is_outdated());
-        newest.is_some_and(|newest| newest.still_holds(&self.marks, places))
+        newest.is_some_and(|newest| newest.holds(&self.marks, places))
     }
 
     pub(super) fn former(&self) -> Option<&Path> {
@@ -253,6 +254,8 @@ pub(super) struct Identity {
     pub former: Option<PathBuf>,
     /// Вся работа, которая в ней есть. Собственное место у неё есть всегда.
     pub work: WorkMarks,
+    /// Отметки её не разобрались, и место работы названо по содержимому. Сохраняли её где-нибудь или отказались от неё, уже не узнать.
+    pub is_unmarked: bool,
     /// Ответ, который прежняя сборка записала рядом с копией.
     pub former_answer: Option<FormerAnswer>,
 }
@@ -268,6 +271,8 @@ pub(super) enum FormerAnswer {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Contents {
     Copy(Identity),
+    /// Копия, но сказано в ней о другом месте: папку переименовали или перенесли вместе с нею, переложили руками, или знак в ней испортился. Прятать такую нельзя, а убирать за человеком — тоже.
+    Moved(Identity),
     /// Ничего, или обычный проект: место человека, и убирать здесь нечего.
     NotACopy,
     /// Файл есть, а что в нём, не узнать: он закрыт, испорчен или не читается записка о нём. Копий здесь нет — так об этом не говорят.
@@ -283,16 +288,28 @@ impl Contents {
             Err(Unread::Gone | Unread::Blank) => return Self::NotACopy,
             Err(Unread::Refused(_) | Unread::Damaged) => return Self::Unknown,
         };
-        if let Some(label) = head.label_at(path) {
-            if head.marks.own().is_none() {
-                // Копия, а какая работа в ней лежит, не сказано: такой мы не клали.
+        if let Some(label) = head.label() {
+            let is_here = label.is_at(&real_place(path));
+            let former = label.clone().into_former();
+            let is_unmarked = head.marks.own().is_none();
+            // Копия, а отметки её не разобрались. Сама работа при этом может быть и цела.
+            let work = match is_unmarked {
+                false => Some(head.marks),
+                true => work_by_its_content(path),
+            };
+            let Some(work) = work else {
                 return Self::Unknown;
-            }
-            return Self::Copy(Identity {
-                former: label.clone().into_former(),
-                work: head.marks,
+            };
+            let known = Identity {
+                former,
+                work,
+                is_unmarked,
                 former_answer: None,
-            });
+            };
+            return match is_here {
+                true => Self::Copy(known),
+                false => Self::Moved(known),
+            };
         }
         match OldNote::beside_of(path) {
             Ok(Some(note)) => Self::Copy(note.into()),
@@ -302,12 +319,23 @@ impl Contents {
     }
 }
 
+/// Работа копии, об отметках которой ничего не известно: место её называет само содержимое. Ни с чем, кроме неё самой и того, что из неё открыли и сохранили, она не совпадёт, и лишней её не
+/// сочтут. `None` — не читается и сам проект.
+fn work_by_its_content(path: &Path) -> Option<WorkMarks> {
+    let loaded = load_document(path).ok()?;
+    Some(unmarked(loaded.print))
+}
+
+fn unmarked(print: FilePrint) -> WorkMarks {
+    WorkMarks::none().continued(WorkMark::of_unmarked(print))
+}
+
 impl Identity {
     /// Для того, кто копию ищет, чтобы убрать или открыть: неизвестное для него — не копия.
     pub fn of(path: &Path) -> Option<Self> {
         match Contents::at(path) {
             Contents::Copy(known) => Some(known),
-            Contents::NotACopy | Contents::Unknown => None,
+            Contents::Moved(_) | Contents::NotACopy | Contents::Unknown => None,
         }
     }
 }
@@ -322,8 +350,20 @@ impl From<OldNote> for Identity {
             },
             former: note.former,
             work: note.marks,
+            is_unmarked: false,
         }
     }
+}
+
+/// Какой работа копии приходится той, что лежит в файле её проекта.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BesideItsFile {
+    /// Новее неё там ничего нет.
+    Newest,
+    /// В файле есть то, чего нет в ней.
+    Older,
+    /// Файл не ответил: новее ли он, неизвестно.
+    Unknown,
 }
 
 /// Копия, которую мы оставили или открыли проектом. Записали её один раз, и другой работы в ней уже не бывает.
@@ -357,11 +397,21 @@ enum Whose {
 }
 
 impl KeptCopy {
-    /// `None` — по этому пути лежит обычный проект. `file` и `loaded` — то, что там только что прочли.
-    pub(super) fn opened(path: &Path, file: &Arc<OwnFile>, loaded: &LoadedProject) -> Option<Self> {
+    /// `None` — по этому пути лежит обычный проект. `file` и `loaded` — то, что там только что прочли. `offered` — работа, которую редактор здесь предложил: тогда это копия, даже если сказано в ней
+    /// о другом месте. Сам человек открыл такую из своей папки — это его проект.
+    pub(super) fn opened(
+        path: &Path,
+        (file, loaded): (&Arc<OwnFile>, &LoadedProject),
+        offered: Option<WorkMark>,
+    ) -> Option<Self> {
         let label = loaded.copy.clone();
-        let (former, work) = match label.filter(|label| label.is_at(file.real())) {
-            Some(label) => (label.into_former(), loaded.marks.clone()),
+        let is_ours = |label: &CopyLabel| offered.is_some() || label.is_at(file.real());
+        let (former, work) = match label.filter(is_ours) {
+            // Отметки не разобрались — место работы называет её содержимое, как и при поиске.
+            Some(label) => match loaded.marks.own() {
+                Some(_) => (label.into_former(), loaded.marks.clone()),
+                None => (label.into_former(), unmarked(loaded.print)),
+            },
             None => {
                 let note = OldNote::about(path)?;
                 (note.former, note.marks)
@@ -376,7 +426,7 @@ impl KeptCopy {
         })
     }
 
-    /// Копия работы в пустом файле, который для неё только что завели. На диске её ещё нет.
+    /// Копия работы под именем, которое для неё выбрали. На диске её ещё нет.
     pub(super) fn in_a_blank(path: PathBuf, work: &Work) -> Self {
         Self {
             file: Arc::new(OwnFile::at(&path, &work.locks)),
@@ -397,11 +447,21 @@ impl KeptCopy {
         saved.map(drop).map_err(not_kept)
     }
 
+    /// Держит ли это имя другое окно. Не держит никто — дальше держим мы.
+    pub(super) fn is_held_by_others(&self) -> bool {
+        matches!(self.file.hold(), Err(NotStored::OpenElsewhere))
+    }
+
     /// Не легла — не остаётся и места, которое для неё завели.
     pub(super) fn has_not_landed(&self) {
-        // Пустого файла под именем проекта не оставляют. А непустой или занятый — уже не наш.
-        if let Removal::Refused(why) = self.file.remove_blank() {
-            say(format_args!("{} stays empty: {why}", self.path.display()));
+        let removal = match self.file.left() {
+            // Пустого файла под именем проекта не оставляют. А непустой или занятый — уже не наш.
+            None => self.file.remove_blank(),
+            // Легла, но диск её не подтвердил, и сбережённой она не считается. Работа сейчас в памяти, положат её в другое место, а такие копии копились бы с каждым сроком.
+            Some(_) => self.file.remove(&|| true),
+        };
+        if let Removal::Refused(why) = removal {
+            say(format_args!("{} stays: {why}", self.path.display()));
         }
     }
 
@@ -448,17 +508,28 @@ impl KeptCopy {
     }
 
     /// Есть ли в файле, где проект жил, что-то, чего нет в ней. Спрашивает диск.
-    pub(super) fn is_older_than_its_file(&self) -> bool {
+    pub(super) fn beside_its_file(&self) -> BesideItsFile {
         let Some(former) = self.former.as_deref() else {
-            return false;
+            return BesideItsFile::Newest;
         };
-        let in_file = Head::of(former).marks;
+        let in_file = match Head::read(former) {
+            Ok(head) => head.marks,
+            Err(Unread::Refused(_)) => return BesideItsFile::Unknown,
+            Err(Unread::Gone | Unread::Blank | Unread::Damaged) => WorkMarks::none(),
+        };
+        let told = |is_older| match is_older {
+            true => BesideItsFile::Older,
+            false => BesideItsFile::Newest,
+        };
         if in_file.own().is_some() {
-            return !self.work.cover_all(&in_file);
+            return told(!self.work.cover_all(&in_file));
         }
         // Файл записала программа, которая отметок не ставит. Остаются часы, и врут они редко. Чего не узнать, того и не утверждают.
-        let written_at = |file: &Path| fs::metadata(file).ok()?.modified().ok();
-        written_at(former).is_some_and(|file| written_at(&self.path).is_some_and(|own| file > own))
+        let written_at = |file: &Path| disk::metadata(file).ok()?.modified().ok();
+        told(
+            written_at(former)
+                .is_some_and(|file| written_at(&self.path).is_some_and(|own| file > own)),
+        )
     }
 
     /// Убирает копию, если в ней лежит то самое, что мы оставили, и никто её не открыл.

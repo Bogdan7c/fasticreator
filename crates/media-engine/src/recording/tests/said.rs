@@ -93,16 +93,13 @@ fn a_card_that_holds_on_keeps_nobody_waiting_for_silence() {
         });
         wait_for(&recorder, |_| recorder.peaks_after(0).len() == 50);
         recorder.abandon();
-        sleep(Duration::from_millis(200));
-        assert!(recorder.is_microphone_open(), "устройство ещё не отпустило");
-        assert_eq!(
-            recorder.unsaved().is_some(),
-            lead_in.is_zero(),
-            "{lead_in:?}"
-        );
+        // Сказанное лежит в файле, хотя устройство всё ещё держат. А не сказали ничего — и ждать нечего.
         let phase = wait_for(&recorder, is_over);
+        assert!(recorder.is_microphone_open(), "устройство ещё не отпустило");
+        assert_eq!(recorder.unsaved(), None, "{lead_in:?}");
         let is_kept = matches!(phase, RecordingPhase::Finished(_));
         assert_eq!(is_kept, lead_in.is_zero(), "{phase:?}");
+        is_shut_at_last(&recorder);
         std::fs::remove_dir_all(home).unwrap();
     }
 }

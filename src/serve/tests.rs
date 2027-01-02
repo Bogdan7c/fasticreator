@@ -19,7 +19,7 @@ use crate::{
         time::{Time, TimeRange},
     },
     project_file::{
-        AtomicProjectWriter, Over, ProjectWriter, WriteError, load_document, save_document,
+        AtomicProjectWriter, Grounds, ProjectWriter, WriteError, load_document, save_document,
     },
     session::{
         ClientSettings,
@@ -90,7 +90,12 @@ impl StuckDisk {
 }
 
 impl ProjectWriter for StuckDisk {
-    fn write(&self, path: &Path, bytes: &[u8], over: Over) -> Result<SystemTime, WriteError> {
+    fn write(
+        &self,
+        path: &Path,
+        bytes: &[u8],
+        over: Grounds<'_>,
+    ) -> Result<SystemTime, WriteError> {
         self.change(|disk| disk.is_reached = true);
         self.wait(|disk| disk.is_free);
         AtomicProjectWriter::new().write(path, bytes, over)

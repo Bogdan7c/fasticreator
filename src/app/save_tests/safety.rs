@@ -9,7 +9,7 @@ use crate::{
     desktop::FolderAnswer,
     preferences::{UnsavedWorkSettings, touched::Touched},
     saving::SafetyCopies,
-    session::project::{Lifetime, SafePlaces, Step, slow_file::SlowFile},
+    session::project::{Left, Lifetime, SafePlaces, Step, slow_file::SlowFile},
     ui::{confirm::CopyAnswer, notices, settings::SettingsAction},
 };
 use std::{
@@ -28,7 +28,7 @@ fn copy_is_due(app: &mut EditorApp) {
 /// Диск, который не отвечает, пока не разрешат.
 pub(super) struct HungDisk {
     pub reached: mpsc::Sender<()>,
-    pub may_go_on: mpsc::Receiver<()>,
+    pub may_go_on: Mutex<mpsc::Receiver<()>>,
 }
 
 impl ProjectWriter for HungDisk {
@@ -36,10 +36,11 @@ impl ProjectWriter for HungDisk {
         &self,
         path: &Path,
         bytes: &[u8],
-        over: Over,
+        over: Grounds<'_>,
     ) -> Result<SystemTime, crate::project_file::WriteError> {
         self.reached.send(()).unwrap();
-        self.may_go_on.recv_timeout(PATIENCE).unwrap();
+        let may_go_on = self.may_go_on.lock().unwrap();
+        may_go_on.recv_timeout(PATIENCE).unwrap();
         AtomicProjectWriter::new().write(path, bytes, over)
     }
 }
@@ -158,7 +159,10 @@ fn a_hung_file_does_not_stop_the_copies() {
     );
     let (reached, writes) = mpsc::channel();
     let (proceed, may_go_on) = mpsc::channel();
-    let hung = HungDisk { reached, may_go_on };
+    let hung = HungDisk {
+        reached,
+        may_go_on: may_go_on.into(),
+    };
     let mut app = app_with_files(None, Some(folder.file("film.fcreator")), Box::new(hung));
     let places = SafePlaces::within(own.path());
     app.keep_copies_in(places.clone());
@@ -317,7 +321,10 @@ fn a_refused_save_is_not_asked_about_twice() {
     let path = folder.file("film.fcreator");
     let (reached, writes) = mpsc::channel();
     let (proceed, may_go_on) = mpsc::channel();
-    let hung = HungDisk { reached, may_go_on };
+    let hung = HungDisk {
+        reached,
+        may_go_on: may_go_on.into(),
+    };
     let mut app = app_with_files(None, None, Box::new(hung));
     let asked = Arc::<Mutex<Vec<PathBuf>>>::default();
     app.save.use_picker(Box::new(super::left_over::Suggested {
@@ -348,7 +355,10 @@ fn saving_by_hand_waits_for_the_autosave() {
     let path = folder.file("film.fcreator");
     let (reached, writes) = mpsc::channel();
     let (proceed, may_go_on) = mpsc::channel();
-    let hung = HungDisk { reached, may_go_on };
+    let hung = HungDisk {
+        reached,
+        may_go_on: may_go_on.into(),
+    };
     let mut app = app_with_files(None, Some(path.clone()), Box::new(hung));
     edit_document(&mut app, 1.0);
     proceed.send(()).unwrap();
@@ -445,7 +455,7 @@ fn a_copy_finished_after_the_answer_is_discarded_too() {
     edit_document(&mut app, 1.0);
     app.save.copy_is_due();
     comes.recv_timeout(PATIENCE).unwrap();
-    app.controller.home().part_with_copies();
+    app.controller.home().is_closed(None, Left::Declined);
     go_on.send(()).unwrap();
     wait_for_save(&mut app);
     app.controller.home().wait_until_tidy();

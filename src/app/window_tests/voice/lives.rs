@@ -375,7 +375,7 @@ impl Room {
             return;
         }
         let mut said = Vec::new();
-        if self.app().state.microphone_is_open {
+        if self.app().state.microphone.is_lit() {
             said.push("значок записи в окне".to_owned());
         }
         if self.app().window_title().contains("Microphone is on") {

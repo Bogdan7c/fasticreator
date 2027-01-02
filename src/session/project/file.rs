@@ -1,6 +1,6 @@
 //! Проект, прочитанный из файла: документ и всё, что файл рассказал о нём.
 use super::{
-    copies::KeptCopy,
+    copies::{BesideItsFile, KeptCopy},
     home::{At, Lives, Look},
     in_time::within,
     names::Wanted,
@@ -40,8 +40,8 @@ pub struct ProjectFile {
     pub seen: Option<WorkMark>,
     /// Какая работа в нём лежит.
     pub marks: WorkMarks,
-    /// Файл, где спасённая работа жила, записали уже после неё: предлагать его под сохранение нельзя.
-    pub is_older_than_its_file: bool,
+    /// Какой спасённая работа приходится той, что лежит в файле, где она жила. Не новее или неизвестно — предлагать этот файл под сохранение нельзя.
+    pub beside_its_file: BesideItsFile,
     /// Клипы, которые в файле держались друг за друга по кругу: их пришлось отпустить.
     pub untied: Vec<ClipId>,
     /// Прежние файлы проекта, рядом с которыми осталась его посчитанная физика.
@@ -66,23 +66,22 @@ impl ProjectFile {
             error => error,
         })?;
         let place = Arc::new(place);
-        let copy = KeptCopy::opened(&path, &place, &loaded);
+        let copy = KeptCopy::opened(&path, (&place, &loaded), seen);
         let found = copy.as_ref().and_then(|copy| copy.work().own());
         if seen.is_some() && seen != found {
             return Err(LoadError::NotTheChosen { path });
         }
-        let is_older_than_its_file = copy.as_ref().is_some_and(|copy| {
+        let beside_its_file = copy.as_ref().map_or(BesideItsFile::Newest, |copy| {
             let copy = copy.clone();
-            let asked = within(&|| FORMER_ANSWERS_WITHIN, move || {
-                copy.is_older_than_its_file()
-            });
-            asked.unwrap_or(false)
+            let asked = within(&|| FORMER_ANSWERS_WITHIN, move || copy.beside_its_file());
+            // Не дождались — это не «новее там ничего нет».
+            asked.unwrap_or(BesideItsFile::Unknown)
         });
         let marks = copy.as_ref().map(|copy| copy.work().clone());
         Ok(Self {
             seen,
             marks: marks.unwrap_or(loaded.marks),
-            is_older_than_its_file,
+            beside_its_file,
             copy,
             path,
             place,

@@ -223,14 +223,10 @@ impl World<'_> {
         for file in &self.read {
             let path = file.display();
             match ended.change {
-                // Переименовать его служба вправе, если о нём и просили. Убрать — нет.
+                // Просили о другом: этот остаётся под своим именем таким, каким его положили.
                 Change::Swapped => {
-                    let put = &told.files[file];
-                    // Заголовок записи при этом чинят, а звук в ней тот же.
-                    let sound = &put[put.len() / 2..];
-                    let mut left = now.iter().filter(|(own, _)| !is_thrown(own));
-                    let is_left = left.any(|(_, own)| own.ends_with(sound));
-                    assert!(is_left, "убрали чужой файл: {path}");
+                    let is_untouched = now.get(file) == told.files.get(file);
+                    assert!(is_untouched, "тронули чужой файл: {path}");
                 }
                 Change::Held if told.files.contains_key(file) => {
                     assert!(now.contains_key(file), "увели файл из-под проекта: {path}");
@@ -279,9 +275,4 @@ impl World<'_> {
 fn is_draft(path: &Path) -> bool {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     name.starts_with(".fasticreator-draft-") || name.ends_with(".part")
-}
-
-/// Файл в корзине проверок.
-fn is_thrown(path: &Path) -> bool {
-    path.extension().is_some_and(|own| own == "thrown")
 }

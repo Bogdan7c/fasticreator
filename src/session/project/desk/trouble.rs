@@ -123,15 +123,10 @@ impl ProjectDesk {
                     self.return_to_question();
                 }
             }
-            FileChoice::OpenTheirs if self.home.has_work(&self.host) => {
-                // Своя версия тоже чьи-то часы работы: сначала её кладут копией в сторону.
+            // Своя версия тоже чьи-то часы работы: сначала её кладут копией в сторону. Сохранена она или нет, неважно: в файле теперь чужая, и своей нет больше нигде.
+            FileChoice::OpenTheirs => {
                 self.to_take = Some(stuck.spot.path().to_owned());
                 self.scribe.put_aside();
-            }
-            FileChoice::OpenTheirs => {
-                self.parted_at = Some(person.known_work());
-                let theirs = Wanted::from(stuck.spot.path().to_owned());
-                self.read(theirs, person, events);
             }
         }
     }

@@ -39,7 +39,7 @@ fn names(copies: &[PathBuf]) -> Vec<&str> {
 
 fn opened(copy: &Path) -> KeptCopy {
     let (loaded, file) = OwnFile::read(copy, &Locks::default()).unwrap();
-    KeptCopy::opened(copy, &Arc::new(file), &loaded).unwrap()
+    KeptCopy::opened(copy, (&Arc::new(file), &loaded), None).unwrap()
 }
 
 #[test]
@@ -58,7 +58,7 @@ fn copies_do_not_replace_each_other_and_are_told_about_once() {
     assert_eq!(markers_in(second.path()), 2);
     let untold = places.untold(&[]);
     assert_eq!(names(&untold), ["Trip 2.fcreator", "Trip.fcreator"]);
-    places.remembers(second.work(), Decided::Shown);
+    places.are_shown(second.work());
     assert_eq!(names(&places.untold(&[])), ["Trip.fcreator"]);
     assert!(second.path().exists(), "сама копия остаётся");
     assert_eq!(opened(second.path()).former(), Some(film), "и помнит место");
@@ -147,7 +147,7 @@ fn a_copy_goes_to_the_first_place_that_takes_it() {
     assert_eq!(beside.path(), project.file("Trip (unsaved copy).fcreator"));
     assert_eq!(places.untold(&recent), [beside.path()]);
     // Личная папка закрыта, и ответ запоминают во временной.
-    places.remembers(beside.work(), Decided::Shown);
+    places.are_shown(beside.work());
     close(&project);
     let last = places.keep_calmly(work(2, Some(&film))).unwrap();
     assert!(last.path().starts_with(shared.path()));
@@ -302,7 +302,7 @@ fn a_damaged_answer_is_no_answer() {
     let own = TempDir::new("copies-damaged");
     let places = SafePlaces::within(own.path());
     let copy = places.keep_calmly(work(1, None)).unwrap();
-    places.remembers(copy.work(), Decided::Settled);
+    places.are_declined(copy.work());
     assert!(places.untold(&[]).is_empty());
     let folder = copy.path().parent().unwrap();
     let answers = fs::read_dir(folder).unwrap();
@@ -464,14 +464,14 @@ fn an_unread_answer_stops_the_sweeping() {
     let places = SafePlaces::within(own.path());
     let copy = places.keep_calmly(work(1, None)).unwrap();
     copy.let_go();
-    places.remembers(copy.work(), Decided::Shown);
+    places.are_shown(copy.work());
     let entries = fs::read_dir(own.file(FOLDER)).unwrap();
     let mut entries = entries.map(|entry| entry.unwrap().path());
     let shown = entries.find(|path| path.to_str().unwrap().ends_with(".answer"));
     let shown = shown.unwrap();
     let opening = copy.work().own().unwrap().opening;
     let newer = WorkMarks::none().continued(WorkMark::whole(opening));
-    places.remembers(&newer, Decided::Settled);
+    places.are_declined(&newer);
     fs::set_permissions(&shown, fs::Permissions::from_mode(0o000)).unwrap();
     for days in [40, 50, 60] {
         let keeps = KeepsDiscarded {
@@ -509,7 +509,7 @@ fn a_folder_is_not_forgotten_while_a_copy_lands_in_it() {
 fn a_spare_answer_goes_with_its_copy() {
     let apart = Apart::new("copies-answers");
     let copy = apart.copy();
-    apart.places.remembers(copy.work(), Decided::Settled);
+    apart.places.are_declined(copy.work());
     copy.let_go();
     assert!(apart.places.untold(&[]).is_empty());
     assert!(apart.places.is_answered(copy.work()));

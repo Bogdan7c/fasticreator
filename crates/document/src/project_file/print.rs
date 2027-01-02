@@ -2,12 +2,12 @@
 //!
 //! Судят по содержимому, а не по времени и размеру: их легко подделать нечаянно, а облачная папка и копирование меняют время у
 //! прежнего содержимого.
+use crate::disk;
 use crate::file_stamp::FileStamp;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use std::{
     fmt,
-    fs::File,
     io::{self, ErrorKind, Read as _},
     path::Path,
 };
@@ -39,7 +39,8 @@ impl FilePrint {
 
 /// Файл, прочитанный целиком. Пока его читали, на его место могли положить другой: перед тем как на прочитанное положиться, об
 /// этом спрашивают [`Self::is_still_at`].
-pub(super) struct Found {
+#[derive(Debug)]
+pub struct Found {
     pub print: FilePrint,
     stamp: FileStamp,
 }
@@ -47,7 +48,7 @@ pub(super) struct Found {
 impl Found {
     /// `None` — файла нет.
     pub fn at(path: &Path) -> io::Result<Option<Self>> {
-        let mut file = match File::open(path) {
+        let mut file = match disk::File::open(path) {
             Ok(file) => file,
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),

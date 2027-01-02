@@ -3,9 +3,10 @@ use super::{
     foreign::{foreign, markers_in, save, writer},
     left_over::Suggested,
     safety::HungDisk,
+    silent_disk::{SOON, SilentDisk},
     *,
 };
-use crate::session::project::{Destination, Next, Saving};
+use crate::session::project::{Destination, Next, SafePlaces, Saving, StoreError};
 use kernel::{Cause, Host};
 use std::{
     path::Path,
@@ -15,20 +16,26 @@ use std::{
 
 const PATIENCE: Duration = Duration::from_secs(60);
 
+/// Проект сохраняет себя сам, но своего срока в проверке не дождётся.
+const ON: Autosaving = Autosaving {
+    is_on: true,
+    every: Duration::from_secs(600),
+};
+
 /// Проект в файле, и он только что начал сохранять себя сам, а диск держит запись. `writes` говорит о каждой начатой, а продолжают её по `proceed`.
 fn held_by_the_autosave(path: &Path) -> (EditorApp, mpsc::Receiver<()>, mpsc::Sender<()>) {
     let (reached, writes) = mpsc::channel();
     let (proceed, may_go_on) = mpsc::channel();
-    let hung = HungDisk { reached, may_go_on };
+    let hung = HungDisk {
+        reached,
+        may_go_on: may_go_on.into(),
+    };
     let mut app = app_with_files(None, Some(path.to_owned()), Box::new(hung));
     edit_document(&mut app, 1.0);
     proceed.send(()).unwrap();
     save(&mut app);
     writes.recv_timeout(PATIENCE).unwrap();
-    app.save.save_itself(Autosaving {
-        is_on: true,
-        every: Duration::from_secs(600),
-    });
+    app.save.save_itself(ON);
     edit_document(&mut app, 2.0);
     app.save.time_is_up();
     writes.recv_timeout(PATIENCE).unwrap();
@@ -110,29 +117,62 @@ fn a_waiting_save_does_not_cover_a_foreign_file() {
     assert!(app.save.stuck().is_some(), "о беде не сказали");
 }
 
-/// Диск держит прежнюю запись дольше положенного. Человеку, который нажал Ctrl+S, говорят об этом один раз, а просьбу не бросают: отпустит диск — она дойдёт до файла.
+/// Человек сохраняет, а диск всё пишет и пишет. Говорят об этом один раз, и чем рискует работа, сказано тоже. Записи этой никто не мешает, поэтому её не бросают: допишет диск — и проект
+/// сохранён.
 #[test]
-fn a_save_that_waits_too_long_is_told_about_and_still_done() {
-    let folder = TempDir::new("safety-waits-long");
+fn a_slow_save_is_told_about_once_and_still_done() {
+    let (folder, own) = (
+        TempDir::new("in-turn-slow"),
+        TempDir::new("in-turn-slow-own"),
+    );
     let path = folder.file("film.fcreator");
-    let (mut app, _writes, proceed) = held_by_the_autosave(&path);
-    edit_document(&mut app, 3.0);
-    app.apply_file_choice(FileMenuChoice::Save);
+    let disk = SilentDisk::default();
+    let mut app = app_with_files(None, Some(path.clone()), Box::new(disk.clone()));
+    app.keep_copies_in(SafePlaces::within(own.path()));
+    app.controller.home().waits_for_writes(SOON);
+    edit_document(&mut app, 1.0);
+    disk.hangs_next(1);
     app.state.last_notice = None;
-    let asked = Instant::now();
-    while app.state.last_notice.is_none() {
-        assert!(asked.elapsed() < PATIENCE, "человек так и не узнал");
+    app.apply_file_choice(FileMenuChoice::Save);
+    let notice = wait_for_notice(&mut app);
+    assert!(notice.contains("does not answer"), "{notice}");
+    assert!(notice.contains("kept as a copy"), "{notice}");
+    let until = Instant::now() + SOON * 5;
+    while Instant::now() < until {
         app.pump_save();
+        assert!(app.state.last_notice.is_none(), "сказали ещё раз");
         std::thread::sleep(Duration::from_millis(5));
     }
-    let notice = app.state.last_notice.take().unwrap();
-    assert!(notice.contains("still busy"), "{notice}");
-    assert!(asked.elapsed() >= Duration::from_secs(9), "рано");
-    proceed.send(()).unwrap();
-    proceed.send(()).unwrap();
+    assert!(app.save.is_writing() && !path.exists());
+    disk.wakes();
     wait_for_save(&mut app);
-    assert_eq!(markers_in(&path), 3);
+    assert_eq!(markers_in(&path), 1);
     assert_eq!(app.state.last_notice.as_deref(), Some("Project saved."));
+}
+
+/// То же с автосохранением, которого никто не ждёт: о медленном диске не говорят вовсе, и запись доходит.
+#[test]
+fn a_slow_autosave_that_hinders_nobody_lands() {
+    let folder = TempDir::new("in-turn-slow-auto");
+    let path = folder.file("film.fcreator");
+    let disk = SilentDisk::default();
+    let mut app = app_with_files(None, Some(path.clone()), Box::new(disk.clone()));
+    app.controller.home().waits_for_writes(SOON);
+    edit_document(&mut app, 1.0);
+    save(&mut app);
+    app.save.save_itself(ON);
+    edit_document(&mut app, 2.0);
+    disk.hangs_next(1);
+    app.state.last_notice = None;
+    app.save.time_is_up();
+    disk.wait_until_hung();
+    std::thread::sleep(SOON * 5);
+    app.pump_save();
+    assert_eq!(app.state.last_notice, None);
+    disk.wakes();
+    wait_for_save(&mut app);
+    assert_eq!(markers_in(&path), 2);
+    assert_eq!(app.controller.save_state(), SaveState::Saved);
 }
 
 /// Проект сохраняют на диск, который завис, и начинают новый: прежний отложен, терять больше нечего. Окно закрывают — и программа кончается, а не ждёт этого диска вечно.
@@ -198,25 +238,30 @@ fn a_former_refusal_does_not_silence_a_new_request() {
     assert_eq!(app.state.last_notice.as_deref(), Some("Project saved."));
 }
 
-/// Файл всё это время пишет программа, и записи её не видно конца. Человеку отвечают, а не молчат; отпустили файл — сохранить можно снова.
+/// Файл всё это время пишет программа, и записи её не видно конца. Человека она не держит: его работа ложится мимо неё, а сама она, проснувшись, файла не трогает и слышит отказ.
 #[test]
-fn a_save_behind_an_endless_write_is_refused_by_name() {
+fn a_save_goes_past_an_endless_write_of_a_program() {
     let folder = TempDir::new("in-turn-endless");
     let path = folder.file("film.fcreator");
     let mut app = app_with_files(None, Some(path.clone()), writer());
+    app.controller.home().waits_for_writes(SOON);
     edit_document(&mut app, 1.0);
     save(&mut app);
-    let (host, slow) = begun_by_a_program(&app, Destination::OwnFile);
     edit_document(&mut app, 2.0);
-    app.state.last_notice = None;
+    let (host, slow) = begun_by_a_program(&app, Destination::OwnFile);
+    edit_document(&mut app, 3.0);
     app.apply_file_choice(FileMenuChoice::Save);
-    let notice = wait_for_notice(&mut app);
-    assert!(notice.contains("cannot be written right now"), "{notice}");
-    assert!(!app.save.is_writing());
-    slow.carry_out(&host, &AtomicProjectWriter::new()).unwrap();
-    assert_eq!(markers_in(&path), 1);
-    save(&mut app);
-    assert_eq!(markers_in(&path), 2);
+    let until = Instant::now() + PATIENCE;
+    while markers_in(&path) != 3 {
+        assert!(Instant::now() < until, "человека держит чужая запись");
+        app.pump_save();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    wait_for_save(&mut app);
+    let late = slow.carry_out(&host, &AtomicProjectWriter::new());
+    assert!(matches!(late, Err(StoreError::Silent)), "{late:?}");
+    assert_eq!(markers_in(&path), 3, "старое легло поверх нового");
+    assert_eq!(app.controller.save_state(), SaveState::Saved);
 }
 
 /// У проекта ещё нет файла, и место ему искала программа, но её запись сорвалась. Человек нажал Ctrl+S посреди неё: теперь место спрашивают у него.

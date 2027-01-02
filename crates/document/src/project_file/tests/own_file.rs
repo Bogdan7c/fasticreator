@@ -2,9 +2,9 @@
 use crate::{
     model::{fixtures::FixtureId, project::Project, time::Time},
     project_file::{
-        AtomicProjectWriter, Consent, CounterError, FilePrint, FileTrouble, Locks, NotStored, Over,
-        OwnFile, PreparedFile, ProjectRecord, ProjectWriter, Removal, SavedVariant, Variants,
-        WriteError, encode, load_document, save_document,
+        AtomicProjectWriter, Consent, CounterError, FilePrint, FileTrouble, Grounds, Locks,
+        NotStored, Over, OwnFile, PreparedFile, ProjectRecord, ProjectWriter, Removal,
+        SavedVariant, Variants, WriteError, encode, load_document, save_document,
     },
     test_support::{TempDir, fixture_project},
 };
@@ -184,7 +184,7 @@ fn consent_is_spent_by_a_failed_write() {
     /// Диск полон.
     struct Full;
     impl ProjectWriter for Full {
-        fn write(&self, path: &Path, _: &[u8], _: Over) -> Result<SystemTime, WriteError> {
+        fn write(&self, path: &Path, _: &[u8], _: Grounds<'_>) -> Result<SystemTime, WriteError> {
             Err(WriteError::Write {
                 path: path.to_owned(),
                 kind: std::io::ErrorKind::StorageFull,
@@ -243,7 +243,7 @@ fn a_free_place_goes_to_one_of_two() {
         let start = std::sync::Barrier::new(2);
         let put = |bytes: &'static [u8]| {
             start.wait();
-            WRITER.write(&path, bytes, Over::Nothing)
+            WRITER.write(&path, bytes, Over::Nothing.into())
         };
         let done = std::thread::scope(|scope| {
             let other = scope.spawn(|| put(b"one"));
@@ -389,7 +389,6 @@ fn wait_until_it_is_read(path: &Path) {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_file_replaced_while_it_is_being_checked_survives() {
-    use crate::project_file::{Over, ProjectWriter as _};
     let folder = TempDir::new("own-file-replaced");
     let path = folder.path().canonicalize().unwrap().join("film.fcreator");
     let (ours, theirs) = (vec![b'a'; 64 << 20], folder.file("theirs"));
@@ -397,7 +396,7 @@ fn a_file_replaced_while_it_is_being_checked_survives() {
     fs::write(&theirs, "someone's work").unwrap();
     let known = Over::Known(FilePrint::of(&ours));
     let refused = std::thread::scope(|scope| {
-        let writing = scope.spawn(|| WRITER.write(&path, b"mine", known));
+        let writing = scope.spawn(|| WRITER.write(&path, b"mine", known.into()));
         wait_until_it_is_read(&path);
         fs::rename(&theirs, &path).unwrap();
         writing.join().unwrap()
@@ -432,7 +431,7 @@ fn a_lock_of_another_user_is_respected() {
 /// Дописывали один счёт номеров, а проект тем временем убрали. Ради счёта его не воскрешают.
 #[test]
 fn a_counter_does_not_bring_a_removed_file_back() {
-    use crate::project_file::{InFile, Over, ProjectWriter, raise_counter};
+    use crate::project_file::{InFile, raise_counter};
     /// Файл убирают, когда его уже прочли, но ещё не заменили.
     struct RemovedMeanwhile;
     impl ProjectWriter for RemovedMeanwhile {
@@ -440,7 +439,7 @@ fn a_counter_does_not_bring_a_removed_file_back() {
             &self,
             path: &Path,
             bytes: &[u8],
-            over: Over,
+            over: Grounds<'_>,
         ) -> Result<std::time::SystemTime, WriteError> {
             fs::remove_file(path).unwrap();
             WRITER.write(path, bytes, over)

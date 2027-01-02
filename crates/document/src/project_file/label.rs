@@ -4,18 +4,18 @@
 //! жил этот проект там. Место названо нарочно: файл, который скопировали или унесли руками, копией быть перестаёт, и ни спрашивать о нём, ни убирать его никто не станет. А
 //! сохраняя проект, пометки не пишут вовсе.
 use super::{
-    FilePrint, PreparedFile, ProjectRecord, WriteError,
+    FilePrint, LoadError, PreparedFile, ProjectRecord, WriteError,
     marks::{WorkMark, WorkMarks},
     own_file::real_place,
     read::read_record,
 };
+use crate::disk::{self, Metadata};
 use serde::{
     Deserialize, Deserializer as _, Serialize,
     de::{Error as _, IgnoredAny, MapAccess, Visitor},
 };
 use std::{
     fmt,
-    fs::{File, Metadata},
     io::{BufReader, ErrorKind},
     ops::Range,
     path::{Path, PathBuf},
@@ -114,7 +114,7 @@ pub enum Unread {
 impl Head {
     /// Читает первые строки файла, сколько бы он ни весил.
     pub fn read(path: &Path) -> Result<Self, Unread> {
-        let file = File::open(path).map_err(|error| match error.kind() {
+        let file = disk::File::open(path).map_err(|error| match error.kind() {
             ErrorKind::NotFound => Unread::Gone,
             kind => Unread::Refused(kind),
         })?;
@@ -141,10 +141,14 @@ impl Head {
         Self::read(path).unwrap_or_default()
     }
 
-    /// Пометка, если она об этом самом месте: копия лежит там, где её положили. Спрашивает диск, куда ведёт путь.
+    /// Пометка «это копия», где бы она ни лежала.
+    pub const fn label(&self) -> Option<&CopyLabel> {
+        self.copy.as_ref()
+    }
+
+    /// Она же, если сказано в ней об этом самом месте: копия лежит там, где её положили. Спрашивает диск, куда ведёт путь.
     pub fn label_at(&self, path: &Path) -> Option<&CopyLabel> {
-        let label = self.copy.as_ref()?;
-        label.is_at(&real_place(path)).then_some(label)
+        self.label().filter(|label| label.is_at(&real_place(path)))
     }
 }
 
@@ -179,13 +183,43 @@ impl<'de> Visitor<'de> for Top<'_> {
     }
 }
 
+/// Читается ли проект до конца. По началу этого не узнать: оно бывает цело и у испорченного.
+pub fn reads_whole(path: &Path) -> Result<(), LoadError> {
+    read_record(path).map(drop)
+}
+
+/// Что файл проекта говорит о чужой работе.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileSays {
+    /// Вся она здесь.
+    Holds,
+    /// Здесь её нет: в файле другое, он испорчен или его нет вовсе.
+    DoesNot,
+    /// Файл есть, а диск его не отдал.
+    Unread,
+}
+
 /// Лежит ли в этом файле проекта вся работа до `mark`. Отметке верят, только когда и сам проект за ней читается: копию ради испорченного файла прятать
 /// нельзя. Сама копия файлом проекта не бывает, даже если путь к ней среди файлов и назвали: иначе она покрывала бы сама себя, и её убрали бы как лишнюю.
+pub fn file_says(path: &Path, mark: &WorkMark) -> FileSays {
+    let head = match Head::read(path) {
+        Ok(head) => head,
+        Err(Unread::Refused(_)) => return FileSays::Unread,
+        Err(Unread::Gone | Unread::Blank | Unread::Damaged) => return FileSays::DoesNot,
+    };
+    if !head.marks.cover(mark) || head.label().is_some() {
+        return FileSays::DoesNot;
+    }
+    match read_record(path) {
+        Ok((decoded, _)) if decoded.marks.cover(mark) => FileSays::Holds,
+        Err(LoadError::Read { kind, .. }) if kind != ErrorKind::NotFound => FileSays::Unread,
+        Ok(_) | Err(_) => FileSays::DoesNot,
+    }
+}
+
+/// То же для того, кому хватает «да» и всего остального.
 pub fn file_covers(path: &Path, mark: &WorkMark) -> bool {
-    let head = Head::of(path);
-    head.marks.cover(mark)
-        && head.label_at(path).is_none()
-        && read_record(path).is_ok_and(|(decoded, _)| decoded.marks.cover(mark))
+    file_says(path, mark) == FileSays::Holds
 }
 
 #[cfg(test)]
@@ -276,7 +310,7 @@ mod tests {
         assert!(Head::read(&path).unwrap().label_at(&path).is_none());
     }
 
-    /// Копия не подтверждает сама себя: файл проекта — это не она.
+    /// Копия не подтверждает сама себя: файл проекта — это не она, где бы она ни лежала. Переложили её руками — спросят лишний раз, но не промолчат.
     #[test]
     fn a_copy_is_not_a_file_that_covers_it() {
         let folder = TempDir::new("copy-covers");
@@ -284,7 +318,12 @@ mod tests {
         fs::write(&path, copy_at(&path, None)).unwrap();
         fs::copy(&path, &by_hand).unwrap();
         let mark = marks().own().unwrap();
-        assert!(!file_covers(&path, &mark) && file_covers(&by_hand, &mark));
+        assert!(!file_covers(&path, &mark) && !file_covers(&by_hand, &mark));
+        // Открыли её и сохранили — это уже проект, и работа в нём есть.
+        let loaded = load_document(&by_hand).unwrap();
+        let record = ProjectRecord::of_project(&loaded.document, None).marked(&loaded.marks);
+        save_document(record, &by_hand, &AtomicProjectWriter::new()).unwrap();
+        assert!(file_covers(&by_hand, &mark));
     }
 
     /// Путь, которого не записать текстом: узнают копию и там.

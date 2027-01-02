@@ -51,7 +51,7 @@ fn a_slow_disk_does_not_hold_the_window() {
     let (mut app, own) = about_to_open(&folder, &film.path);
     save(&mut app);
     let context = Context::default();
-    app.apply_file_choice(FileMenuChoice::Open);
+    app.begins_opening();
     film.while_it_is_read(|| {
         // Мгновение ждут молча: иначе окно мигало бы вопросом при каждом открытии.
         let title = notices::opening_title("theirs.fcreator");
@@ -112,11 +112,11 @@ fn the_same_file_is_opened_again_as_ones_own() {
     let film = theirs(&folder);
     let (mut app, _) = about_to_open(&folder, &film.path);
     save(&mut app);
-    app.apply_file_choice(FileMenuChoice::Open);
+    app.begins_opening();
     let abandoned = film.hold();
     app.save.stop_opening(&mut app.save_events);
     film.becomes_usual();
-    app.apply_file_choice(FileMenuChoice::Open);
+    app.begins_opening();
     assert!(is_opening(&app, &film.path));
     app.wait_for_opening();
     assert_eq!(app.save.location(), Some(&*film.path));
@@ -154,7 +154,7 @@ fn a_window_is_closed_without_waiting_for_the_disk() {
     let film = theirs(&folder);
     let (mut app, own) = about_to_open(&folder, &film.path);
     save(&mut app);
-    app.apply_file_choice(FileMenuChoice::Open);
+    app.begins_opening();
     film.while_it_is_read(|| {
         edit_document(&mut app, 3.0);
         app.save
@@ -245,7 +245,7 @@ fn a_late_file_does_not_take_the_place_of_another_project() {
     let film = theirs(&folder);
     let (mut app, _) = about_to_open(&folder, &film.path);
     save(&mut app);
-    app.apply_file_choice(FileMenuChoice::Open);
+    app.begins_opening();
     film.while_it_is_read(|| {
         let another = Next::New(Box::new(Project::new(Default::default())));
         let parting = app.controller.host().parting_with_all();

@@ -85,7 +85,7 @@ fn waiting_for_the_numbers_is_not_a_consent_to_save() {
     let (proceed, permission) = mpsc::channel();
     let gated = GatedWriter {
         started,
-        proceed: permission,
+        proceed: permission.into(),
     };
     let mut app = app_with_files(None, Some(path.clone()), Box::new(gated));
     edit_document(&mut app, 1.0);
@@ -97,7 +97,9 @@ fn waiting_for_the_numbers_is_not_a_consent_to_save() {
     app.controller.undo().unwrap();
 
     app.request_close();
-    writes.recv_timeout(AT_ONCE).expect("счёт не дописывают");
+    app.pump_until("счёт дописывают", |_| {
+        writes.try_recv().is_ok()
+    });
     edit_document(&mut app, 3.0);
     // Второе разрешение — на случай, если редактор всё-таки возьмётся за документ.
     proceed.send(()).unwrap();
@@ -122,7 +124,7 @@ fn autosave_turned_off_while_it_writes_is_no_consent_to_the_rest() {
     let (proceed, permission) = mpsc::channel();
     let gated = GatedWriter {
         started,
-        proceed: permission,
+        proceed: permission.into(),
     };
     let mut app = app_with_files(None, Some(path.clone()), Box::new(gated));
     app.apply_file_choice(FileMenuChoice::Save);

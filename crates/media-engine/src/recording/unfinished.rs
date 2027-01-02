@@ -2,8 +2,8 @@
 //!
 //! Весь подтверждённый звук в таком файле есть, а размеры в заголовке отстали. Их берут из длины самого файла, и запись становится обычной.
 use super::{
-    draft,
-    shelf::{give_name, is_named_by_us, is_working, take_name_away},
+    TakePart, draft, shelf,
+    shelf::{Moved, SILENT, give_name, is_named_by_us, is_working, take_name_away},
     wav::{HEADER_BYTES, LARGEST_SAMPLES, SAMPLE_BYTES, header, is_marked, rate_in},
 };
 use crate::{
@@ -17,7 +17,8 @@ use std::{
     fs::{File, OpenOptions, TryLockError},
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    time::{Duration, SystemTime},
+    sync::mpsc::{self, RecvTimeoutError},
+    time::{Duration, Instant, SystemTime},
 };
 
 /// Там, где замка нет, живой считают запись, которую правили недавно. Заголовок меняют каждые несколько секунд, поэтому минуты хватает с запасом. Не настройка: ошибка здесь стоит чужой записи.
@@ -30,8 +31,11 @@ const ASKED_AGAIN_AFTER: Duration = Duration::from_millis(25);
 /// Сколько от начала файла входит в примету. Не настройка: в мегабайт помещается первая пятёрка секунд речи, а двух одинаковых пятёрок микрофон не слышит.
 const SIGN_BYTES: u64 = 1024 * 1024;
 
-/// Примета записи: который это файл, какого размера и с чего начинается. Имя для этого не годится: под него к ответу человека может лечь и другая запись. Снаружи это строка, которую
-/// незачем разбирать: её только возвращают.
+/// По столько же из середины и с конца. Не настройка: весь файл не читают, он бывает и в гигабайт, а переписанное между этими кусками выдаёт время правки.
+const SIGN_PIECE_BYTES: u64 = 64 * 1024;
+
+/// Примета записи: который это файл, какого размера, когда его правили и что в нём в начале, посередине и в конце. Имя для этого не годится: под него к ответу человека может лечь и другая
+/// запись. Снаружи это строка, которую незачем разбирать: её только возвращают.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct RecordingSign(String);
@@ -41,11 +45,22 @@ impl RecordingSign {
         let mut print = Sha256::new();
         let identity = serde_json::to_vec(&FileIdentity::of(file));
         print.update(identity.map_err(io::Error::other)?);
-        print.update(file.metadata()?.len().to_le_bytes());
-        file.seek(SeekFrom::Start(0))?;
-        let mut start = Vec::new();
-        file.take(SIGN_BYTES).read_to_end(&mut start)?;
-        print.update(&start);
+        let about = file.metadata()?;
+        let length = about.len();
+        print.update(length.to_le_bytes());
+        let written_at = serde_json::to_vec(&about.modified()?);
+        print.update(written_at.map_err(io::Error::other)?);
+        let pieces = [
+            (0, SIGN_BYTES),
+            (length / 2, SIGN_PIECE_BYTES),
+            (length.saturating_sub(SIGN_PIECE_BYTES), SIGN_PIECE_BYTES),
+        ];
+        for (from, bytes) in pieces {
+            file.seek(SeekFrom::Start(from))?;
+            let mut piece = Vec::new();
+            (&mut *file).take(bytes).read_to_end(&mut piece)?;
+            print.update(&piece);
+        }
         let bytes = print.finalize();
         Ok(Self(
             bytes.iter().map(|byte| format!("{byte:02x}")).collect(),
@@ -65,11 +80,18 @@ pub enum Discarded {
     CalledOff,
 }
 
+/// Запись, которую видели: где она лежит и какая она. Дальше её узнают по примете, а не по имени.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KnownRecording {
+    pub path: PathBuf,
+    pub sign: RecordingSign,
+}
+
 /// Чем кончилась просьба дать записи другое имя.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Renamed {
-    /// Теперь она лежит здесь.
-    At(PathBuf),
+    /// Теперь она лежит здесь, и примета у неё такая: прежняя была у той, которую ещё не починили.
+    At(KnownRecording),
     /// Под этим именем лежит уже не та запись, которую показывали. Её не тронули.
     AnotherIsThere,
     /// Её держит открытый проект, и имя у неё прежнее.
@@ -128,7 +150,7 @@ pub fn leave_restored(folder: &Path, seconds: u32) -> PathBuf {
     let left = leave_unfinished(folder, seconds);
     let restored = restore(&left, &sign_of(&left), &|_| LastWord::Go);
     let place = match &restored {
-        Ok(Renamed::At(place)) => Some(place.clone()),
+        Ok(Renamed::At(own)) => Some(own.path.clone()),
         _ => None,
     };
     assert!(place.is_some(), "запись не вернули: {restored:?}");
@@ -295,35 +317,34 @@ pub fn restore(path: &Path, shown: &RecordingSign, may_go: AskLast<'_>) -> Resul
             return Ok(Renamed::CalledOff);
         }
         mend(file, sound)?;
-        // Чинили не мгновенно, а имя сейчас сменят у того, кто под ним лежит.
-        if FileIdentity::at(path) != FileIdentity::of(file) {
-            return Ok(Renamed::AnotherIsThere);
-        }
         match may_go(path) {
-            LastWord::Go => give_name(path).map(Renamed::At),
-            LastWord::InUse => Ok(Renamed::At(path.to_owned())),
+            LastWord::Go => moves(path, file, |is_own| give_name(path, is_own)),
+            LastWord::InUse if is_same(path, file)? => known(path, file),
+            LastWord::InUse => Ok(Renamed::AnotherIsThere),
             LastWord::CalledOff => Ok(Renamed::CalledOff),
         }
     })
 }
 
-/// Снова считает возвращённую запись незаконченной: ни один проект её так и не взял. Меняется одно имя, по нему её и найдут: [`look_for_unfinished`]. Звук и так целый. Чужого файла не трогает.
-pub fn set_aside(path: &Path, may_go: AskLast<'_>) -> Result<Renamed> {
-    if is_working(path) {
-        // Имени ей и не меняли.
-        return Ok(Renamed::At(path.to_owned()));
-    }
+/// Снова считает возвращённую запись незаконченной: ни один проект её так и не взял. Меняется одно имя, по нему её и найдут: [`look_for_unfinished`]. Звук и так целый. Чужого файла не трогает, и
+/// другую запись под тем же именем — тоже.
+pub fn set_aside(path: &Path, shown: &RecordingSign, may_go: AskLast<'_>) -> Result<Renamed> {
     let mut file = File::open(path).map_err(|error| EngineError::open(path, error))?;
-    let mut found = Vec::new();
-    let read = (&mut file)
-        .take(u64::from(HEADER_BYTES))
-        .read_to_end(&mut found);
-    let named = read.and_then(|_| {
-        if !is_named_by_us(path) || !is_marked(&found) {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "not ours"));
+    let named = if is_named_by_us(path) {
+        is_shown(path, shown, &mut file)
+    } else {
+        Err(io::Error::new(io::ErrorKind::InvalidData, "not ours"))
+    };
+    let named = named.and_then(|is_shown| {
+        if !is_shown {
+            return Ok(Renamed::AnotherIsThere);
+        }
+        if is_working(path) {
+            // Имени ей и не меняли.
+            return known(path, &mut file);
         }
         match may_go(path) {
-            LastWord::Go => take_name_away(path).map(Renamed::At),
+            LastWord::Go => moves(path, &mut file, |is_own| take_name_away(path, is_own)),
             LastWord::InUse => Ok(Renamed::InUse),
             LastWord::CalledOff => Ok(Renamed::CalledOff),
         }
@@ -334,7 +355,58 @@ pub fn set_aside(path: &Path, may_go: AskLast<'_>) -> Result<Renamed> {
     })
 }
 
+/// Готовые дубли, о которых человек так и не узнал: программы сейчас не станет, а сказать о них некому. Под рабочим именем их предложит следующий запуск. Папка бывает и на зависшем диске, поэтому
+/// его ждут только до `until`. Ошибка — первый, кого отложить не вышло: он так и лежит готовым файлом.
+pub fn leave_for_later(parts: Vec<TakePart>, until: Instant) -> Result<()> {
+    let Some(first) = parts.first().map(|part| part.path.clone()) else {
+        return Ok(());
+    };
+    let failure = |reason: String| EngineError::Output {
+        path: first.clone(),
+        reason,
+    };
+    let (tell, told) = mpsc::channel();
+    let renaming = std::thread::Builder::new().spawn(move || {
+        let left: Vec<_> = parts.iter().map(leave_one_for_later).collect();
+        let _ = tell.send(left.into_iter().collect::<Result<()>>());
+    });
+    renaming.map_err(|error| failure(error.to_string()))?;
+    let within = until.saturating_duration_since(Instant::now());
+    match told.recv_timeout(within) {
+        Ok(left) => left,
+        Err(RecvTimeoutError::Timeout) => Err(failure(SILENT.to_owned())),
+        Err(RecvTimeoutError::Disconnected) => Err(failure("the thread broke".to_owned())),
+    }
+}
+
+fn leave_one_for_later(part: &TakePart) -> Result<()> {
+    let failure = |error: io::Error| EngineError::Output {
+        path: part.path.clone(),
+        reason: error.to_string(),
+    };
+    if is_working(&part.path) {
+        return Ok(());
+    }
+    let is_own = |path: &Path| {
+        let own = part.identity;
+        Ok(own.is_some() && FileIdentity::at(path) == own)
+    };
+    match take_name_away(&part.path, &is_own).map_err(failure)? {
+        Moved::To(_) => Ok(()),
+        Moved::AnotherIsThere => Err(failure(io::ErrorKind::NotFound.into())),
+    }
+}
+
+/// Та ли запись лежит под этим именем, которую видели. Ходит на диск.
+pub fn is_recording(path: &Path, seen: &RecordingSign) -> Result<bool> {
+    let sign = File::open(path).and_then(|mut file| RecordingSign::of(&mut file));
+    let sign = sign.map_err(|error| EngineError::open(path, error))?;
+    Ok(sign == *seen)
+}
+
 /// Отдаёт незаконченную запись `away`, который её убирает. Свою, никем не записываемую и ту самую, которую показывали: остального эта дорога не трогает.
+///
+/// Убирает её `away` по имени, а лечь под него может и другая. Поэтому сперва запись берут в сторону, под имя, которого никто ещё не знает, и сверяют уже там.
 pub fn discard(
     path: &Path,
     shown: &RecordingSign,
@@ -345,12 +417,60 @@ pub fn discard(
         let is_shown = is_shown(path, shown, file)?;
         // Починенную на месте уже не узнать, но важнее то, что её держит проект: об этом и говорят.
         match may_go(path) {
-            LastWord::CalledOff => Ok(Discarded::CalledOff),
-            LastWord::InUse => Ok(Discarded::InUse),
-            LastWord::Go if !is_shown => Ok(Discarded::AnotherIsThere),
-            LastWord::Go => away(path).map(|()| Discarded::Away),
+            LastWord::CalledOff => return Ok(Discarded::CalledOff),
+            LastWord::InUse => return Ok(Discarded::InUse),
+            LastWord::Go if !is_shown => return Ok(Discarded::AnotherIsThere),
+            LastWord::Go => {}
         }
+        let Renamed::At(own) = moves(path, file, |is_own| take_name_away(path, is_own))? else {
+            return Ok(Discarded::AnotherIsThere);
+        };
+        let thrown = away(&own.path).inspect_err(|_| {
+            // Не убралась — лежит там, где лежала. Имя за это время заняли — остаётся под новым: оно такое же рабочее, и предложат её снова.
+            if let Err(stays) = free_place::settle(&own.path, path) {
+                eprintln!("Запись осталась под именем {}: {stays}", own.path.display());
+            }
+        });
+        thrown.map(|()| Discarded::Away)
     })
+}
+
+/// Меняет имя этому самому файлу и отвечает, где он теперь.
+fn moves(
+    path: &Path,
+    file: &mut File,
+    rename: impl FnOnce(shelf::IsOwn<'_>) -> io::Result<Moved>,
+) -> io::Result<Renamed> {
+    let moved = {
+        let own = &*file;
+        rename(&|path| is_same(path, own))?
+    };
+    match moved {
+        Moved::To(place) => known(&place, file),
+        Moved::AnotherIsThere => {
+            eprintln!("Под именем {} лежит уже другая запись", path.display());
+            Ok(Renamed::AnotherIsThere)
+        }
+    }
+}
+
+fn known(path: &Path, file: &mut File) -> io::Result<Renamed> {
+    Ok(Renamed::At(KnownRecording {
+        path: path.to_owned(),
+        sign: RecordingSign::of(file)?,
+    }))
+}
+
+/// Он ли это лежит под этим именем. Система о файлах не говорит — сличают приметы.
+fn is_same(path: &Path, file: &File) -> io::Result<bool> {
+    match (FileIdentity::at(path), FileIdentity::of(file)) {
+        (Some(found), Some(own)) => Ok(found == own),
+        (None, Some(_)) => Ok(false),
+        (_, None) => {
+            let own = RecordingSign::of(&mut file.try_clone()?)?;
+            Ok(RecordingSign::of(&mut File::open(path)?)? == own)
+        }
+    }
 }
 
 /// Лежит ли под этим именем та самая запись, которую показывали: пока человек думал, лечь туда могла и другая. Чужой файл — отказ.
@@ -362,7 +482,7 @@ fn is_shown(path: &Path, shown: &RecordingSign, file: &mut File) -> io::Result<b
         return Err(io::Error::new(io::ErrorKind::InvalidData, "not ours"));
     }
     // Дальше к нему обращаются по имени, а сверяли открытый файл: под именем он и должен лежать.
-    Ok(RecordingSign::of(file)? == *shown && FileIdentity::at(path) == FileIdentity::of(file))
+    Ok(RecordingSign::of(file)? == *shown && is_same(path, file)?)
 }
 
 /// Берётся за запись, которую никто не пишет, и держит её замок, пока с ней не кончат.

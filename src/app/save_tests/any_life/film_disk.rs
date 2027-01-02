@@ -15,6 +15,12 @@ pub(super) struct Disk(Arc<(Mutex<State>, Condvar)>);
 pub(super) struct State {
     pub is_broken: bool,
     pub is_held: bool,
+    /// Столько следующих записей диск не ответит вовсе.
+    pub hangs_next: usize,
+    /// Столько записей он не отпускает сейчас.
+    pub hanging: usize,
+    /// Кого не отпускал — отпустил.
+    pub lets_go: bool,
 }
 
 impl Disk {
@@ -35,12 +41,59 @@ pub(super) struct DiskOfProgram {
 }
 
 impl ProjectWriter for DiskOfProgram {
-    fn write(&self, path: &Path, bytes: &[u8], over: Over) -> Result<SystemTime, WriteError> {
+    fn write(
+        &self,
+        path: &Path,
+        bytes: &[u8],
+        grounds: Grounds<'_>,
+    ) -> Result<SystemTime, WriteError> {
+        if !self.waits_out_the_silence() {
+            return self.disk.takes(&self.program, path, bytes, grounds);
+        }
+        let done = self.disk.takes(&self.program, path, bytes, grounds);
+        self.disk.becomes(|now| now.hanging -= 1);
+        done
+    }
+}
+
+impl DiskOfProgram {
+    /// Запись, которой диск не отвечает, пока не отпустит. `false` — он отвечает.
+    fn waits_out_the_silence(&self) -> bool {
         let (state, changed) = &*self.disk.0;
+        let mut now = state.lock().unwrap();
+        if now.hangs_next == 0 {
+            return false;
+        }
+        now.hangs_next -= 1;
+        now.hanging += 1;
+        while !now.lets_go {
+            if self.program.is_dead() {
+                now.hanging -= 1;
+                drop(now);
+                std::panic::resume_unwind(Box::new("программа кончилась"));
+            }
+            now = changed
+                .wait_timeout(now, Duration::from_millis(1))
+                .unwrap()
+                .0;
+        }
+        true
+    }
+}
+
+impl Disk {
+    fn takes(
+        &self,
+        program: &CopiesDisk,
+        path: &Path,
+        bytes: &[u8],
+        grounds: Grounds<'_>,
+    ) -> Result<SystemTime, WriteError> {
+        let (state, changed) = &*self.0;
         let until = Instant::now() + HELD_AT_MOST;
         let mut now = state.lock().unwrap();
         while now.is_held && Instant::now() < until {
-            if self.program.is_dead() {
+            if program.is_dead() {
                 drop(now);
                 std::panic::resume_unwind(Box::new("программа кончилась"));
             }
@@ -55,6 +108,6 @@ impl ProjectWriter for DiskOfProgram {
                 kind: std::io::ErrorKind::StorageFull,
             });
         }
-        AtomicProjectWriter::new().write(path, bytes, over)
+        AtomicProjectWriter::new().write(path, bytes, grounds)
     }
 }

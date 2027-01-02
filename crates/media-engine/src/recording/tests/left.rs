@@ -4,10 +4,23 @@ use crate::recording::{
     unfinished::{leave_restored, leave_unfinished},
     wav,
 };
-use std::{fs, time::SystemTime};
+use free_place::test_support::just_before_settling;
+use std::{
+    fs,
+    io::{Seek as _, SeekFrom, Write as _},
+    time::SystemTime,
+};
 
 /// Ни один проект записи не держит, и просьба в силе.
 const GOES: AskLast<'static> = &|_| LastWord::Go;
+
+/// Запись лежит здесь, и примета у неё нынешняя.
+fn at(path: &Path) -> Renamed {
+    Renamed::At(KnownRecording {
+        path: path.to_owned(),
+        sign: sign_of(path),
+    })
+}
 
 /// Делает файл старым: свежему верят, что его ещё пишут.
 fn aged(path: &Path) {
@@ -91,7 +104,7 @@ fn a_recording_in_use_is_mended_under_its_own_name() {
     assert_eq!(another, Renamed::AnotherIsThere);
     assert_eq!(fs::read(&path).unwrap(), untouched);
     let kept = restore(&path, &sign_of(&path), &|_| LastWord::InUse).unwrap();
-    assert_eq!(kept, Renamed::At(path.clone()));
+    assert_eq!(kept, at(&path));
     let bytes = fs::read(&path).unwrap();
     assert_eq!(bytes[..56], wav::header(8000, 16_000));
     fs::remove_dir_all(home).unwrap();
@@ -150,29 +163,27 @@ fn only_our_own_recording_is_set_aside() {
     let restored = leave_restored(&home, 2);
     assert_eq!(unfinished_in(&home).unwrap(), []);
     let sound = fs::read(&restored).unwrap();
-    let Renamed::At(aside) = set_aside(&restored, GOES).unwrap() else {
+    let aside = home.join("Voice 1 (unfinished).wav");
+    let shown = sign_of(&restored);
+    let Renamed::At(own) = set_aside(&restored, &shown, GOES).unwrap() else {
         panic!("проекта здесь нет");
     };
-    assert_eq!(aside, home.join("Voice 1 (unfinished).wav"));
+    // От смены имени примета не меняется.
+    assert_eq!((&own.path, &own.sign), (&aside, &shown));
     assert!(!restored.exists());
     assert_eq!(fs::read(&aside).unwrap(), sound);
     let found = unfinished_in(&home).unwrap();
     assert_eq!((found.len(), &found[0].path), (1, &aside));
-    assert_eq!(
-        set_aside(&aside, GOES).unwrap(),
-        Renamed::At(aside.clone()),
-        "второй раз менять нечего"
-    );
+    let again = set_aside(&aside, &shown, GOES).unwrap();
+    assert_eq!(again, at(&aside), "второй раз менять нечего");
 
     // Пока её не было, рабочее имя заняла другая.
     let Renamed::At(restored) = restore(&aside, &sign_of(&aside), GOES).unwrap() else {
         panic!("проекта здесь нет");
     };
     let other = leave_unfinished(&home, 1);
-    assert_eq!(
-        set_aside(&restored, GOES).unwrap(),
-        Renamed::At(home.join("Voice 2 (unfinished).wav"))
-    );
+    let aside = set_aside(&restored.path, &restored.sign, GOES).unwrap();
+    assert_eq!(aside, at(&home.join("Voice 2 (unfinished).wav")));
     assert!(other.exists());
 
     let foreign = home.join("Voice 7.wav");
@@ -180,7 +191,7 @@ fn only_our_own_recording_is_set_aside() {
     let named_otherwise = home.join("Interview.wav");
     fs::write(&named_otherwise, wav::header(8000, 0)).unwrap();
     for file in [&foreign, &named_otherwise] {
-        assert!(set_aside(file, GOES).is_err() && file.exists());
+        assert!(set_aside(file, &shown, GOES).is_err() && file.exists());
     }
     fs::remove_dir_all(home).unwrap();
 }
@@ -224,7 +235,7 @@ fn the_last_word_is_asked_last() {
         (word, true) => word,
     };
     let kept = restore(&path, &sign, &then_held).unwrap();
-    assert_eq!((kept, asked.take()), (Renamed::At(path.clone()), 2));
+    assert_eq!((kept, asked.take()), (at(&path), 2));
     let given_up_late = |own: &Path| match is_mended(own) {
         true => LastWord::CalledOff,
         false => LastWord::Go,
@@ -241,10 +252,94 @@ fn the_last_word_is_asked_last() {
         (LastWord::InUse, Renamed::InUse),
         (LastWord::CalledOff, Renamed::CalledOff),
     ] {
-        assert_eq!(set_aside(&named, &|_| word).unwrap(), end);
+        assert_eq!(set_aside(&named, &sign_of(&named), &|_| word).unwrap(), end);
     }
     assert!(path.exists() && other.exists() && named.exists());
     for file in [&path, &other, &late, &named] {
         fs::remove_dir_all(file.parent().unwrap()).unwrap();
     }
+}
+
+/// Запись длиной в минуту переписали со стороны: в середине или в конце, не меняя ни длины, ни времени правки. Или поменяли что угодно ещё, и выдало это время. Такой человек не видел.
+#[test]
+fn any_change_inside_a_long_recording_is_noticed() {
+    let home = scratch("rewritten");
+    let path = leave_unfinished(&home, 60);
+    let length = fs::metadata(&path).unwrap().len();
+    // Между кусками, которые читают, место есть, и следит за ним только время правки.
+    let unread = length * 3 / 4 - 1000;
+    for (from, is_time_kept) in [(length / 2 + 8, true), (length - 4, true), (unread, false)] {
+        let shown = sign_of(&path);
+        let mut file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+        let written_at = file.metadata().unwrap().modified().unwrap();
+        file.seek(SeekFrom::Start(from)).unwrap();
+        file.write_all(&[7]).unwrap();
+        let written_at = written_at + Duration::from_millis(u64::from(!is_time_kept));
+        file.set_modified(written_at).unwrap();
+        drop(file);
+        let restored = restore(&path, &shown, GOES).unwrap();
+        assert_eq!(restored, Renamed::AnotherIsThere, "с байта {from}");
+        assert!(!is_recording(&path, &shown).unwrap());
+    }
+    fs::remove_dir_all(home).unwrap();
+}
+
+/// Чужая запись легла под это имя уже после последнего вопроса, прямо перед самим переездом. Её не уводят, не чинят и не выбрасывают: она остаётся там, куда её положили.
+#[test]
+fn a_recording_swapped_at_the_very_last_moment_stays_in_its_place() {
+    let goes = |own: &Path, sign: &RecordingSign, step: u32| {
+        let never = |_: &Path| -> io::Result<()> { panic!("выбросили чужую") };
+        match step {
+            0 => restore(own, sign, GOES).unwrap() == Renamed::AnotherIsThere,
+            1 => set_aside(own, sign, GOES).unwrap() == Renamed::AnotherIsThere,
+            _ => discard(own, sign, GOES, never).unwrap() == Discarded::AnotherIsThere,
+        }
+    };
+    for step in 0..3 {
+        let home = scratch("last-moment");
+        let (own, place) = match step {
+            0 => (leave_unfinished(&home, 2), home.join("Voice 1.wav")),
+            1 => {
+                let place = home.join("Voice 1 (unfinished).wav");
+                (leave_restored(&home, 2), place)
+            }
+            _ => {
+                let place = home.join("Voice 2 (unfinished).wav");
+                (leave_unfinished(&home, 2), place)
+            }
+        };
+        let sign = sign_of(&own);
+        let foreign = leave_unfinished(&home.join("foreign"), 3);
+        let untouched = fs::read(&foreign).unwrap();
+        let (under, moved) = (own.clone(), home.join("moved"));
+        just_before_settling(&place, move || {
+            fs::rename(&under, moved).unwrap();
+            fs::rename(foreign, under).unwrap();
+        });
+        assert!(goes(&own, &sign, step), "шаг {step}");
+        assert_eq!(fs::read(&own).unwrap(), untouched, "шаг {step}");
+        assert!(!place.exists() && home.join("moved").exists());
+        fs::remove_dir_all(home).unwrap();
+    }
+}
+
+/// Готовый дубль, о котором некому сказать, снова становится незаконченным. Под его именем уже другой — того не трогают.
+#[test]
+fn a_take_nobody_saw_is_offered_next_time() {
+    let home = scratch("for-later");
+    let named = leave_restored(&home, 1);
+    let part = TakePart::whole(named.clone(), MediaTime::ZERO);
+    let soon = || Instant::now() + LONG;
+    leave_for_later(vec![part.clone()], soon()).unwrap();
+    assert!(!named.exists());
+    assert_eq!(unfinished_in(&home).unwrap().len(), 1);
+    let another = leave_restored(&home.join("another"), 1);
+    fs::rename(another, &named).unwrap();
+    let stays = leave_for_later(vec![part.clone()], soon());
+    assert!(stays.is_err() && named.exists());
+    // Не отложилась одна — остальные от этого не остаются.
+    let other = leave_restored(&home.join("other"), 1);
+    let parts = vec![part, TakePart::whole(other.clone(), MediaTime::ZERO)];
+    assert!(leave_for_later(parts, soon()).is_err() && !other.exists());
+    fs::remove_dir_all(home).unwrap();
 }

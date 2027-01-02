@@ -55,6 +55,7 @@ const REQUIRED: &[Required] = &[
     step("whole", "selftest::run(root)?;"),
     step("whole", "language::run(root, Purpose::Compare)?;"),
     step("whole", "budgets_tool(root)?;"),
+    step("whole", "every_fault(root)?;"),
     step("whole", "\"clippy\""),
     step("whole", "suites::run(root"),
     step("static_checks", "source_rules(root)"),

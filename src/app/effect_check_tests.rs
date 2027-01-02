@@ -151,7 +151,7 @@ fn an_opened_project_names_its_missing_effects_once() {
             lost: Vec::new(),
             seen: None,
             marks: Default::default(),
-            is_older_than_its_file: false,
+            beside_its_file: crate::session::project::BesideItsFile::Newest,
             untied: Vec::new(),
             physics_left_at: Vec::new(),
         }),

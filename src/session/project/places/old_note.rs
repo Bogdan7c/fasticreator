@@ -3,9 +3,9 @@
 //! Её только читают и убирают вместе с копией, чтобы работа, которую спасла прежняя сборка, не пропала. Выбросить этот файл можно, когда таких копий уже ни у
 //! кого не осталось: через год после первого выпуска с пометками внутри (они появились в январе 2027).
 use crate::project_file::{FilePrint, WorkMark, WorkMarks};
+use document::disk;
 use serde::Deserialize;
 use std::{
-    fs,
     io::ErrorKind,
     path::{Path, PathBuf},
 };
@@ -36,7 +36,7 @@ pub(in super::super) struct OldNote {
 impl OldNote {
     /// Записка об этой самой копии. `None` — её нет или под этим именем лежит уже другое. Читает файл целиком: иначе этого не узнать.
     pub fn beside_of(copy: &Path) -> Result<Option<Self>, UnreadNote> {
-        let bytes = match fs::read(Self::beside(copy)) {
+        let bytes = match disk::read(Self::beside(copy)) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
             Err(_) => return Err(UnreadNote),
@@ -62,7 +62,7 @@ impl OldNote {
     /// Убирает записку о файле, которого больше нет. Чаще всего нет и записки.
     pub fn forget(copy: &Path) {
         // Не убралась — не беда: без копии она ничего не значит.
-        let _ = fs::remove_file(Self::beside(copy));
+        let _ = disk::remove_file(Self::beside(copy));
     }
 
     fn beside(copy: &Path) -> PathBuf {

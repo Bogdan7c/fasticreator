@@ -274,6 +274,11 @@ pub(super) fn why_not_written(error: &WriteError) -> String {
         // У этих двух причины свои, и сюда они не доходят.
         WriteError::Changed { .. } => "changed by another program".to_owned(),
         WriteError::PlaceTaken { .. } => "the place is taken".to_owned(),
+        WriteError::NotConfirmed { kind, .. } => {
+            format!("written, but the disk did not confirm it: {kind}")
+        }
+        WriteError::NoLongerWanted { .. } => "the disk answered too late".to_owned(),
+        WriteError::PlaceIsGone { .. } => "the disk it was on is not connected".to_owned(),
     }
 }
 

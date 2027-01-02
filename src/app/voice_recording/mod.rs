@@ -21,7 +21,7 @@ use crate::state::voice::{MicrophoneSound, PEAKS_PER_SECOND, VoiceStage, VoiceVi
 use kernel::{Host, ProjectTurn, Warrant};
 use media_engine::{
     error::EngineError,
-    recording::{Cutoff, LostSound, RecordingPhase, Take, TakePart},
+    recording::{Cutoff, LostSound, MicrophoneSign, RecordingPhase, Take, TakePart},
     time::MediaTime,
 };
 use std::{
@@ -36,8 +36,6 @@ const SETTLING: Duration = Duration::from_secs(1);
 const DEAD_SILENCE: f32 = 0.000_3;
 /// Сколько секунд такой тишины считать неисправностью.
 const DEAD_SILENCE_SECONDS: usize = 2;
-/// Кадр, который пришёл позже конца отсчёта на столько, уже не догоняют: монтаж под сказанное не пустить. Не настройка: чаще этого окно рисует и на занятой машине, а реже — только свёрнутое.
-const FRAME_IS_LATE: Duration = Duration::from_millis(500);
 /// На столько секунд звук монтажа может разойтись с привязкой, пока это незаметно на слух.
 const STUTTER_SECONDS: f64 = 0.06;
 
@@ -161,14 +159,18 @@ pub(super) struct VoiceRecording {
     asked: ChoiceTurn,
     /// Привязка места монтажа к часам.
     heard: Option<Heard>,
+    /// Кадр, в котором кончился отсчёт, если микрофон к тому мигу ещё ничего не передал.
+    called_unheard: Option<Instant>,
     /// Когда монтаж впервые стал слышен.
     heard_since: Option<Instant>,
     has_stuttered: bool,
     /// Когда пришёл последний столбик волны, по времени окна.
     fresh_at: f64,
     is_cancelled: bool,
-    /// Дописанного файла больше не ждут: так решил человек.
+    /// Дописанного файла больше не ждут: так решил человек, закрывая окно.
     is_given_up: bool,
+    /// Прозвучавшее на отсчёте тоже оставляют файлом: отсчёта никто не отменял, программу закончила система.
+    keeps_countdown: bool,
     /// Чем она кончилась, уже сказано. Держат её, пока устройство не отпустит микрофон: иначе знак погас бы раньше.
     is_only_a_light: bool,
 }
@@ -186,11 +188,13 @@ impl VoiceRecording {
             stage: Stage::Opening,
             start: begun.at,
             heard: None,
+            called_unheard: None,
             heard_since: None,
             has_stuttered: false,
             fresh_at: 0.0,
             is_cancelled: false,
             is_given_up: false,
+            keeps_countdown: false,
             is_only_a_light: false,
         }
     }
@@ -216,11 +220,16 @@ impl VoiceRecording {
     }
 
     pub(super) fn is_microphone_open(&self) -> bool {
-        self.run.is_microphone_open()
+        self.microphone().is_lit()
     }
 
-    /// Индикатор того же устройства для чужих потоков.
-    pub(super) fn light(&self) -> Arc<dyn Fn() -> bool + Send + Sync> {
+    /// Что с её устройством.
+    pub(super) fn microphone(&self) -> MicrophoneSign {
+        self.run.microphone()
+    }
+
+    /// Знак того же устройства для чужих потоков.
+    pub(super) fn light(&self) -> Arc<dyn Fn() -> MicrophoneSign + Send + Sync> {
         self.run.light()
     }
 
@@ -255,18 +264,50 @@ impl VoiceRecording {
         self.run.speech()
     }
 
-    /// Сказанное, которого ещё нет на диске: кончится программа — не станет и его. `None` — всё записано, беречь нечего или человек решил не ждать.
+    /// Сказанное, которого ещё нет на диске: кончится программа — не станет и его. `None` — всё записано или беречь нечего.
     pub(super) fn unsaved(&self) -> Option<MediaTime> {
-        if self.is_given_up {
-            None
-        } else {
-            self.run.unsaved()
+        self.run.unsaved()
+    }
+
+    /// Не кончено ли с ней. Кончено — это когда дубль поставили или о её конце сказали: готовый файл, о котором никто не знает, человеку не поможет.
+    pub(super) fn is_unfinished(&self) -> bool {
+        match self.run.phase() {
+            RecordingPhase::Opening | RecordingPhase::Recording => self.run.unsaved().is_some(),
+            RecordingPhase::Finished(_) | RecordingPhase::Failed(_) => {
+                !self.is_kept_for_its_light()
+            }
         }
+    }
+
+    /// Дубль готов, а места ему ещё не нашли.
+    pub(super) fn awaits_its_place(&self) -> bool {
+        let is_ready = matches!(self.run.phase(), RecordingPhase::Finished(_));
+        is_ready && !self.is_kept_for_its_light()
+    }
+
+    /// Ждать ли её, закрывая окно.
+    pub(super) fn holds_closing(&self) -> bool {
+        !self.is_given_up && self.is_unfinished()
     }
 
     /// Человек закрывает окно, зная, что сказанное ещё не записано.
     pub(super) const fn is_given_up(&mut self) {
         self.is_given_up = true;
+    }
+
+    /// Закрывать он передумал.
+    pub(super) const fn is_taken_back(&mut self) {
+        self.is_given_up = false;
+    }
+
+    /// Программу заканчивает система. Отсчёта человек не отменял, и на нём уже могли говорить.
+    pub(super) const fn keeps_its_countdown(&mut self) {
+        self.keeps_countdown = true;
+    }
+
+    /// Оставить ли файлом и то, что прозвучало на отсчёте.
+    pub(super) const fn has_countdown_to_keep(&self) -> bool {
+        self.keeps_countdown
     }
 
     /// Ждать от неё больше нечего: отменена без единого сказанного слова или всё о ней сказано, и устройство отпустило.
@@ -275,7 +316,7 @@ impl VoiceRecording {
             self.run.phase(),
             RecordingPhase::Opening | RecordingPhase::Recording
         );
-        self.is_kept_for_its_light() && !is_going && !self.run.is_microphone_open()
+        self.is_kept_for_its_light() && !is_going && !self.is_microphone_open()
     }
 
     /// Дубля из неё не будет и говорить о ней нечего: держат её только ради знака микрофона.
@@ -288,20 +329,15 @@ impl VoiceRecording {
         self.is_only_a_light = true;
     }
 
-    pub(super) fn hurries(&self, disk_answers_within: Duration) {
-        self.run.hurries(disk_answers_within);
+    pub(super) fn hurries(&self, disk_answers_within: Duration, until: Instant) {
+        self.run.hurries(disk_answers_within, until);
     }
 
-    /// На сколько кадр опоздал к концу отсчёта. `None` — не настолько, чтобы это что-то значило.
-    fn lateness(&self) -> Option<Duration> {
-        let since = self.run.speech_since()?;
-        let late = Instant::now().checked_duration_since(since)?;
-        (late > FRAME_IS_LATE).then_some(late)
-    }
-
-    /// Человек давно говорит, а кадра окну не давали. Монтаж под это уже не пускают: сказанное осталось бы за краем клипа.
-    pub(super) fn is_late(&self) -> bool {
-        self.lateness().is_some()
+    /// На сколько кадр опоздал к концу отсчёта. Отсчёт кончается по часам микрофона, а кадр приходит, когда придёт: человек за это время уже говорит.
+    pub(super) fn lateness(&self) -> Duration {
+        let since = self.run.speech_since();
+        let late = since.and_then(|since| Instant::now().checked_duration_since(since));
+        late.unwrap_or_default()
     }
 
     pub(super) fn is_finishing(&self) -> bool {
@@ -321,19 +357,20 @@ impl VoiceRecording {
 
     /// Отсчёт кончился, монтаж пущен либо играть нечего.
     pub(super) fn roll(&mut self, accompaniment: Accompaniment, now: f64) {
-        let late = self.lateness().unwrap_or_default();
         self.stage = Stage::Rolling {
-            since: now - late.as_secs_f64(),
+            since: now - self.lateness().as_secs_f64(),
             accompaniment,
         };
-        // Пока монтаж не слышен, дубль привязан к концу отсчёта: сказанное не потеряется, даже
-        // если звуковая карта так и не заиграла.
-        let now = Instant::now();
-        let at = now.checked_sub(late).unwrap_or(now);
-        self.heard = Some(Heard {
-            position: self.start,
-            at,
-        });
+        if self.run.speech_since().is_none() {
+            self.called_unheard = Some(Instant::now());
+        }
+    }
+
+    /// Когда человеку можно было говорить. Отвечает сам микрофон, своими часами, а кадр окна приходит, когда придёт. Бывает, что кадр пришёл раньше первого звука: тогда верят тому, кто раньше,
+    /// чтобы ничего не спрятать под край клипа.
+    fn speaks_since(&self) -> Option<Instant> {
+        let by_microphone = self.run.speech_since();
+        by_microphone.into_iter().chain(self.called_unheard).min()
     }
 
     /// Сколько ещё отсчитывать. Счёт ведёт микрофон, от своего первого звука; пока он молчит — окно.
@@ -407,13 +444,13 @@ impl VoiceRecording {
         view.peaks.extend(fresh);
         view.lost = self.run.lost();
         // Запись могла кончиться и сама. Дубль порой ждёт, пока рука отпустит ползунок, но «идёт запись» при закрытом микрофоне было бы неправдой.
-        if !self.run.is_microphone_open() && (self.is_speaking() || self.is_finishing()) {
+        if !self.is_microphone_open() && (self.is_speaking() || self.is_finishing()) {
             view.stage = VoiceStage::Saving;
         }
         match self.run.phase() {
             RecordingPhase::Finished(take) => return Some(VoiceStep::Done(take)),
             RecordingPhase::Failed(error) => return Some(VoiceStep::Failed(error)),
-            _ if !self.run.is_microphone_open() => return None,
+            _ if !self.is_microphone_open() => return None,
             RecordingPhase::Recording if self.stage == Stage::Opening => {
                 self.stage = Stage::Counting {
                     ends_at: now + self.countdown,
@@ -425,7 +462,7 @@ impl VoiceRecording {
         view.stage = match self.stage {
             Stage::Opening => VoiceStage::Preparing,
             Stage::Counting { ends_at } if self.left_to_count(ends_at, now) <= 0.0 => {
-                let spoken = self.lateness().unwrap_or_default().as_secs_f64();
+                let spoken = self.lateness().as_secs_f64();
                 let spoken = (spoken * f64::from(PEAKS_PER_SECOND)) as usize;
                 view.hidden_peaks = view.peaks.len().saturating_sub(spoken);
                 step = Some(VoiceStep::Go);
@@ -451,12 +488,13 @@ impl VoiceRecording {
 
     /// Места файлов дубля, по порядку. Пусто — после начала ничего не сказано.
     pub(super) fn places(&self, take: &Take, rate: FrameRate) -> Vec<(TakePart, TakePlace)> {
-        // Кадра с концом отсчёта могло и не быть, или он пришёл уже после всего сказанного. Тогда дубль начинается там, где кончился отсчёт по часам микрофона.
-        let by_microphone = self.run.speech_since().map(|at| Heard {
+        // Слышен был монтаж — дубль встаёт под то, что слышали. Не было его, или он зазвучал уже после всего сказанного, — туда, где кончился отсчёт по часам микрофона. Кадр окна здесь ничего не
+        // решает: он приходит, когда придёт.
+        let by_start = self.speaks_since().map(|at| Heard {
             position: self.start,
             at,
         });
-        let anchors = self.heard.into_iter().chain(by_microphone);
+        let anchors = self.heard.into_iter().chain(by_start);
         let places = anchors.map(|heard| placement::places(self.start, heard, take, rate));
         let mut found = places.filter(|places| !places.is_empty());
         found.next().unwrap_or_default()

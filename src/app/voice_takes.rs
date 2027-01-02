@@ -12,6 +12,7 @@ use crate::{
         media::{MediaKind, MediaSourceSpec, MediaStreams},
         project::{OtherTakes, Project, TakePlace},
     },
+    terminal::say,
     ui::notices,
 };
 use kernel::reasons;
@@ -87,17 +88,15 @@ impl EditorApp {
         }
     }
 
-    /// Сколько сказанного ещё не на диске: закройся программа сейчас, его не станет. `None` — записано всё, или человек решил не ждать.
-    pub(super) fn unsaved_voice(&self) -> Option<MediaTime> {
-        let runs = self.voice.iter().chain(&self.leaving_voices);
-        let unsaved = runs.filter_map(VoiceRecording::unsaved);
-        unsaved.reduce(MediaTime::saturating_add)
+    /// Записи, с которыми ещё не кончено: идущая и те, что уходят.
+    pub(super) fn voices(&self) -> impl Iterator<Item = &VoiceRecording> {
+        self.voice.iter().chain(&self.leaving_voices)
     }
 
-    /// Человек закрывает окно, зная, что сказанное ещё не записано.
-    pub(super) fn give_unsaved_voice_up(&mut self) {
-        let runs = self.voice.iter_mut().chain(&mut self.leaving_voices);
-        runs.for_each(VoiceRecording::is_given_up);
+    /// Сколько сказанного ещё не на диске: закройся программа сейчас, его не станет. `None` — записано всё.
+    pub(super) fn unsaved_voice(&self) -> Option<MediaTime> {
+        let unsaved = self.voices().filter_map(VoiceRecording::unsaved);
+        unsaved.reduce(MediaTime::saturating_add)
     }
 
     /// Записи, которых окно не дождалось: файл дописался — дубль встаёт на место, как встал бы и сразу. Окно будит сама запись: и когда закрыт микрофон, и когда дописан файл. Кадра для этого
@@ -122,7 +121,7 @@ impl EditorApp {
     }
 
     /// Дубля нет. Если что-то успели сказать, человек узнаёт, сколько пропало и где лежит остальное.
-    pub(super) fn report_voice_failure(&mut self, error: &EngineError, mut voice: VoiceRecording) {
+    pub(super) fn report_voice_failure(&mut self, error: &EngineError, voice: VoiceRecording) {
         eprintln!("Запись голоса: {error}");
         self.voice_lost = voice.lost();
         self.voice_end = Some(VoiceRecordingEnd::Failed {
@@ -137,23 +136,32 @@ impl EditorApp {
         let mut said = match (error, left.first()) {
             (error, Some(file)) => {
                 let folder = file.parent().unwrap_or(file);
-                notices::voice_cut_off(&notices::engine_error_text(error), folder)
+                notices::voice_cut_off(&notices::voice_error_text(error), folder)
             }
             // Не записано ничего: диск не дал завести файл.
             (EngineError::Output { reason, .. }, None) => notices::no_place_for_voice(reason),
-            (error, None) => notices::engine_error_text(error),
+            (error, None) => notices::voice_error_text(error),
         };
         said.push_str(&notices::voice_lost(voice.lost()));
-        self.state.notify(said);
+        self.tell_of_voice_trouble(said, &[]);
         self.offer_what_is_left(&left);
-        if voice.is_microphone_open() {
-            // Записи нет, а система устройства ещё не отпустила.
-            voice.is_told_about();
+        self.keep_for_its_light(voice);
+    }
+
+    /// О ней всё сказано, а система могла ещё и не отпустить устройства: знак горит, пока не отпустит.
+    fn keep_for_its_light(&mut self, mut voice: VoiceRecording) {
+        voice.is_told_about();
+        if !voice.is_gone() {
             self.leaving_voices.push(voice);
         }
     }
 
-    pub(super) fn place_voice_take(&mut self, take: &Take, voice: VoiceRecording) {
+    pub(super) fn place_voice_take(&mut self, take: &Take, mut voice: VoiceRecording) {
+        self.find_a_place(take, &mut voice);
+        self.keep_for_its_light(voice);
+    }
+
+    fn find_a_place(&mut self, take: &Take, voice: &mut VoiceRecording) {
         self.voice_lost = take.lost;
         self.take_turns.note(take, voice.turn());
         self.offer_what_is_left(&voice.left());
@@ -168,7 +176,7 @@ impl EditorApp {
             return self.keep_or_forget(take, voice);
         }
         // Право сверяют в миг результата: пока файл дописывался, его могли отобрать.
-        if let Some(refusal) = self.lapse_of(&voice) {
+        if let Some(refusal) = self.lapse_of(voice) {
             return self.keep_aside(take, &take.parts, KeptAside::RightTaken(refusal));
         }
         let turns = &self.take_turns;
@@ -180,7 +188,7 @@ impl EditorApp {
         let mut first = None;
         let mut last: Option<CommandOutcome> = None;
         for (index, (part, place)) in places.iter().enumerate() {
-            let Some(done) = self.add_voice_part(&voice, part, *place, last.as_ref()) else {
+            let Some(done) = self.add_voice_part(voice, part, *place, last.as_ref()) else {
                 let left: Vec<_> = places[index..]
                     .iter()
                     .map(|(part, _)| part.clone())
@@ -208,7 +216,12 @@ impl EditorApp {
         if still_sounds {
             said.push_str(notices::OLDER_TAKE_SOUNDS);
         }
-        self.state.notify(said);
+        if take.lost.is_none() && take.interrupted.is_none() {
+            self.state.notify(said);
+        } else {
+            // Сам дубль на месте, а договорённого в нём нет.
+            self.tell_of_voice_trouble(said, &[]);
+        }
     }
 
     /// Ставит один файл дубля. Следующие дописываются к той же правке, и отменяются они вместе. Пока файл дописывался, могли выбрать другое: тогда дубль встаёт молча.
@@ -239,19 +252,25 @@ impl EditorApp {
     }
 
     /// После отсчёта ничего не записано. Остановил сам человек — файл не нужен. Оборвала беда — его не трогают: на отсчёте могли успеть сказать и важное.
-    fn keep_or_forget(&mut self, take: &Take, voice: VoiceRecording) {
+    fn keep_or_forget(&mut self, take: &Take, voice: &mut VoiceRecording) {
         if let Some(trouble) = &take.interrupted {
             self.voice_end = Some(VoiceRecordingEnd::Failed {
                 refusal: engine_failed(trouble),
             });
-            let why = notices::engine_error_text(trouble);
-            return self.tell_where_it_is(&take.parts, &why);
+            let why = notices::voice_error_text(trouble);
+            return self.tell_where_it_is(take, &take.parts, why);
         }
         if voice.has_speech() {
             return self.keep_aside(take, &take.parts, KeptAside::ShorterThanFrame);
         }
+        if voice.has_countdown_to_keep() {
+            return say(format_args!(
+                "The voice recording is kept in {}",
+                paths_of(&take.parts)
+            ));
+        }
         // Файл уберут в стороне: диск бывает медленным.
-        self.let_voice_go(voice);
+        voice.abandon();
         self.voice_end = Some(VoiceRecordingEnd::NothingSaid);
         self.state.notify(notices::NOTHING_RECORDED);
     }
@@ -267,21 +286,22 @@ impl EditorApp {
             | KeptAside::ShorterThanFrame => not_placed(),
         };
         self.voice_end = Some(VoiceRecordingEnd::Failed { refusal });
-        let mut said = match why {
+        let said = match why {
             KeptAside::RightTaken(_) => notices::RECORDING_RIGHT_TAKEN.to_owned(),
             KeptAside::ProjectClosed => notices::VOICE_PROJECT_CLOSED.to_owned(),
             KeptAside::PlaceGone => notices::VOICE_PLACE_GONE.to_owned(),
             KeptAside::ShorterThanFrame => notices::VOICE_TOO_SHORT.to_owned(),
             KeptAside::Refused => self.state.last_notice.clone().unwrap_or_default(),
         };
-        said.push_str(&notices::voice_lost(take.lost));
-        self.tell_where_it_is(parts, &said);
+        self.tell_where_it_is(take, parts, said);
     }
 
-    fn tell_where_it_is(&mut self, parts: &[TakePart], why: &str) {
+    /// Дубль остался файлами `parts`. Чего нет и в них, о том говорят здесь же, почему бы он ни остался.
+    fn tell_where_it_is(&mut self, take: &Take, parts: &[TakePart], mut why: String) {
+        why.push_str(&notices::voice_lost(take.lost));
         let folder = parts.first().map_or(Path::new(""), folder_of);
-        let said = notices::voice_kept_aside(&names_of(parts), folder, why);
-        self.state.notify(said);
+        let said = notices::voice_kept_aside(&names_of(parts), folder, &why);
+        self.tell_of_voice_trouble(said, parts);
     }
 }
 
@@ -292,6 +312,14 @@ fn folder_of(part: &TakePart) -> &Path {
 fn names_of(parts: &[TakePart]) -> String {
     let names: Vec<_> = parts.iter().map(|part| name_of(&part.path)).collect();
     names.join(" and ")
+}
+
+fn paths_of(parts: &[TakePart]) -> String {
+    let paths: Vec<_> = parts
+        .iter()
+        .map(|part| part.path.display().to_string())
+        .collect();
+    paths.join(", ")
 }
 
 fn name_of(path: &Path) -> String {

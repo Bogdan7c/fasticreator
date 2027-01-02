@@ -7,7 +7,7 @@
 //! Отметки — не часть документа: отмена их не возвращает, а редактор, который о них не знает, потеряет их без вреда. Тогда о копии просто спросят.
 use super::print::FilePrint;
 use crate::model::identity::ProjectId;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::IgnoredAny};
 use std::fmt;
 
 /// Сколько открытий помнит файл. Не настройка: нужны они, только пока где-то лежит неубранная копия, а случается это после сбоя. О копии старше
@@ -66,9 +66,21 @@ impl fmt::Display for WorkMark {
 }
 
 /// Всё, что вошло в одну запись: первой её собственная отметка, дальше те, от кого эта работа пошла.
+///
+/// Прочитанным отметкам верят или всем, или ни одной. Выпади из них первая — её место заняла бы отметка прошлого открытия, а та есть и в файле проекта: копию с новой работой приняли бы за
+/// лишнюю и убрали.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "Vec<MarkFile>", into = "Vec<MarkFile>")]
+#[serde(from = "MarksFile", into = "Vec<MarkFile>")]
 pub struct WorkMarks(Vec<WorkMark>);
+
+/// Отметки в файле. Испорченными они бывают как угодно, и открыть проект это не мешает.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum MarksFile {
+    Whole(Vec<MarkFile>),
+    /// Что там вместо отметок, неважно.
+    Damaged(IgnoredAny),
+}
 
 /// Отметка в файле.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -84,17 +96,21 @@ const fn is_zero(number: &u64) -> bool {
     *number == 0
 }
 
-impl From<Vec<MarkFile>> for WorkMarks {
-    /// Непонятную отметку пропускают: открыть проект она не мешает.
-    fn from(file: Vec<MarkFile>) -> Self {
-        let marks = file.into_iter().filter_map(|mark| {
+impl From<MarksFile> for WorkMarks {
+    /// Не разобралась хоть одна — неизвестны все: о такой работе не сказано ничего.
+    fn from(file: MarksFile) -> Self {
+        let MarksFile::Whole(file) = file else {
+            return Self::none();
+        };
+        let marks = file.into_iter().map(|mark| {
             Some(WorkMark {
                 opening: Opening(ProjectId::parse(&mark.opening)?),
                 work: mark.work,
                 choices: mark.choices,
             })
         });
-        Self(marks.take(REMEMBERED).collect())
+        let marks: Option<Vec<_>> = marks.take(REMEMBERED).collect();
+        marks.map_or_else(Self::none, Self)
     }
 }
 
@@ -195,7 +211,37 @@ mod tests {
         assert!(!marks.cover(&mark(4, 1)) && marks.cover(&mark(5, 1)));
     }
 
-    /// Отметки доходят до файла и обратно, счёт номеров их не теряет, а испорченному файлу и непонятной отметке не верят.
+    /// Испортилась одна отметка — неизвестны все, как бы она ни испортилась: оставшиеся сказали бы о работе неправду. Сам проект при этом открывается.
+    #[test]
+    fn one_damaged_mark_makes_all_of_them_unknown() {
+        let folder = TempDir::new("work-marks-damaged");
+        let path = folder.file("film.fcreator");
+        let film = Project::new(ProjectSettings::default());
+        let marks = WorkMarks::none()
+            .continued(mark(1, 5))
+            .continued(mark(2, 6));
+        let record = ProjectRecord::of_project(&film, None).marked(&marks);
+        save_document(record, &path, &AtomicProjectWriter::new()).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        for of in [mark(1, 5), mark(2, 6)] {
+            let name = of.opening.0.to_string();
+            let spoilt = [
+                text.replace(&name, "not a number"),
+                text.replace(&format!("\"{name}\""), "17"),
+                text.replace(&name, &format!("{name}{name}")),
+            ];
+            for odd in spoilt {
+                assert_ne!(odd, text);
+                std::fs::write(&path, odd).unwrap();
+                let loaded = load_document(&path).unwrap();
+                assert_eq!(loaded.document, film);
+                assert!(loaded.marks.is_empty(), "{:?}", loaded.marks);
+                assert!(!file_covers(&path, &mark(1, 5)) && !file_covers(&path, &mark(2, 6)));
+            }
+        }
+    }
+
+    /// Отметки доходят до файла и обратно, счёт номеров их не теряет, а испорченному файлу не верят.
     #[test]
     fn a_file_remembers_its_marks() {
         let folder = TempDir::new("work-marks");
@@ -220,9 +266,6 @@ mod tests {
         assert!(cut.contains(FIELD));
         std::fs::write(&path, cut).unwrap();
         assert!(!file_covers(&path, &mark(7, 4)), "проект не читается");
-        let odd = text.replace(&mark(7, 4).opening.0.to_string(), "not a number");
-        std::fs::write(&path, odd).unwrap();
-        assert!(load_document(&path).unwrap().marks.is_empty());
         save_document(&film, &path, &writer).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(!text.contains(FIELD), "без работы нет и отметок");

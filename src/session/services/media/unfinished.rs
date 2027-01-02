@@ -17,8 +17,8 @@ use kernel::reasons;
 use media_engine::{
     error::EngineError,
     recording::{
-        Discarded, LastWord, RecordingSign, Renamed, Unfinished, discard, is_same_file,
-        is_unfinished_name, look_for_unfinished, restore, set_aside,
+        Discarded, KnownRecording, LastWord, RecordingSign, Renamed, Unfinished, discard,
+        is_same_file, is_unfinished_name, look_for_unfinished, restore, set_aside,
     },
 };
 use operations::reasons::MEDIA_IN_USE;
@@ -39,6 +39,7 @@ pub const SET_ASIDE: &str = "voice.set_aside";
 
 const FOLDERS: &str = "folders";
 const FILE: &str = "file";
+const SIGN: &str = "sign";
 const FOUND: &str = "found";
 const LOOK_AGAIN_IN: &str = "look_again_in";
 
@@ -80,9 +81,9 @@ pub fn look_again_in(told: Option<&Value>) -> Option<Duration> {
     Duration::try_from_secs_f64(wait).ok()
 }
 
-/// Под каким именем он теперь лежит: после возвращения или отложенный снова.
-pub fn restored_in(told: Option<&Value>) -> Option<String> {
-    Some(told?.get(FILE)?.as_str()?.to_owned())
+/// Какая запись и под каким именем теперь лежит: после возвращения или отложенная снова.
+pub fn restored_in(told: Option<&Value>) -> Option<ShownVoice> {
+    serde_json::from_value(told?.clone()).ok()
 }
 
 /// Файлы, которые держит открытый проект, во всех его ветках.
@@ -203,14 +204,15 @@ impl Craft for FindUnfinished {
     }
 }
 
-#[derive(Serialize, Deserialize, JsonSchema)]
+/// Запись, которую уже видели. Дальше с ней идёт примета, а не одно имя: под тем же именем могла лечь уже другая.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ShownVoice {
-    /// Полный путь незаконченной записи, как его назвал `voice.find_unfinished`.
-    file: String,
-    /// Её примета оттуда же: под тем же именем могла лечь уже другая запись.
+    /// Полный путь записи, как его назвал `voice.find_unfinished` или `voice.restore`.
+    pub file: String,
+    /// Её примета оттуда же.
     #[schemars(with = "String")]
-    sign: RecordingSign,
+    pub sign: RecordingSign,
 }
 
 impl ShownVoice {
@@ -219,6 +221,13 @@ impl ShownVoice {
             file: own.file,
             sign: own.sign,
         }
+    }
+
+    fn told(own: &KnownRecording) -> Map<String, Value> {
+        Map::from_iter([
+            (FILE.to_owned(), json!(own.path.to_string_lossy())),
+            (SIGN.to_owned(), json!(own.sign)),
+        ])
     }
 }
 
@@ -233,7 +242,7 @@ impl Craft for Restore {
             id: RESTORE,
             summary: "Делает незаконченную запись голоса обычным файлом: чинит заголовок по тому звуку, который в ней есть, и даёт постоянное имя. Чужого файла не заменяет, а записи, которая уже \
                       стоит в открытом проекте, имени не меняет. `sign` — примета, с которой её нашли: лежит под этим именем уже другая запись — отказ `voice.another_recording`, и спросить \
-                      надо заново. Итог — `file`, путь, по которому она теперь лежит; в проект его кладёт `media.import`.",
+                      надо заново. Итог — `file`, путь, по которому она теперь лежит, и новая `sign`: в проект её кладёт `media.import`, и примету отдают ему же.",
             doing: "Restoring a recording",
             occupation: Occupation::Files,
             signs: SignsOfLife::Given,
@@ -268,8 +277,7 @@ impl Craft for Restore {
         let may_go = |own: &Path| last_word(&InUse::unfinished_now(underway), own, underway);
         let restored = restore(real.as_path(), &errand.sign, &may_go);
         let restored = placed(restored.map_err(|error| refused(&error))?)?;
-        let told = json!(restored.to_string_lossy());
-        Ok(Made::told(Map::from_iter([(FILE.to_owned(), told)])))
+        Ok(Made::told(ShownVoice::told(&restored)))
     }
 
     #[cfg(test)]
@@ -338,30 +346,17 @@ impl Craft for Discard {
     }
 }
 
-#[derive(Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct RestoredFile {
-    /// Полный путь, который назвал `voice.restore`.
-    file: String,
-}
-
-impl RestoredFile {
-    pub const fn of(file: String) -> Self {
-        Self { file }
-    }
-}
-
 pub(super) struct SetAside;
 
 impl Craft for SetAside {
-    type Input = RestoredFile;
-    type Errand = RestoredFile;
+    type Input = ShownVoice;
+    type Errand = ShownVoice;
 
     fn described(&self) -> Described {
         Described {
             id: SET_ASIDE,
             summary: "Снова считает запись голоса незаконченной: `voice.restore` её вернул, а в проект её так и не взяли, например, потому что открыли другой. Меняется одно имя, и `voice.find_unfinished` \
-                      назовёт её опять. Итог — `file`, путь, по которому она теперь лежит. Чужого файла и записи, которая стоит в открытом проекте, не трогает.",
+                      назовёт её опять. `sign` — примета из итога `voice.restore`: лежит под этим именем уже другая запись — отказ `voice.another_recording`. Итог — `file`, путь, по которому она теперь лежит, и её `sign`. Чужого файла и записи, которая стоит в открытом проекте, не трогает.",
             doing: "Setting a recording aside",
             occupation: Occupation::Files,
             signs: SignsOfLife::Given,
@@ -373,30 +368,31 @@ impl Craft for SetAside {
             refusals: &[
                 reasons::ENGINE_FAILED,
                 reasons::MEDIA_FILE_MISSING,
+                reasons::VOICE_ANOTHER_RECORDING,
                 MEDIA_IN_USE,
             ],
         }
     }
 
-    fn order(&self, input: RestoredFile, _: &Asking<'_>) -> Result<Ordered<RestoredFile>, Refusal> {
+    fn order(&self, input: ShownVoice, _: &Asking<'_>) -> Result<Ordered<ShownVoice>, Refusal> {
         Ok(beside(input))
     }
 
     /// Сама она ни за что не берётся.
     fn will_not_retry(&self, _: &str, _: &Memory, _: &Refusal) {}
 
-    fn inputs(&self, _: &RestoredFile, _: &Project, _: &Knowledge) -> Inputs {
+    fn inputs(&self, _: &ShownVoice, _: &Project, _: &Knowledge) -> Inputs {
         Inputs::none("запись лежит на диске, и до проекта ей дела нет")
     }
 
-    fn make(&self, errand: &RestoredFile, underway: &Underway<'_>) -> Result<Made, Refusal> {
+    fn make(&self, errand: &ShownVoice, underway: &Underway<'_>) -> Result<Made, Refusal> {
         underway.step();
         let real = underway.enter(Right::WriteFiles, &errand.file)?;
         underway.begin_for_good()?;
         let may_go = |own: &Path| last_word(&InUse::any_now(underway), own, underway);
-        let aside = set_aside(real.as_path(), &may_go).map_err(|error| refused(&error))?;
-        let told = json!(placed(aside)?.to_string_lossy());
-        Ok(Made::told(Map::from_iter([(FILE.to_owned(), told)])))
+        let aside = set_aside(real.as_path(), &errand.sign, &may_go);
+        let aside = placed(aside.map_err(|error| refused(&error))?)?;
+        Ok(Made::told(ShownVoice::told(&aside)))
     }
 
     #[cfg(test)]
@@ -417,9 +413,9 @@ fn last_word(held: &InUse, own: &Path, underway: &Underway<'_>) -> LastWord {
 }
 
 /// Где теперь лежит запись, которой меняли имя.
-fn placed(renamed: Renamed) -> Result<PathBuf, Refusal> {
+fn placed(renamed: Renamed) -> Result<KnownRecording, Refusal> {
     match renamed {
-        Renamed::At(place) => Ok(place),
+        Renamed::At(own) => Ok(own),
         Renamed::AnotherIsThere => Err(another_is_there()),
         Renamed::InUse => Err(in_use()),
         Renamed::CalledOff => Err(left()),
@@ -427,7 +423,7 @@ fn placed(renamed: Renamed) -> Result<PathBuf, Refusal> {
 }
 
 /// Под этим именем лежит уже не та запись, которую показывали: найти и спросить надо заново.
-fn another_is_there() -> Refusal {
+pub(super) fn another_is_there() -> Refusal {
     let refusal = Refusal::new(RefusalCode::Conflict);
     let refusal = refusal.because(reasons::VOICE_ANOTHER_RECORDING);
     refusal.in_field(FILE)

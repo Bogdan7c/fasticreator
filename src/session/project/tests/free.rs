@@ -18,7 +18,7 @@ fn the_one_who_found_the_scribe_busy_is_told_when_it_is_free() {
             let _ = may_go.recv();
         }
     };
-    let writer = Box::new(AtomicProjectWriter::new());
+    let writer = Arc::new(AtomicProjectWriter::new());
     let scribe = Scribe::start(desk.host.clone(), desk.home.clone(), writer, tell).unwrap();
     // Сам он здесь ничего не начинает.
     let autosaving = desk.home.autosaving();

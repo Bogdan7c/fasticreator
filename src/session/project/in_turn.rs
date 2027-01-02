@@ -7,10 +7,7 @@ use super::{
 use crate::model::window_view::WindowView;
 use kernel::{Cause, Host, ProjectTurn};
 use protocol::FileState;
-use std::{
-    sync::PoisonError,
-    time::{Duration, Instant},
-};
+use std::{sync::PoisonError, time::Instant};
 
 /// Просьба сохранить, которую нажали, пока проект пишут. Отдают её писарю сразу: окно могут свернуть в тот же миг, и кадра, который о ней вспомнил бы, уже не будет.
 #[derive(Debug)]
@@ -33,12 +30,8 @@ pub enum Where {
     Chosen(ChosenFile),
 }
 
-/// Сколько просьба сохранить ждёт записи, которую проект начал сам. Не настройка: исправный диск пишет и большой проект за секунды, а зависший не отпустил бы просившего
-/// никогда.
-pub(super) const OWN_WRITE_ENDS_WITHIN: Duration = Duration::from_secs(10);
-
 impl ProjectHome {
-    /// Начинает запись, а своей же прежней дожидается: «занято» от собственного автосохранения просившему ничего не говорит. Диск под ней завис — ждут не дольше срока.
+    /// Начинает запись, а своей же прежней дожидается: «занято» от собственного автосохранения просившему ничего не говорит. Диск под ней завис — ждут не дольше её срока, а потом идут мимо.
     pub(super) fn begin_save_in_turn(
         &self,
         host: &Host,
@@ -47,11 +40,21 @@ impl ProjectHome {
         view: Option<WindowView>,
         cause: &Cause,
     ) -> Result<Saving, NotBegun> {
-        let until = Instant::now() + OWN_WRITE_ENDS_WITHIN;
+        // Отступиться хватает от одной записи. Запас нужен, когда её место тут же заняла следующая.
+        let until = Instant::now() + self.writes_end_within() * 2;
         loop {
-            let seen = whole(&self.0.place).ended;
+            let (seen, is_silent_at) = {
+                let place = whole(&self.0.place);
+                let write = place.in_flight.as_ref();
+                (place.ended, write.map(|write| write.silent_at))
+            };
             match self.begin_save(host, to.clone(), about, view, cause.clone()) {
-                Err(NotBegun::Busy) if self.waits_for_write(about, seen, until) => {}
+                Err(NotBegun::Busy) if Instant::now() < until => {
+                    let until = is_silent_at.unwrap_or(until).min(until);
+                    if !self.waits_for_write(about, seen, until) {
+                        self.gives_up_on_silent_write(host, about);
+                    }
+                }
                 done => return done,
             }
         }
@@ -67,12 +70,14 @@ impl ProjectHome {
         !over.timed_out()
     }
 
-    /// То же, а что записывалось, неважно. `false` — диск держит запись дольше срока.
-    pub(super) fn waits_for_any_write(&self, host: &Host, about: ProjectTurn) -> bool {
+    /// То же, а что записывалось, неважно. Держит диск запись дольше срока — от неё отступаются.
+    pub(super) fn waits_for_any_write(&self, host: &Host, about: ProjectTurn) {
         let seen = whole(&self.0.place).ended;
+        let until = Instant::now() + self.writes_end_within();
         // Запись могла кончиться и до этого взгляда: тогда ждать нечего.
-        host.file_state() != FileState::Saving
-            || self.waits_for_write(about, seen, Instant::now() + OWN_WRITE_ENDS_WITHIN)
+        if host.file_state() == FileState::Saving && !self.waits_for_write(about, seen, until) {
+            self.gives_up_on_silent_write(host, about);
+        }
     }
 
     /// Нашлось ли место страховочной копии. Отвечает, как было до этого.

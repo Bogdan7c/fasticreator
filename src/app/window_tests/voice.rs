@@ -283,7 +283,7 @@ fn a_hidden_window_does_not_open_the_microphone() {
             "window.hidden"
         );
         assert!(studio.microphone.state().started.is_empty());
-        assert!(!studio.desk.app().state.microphone_is_open);
+        assert!(!studio.desk.app().state.microphone.is_lit());
     }
     studio.system_says(false, false);
     studio.desk.done("voice.record", json!({}));

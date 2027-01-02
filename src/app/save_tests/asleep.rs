@@ -1,7 +1,9 @@
 //! Окно спит, пока ему отвечают: человек выбирает файл, диск пишет или читает проект. Разбудить его обязан тот, кто ответил.
 use super::{
     close::{GatedWriter, saved_and_edited},
-    foreign::foreign,
+    foreign::{foreign, markers_in},
+    really_saved::saved,
+    silent_disk::{SOON, silent_under},
     *,
 };
 use crate::{
@@ -10,7 +12,17 @@ use crate::{
     session::{project::slow_file::SlowFile, works::fake::Gate},
     ui::notices,
 };
-use std::{io::Write as _, path::Path, sync::mpsc};
+use document::disk::{
+    Touch,
+    watched::{Watches, watch},
+};
+use kernel::{Host, ProjectTurn};
+use std::{
+    io::{self, Write as _},
+    path::Path,
+    sync::{Arc, mpsc},
+    time::Instant,
+};
 
 /// Диалог, в котором человек думает, пока проверка не откроет ворота. Файла нет — диалог на этом падает.
 struct Thoughtful {
@@ -150,7 +162,7 @@ fn a_write_that_ended_wakes_the_window_and_what_waited_for_it() {
     let (proceed, permission) = mpsc::channel();
     let gated = GatedWriter {
         started,
-        proceed: permission,
+        proceed: permission.into(),
     };
     let nobody = ScriptedPicker {
         open: None,
@@ -172,4 +184,85 @@ fn a_write_that_ended_wakes_the_window_and_what_waited_for_it() {
     window.falls_asleep();
     assert!(!window.app.save.is_waiting(), "дело осталось незаконченным");
     assert_eq!(load_document(&own).unwrap().document.markers().len(), 2);
+}
+
+/// Диск под копиями. Проект сменился — и о копии, которую обещали сберечь, он думает, пока проверка не откроет ворота.
+struct ThinksAfterParting {
+    host: Host,
+    former: ProjectTurn,
+    gate: Gate,
+}
+
+impl Watches for ThinksAfterParting {
+    fn before(&self, _: &Touch<'_>) -> io::Result<()> {
+        if self.host.project_turn() != self.former {
+            self.gate.pass();
+        }
+        Ok(())
+    }
+    fn after(&self, _: &Touch<'_>, _: Result<(), &io::Error>) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Ctrl+S над сохранённым проектом сперва заглядывает в файл, и заглядывает не окно. Что там чужое, оно узнаёт само. А выбрали чужую версию — так же само узнаёт, где осталась своя.
+#[test]
+fn a_look_into_the_file_and_a_copy_judged_at_last_wake_the_window() {
+    let (folder, own) = (TempDir::new("asleep-look"), TempDir::new("asleep-look-own"));
+    let path = folder.file("film.fcreator");
+    let (app, places) = saved(&path, &own);
+    std::fs::write(&path, foreign(5)).unwrap();
+    let (host, gate) = (app.controller.host().clone(), Gate::default());
+    let slow = ThinksAfterParting {
+        former: host.project_turn(),
+        host,
+        gate: gate.clone(),
+    };
+    let _slow = watch(own.path(), Arc::new(slow));
+    let mut window = Sleeper::with(app);
+    window.falls_asleep();
+    window.app.apply_file_choice(FileMenuChoice::Save);
+    window.wakes_up_to("вопроса о чужом файле", |window| {
+        window.app.save.stuck().is_some()
+    });
+    window.falls_asleep();
+    window.app.answer_file_question(FileChoice::OpenTheirs);
+    window.wakes_up_to("чужой версии", |window| {
+        window.app.document().markers().len() == 5
+    });
+    gate.wait_for_work();
+    window.falls_asleep();
+    let asked = Instant::now();
+    gate.open();
+    window.wakes_up_to("слова о своей версии", |window| {
+        let told = window.app.state.notice_detail().map(Path::new);
+        told.is_some_and(|told| told.starts_with(own.path()))
+    });
+    // Слова о том, что проект открыт, гаснут через двенадцать секунд и тоже будят окно: такое пробуждение — не ответ.
+    assert!(
+        asked.elapsed() < Duration::from_secs(5),
+        "о своей версии узнали случайно"
+    );
+    assert_eq!(markers_in(&places.untold(&[path])[0]), 2);
+}
+
+/// Диск под файлом замолчал, а человек просит сохранить. Молчит и диск, и рука — а окно всё равно узнаёт, что ждать нечего и где лежит работа.
+#[test]
+fn a_silent_disk_wakes_the_window() {
+    let (folder, own) = (
+        TempDir::new("asleep-silent"),
+        TempDir::new("asleep-silent-own"),
+    );
+    let path = folder.file("film.fcreator");
+    let (mut app, _disk, _) = silent_under((&path, &own), Some(SOON));
+    edit_document(&mut app, 3.0);
+    let mut window = Sleeper::with(app);
+    window.app.apply_file_choice(FileMenuChoice::Save);
+    window.wakes_up_to(
+        "слов о молчащем диске и записи мимо него",
+        |window| {
+            window.app.controller.save_state() == SaveState::Saved && !window.app.save.is_waiting()
+        },
+    );
+    assert_eq!(markers_in(&path), 3);
 }
