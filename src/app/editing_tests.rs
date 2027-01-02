@@ -269,10 +269,10 @@ impl Window {
             if is_so(app) {
                 return;
             }
-            assert!(
-                Instant::now() < deadline,
-                "в свёрнутом окне так и нет: {what}"
-            );
+            if Instant::now() >= deadline {
+                let unfinished = self.app().controller.unfinished_works();
+                panic!("в свёрнутом окне так и нет: {what}; не кончилось: {unfinished:#?}");
+            }
             std::thread::sleep(Duration::from_millis(2));
         }
     }
