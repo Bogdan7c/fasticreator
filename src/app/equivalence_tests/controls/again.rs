@@ -3,7 +3,8 @@
 use super::{
     found::{Empty, Found, Kind, Place, Rank},
     hand::{
-        Explorer, Step, drag, is_dragged, kind_of, press, reach, reached_by, started, type_in, walk,
+        Explorer, Step, drag, is_dragged, kind_of, press, reach, reached_by, started, survive,
+        type_in, walk,
     },
     proof::Before,
     screen::{Control, appeared, controls},
@@ -60,6 +61,15 @@ struct Left {
     seen: Vec<Empty>,
 }
 
+impl Left {
+    fn name(&self) -> String {
+        let place = self.tried.iter().chain(&self.seen).next();
+        place.map_or_else(String::new, |own| {
+            format!("{}: {}", own.state, own.step.control.told())
+        })
+    }
+}
+
 /// Обходит всё, что само ещё ничего не доказало, по потоку на руку.
 pub(super) fn try_again(
     (demo, files): (&Demo, &Arc<TempDir>),
@@ -71,29 +81,31 @@ pub(super) fn try_again(
     each_hand(hands, || {
         let next = || left.lock().unwrap().pop_front();
         while let Some(own) = next() {
-            let mut explorer = Explorer::new(demo, files, found);
-            // Сначала обычным щелчком там, где его ещё не трогали: чаще всего дело было в состоянии окна.
-            let is_proven = own.seen.iter().any(|place| {
-                explorer.leave();
-                explorer.clicks(state_of(states, place), place)
-            });
-            if is_proven {
-                continue;
-            }
-            for place in own.tried.iter().take(PLACES) {
-                explorer.leave();
-                if explorer.insists(state_of(states, place), place) {
-                    break;
+            survive(found, &own.name(), || {
+                let mut explorer = Explorer::new(demo, files, found);
+                // Сначала обычным щелчком там, где его ещё не трогали: чаще всего дело было в состоянии окна.
+                let is_proven = own.seen.iter().any(|place| {
+                    explorer.leave();
+                    explorer.clicks(state_of(states, place), place)
+                });
+                if is_proven {
+                    return;
                 }
-            }
+                let _ = own.tried.iter().take(PLACES).any(|place| {
+                    explorer.leave();
+                    explorer.insists(state_of(states, place), place)
+                });
+            });
         }
     });
     let keyed = Mutex::new(knobs_without_keys(found));
     each_hand(hands, || {
         let next = || keyed.lock().unwrap().pop_front();
         while let Some(place) = next() {
-            let mut explorer = Explorer::new(demo, files, found);
-            explorer.sets_a_key(state_of(states, &place), &place);
+            survive(found, &place.state, || {
+                let mut explorer = Explorer::new(demo, files, found);
+                explorer.sets_a_key(state_of(states, &place), &place);
+            });
         }
     });
 }

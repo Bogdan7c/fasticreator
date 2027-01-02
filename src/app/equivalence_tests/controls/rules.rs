@@ -150,6 +150,13 @@ fn what_was_skipped_is_counted() {
     assert!(FOUND.too_deep.len() <= TOO_DEEP_AT_MOST);
 }
 
+/// Упавшее место обход не останавливает, поэтому о нём говорят здесь.
+#[test]
+fn the_walk_falls_nowhere() {
+    println!("обошлось со второго раза: {:?}", FOUND.stumbled);
+    assert!(FOUND.fallen.is_empty(), "{:?}", FOUND.fallen);
+}
+
 /// Каждое сочетание клавиш исполняет то, что обещает его действие, и ничего сверх.
 #[test]
 fn a_chord_does_what_its_action_names() {

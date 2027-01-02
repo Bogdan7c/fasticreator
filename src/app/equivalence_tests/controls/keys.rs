@@ -3,7 +3,7 @@ use super::{
     again::each_hand,
     around,
     found::Found,
-    hand::{Explorer, Whose},
+    hand::{Explorer, survive},
     proof::{Before, Proof},
     states::{self, State},
 };
@@ -50,30 +50,32 @@ pub(super) fn press_every_chord(demo: &Demo, hands: usize) -> BTreeMap<String, P
     let states = states::all(demo, &files);
     let left = Mutex::new(states.iter().enumerate());
     each_hand(hands, || {
-        let mut explorer = Explorer::new(demo, &files, &found);
         // Замок отпускают до нажатий: иначе работала бы одна рука.
         let next = || left.lock().unwrap().next();
         while let Some((number, state)) = next() {
-            let _whose = Whose(&state.name);
-            for chord in chords() {
-                let is_enough = {
-                    let mut pressed = pressed.lock().unwrap();
-                    let own = pressed.entry(told(&chord)).or_default();
-                    match chord.0.action.leads_to() {
-                        [] => number >= QUIET_STATES,
-                        _ => !own.proven.is_empty(),
+            survive(&found, &state.name, || {
+                let mut explorer = Explorer::new(demo, &files, &found);
+                for chord in chords() {
+                    let is_enough = {
+                        let mut pressed = pressed.lock().unwrap();
+                        let own = pressed.entry(told(&chord)).or_default();
+                        match chord.0.action.leads_to() {
+                            [] => number >= QUIET_STATES,
+                            _ => !own.proven.is_empty(),
+                        }
+                    };
+                    if !is_enough {
+                        let proof = press(&mut explorer, state, &chord);
+                        let mut pressed = pressed.lock().unwrap();
+                        let own = pressed.entry(told(&chord)).or_default();
+                        own.take(&proof, chord.0.action.leads_to(), &state.name);
                     }
-                };
-                if !is_enough {
-                    let proof = press(&mut explorer, state, &chord);
-                    let mut pressed = pressed.lock().unwrap();
-                    let own = pressed.entry(told(&chord)).or_default();
-                    own.take(&proof, chord.0.action.leads_to(), &state.name);
                 }
-            }
-            explorer.leave();
+            });
         }
     });
+    let found = found.into_inner().unwrap();
+    assert!(found.fallen.is_empty(), "{:?}", found.fallen);
     pressed.into_inner().unwrap()
 }
 

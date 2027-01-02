@@ -24,7 +24,7 @@ impl EditorActionRequest {
             Self::ImportMedia => &["media.import"],
             Self::ExportVideo => &["export.video"],
             // Убирают то, что выбрали последним, а выбрать можно что угодно.
-            Self::DeleteSelection => &[
+            Self::DeleteSelection | Self::RippleDeleteSelection => &[
                 "clip.delete",
                 "transition.remove",
                 "marker.delete",
@@ -43,7 +43,7 @@ impl EditorActionRequest {
                 "graphic.remove",
                 "table.remove",
             ],
-            Self::RippleDeleteSelection | Self::CutSelection => &["clip.delete"],
+            Self::CutSelection => &["clip.delete"],
             Self::SplitAtPlayhead | Self::SplitAllAtPlayhead => &["clip.split"],
             Self::TrimToPlayhead(_) => &["clip.trim_to"],
             Self::PlaceSource(_) => &["material.place"],

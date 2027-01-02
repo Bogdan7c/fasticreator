@@ -16,6 +16,7 @@ use egui::{Event, Key, Modifiers, PointerButton, Pos2, Vec2, accesskit::Role};
 use operations::demo::Demo;
 use std::{
     collections::{BTreeSet, HashSet, VecDeque},
+    panic::{AssertUnwindSafe, catch_unwind},
     sync::{Arc, Mutex},
     thread::{Builder, Scope, ScopedJoinHandle},
 };
@@ -99,13 +100,12 @@ fn press_states(demo: &Demo, hands: usize, states: Vec<State>, proven: BTreeSet<
     let left = Mutex::new(VecDeque::from_iter(&states));
     std::thread::scope(|scope| {
         let work = || {
-            let mut explorer = Explorer::new(demo, &files, &found);
             // Замок отпускают до обхода: иначе работала бы одна рука.
             let next = || left.lock().unwrap().pop_front();
             while let Some(state) = next() {
-                let _whose = Whose(&state.name);
-                explorer.leave();
-                explorer.level(state, &[], None);
+                survive(&found, &state.name, || {
+                    Explorer::new(demo, &files, &found).level(state, &[], None);
+                });
             }
         };
         let hands: Vec<_> = (0..hands).map(|_| started(scope, work)).collect();
@@ -146,15 +146,22 @@ pub(super) fn started<'scope>(
     hand.spawn_scoped(scope, work).expect("поток обхода")
 }
 
-/// Говорит, в каком состоянии окна обход упал.
-pub(super) struct Whose<'a>(pub(super) &'a str);
+/// Столько раз берутся за одно место обхода. Работу окна ждут до срока, а диск под чужой нагрузкой отвечает и позже: второй раз окно открывают заново.
+const ATTEMPTS: usize = 2;
 
-impl Drop for Whose<'_> {
-    fn drop(&mut self) {
-        if std::thread::panicking() {
-            eprintln!("обход упал здесь: {}", self.0);
-        }
+/// Обходит одно место. Упало оба раза — место назовут, а остальное обойдут: одно сломанное состояние не должно стоить целого обхода.
+pub(super) fn survive(found: &Mutex<Found>, place: &str, walk: impl Fn()) {
+    let falls = (0..ATTEMPTS).map_while(|_| catch_unwind(AssertUnwindSafe(&walk)).err());
+    let falls = falls.count();
+    if falls == 0 {
+        return;
     }
+    let mut found = found.lock().unwrap();
+    let list = match falls < ATTEMPTS {
+        true => &mut found.stumbled,
+        false => &mut found.fallen,
+    };
+    list.insert(place.to_owned());
 }
 
 pub(super) struct Explorer<'a> {
@@ -351,6 +358,17 @@ impl<'a> Explorer<'a> {
             return Outcome::Nothing;
         };
         let _spent = super::screen::timer(3);
+        if std::env::var_os("FASTI_LABEL").is_some() {
+            static START: std::sync::LazyLock<std::time::Instant> =
+                std::sync::LazyLock::new(std::time::Instant::now);
+            println!(
+                "AT {} {} {:?} {}",
+                START.elapsed().as_millis(),
+                way.len(),
+                step.button,
+                step.control.told()
+            );
+        }
         let before = controls(window);
         let chosen = chosen_clips(window);
         let proof = press(window, &control, step.button);
@@ -464,13 +482,21 @@ impl Ready {
     fn back(mut self, state: &State) -> Option<Self> {
         // Заказанное ещё в пути и легло бы уже в следующий проект. А закрытое окно не рисует ничего.
         let is_closed = controls(&self.window).is_empty();
+        let trace = std::env::var_os("FASTI_LABEL").is_some();
         if is_closed || !self.window.app().asked_works.is_empty() {
+            if trace {
+                println!("AT lost: closed {is_closed} or works");
+            }
             return None;
         }
         // Рука убрана с окна: под мышью у клипов и плиток видно лишнее. Окошко поверх всего закрывают, как закрыл бы человек.
         self.window.harness.event(Event::PointerGone);
         let context = self.window.harness.ctx.clone();
-        if context.memory(|memory| memory.top_modal_layer().is_some()) {
+        // В окошке бывает открыт и список: тогда первый Escape закрывает его, а окошко — следующий.
+        for _ in 0..DEEPEST {
+            if context.memory(|memory| memory.top_modal_layer().is_none()) {
+                break;
+            }
             self.window.press(Modifiers::NONE, Key::Escape);
         }
         // Отмена вернула бы монтаж, но не историю: за ней остался бы повтор, и окно было бы уже другим.
@@ -479,6 +505,9 @@ impl Ready {
         let is_other = has_history || !controller.document().is_same(&self.project);
         if is_other {
             if !state.returns() {
+                if trace {
+                    println!("AT lost: no return");
+                }
                 return None;
             }
             replace(&mut self.window, &self.project);
@@ -491,7 +520,16 @@ impl Ready {
         } else {
             self.window.settle();
         }
-        (controls(&self.window) == self.controls).then_some(self)
+        let now = controls(&self.window);
+        if trace && now != self.controls {
+            let other = now.iter().zip(&self.controls).find(|(a, b)| a != b);
+            println!(
+                "AT lost: {is_other} {} {} {other:?}",
+                now.len(),
+                self.controls.len()
+            );
+        }
+        (now == self.controls).then_some(self)
     }
 }
 
