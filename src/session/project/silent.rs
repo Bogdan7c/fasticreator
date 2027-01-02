@@ -78,7 +78,7 @@ impl ProjectHome {
         };
         // Сперва отбирают право заменить файл: следующая запись начнётся, как только её пустит ядро.
         self.0.queue.gives_up_on(silent.number);
-        let was_waited_for = host.fail_save(silent.ticket);
+        let was_waited_for = Self::refuses(host, silent.ticket);
         place.ended += 1;
         place.claimed = None;
         place.chosen_is_tried();

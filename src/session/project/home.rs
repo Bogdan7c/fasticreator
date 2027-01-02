@@ -14,14 +14,14 @@ use super::{
     names::{ChosenFile, Destination, Spot, Wanted},
     places::SafePlaces,
     proof::Claim,
-    queue::{FileQueue, NewestSafe, Silent, SnapshotNumber},
+    queue::{FileQueue, NewestSafe, SnapshotNumber},
     reason_of,
     saving::{PhysicsLeft, Saving, StoreError, What, WholeSave},
     silent::InFlight,
     tidying::{Chores, Landed},
 };
 use crate::{
-    editor::{AutosaveScope, SaveTarget},
+    editor::{AutosaveScope, SaveTarget, SaveTicket},
     model::{project::Project, window_view::WindowView},
     project_file::{
         AtomicProjectWriter, Consent, FilePrint, FileTrouble, LoadError, Locks, NotStored, OwnFile,
@@ -200,6 +200,13 @@ pub(super) struct Own {
     /// Имя, под которым файл знает человек.
     path: PathBuf,
     pub(super) file: Arc<OwnFile>,
+}
+
+impl Own {
+    /// Имя файла и куда оно ведёт.
+    pub(super) fn spot(&self) -> Spot {
+        Spot::known(self.path.clone(), self.file.real().to_owned())
+    }
 }
 
 /// Работа открытого проекта и всё, что говорит, чья она: взято одним разом.
@@ -617,38 +624,8 @@ impl ProjectHome {
     }
 
     /// Рассказывает клиентам, что в файл не записать.
-    fn tell_trouble(&self, host: &Host) {
+    pub(super) fn tell_trouble(&self, host: &Host) {
         whole(&self.0.place).tell_trouble(host);
-    }
-
-    /// Смотрит, не прошла ли беда с файлом, и говорит, с каким. Не было её — диска не касается.
-    pub(super) fn look_again(&self, host: &Host) -> Option<(Spot, FileTrouble)> {
-        let own = whole(&self.0.place).own.clone()?;
-        own.file.trouble()?;
-        let real = own.file.real();
-        let number = self.0.queue.next_number();
-        // Файл держит замолчавшая запись: о беде известно то же, что и раньше.
-        let trouble = match self.0.queue.take(real, number, self.writes_end_within()) {
-            Ok(_turn) => {
-                let trouble = own.file.look_again();
-                if trouble.is_none() && own.file.is_as_we_left() {
-                    // Чужую запись отменили: своя снова на месте.
-                    host.work_is_back_in_its_file();
-                }
-                trouble
-            }
-            Err(Silent) => own.file.trouble(),
-        };
-        self.tell_trouble(host);
-        let spot = Spot::known(own.path, own.file.real().to_owned());
-        Some((spot, trouble?))
-    }
-
-    /// Та же беда, насколько о ней известно и без диска.
-    pub(super) fn known_trouble(&self) -> Option<(Spot, FileTrouble)> {
-        let own = whole(&self.0.place).own.clone()?;
-        let trouble = own.file.trouble()?;
-        Some((Spot::known(own.path, own.file.real().to_owned()), trouble))
     }
 
     /// Начинает запись: снимок, место и проект, которому они принадлежат, берутся вместе. `about` — проект, о котором просили: согласие
@@ -743,6 +720,11 @@ impl ProjectHome {
         saving
     }
 
+    /// Говорит ядру, что запись не вышла. Проект уже другой или от неё успели отступиться — его это не касается.
+    pub(super) fn refuses(host: &Host, ticket: SaveTicket) -> bool {
+        host.fail_save(ticket)
+    }
+
     /// Принимает конец записи. `false` — проект уже другой: файл прежнего цел, а нынешнего это не касается.
     pub(super) fn finish(
         &self,
@@ -753,7 +735,7 @@ impl ProjectHome {
         let mut place = whole(&self.0.place);
         let is_own = match stored {
             Ok(written_at) => host.complete_save(saving.ticket(), *written_at),
-            Err(_) => host.fail_save(saving.ticket()),
+            Err(_) => Self::refuses(host, saving.ticket()),
         };
         if !is_own {
             return false;

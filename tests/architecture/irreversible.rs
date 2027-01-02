@@ -35,6 +35,9 @@ const DEEDS: &[(&str, &[&str])] = &[
         ],
     ),
     ("File", &["create"]),
+    // Дверь к диску под работой человека: то же самое, только на виду у перебора сбоев (`disk.rs`). Где имя `disk` занято, её зовут `door`.
+    ("disk", &["remove_file", "rename"]),
+    ("door", &["remove_file", "rename"]),
     ("trash", &["delete", "delete_all"]),
     // То же чужими руками, и условия там не спрашивают: тот, кто зовёт, и отвечает. Условные (`replace_if`, `put_new`, `settle`) местом не считаются.
     ("atomic_file", &["replace", "replace_like"]),
@@ -126,7 +129,8 @@ mod tests {
             fn a() { fs::remove_file(p); std::fs::write(p, b); rustix::fs::renameat_with(a, b); }
             fn b() { File::create(p); OpenOptions::new().write(true).truncate(true).open(p); file.set_len(0); }
             fn c() { trash::delete(p); unsafe { MoveFileExW(a, b, 0) }; }
-            fn d() { atomic_file::replace(p, b); atomic_file::replace_if(p, b, same); }";
+            fn d() { atomic_file::replace(p, b); atomic_file::replace_if(p, b, same); }
+            fn e() { disk::rename(a, b); door::remove_file(p); disk::read(p); }";
         let mut found = Vec::new();
         scan(&lex(code).unwrap(), &mut found);
         let found: Vec<_> = found.iter().map(|(name, _)| name.as_str()).collect();
@@ -141,6 +145,8 @@ mod tests {
             "delete",
             "MoveFileExW",
             "replace",
+            "rename",
+            "remove_file",
         ];
         assert_eq!(found, all);
 

@@ -71,6 +71,8 @@ pub struct Stage {
     broken: Option<String>,
     /// Лёг ли на диск отказ сохранять. Не успел или не дали — спросить ещё раз не потеря.
     is_refusal_noted: bool,
+    /// Чужой файл подложили раньше, чем человек открыл свой. Своей работы здесь больше нет, и делать с чужой ему нечего.
+    is_theirs: bool,
     /// Тронула ли файлы чужая рука раньше, чем окно стали закрывать.
     was_met_before_closing: bool,
 }
@@ -84,6 +86,11 @@ fn theirs() -> Vec<u8> {
 fn work_at(path: &Path) -> Option<usize> {
     let loaded = unwatched(|| load_document(path));
     Some(loaded.ok()?.document.markers().len())
+}
+
+/// То же, если это своя работа. Чужой проект, который человек открыл, программа вправе и дописать, поэтому узнают его не по байтам.
+fn own_work_at(path: &Path) -> Option<usize> {
+    work_at(path).filter(|work| *work != THEIRS as usize)
 }
 
 impl Stage {
@@ -136,6 +143,7 @@ impl Stage {
             told: String::new(),
             broken: None,
             is_refusal_noted: false,
+            is_theirs: false,
             was_met_before_closing: false,
         };
         stage.app = Some(stage.window());
@@ -218,7 +226,7 @@ impl Stage {
 
     /// Делает что-нибудь, если есть кому.
     fn acts<T>(&mut self, what: &str, act: impl FnOnce(&mut EditorApp) -> T) -> Option<T> {
-        if self.trial.is_over() || self.broken.is_some() {
+        if self.trial.is_over() || self.broken.is_some() || self.is_theirs {
             return None;
         }
         let _ = writeln!(self.told, "{what}");
@@ -258,6 +266,7 @@ impl Stage {
     fn follows(&mut self) {
         if let Some(app) = &self.app {
             self.work = app.document().markers().len();
+            self.is_theirs = self.work == THEIRS as usize;
         }
     }
 
@@ -460,8 +469,9 @@ impl Stage {
             }
         });
         self.tells_state();
-        self.follows();
-        if self.work != mine && !self.trial.is_over() {
+        let app = self.app.as_ref();
+        let is_theirs = app.is_some_and(|app| app.document().markers().len() == THEIRS as usize);
+        if is_theirs && !self.trial.is_over() {
             // Своя версия ушла с экрана: обещали, что она лежит копией.
             self.promised = mine;
             self.work = 0;
@@ -541,8 +551,7 @@ impl Stage {
 
     /// Своя работа в файле проекта. Чужое — не она.
     fn in_own_file(&self) -> Option<usize> {
-        let inside = fs::read(&self.film).ok()?;
-        (inside != theirs()).then(|| work_at(&self.film)).flatten()
+        own_work_at(&self.film)
     }
 
     fn opens_the_offered(&mut self) {
@@ -574,6 +583,11 @@ impl Stage {
                 .is_some_and(|plan| plan.fault == Fault::Swapped)
     }
 
+    /// Подменили перед самым удалением копии, уже после последней сверки. Закрыть эту щель нечем: удалить «если файл тот же» системы не умеют.
+    fn is_swapped_under_the_hand(&self) -> bool {
+        self.is_swapped() && self.plan.as_ref().is_some_and(|plan| plan.at.removes())
+    }
+
     fn is_silent_now(&self) -> bool {
         self.trial.has_met()
             && self
@@ -590,8 +604,10 @@ impl Stage {
             .filter_map(|name| fs::read_dir(self.folder.file(name)).ok());
         let paths = files.flatten().map(|entry| entry.unwrap().path());
         let works = paths.filter(|path| path.extension().is_some_and(|kind| kind == "fcreator"));
-        let works = works.filter(|path| fs::read(path).unwrap() != theirs());
-        works.filter_map(|path| work_at(&path)).max().unwrap_or(0)
+        works
+            .filter_map(|path| own_work_at(&path))
+            .max()
+            .unwrap_or(0)
     }
 
     /// Самое позднее из того, что оставила на диске чужая рука.
@@ -599,9 +615,9 @@ impl Stage {
         let aside = TempDir::new("every-fault-seen");
         let path = aside.file("seen.fcreator");
         let films = self.trial.left_by_others().into_iter();
-        let works = films.filter(|film| *film != theirs()).filter_map(|film| {
+        let works = films.filter_map(|film| {
             fs::write(&path, film).unwrap();
-            work_at(&path)
+            own_work_at(&path)
         });
         works.max().unwrap_or(0)
     }
@@ -636,7 +652,12 @@ impl Stage {
         match fault {
             Some(Fault::KilledBefore | Fault::KilledAfter) if was_stopped => {}
             // Питание пропадает и само, и после того, как всё будто бы кончилось хорошо.
-            _ => self.trial.loses_power(),
+            _ => {
+                let was_there = self.has_an_answer();
+                self.trial.loses_power();
+                // Ответ до диска не дошёл: спросить ещё раз — не потеря.
+                self.is_refusal_noted &= self.has_an_answer() || !was_there;
+            }
         }
         // Сторож своё отслужил: судят уже об исправном диске.
         drop(self.watched.take());
@@ -687,7 +708,7 @@ impl Stage {
                 .chain(in_file)
                 .max()
                 .unwrap_or(0);
-            if best < required && required > self.declined {
+            if best < required && required > self.declined && !self.is_swapped_under_the_hand() {
                 self.broken = Some(format!("пропала работа {required}: осталась {best}"));
                 return;
             }

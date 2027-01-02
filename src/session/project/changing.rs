@@ -12,7 +12,10 @@ use super::{
 use crate::{editor::AutosaveScope, project_file::LoadError, terminal::say};
 use kernel::{Acted, Asked, Host, Parting, ProjectTurn, reasons};
 use protocol::{ProjectOpened, Refusal, RefusalCode};
-use std::{path::Path, sync::mpsc::channel};
+use std::{
+    path::Path,
+    sync::mpsc::{RecvTimeoutError, channel},
+};
 
 /// Что станет с работой, которой нет в файле.
 enum WayOut {
@@ -174,8 +177,14 @@ impl ProjectActions {
             return Ok((opened, None));
         }
         // Копию сверяют ещё раз, когда проект уже другой: пока его меняли, её могли и стереть. Тогда она теперь в другом месте.
-        let told = told.recv_timeout(self.home.places_answer_within() * 2);
-        let kept = told.unwrap_or(Err(NotKept::TooSlow)).map_err(|why| {
+        let told = match told.recv_timeout(self.home.places_answer_within() * 2) {
+            Ok(told) => told,
+            // Не сказали вовремя или сказать уже некому: копии не видел никто, и обещать её нельзя.
+            Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {
+                Err(NotKept::TooSlow)
+            }
+        };
+        let kept = told.map_err(|why| {
             let unknown = Refusal::new(RefusalCode::OutcomeUnknown);
             unknown.in_field("unsaved").with("why", why_not_kept(&why))
         })?;

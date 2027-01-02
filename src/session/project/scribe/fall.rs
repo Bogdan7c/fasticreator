@@ -67,7 +67,7 @@ impl Desk {
     }
 
     /// Не узнали — значит, не видели.
-    fn has_not_seen_the_file(&self) {
+    fn has_not_seen_the_file(&mut self) {
         let there = self.home.has_left_its_file(&self.host, self.home.turn());
         (self.tell)(Told::FileChecked(there));
     }

@@ -344,6 +344,11 @@ impl SaveFlow {
         self.desk.opening()
     }
 
+    #[cfg(test)]
+    pub const fn is_checking(&self) -> bool {
+        self.desk.is_checking()
+    }
+
     /// Человек передумал открывать.
     pub fn stop_opening(&mut self, events: &mut Vec<SaveEvent>) {
         self.desk.stop_opening(events);

@@ -31,7 +31,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc,
-        mpsc::{Receiver, Sender, channel},
+        mpsc::{Receiver, Sender, TryRecvError, channel},
     },
     time::{Duration, Instant, SystemTime},
 };
@@ -355,11 +355,14 @@ impl Search {
     /// Сказали ли что-нибудь.
     fn hear_all(&mut self) -> bool {
         let mut has_heard = false;
-        while let Ok(news) = self.news.try_recv() {
-            self.hear(news);
+        loop {
+            match self.news.try_recv() {
+                Ok(news) => self.hear(news),
+                // Один конец поиск держит и сам, так что закрытым его не увидеть. А кто упал посреди места, скажет `TellsTheEnd`.
+                Err(TryRecvError::Empty | TryRecvError::Disconnected) => return has_heard,
+            }
             has_heard = true;
         }
-        has_heard
     }
 
     fn hear(&mut self, news: News) {

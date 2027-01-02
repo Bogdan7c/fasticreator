@@ -40,6 +40,13 @@ impl Place {
     }
 }
 
+impl Place {
+    /// Убирают ли здесь файл.
+    pub fn removes(&self) -> bool {
+        self.op == Op::Remove
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fault {
     /// Диск отказал.
