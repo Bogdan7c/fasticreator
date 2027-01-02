@@ -1,6 +1,6 @@
 //! Всё о двери, что показывает окно настроек. Слов для человека здесь почти нет: их подбирает окно.
 use super::{
-    Access, Connector, Deed, DoorDesk,
+    Access, Connector, Deed, DoorDesk, Held, Subject,
     gates::Gate,
     reading::CardRights,
     roles::{self, Role},
@@ -62,6 +62,8 @@ pub struct ConnectorView {
     pub problems: Vec<FolderProblem>,
     /// Папки, не ответившие вовремя (замолчавший сетевой диск): пока они молчат, программе нельзя ничего.
     pub silent_folders: Vec<String>,
+    /// Что уже отнято, но в файл ещё или вовсе не легло.
+    pub held: BTreeMap<Subject, Held>,
     /// Что программа сама говорит о правах сейчас ([`roles::spoken`]): это показывают переключатели.
     pub spoken: Vec<Grant>,
     /// Кто сейчас подключён через него.
@@ -138,6 +140,7 @@ impl DoorDesk {
                 role: roles::worn(&connector, &roles).map(|role| role.name.clone()),
                 problems: rights.problems().to_vec(),
                 silent_folders: silent.into_iter().collect(),
+                held: self.admission.held(id),
                 spoken: roles::spoken(&connector),
                 closed_folders: self.closed_folders(&rights, &folders),
                 rulings: self.host.rulings(id, rights),

@@ -136,9 +136,7 @@ fn removing_the_folder_of_writing_does_not_open_another_through_the_role() {
     done(&program, DoorAction::SetGrants { connector, grants });
     let before = program.rights_in_the_core(&own);
 
-    let connector = own.clone();
-    let folders = vec![reads.clone()];
-    done(&program, DoorAction::SetFolders { connector, folders });
+    refolder(&program, &own, std::slice::from_ref(reads));
     let after = program.rights_in_the_core(&own);
     assert_eq!(widened(&before, &after, &places), []);
 }
@@ -167,9 +165,8 @@ fn writer_of(program: &Program, folder: &String, decision: Decision) -> Connecto
 }
 
 fn set_folders(program: &Program, connector: &ConnectorId, folders: &[&String]) {
-    let connector = connector.clone();
-    let folders = folders.iter().map(|own| (*own).clone()).collect();
-    done(program, DoorAction::SetFolders { connector, folders });
+    let folders: Vec<String> = folders.iter().map(|own| (*own).clone()).collect();
+    refolder(program, connector, &folders);
 }
 
 /// Насколько открыта запись в первой и во второй из названных папок.
@@ -321,9 +318,11 @@ impl World<'_> {
                 DoorAction::Wear { connector, role }
             }
             4 => {
-                let folders = dice.some_of(&self.places.named);
-                let folders = folders.into_iter().cloned().collect();
-                DoorAction::SetFolders { connector, folders }
+                let folder = self.places.named[dice.under(self.places.named.len())].clone();
+                match self.connector().folders.contains(&folder) {
+                    true => DoorAction::RemoveFolder { connector, folder },
+                    false => DoorAction::AddFolder { connector, folder },
+                }
             }
             _ => {
                 let right = FILES[dice.under(FILES.len())];
@@ -346,9 +345,8 @@ impl World<'_> {
         let known = self.connector();
         Some(match dice.under(5) {
             0 | 1 if !known.folders.is_empty() => {
-                let mut folders = known.folders.clone();
-                folders.remove(dice.under(folders.len()));
-                DoorAction::SetFolders { connector, folders }
+                let folder = known.folders[dice.under(known.folders.len())].clone();
+                DoorAction::RemoveFolder { connector, folder }
             }
             2 if known.role.is_some() => DoorAction::Wear {
                 connector,

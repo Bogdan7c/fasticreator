@@ -10,12 +10,12 @@ use super::{
     DoorAction, DoorAnswer,
     connectors::{Connector, Connectors, ConnectorsError, Listing},
     errand::perform,
-    meet::meet,
+    holds::{self, Held, Subject, Taken},
     reading::{self, Answers, CardRights},
     roles::{self, Role},
 };
-use channel::Door;
-use kernel::{Charter, Files, Host, Rights};
+use channel::{Door, Pass};
+use kernel::{Charter, Files, Host, RealPath, Rights};
 use protocol::ConnectorId;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -38,6 +38,9 @@ type Wake = Arc<dyn Fn() + Send + Sync>;
 
 /// Дело потока хозяина.
 type Errand = Box<dyn FnOnce(&Arc<Admission>) + Send>;
+
+/// По чему ядру даны права: запись и настоящие пути папок. `None` — «нельзя ничего», папки не ответили вовремя.
+type Told = Option<(Charter, Vec<(String, Option<RealPath>)>)>;
 
 /// Чем кончилась просьба о списке.
 pub(super) type Done = Receiver<Result<DoorAnswer, ConnectorsError>>;
@@ -64,9 +67,8 @@ struct Shown {
     list: Listing,
     revision: u64,
     problem: Option<String>,
-    /// Что ядро знает о коннекторе: по какой записи даны права. `None` — «нельзя ничего», папки не ответили вовремя. Пускают
-    /// только тех, о ком ядро уже знает.
-    told: BTreeMap<ConnectorId, Option<Charter>>,
+    /// Что ядро знает о коннекторе. Пускают только тех, о ком оно уже знает.
+    told: BTreeMap<ConnectorId, Told>,
     /// Права по записи из списка, с последними ответами дисков. Есть у каждого прочитанного, и у выключенного.
     read: BTreeMap<ConnectorId, (Charter, CardRights)>,
     /// Чьи права ждут ответа папок.
@@ -98,17 +100,18 @@ struct Reading {
 struct Ahead {
     ticket: u64,
     action: DoorAction,
-    holds: BTreeMap<ConnectorId, Hold>,
-    /// Не записалось: отнятое остаётся отнятым до конца запуска.
+    /// Что она отнимает. Только это и держат, пока она не легла в файл.
+    taken: Vec<(ConnectorId, Taken)>,
+    /// Не записалось: отнятое остаётся отнятым, пока о том же предмете не запишется другая просьба.
     is_failed: bool,
 }
 
-/// Чем просьба держит программу, пока не легла в файл.
-struct Hold {
-    /// Какой запись станет. `None` — программу отключают или убирают.
-    charter: Option<Charter>,
-    /// Прежний секрет меняют: по нему больше не пускают.
-    is_passless: bool,
+/// Чем кончилась запись просьбы.
+struct Written<'a> {
+    ticket: u64,
+    error: Option<&'a ConnectorsError>,
+    /// Список, к которому её применяли.
+    before: &'a Listing,
 }
 
 impl Admission {
@@ -240,8 +243,10 @@ impl Admission {
     ) -> Result<DoorAnswer, ConnectorsError> {
         let mut record = self.record();
         let seen = seen.map(|seen| self.shown().after_own(seen));
+        record.refresh();
+        let before = record.listing().clone();
         record.expect(seen);
-        let result = perform(&mut record, action);
+        let result = perform(&mut record, action, &self.host);
         record.expect(None);
         if result.is_ok() {
             // Запись поднимает номер ровно на один.
@@ -249,7 +254,12 @@ impl Admission {
             let before = after.saturating_sub(1);
             self.shown().own_steps.insert(before, after);
         }
-        self.publish(&record, Some((ticket, result.as_ref().err())));
+        let written = Written {
+            ticket,
+            error: result.as_ref().err(),
+            before: &before,
+        };
+        self.publish(&record, Some(written));
         result
     }
 
@@ -300,17 +310,13 @@ impl Admission {
 
     /// Показывает список, каким он лёг в файл, и заказывает права тем, у кого поменялась запись. `done` — чем кончилась
     /// просьба окна: её держание снимают или оставляют.
-    fn publish(
-        self: &Arc<Self>,
-        record: &Connectors,
-        done: Option<(u64, Option<&ConnectorsError>)>,
-    ) {
+    fn publish(self: &Arc<Self>, record: &Connectors, done: Option<Written<'_>>) {
         let mut shown = self.shown();
         shown.list = record.listing().clone();
         shown.revision = record.revision();
         shown.problem = record.problem().map(ToString::to_string);
-        if let Some((ticket, error)) = done {
-            shown.settle_ahead(ticket, error);
+        if let Some(written) = done {
+            shown.settle_ahead(written);
         }
         let charters = shown.list.connectors.iter().map(|connector| {
             let charter = roles::charter(connector, &shown.list.roles);
@@ -447,34 +453,53 @@ impl Admission {
         }
     }
 
-    /// Список, каким он действует: отключённое просьбой, ещё не легшей в файл, уже отключено.
+    /// Список, каким он действует: отнятое просьбой, ещё не легшей в файл, уже отнято.
     pub fn list(&self) -> Vec<Connector> {
         let shown = self.shown();
         let connectors = shown.list.connectors.iter().cloned();
         connectors
             .map(|mut connector| {
-                connector.is_on &= !shown.is_held_off(&connector.id);
+                let taken = shown.taken_from(&connector.id);
+                holds::shown(&mut connector, &shown.list.roles, &taken);
                 connector
             })
             .collect()
     }
 
+    /// Есть ли отнятое, чья запись не удалась.
+    pub fn is_unsaved(&self) -> bool {
+        self.shown().ahead.iter().any(|ahead| ahead.is_failed)
+    }
+
+    /// Что у программы уже отнято, но в файл ещё или вовсе не легло: об этом карточка говорит у самой строки.
+    pub fn held(&self, id: &ConnectorId) -> BTreeMap<Subject, Held> {
+        let shown = self.shown();
+        let mut held = BTreeMap::new();
+        for ahead in &shown.ahead {
+            let its = ahead.taken.iter().filter(|(connector, _)| connector == id);
+            for (_, taken) in its {
+                let state = held.entry(taken.subject()).or_insert(Held::Writing);
+                if ahead.is_failed {
+                    *state = Held::NotSaved;
+                }
+            }
+        }
+        held
+    }
+
     /// Права коннектора, какими они действуют. Диск здесь не читают: окно берёт это каждый кадр.
     pub fn rights(&self, id: &ConnectorId) -> CardRights {
         let shown = self.shown();
+        // Молчащая папка закрывает всё раньше любого сужения: по прежним ответам о ней ничего не разрешают.
+        if let Some(reading) = shown.reading.get(id).filter(|reading| reading.is_late) {
+            return CardRights::unanswered(&reading.charter, &reading.awaited);
+        }
         if let Some(charter) = shown.narrowed(id) {
             return CardRights::from_known(&shown.known, &charter);
         }
-        match shown.reading.get(id) {
-            Some(reading) if reading.is_late => {
-                CardRights::unanswered(&reading.charter, &reading.awaited)
-            }
-            // Пока идёт срок, показывают прочитанное прежде: ядро тоже живёт по нему.
-            _ => {
-                let read = shown.read.get(id);
-                read.map(|(_, card)| card.clone()).unwrap_or_default()
-            }
-        }
+        // Пока идёт срок, показывают прочитанное прежде: ядро тоже живёт по нему.
+        let read = shown.read.get(id);
+        read.map(|(_, card)| card.clone()).unwrap_or_default()
     }
 
     pub fn roles(&self) -> Vec<Role> {
@@ -515,53 +540,41 @@ impl Shown {
         seen
     }
 
-    /// Применяет просьбу к копии списка в памяти — тем же кодом, что и к файлу, — и сразу держит всех, у кого она отнимает.
+    /// Применяет просьбу к копии списка в памяти — тем же кодом, что и к файлу, — и сразу отнимает то, что она отнимает.
     fn hold(&mut self, host: &Host, door: &Door, action: &DoorAction) -> u64 {
         self.last_ticket += 1;
         let ticket = self.last_ticket;
         let mut copy = Connectors::over(self.list.clone());
         for ahead in self.ahead.iter().filter(|ahead| !ahead.is_failed) {
             // Не прошедшая на копии не пройдёт и в файле: держать за неё некого.
-            let _tried = perform(&mut copy, &ahead.action);
+            let _tried = perform(&mut copy, &ahead.action, host);
         }
         let before = copy.listing().clone();
-        let mut holds = BTreeMap::new();
-        if perform(&mut copy, action).is_ok() {
-            let after = copy.listing();
-            for former in &before.connectors {
-                let now = after.connectors.iter().find(|one| one.id == former.id);
-                let was = roles::charter(former, &before.roles);
-                let charter = now
-                    .filter(|now| now.is_on)
-                    .map(|now| roles::charter(now, &after.roles));
-                let is_passless = now.is_some_and(|now| !now.has_the_secret_of(former));
-                if charter.as_ref() != Some(&was) || is_passless {
-                    let hold = Hold {
-                        charter,
-                        is_passless,
-                    };
-                    holds.insert(former.id.clone(), hold);
-                }
-            }
-        }
-        let ahead = Ahead {
+        let taken = match perform(&mut copy, action, host) {
+            Ok(_) => holds::taken(action, &before, copy.listing()),
+            Err(_) => Vec::new(),
+        };
+        self.ahead.push(Ahead {
             ticket,
             action: action.clone(),
-            holds,
+            taken,
             is_failed: false,
-        };
-        self.ahead.push(ahead);
+        });
         self.tell(host, door);
         ticket
     }
 
-    /// Просьба дошла до файла. Записалась — держать за неё больше некого. Не записалась из-за самого файла — отнятое ею
-    /// остаётся отнятым до конца запуска: позже записанное о другом его не вернёт. Снимает это только прямое «впустить снова».
-    fn settle_ahead(&mut self, ticket: u64, error: Option<&ConnectorsError>) {
-        let Some(at) = self.ahead.iter().position(|ahead| ahead.ticket == ticket) else {
+    /// Просьба дошла до файла. Записалась — её держать больше незачем, а неудавшееся раньше о том же предмете решено
+    /// заново. Не записалась из-за самого файла — отнятое ею остаётся отнятым.
+    fn settle_ahead(&mut self, done: Written<'_>) {
+        let Some(at) = self
+            .ahead
+            .iter()
+            .position(|ahead| ahead.ticket == done.ticket)
+        else {
             return;
         };
-        match error {
+        match done.error {
             Some(ConnectorsError::NotWritten { .. } | ConnectorsError::Unreadable { .. }) => {
                 self.ahead[at].is_failed = true;
             }
@@ -570,40 +583,38 @@ impl Shown {
             }
             None => {
                 let written = self.ahead.remove(at);
-                let DoorAction::LetIn(let_in) = written.action else {
-                    return;
-                };
-                for former in self.ahead.iter_mut().filter(|ahead| ahead.is_failed) {
-                    former
-                        .holds
-                        .retain(|id, hold| *id != let_in || hold.charter.is_some());
+                let former = self.ahead.iter_mut();
+                let former =
+                    former.filter(|ahead| ahead.is_failed && ahead.ticket < written.ticket);
+                for ahead in former {
+                    ahead.taken.retain(|(id, what)| {
+                        let (new, old) = (&written.action, &ahead.action);
+                        !holds::speaks_about(new, old, done.before, id, &what.subject())
+                    });
                 }
                 self.ahead
-                    .retain(|ahead| !ahead.is_failed || !ahead.holds.is_empty());
+                    .retain(|ahead| !ahead.is_failed || !ahead.taken.is_empty());
             }
         }
     }
 
-    fn holds_of<'a>(&'a self, id: &'a ConnectorId) -> impl Iterator<Item = &'a Hold> {
-        self.ahead
-            .iter()
-            .filter_map(move |ahead| ahead.holds.get(id))
+    fn taken_from<'a>(&'a self, id: &ConnectorId) -> Vec<&'a Taken> {
+        let taken = self.ahead.iter().flat_map(|ahead| &ahead.taken);
+        let its = taken.filter(|(connector, _)| connector == id);
+        its.map(|(_, taken)| taken).collect()
     }
 
     fn is_held_off(&self, id: &ConnectorId) -> bool {
-        self.holds_of(id).any(|hold| hold.charter.is_none())
+        let taken = self.taken_from(id);
+        taken.iter().any(|taken| matches!(taken, Taken::Program))
     }
 
-    /// Запись, по которой программа живёт, пока просьбы о ней не легли в файл. `None` — они ничего у неё не отнимают.
+    /// Запись без отнятого просьбами, ещё не легшими в файл. `None` — они ничего у программы не отнимают.
     fn narrowed(&self, id: &ConnectorId) -> Option<Charter> {
         let connector = self.list.connectors.iter().find(|one| one.id == *id)?;
+        let taken = self.taken_from(id);
         let written = roles::charter(connector, &self.list.roles);
-        let written = meet(&written, &written);
-        let narrowed = self
-            .holds_of(id)
-            .filter_map(|hold| hold.charter.as_ref())
-            .fold(written.clone(), |narrow, held| meet(&narrow, held));
-        (narrowed != written).then_some(narrowed)
+        (!taken.is_empty()).then(|| holds::narrow(written, &taken))
     }
 
     /// Приводит ядро и дверь к списку и к тому, что о папках уже известно. С теми, кого по нему не пустили бы, связь рвётся
@@ -623,32 +634,51 @@ impl Shown {
         let on = connectors.filter(|one| one.is_on && !self.is_held_off(&one.id));
         let on: Vec<_> = on.map(|one| one.id.clone()).collect();
         for id in &on {
-            let (by, rights) = if let Some(narrowed) = self.narrowed(id) {
+            let reading = self.reading.get(id);
+            let (by, rights) = if reading.is_some_and(|reading| reading.is_late) {
+                (None, Rights::default())
+            } else if let Some(narrowed) = self.narrowed(id) {
                 // Отнятое действует сразу, по запомненным ответам дисков.
                 let card = CardRights::from_known(&self.known, &narrowed);
-                (Some(narrowed), card.rights)
+                (Some((narrowed, card.folders)), card.rights)
             } else {
-                match self.reading.get(id) {
-                    // Срок ещё идёт: действует прежнее, а новый в двери пока не появляется.
-                    Some(reading) if !reading.is_late => continue,
-                    Some(_) => (None, Rights::default()),
-                    None => {
-                        let Some((by, card)) = self.read.get(id) else {
-                            continue;
-                        };
-                        (Some(by.clone()), card.rights.clone())
-                    }
+                // Срок ещё идёт: действует прежнее, а новый в двери пока не появляется.
+                if reading.is_some() {
+                    continue;
                 }
+                let Some((by, card)) = self.read.get(id) else {
+                    continue;
+                };
+                (
+                    Some((by.clone(), card.folders.clone())),
+                    card.rights.clone(),
+                )
             };
+            // Переменились и одни только настоящие пути — ядру всё равно отдают новое.
             if self.told.get(id) != Some(&by) {
                 host.set_rights(id, rights);
                 self.told.insert(id.clone(), by);
             }
         }
-        let known = self.list.connectors.iter().filter(|one| {
-            let mut holds = self.holds_of(&one.id);
-            self.told.contains_key(&one.id) && !holds.any(|hold| hold.is_passless)
+        door.set_passes(self.passes());
+    }
+
+    /// Кого пускать: тех, о ком ядро уже знает, без отнятого секрета и отнятых адресов.
+    fn passes(&self) -> Vec<Pass> {
+        let known = self.list.connectors.iter();
+        let known = known.filter(|one| self.told.contains_key(&one.id));
+        let passes = known.filter_map(|one| {
+            let taken = self.taken_from(&one.id);
+            if taken.iter().any(|taken| matches!(taken, Taken::Secret)) {
+                return None;
+            }
+            let mut one = one.clone();
+            one.pages.retain(|page| {
+                let mut taken = taken.iter();
+                !taken.any(|taken| matches!(taken, Taken::Page(gone) if gone == page))
+            });
+            one.pass()
         });
-        door.set_passes(known.filter_map(Connector::pass).collect());
+        passes.collect()
     }
 }

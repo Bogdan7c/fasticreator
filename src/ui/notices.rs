@@ -678,6 +678,14 @@ pub const EXPORT_CLOSE_QUESTION: &str =
 pub const EXPORT_CLOSE_KEEP: &str = "Keep Exporting";
 pub const EXPORT_CLOSE_STOP: &str = "Stop and Close";
 
+// Вопрос о закрытии окна, пока перемена в списке чужих программ не записана.
+pub const RIGHTS_CLOSE_TITLE: &str = "Connections are not saved";
+pub const RIGHTS_CLOSE_QUESTION: &str = "A change to the connections of other programs could not be \
+     written. If the editor closes now, the change is lost: what you took away comes back the next \
+     time it starts.";
+pub const RIGHTS_CLOSE_STAY: &str = "Stay";
+pub const RIGHTS_CLOSE_ANYWAY: &str = "Close Anyway";
+
 // Вопрос о закрытии окна, пока не кончилось заказанное.
 pub const WORKS_CLOSE_TITLE: &str = "Not finished yet";
 pub const WORKS_CLOSE_KEEP: &str = "Keep Working";

@@ -3,7 +3,7 @@ use super::{ConnectionsAction, SEGMENTS_WIDTH, aligned, words};
 use crate::{
     config::AppConfig,
     session::door::{
-        ConnectorView, DoorAction, RightChoice, RoleView, counts_bytes, needs_folders,
+        ConnectorView, DoorAction, RightChoice, RoleView, Subject, counts_bytes, needs_folders,
     },
     theme::fonts,
     ui::{
@@ -77,6 +77,10 @@ pub(super) fn of_connector(
                 hint(ui, config, words::MIXED_ANSWERS);
             }
             explain(ui, config, ruling, worn);
+            let is_of_right = |subject: &Subject| matches!(subject, Subject::Right(own) | Subject::Bytes(own) if *own == right);
+            if words::is_unsaved(view, is_of_right) {
+                hint(ui, config, words::NOT_SAVED);
+            }
             // Заранее, пока не нажали «Yes»; если разрешение уже упёрлось в это, так сказано причиной выше.
             let is_told = ruling.because == Because::NeedsFolder;
             if needs_folders(right) && !has_folders && !is_told {

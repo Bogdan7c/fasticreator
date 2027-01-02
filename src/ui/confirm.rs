@@ -137,6 +137,41 @@ pub fn show_export_close(ui: &mut Ui, config: &AppConfig) -> Option<ExportCloseA
     )
 }
 
+/// Ответ на вопрос о закрытии окна, пока список чужих программ не записан.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RightsCloseAnswer {
+    Stay,
+    CloseAnyway,
+}
+
+impl Answers for RightsCloseAnswer {}
+
+pub fn show_rights_close(ui: &mut Ui, config: &AppConfig) -> Option<RightsCloseAnswer> {
+    ask(
+        ui,
+        config,
+        Id::new("close_with_unsaved_rights"),
+        (
+            notices::RIGHTS_CLOSE_TITLE,
+            notices::RIGHTS_CLOSE_QUESTION,
+            AskedAbout::FIXED,
+        ),
+        &[
+            (
+                notices::RIGHTS_CLOSE_STAY,
+                ButtonRole::Main,
+                RightsCloseAnswer::Stay,
+            ),
+            (
+                notices::RIGHTS_CLOSE_ANYWAY,
+                ButtonRole::Secondary,
+                RightsCloseAnswer::CloseAnyway,
+            ),
+        ],
+        RightsCloseAnswer::Stay,
+    )
+}
+
 /// Ответ на вопрос о закрытии окна, пока не кончилось заказанное.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorksCloseAnswer {

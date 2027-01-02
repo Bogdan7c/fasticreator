@@ -1,5 +1,6 @@
 //! Дверь программы целиком: настоящая сессия, настоящие каналы, файл коннекторов во временной папке и клиент из библиотеки
 //! для чужих программ.
+mod at_once;
 mod edits;
 mod narrowing;
 mod rights;
@@ -139,6 +140,25 @@ impl Program {
         let session = self.host.session();
         let marker = EditorCommand::AddMarker { at };
         session.apply(self.owner, OpenPlace::MAIN, marker).unwrap();
+    }
+}
+
+/// Приводит папки программы к названным — по одной, как это делает карточка.
+fn refolder(program: &Program, id: &ConnectorId, wanted: &[String]) {
+    let known = program.seen(id).connector.folders;
+    let gone = known.iter().filter(|own| !wanted.contains(own));
+    let gone = gone.map(|folder| DoorAction::RemoveFolder {
+        connector: id.clone(),
+        folder: folder.clone(),
+    });
+    let new = wanted.iter().filter(|own| !known.contains(own));
+    let new = new.map(|folder| DoorAction::AddFolder {
+        connector: id.clone(),
+        folder: folder.clone(),
+    });
+    for action in gone.chain(new) {
+        let done = program.desk.carry_out(action.clone());
+        assert_eq!(done, Ok(DoorAnswer::Done), "{action:?}");
     }
 }
 

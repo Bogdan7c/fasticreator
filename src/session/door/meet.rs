@@ -1,36 +1,12 @@
-//! Самое узкое из двух записей о правах одной программы. Им живёт сужение, пока новая запись ещё не легла в файл: человек уже
-//! отнял, и ядро обязано отнять сразу; человек добавил — добавленное ждёт записи и чтения папок. Поэтому то, что обе записи
-//! говорят одинаково, остаётся, а где их не сравнить, права нет: «не знаю» — не «да».
+//! Самое узкое из двух решений об одном праве. Им смотрят, отнимает ли что-нибудь новая запись, и накладывают отнятое на
+//! записанное (`holds.rs`).
 use super::roles;
 use kernel::Charter;
 use protocol::{Decision, Grant, Right};
 
-/// Пересечение двух записей. Оно нигде не шире ни первой, ни второй; две одинаковые дают те же права.
-pub(super) fn meet(one: &Charter, other: &Charter) -> Charter {
-    let (one, other) = (roles::acting(one.clone()), roles::acting(other.clone()));
-    let folders = match (&one.folders, &other.folders) {
-        (Some(one), Some(other)) => Some(roles::seen_part(one, other)),
-        (named, None) | (None, named) => named.clone(),
-    };
-    let rights = Right::ALL.iter().copied();
-    let own = rights.flat_map(|right| {
-        let (of_one, of_other) = (rows(&one, right), rows(&other, right));
-        match (of_one, of_other) {
-            (None, None) => Vec::new(),
-            (of_one, of_other) => meet_rows(right, of_one, of_other),
-        }
-    });
-    Charter {
-        own: own.collect(),
-        role: Vec::new(),
-        until: earlier(one.until, other.until),
-        folders,
-    }
-}
-
 /// Строки, которыми ядро решает об этом праве: свои, а без своих — роли. Разрешение и вопрос о файлах названы сразу с теми
 /// папками, где они действуют; действовать негде — строки нет. `None` — о праве не сказано ничего.
-fn rows(charter: &Charter, right: Right) -> Option<Vec<Grant>> {
+pub(super) fn rows(charter: &Charter, right: Right) -> Option<Vec<Grant>> {
     let own = charter.own.iter().filter(|grant| grant.right == right);
     let mut said: Vec<&Grant> = own.collect();
     if said.is_empty() {
@@ -61,53 +37,38 @@ fn rows(charter: &Charter, right: Right) -> Option<Vec<Grant>> {
     Some(placed.collect())
 }
 
-/// Сводят то, что сводится без потерь: одинаковое и пару из одной разрешающей строки при одних и тех же запретах. Остальное —
-/// «нет».
-fn meet_rows(right: Right, one: Option<Vec<Grant>>, other: Option<Vec<Grant>>) -> Vec<Grant> {
-    let (Some(one), Some(other)) = (one, other) else {
-        return vec![roles::off(right)];
-    };
-    if one == other {
-        // Строк не осталось — сказано «нет», а не ничего: иначе заговорила бы роль.
-        return match one.is_empty() {
-            true => vec![roles::off(right)],
-            false => one,
-        };
+/// Пересечение двух списков строк одного права: где угодно отвечает самым узким из их ответов. Ядро решает первой подошедшей
+/// строкой, поэтому строка пересечения — пара строк, а пары идут по порядку первой, потом второй: первой подойдёт пара из тех
+/// самых строк, что решали бы порознь. Где обе стороны говорят одно, это и остаётся.
+pub(super) fn meet_rows(right: Right, one: &[Grant], other: &[Grant]) -> Vec<Grant> {
+    let mut rows: Vec<Grant> = Vec::new();
+    for first in one {
+        let pairs = other.iter().filter_map(|second| meet_row(first, second));
+        for row in pairs {
+            // Повтор никогда не окажется первым подошедшим.
+            if !rows.contains(&row) {
+                rows.push(row);
+            }
+        }
     }
-    let is_open = |grant: &Grant| grant.decision != Decision::Deny;
-    let only_open = |rows: &[Grant]| {
-        let mut open = rows.iter().enumerate().filter(|(_, grant)| is_open(grant));
-        let first = open.next();
-        first.filter(|_| open.next().is_none()).map(|(at, _)| at)
-    };
-    let denies = |rows: &[Grant]| -> Vec<Grant> {
-        rows.iter()
-            .filter(|grant| !is_open(grant))
-            .cloned()
-            .collect()
-    };
-    if let (Some(at), Some(its)) = (only_open(&one), only_open(&other))
-        && at == its
-        && denies(&one) == denies(&other)
-        && let Some(row) = meet_row(&one[at], &other[its])
-    {
-        let mut rows = one;
-        rows[at] = row;
-        return rows;
+    // Строк не осталось — сказано «нет», а не ничего: иначе заговорила бы роль.
+    if rows.is_empty() {
+        rows.push(roles::off(right));
     }
-    vec![roles::off(right)]
+    rows
 }
 
-/// `None` — общего у двух разрешений нет.
+/// `None` — просьбы, подходящей обеим строкам, не бывает.
 fn meet_row(one: &Grant, other: &Grant) -> Option<Grant> {
-    let decision = match (one.decision, other.decision) {
-        (Decision::Allow, Decision::Allow) => Decision::Allow,
-        _ => Decision::Ask,
+    let decision = match rank(one.decision) <= rank(other.decision) {
+        true => one.decision,
+        false => other.decision,
     };
     let mut scope = one.scope.clone();
-    if one.scope.project != other.scope.project {
-        return None;
-    }
+    scope.project = match (&one.scope.project, &other.scope.project) {
+        (Some(own), Some(its)) if own != its => return None,
+        (own, its) => own.clone().or_else(|| its.clone()),
+    };
     let variants = &other.scope.variants;
     if scope.variants.is_empty() {
         scope.variants = variants.clone();
@@ -117,13 +78,14 @@ fn meet_row(one: &Grant, other: &Grant) -> Option<Grant> {
             return None;
         }
     }
-    if roles::needs_folders(one.right) {
+    // Строка без папок (это запрет) говорит обо всех местах: тогда место называет другая.
+    if scope.folders.is_empty() {
+        scope.folders = other.scope.folders.clone();
+    } else if !other.scope.folders.is_empty() {
         scope.folders = roles::seen_part(&one.scope.folders, &other.scope.folders);
         if scope.folders.is_empty() {
             return None;
         }
-    } else if one.scope.folders != other.scope.folders {
-        return None;
     }
     scope.until = earlier(one.scope.until, other.scope.until);
     scope.most_bytes = earlier(one.scope.most_bytes, other.scope.most_bytes);
@@ -137,4 +99,49 @@ fn meet_row(one: &Grant, other: &Grant) -> Option<Grant> {
 /// Меньший из двух пределов; `None` — без предела.
 fn earlier(one: Option<u64>, other: Option<u64>) -> Option<u64> {
     one.into_iter().chain(other).min()
+}
+
+/// Отвечает ли пересечение `before` с `after` где-нибудь и когда-нибудь уже, чем `before`: отнимает ли новая запись хоть что-то.
+pub(super) fn takes(right: Right, before: &[Grant], after: &[Grant]) -> bool {
+    let met = meet_rows(right, before, after);
+    let grants = || before.iter().chain(after);
+    // Ответ меняется только на названных границах, поэтому по ним и смотрят: каждая папка и «нигде из названных», каждый
+    // срок и «до всех сроков», каждая ветка и «никакая».
+    let folders = grants().flat_map(|grant| grant.scope.folders.iter().map(Some));
+    let folders: Vec<_> = folders.chain([None]).collect();
+    let times = grants().filter_map(|grant| grant.scope.until);
+    let times: Vec<u64> = times.chain([0]).collect();
+    let variants = grants().flat_map(|grant| grant.scope.variants.iter().map(Some));
+    let variants: Vec<_> = variants.chain([None]).collect();
+    folders.iter().any(|folder| {
+        times.iter().any(|time| {
+            variants.iter().any(|variant| {
+                let answers = |rows: &[Grant]| {
+                    let fits = rows.iter().find(|grant| {
+                        let scope = &grant.scope;
+                        let is_over = scope.until.is_some_and(|until| *time >= until);
+                        let is_of_variant = scope.variants.is_empty()
+                            || variant.is_some_and(|variant| scope.variants.contains(variant));
+                        let is_of_folder = scope.folders.is_empty()
+                            || folder.is_some_and(|folder| {
+                                let here = std::slice::from_ref(folder);
+                                roles::seen_part(here, &scope.folders) == here
+                            });
+                        !is_over && is_of_variant && is_of_folder
+                    });
+                    fits.map_or(0, |grant| rank(grant.decision))
+                };
+                answers(&met) < answers(before)
+            })
+        })
+    })
+}
+
+/// Чем больше, тем больше позволено. Нет подошедшей строки — то же «нет».
+fn rank(decision: Decision) -> u8 {
+    match decision {
+        Decision::Deny => 0,
+        Decision::Ask => 1,
+        Decision::Allow => 2,
+    }
 }

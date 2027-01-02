@@ -2,7 +2,7 @@
 use super::{ConnectionsAction, FIELD_WIDTH, HOUR, aligned, button, words, wrapped_row};
 use crate::{
     config::AppConfig,
-    session::door::{ConnectorView, DoorAction},
+    session::door::{ConnectorView, DoorAction, Subject},
     ui::settings::rows::{hint, row},
 };
 use egui::{ComboBox, Ui};
@@ -55,14 +55,21 @@ pub(super) fn files(
     if folders.is_empty() {
         hint(ui, config, words::NO_FOLDERS);
     }
-    let mut dropped = None;
     for (number, folder) in folders.iter().enumerate() {
         ui.push_id(number, |ui| {
             wrapped_row(ui, config, "", |line| {
                 if button(line, config, "Remove") {
-                    dropped = Some(number);
+                    // Просьба называет одну эту папку: остальные, которых человек не трогал, она не вернёт и не уберёт.
+                    asked.push(ConnectionsAction::Ask(DoorAction::RemoveFolder {
+                        connector: view.connector.id.clone(),
+                        folder: folder.clone(),
+                    }));
                 }
                 line.colored_label(config.theme.text_secondary, folder);
+                if let Some(mark) = words::removed(view, &Subject::Folder(folder.clone())) {
+                    line.colored_label(config.theme.text_secondary, mark);
+                    return;
+                }
                 // Своя у каждой папки: право, открытое в соседней, об этой ничего не говорит.
                 let mark = match view.silent_folders.contains(folder) {
                     true => Some(words::FOLDER_SILENT),
@@ -76,14 +83,6 @@ pub(super) fn files(
                 }
             });
         });
-    }
-    if let Some(number) = dropped {
-        let mut folders = folders.clone();
-        folders.remove(number);
-        asked.push(ConnectionsAction::Ask(DoorAction::SetFolders {
-            connector: view.connector.id.clone(),
-            folders,
-        }));
     }
     if !folders.is_empty() && view.silent_folders.is_empty() {
         for told in view.rulings.iter().filter_map(words::folder_unused) {

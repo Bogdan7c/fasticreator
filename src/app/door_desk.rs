@@ -288,7 +288,7 @@ impl EditorApp {
     }
 
     /// Раз в кадр: чем кончились просьбы о списке. Идут они по порядку, как просили.
-    fn take_door_answers(&mut self) {
+    pub(super) fn take_door_answers(&mut self) {
         while let Some(answer) = self.door_asked.front().and_then(|asked| asked.ready()) {
             self.door_asked.pop_front();
             self.door_answered(answer);
@@ -299,6 +299,8 @@ impl EditorApp {
     fn door_answered(&mut self, answer: Result<DoorAnswer, DoorError>) {
         let page = &mut self.state.settings.connections;
         page.problem = answer.as_ref().err().map(ToString::to_string);
+        // Пока страницу с этими словами не нарисовали, окно не вправе уйти молча.
+        page.is_problem_unseen |= answer.is_err();
         if let Ok(DoorAnswer::Secret { connector, secret }) = answer {
             page.open = Some(connector.clone());
             page.secret = Some(NewSecret { connector, secret });
@@ -308,21 +310,16 @@ impl EditorApp {
     /// Добавляет папку к правам программы.
     pub(super) fn open_folder_to(&mut self, connector: &ConnectorId, folder: &Path) {
         let view = self.door.view();
-        // Папки берут из только что прочитанного списка, а не из того, что был на странице до выбора.
+        // Пока выбирали папку, список мог поменять только сам человек или другой редактор: просьбу делают по нынешнему.
         self.state.settings.connections.seen = Some(view.revision);
-        let mut known = view.connectors.into_iter();
-        let Some(known) = known.find(|known| known.connector.id == *connector) else {
+        let mut known = view.connectors.iter();
+        if !known.any(|known| known.connector.id == *connector) {
             return;
-        };
-        // Папка принадлежит программе, какими бы ни были её права: что она открывает, решает ядро.
-        let folder = folder.display().to_string();
-        let mut folders = known.connector.folders;
-        if !folders.contains(&folder) {
-            folders.push(folder);
         }
-        self.ask_door(DoorAction::SetFolders {
+        // Папка принадлежит программе, какими бы ни были её права: что она открывает, решает ядро.
+        self.ask_door(DoorAction::AddFolder {
             connector: connector.clone(),
-            folders,
+            folder: folder.display().to_string(),
         });
     }
 

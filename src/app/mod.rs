@@ -278,6 +278,8 @@ pub struct EditorApp {
     close: close::CloseState,
     /// Окно собирались закрыть, но то, чего ждали, сорвалось. Цикл событий об этом ещё не знает.
     closing_is_called_off: bool,
+    /// Что закрытию говорит список чужих программ.
+    door_close: close::DoorAtClosing,
     /// Беды записи голоса, слов о которых человек ещё не видел.
     unseen_trouble: voice_trouble::UnseenTrouble,
     /// Последняя запись, если закроет окно система.
@@ -758,6 +760,7 @@ impl EditorApp {
             keeper: None,
             close: close::CloseState::Open,
             closing_is_called_off: false,
+            door_close: Default::default(),
             unseen_trouble: Default::default(),
             last_work: ending::LastWork::of(
                 controller.host().clone(),
@@ -1257,6 +1260,7 @@ impl EditorApp {
         // Вопрос о закрытии стоит выше окна экспорта, из которого его могли вызвать.
         self.show_export_close_question(ui);
         self.show_works_close_question(ui);
+        self.show_rights_close_question(ui);
         // Справка shortcuts тоже является modal и потому рисуется выше обычных панелей.
         self.show_shortcuts_dialog(ui);
         self.show_settings(ui);

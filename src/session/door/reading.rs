@@ -48,11 +48,17 @@ impl CardRights {
     }
 }
 
-/// Все папки, о которых по этой записи спросит ядро: программы и строк, своих и роли.
+/// Папки, о которых по этой записи спросит ядро: программы и действующих строк. Убранную, которую помнит только строка
+/// «спрашивать», не читают: замолчав, она держала бы всех из-за того, что ни на что не влияет.
 pub(super) fn folders_of(charter: &Charter) -> BTreeSet<String> {
-    let grants = charter.own.iter().chain(&charter.role);
+    // Пустой список программы — открывать негде, и о папках строк спрашивать не о чем.
+    if charter.folders.as_ref().is_some_and(Vec::is_empty) {
+        return BTreeSet::new();
+    }
+    let acting = roles::acting(charter.clone());
+    let grants = acting.own.iter().chain(&acting.role);
     let of_rows = grants.flat_map(|grant| &grant.scope.folders);
-    let of_program = charter.folders.iter().flatten();
+    let of_program = acting.folders.iter().flatten();
     of_program.chain(of_rows).cloned().collect()
 }
 

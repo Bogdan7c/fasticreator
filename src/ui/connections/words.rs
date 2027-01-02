@@ -1,6 +1,6 @@
 //! Слова о чужих программах: что им можно, чего они просят и что сделали.
 use crate::{
-    session::door::{Deed, GateView, What},
+    session::door::{ConnectorView, Deed, GateView, Held, Subject, What},
     session::services::media::speech,
     state::connections::StandingEdit,
 };
@@ -22,6 +22,29 @@ pub const FOLDER_SILENT: &str = "Does not answer";
 pub const SILENT_MEANS: &str = "Until it answers, this program is allowed nothing.";
 /// Подпись у папки, в которой сейчас нельзя ни читать, ни писать.
 pub const FOLDER_OFF: &str = "off";
+/// Отнятое действует, а файл списка не записался. Говорят это у самой строки, пока это так.
+pub const NOT_SAVED: &str = "Not saved";
+/// То же у убранной папки и адреса: строка стоит на месте, но ничего уже не открывает.
+const REMOVED: &str = "Removed";
+const REMOVED_NOT_SAVED: &str = "Removed, not saved";
+/// Объяснение один раз на карточку.
+pub const NOT_SAVED_MEANS: &str = "The list of connections could not be written. What you took away \
+     holds until you close the editor. Do it again once the file can be written.";
+
+/// Подпись у убранной, но ещё стоящей в списке строки.
+pub fn removed(view: &ConnectorView, subject: &Subject) -> Option<&'static str> {
+    view.held.get(subject).map(|held| match held {
+        Held::Writing => REMOVED,
+        Held::NotSaved => REMOVED_NOT_SAVED,
+    })
+}
+
+/// Есть ли среди отнятого незаписанное, о котором спрашивают.
+pub fn is_unsaved(view: &ConnectorView, is_about: impl Fn(&Subject) -> bool) -> bool {
+    let mut held = view.held.iter();
+    held.any(|(subject, held)| *held == Held::NotSaved && is_about(subject))
+}
+
 /// Общий срок на карточке не всё: у части прав он записан свой, и его правят не здесь.
 pub const OWN_TERMS: &str =
     "Some rights end sooner: they have a term of their own. See All rights.";

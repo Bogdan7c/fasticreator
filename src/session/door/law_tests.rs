@@ -13,7 +13,7 @@ use super::{
     super::{
         DoorAction,
         access::{Access, Level, SettingsAccess},
-        meet::meet,
+        holds::{self, Taken},
         profiles::Profile,
         reading::{self, CardRights},
         roles::{self, RightChoice, Role, RoleId},
@@ -324,17 +324,8 @@ fn apply(connectors: &mut Connectors, id: &ConnectorId, edit: &Edit) -> bool {
     let connector = connectors.listing.connector(id).unwrap().clone();
     let role_id = RoleId(ROLE.to_owned());
     let done = match edit {
-        Edit::AddFolder(folder) => {
-            let mut folders = connector.folders.clone();
-            if !folders.contains(folder) {
-                folders.push(folder.clone());
-            }
-            connectors.set_folders(id, folders)
-        }
-        Edit::RemoveFolder(folder) => {
-            let folders = connector.folders.iter().filter(|own| *own != folder);
-            connectors.set_folders(id, folders.cloned().collect())
-        }
+        Edit::AddFolder(folder) => connectors.add_folder(id, folder),
+        Edit::RemoveFolder(folder) => connectors.remove_folder(id, folder),
         Edit::SetUntil(until) => connectors.set_until(id, *until),
         Edit::Step(_) | Edit::Switch(_) => return from_the_card(connectors, &connector, edit),
         Edit::SetRight(right, choice) => connectors.choose_right(id, *right, *choice),
@@ -386,9 +377,9 @@ fn from_the_card(connectors: &mut Connectors, connector: &Connector, edit: &Edit
     let mut done = false;
     for action in card_asks(connectors, connector, edit).unwrap_or_default() {
         done = match action {
-            DoorAction::ChooseStep { connector, grants } => {
-                connectors.choose_step(&connector, grants).is_ok()
-            }
+            DoorAction::ChooseStep { connector, level } => connectors
+                .choose_step(&connector, level, |grants| grants)
+                .is_ok(),
             DoorAction::SetRights { connector, choices } => {
                 connectors.choose_rights(&connector, &choices).is_ok()
             }
@@ -551,30 +542,53 @@ fn judge_said(
     None
 }
 
-/// Пересечение записей нигде не шире ни одной из них, а записи с собой — та же запись.
-fn judge_meet(
+/// Отнятое правкой, наложенное на прежнюю запись, даёт то, что действует, пока правка не в файле: нигде не шире ни прежней
+/// записи, ни новой, а где правка ничего не отнимала — ровно прежнее.
+fn judge_held(
     world: &World,
+    edit: &Edit,
     (before, after): (&Connectors, &Connectors),
     id: &ConnectorId,
     (was, now): (&Answers, &Answers),
 ) -> Option<String> {
-    let (former, latter) = (charter_of(before, id), charter_of(after, id));
-    let met = answers_of(world, meet(&former, &latter));
-    let same = answers_of(world, meet(&latter, &latter));
+    // Что именно просили, держание различает только у папки.
+    let action = match edit {
+        Edit::RemoveFolder(folder) => DoorAction::RemoveFolder {
+            connector: id.clone(),
+            folder: folder.clone(),
+        },
+        Edit::AddFolder(folder) => DoorAction::AddFolder {
+            connector: id.clone(),
+            folder: folder.clone(),
+        },
+        _ => DoorAction::ForgetTurnedAway,
+    };
+    let taken = holds::taken(&action, &before.listing, &after.listing);
+    let taken: Vec<&Taken> = taken.iter().map(|(_, taken)| taken).collect();
+    // У отключённого прав нет вовсе: это держат не записью.
+    if taken.iter().any(|taken| matches!(taken, Taken::Program)) {
+        return None;
+    }
+    let held = answers_of(world, holds::narrow(charter_of(before, id), &taken));
     let files = world.files();
-    for (key @ (right, at, time), narrow) in &met.0 {
-        let file = at.map(|at| files[at].replace(&world.folder(""), ""));
-        let later = (time - world.now) / HOUR;
-        if rank(*narrow) > rank(was.0[key]).min(rank(now.0[key])) {
+    for (key @ (right, at, time), held) in &held.0 {
+        let (former, latter) = (was.0[key], now.0[key]);
+        // Добавление ждёт записи: что оно потом сузит в соседней строке, человек не отнимал.
+        let most = match edit {
+            Edit::AddFolder(_) => rank(former),
+            _ => rank(former).min(rank(latter)),
+        };
+        let is_wider = rank(*held) > most;
+        let is_lost = rank(latter) >= rank(former) && *held != former;
+        if is_wider || is_lost {
+            let file = at.map(|at| files[at].replace(&world.folder(""), ""));
+            let later = (time - world.now) / HOUR;
+            let why = match is_wider {
+                true => "держание шире",
+                false => "держит не отнятое",
+            };
             return Some(format!(
-                "пересечение шире: {right:?} {file:?} через {later} ч было {:?}, стало {:?}, а держит {narrow:?}",
-                was.0[key], now.0[key]
-            ));
-        }
-        if same.0[key] != now.0[key] {
-            return Some(format!(
-                "пересечение с собой меняет ответ: {right:?} {file:?} через {later} ч {:?} вместо {:?}",
-                same.0[key], now.0[key]
+                "{why}: {right:?} {file:?} через {later} ч было {former:?}, стало {latter:?}, а держит {held:?}; {taken:?}"
             ));
         }
     }
@@ -795,7 +809,7 @@ fn life(world: &World, seed: u64) -> Option<(String, String)> {
         if let Some(why) = judge_said(world, (&choices, &record), (&was, &now)) {
             return failed(why);
         }
-        if let Some(why) = judge_meet(world, (&before, &connectors), &id, (&was, &now)) {
+        if let Some(why) = judge_held(world, &edit, (&before, &connectors), &id, (&was, &now)) {
             return failed(why);
         }
         if let Some(why) = judge_memory(world, &edit, (&before, &connectors), (&id, &names)) {

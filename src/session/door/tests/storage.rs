@@ -59,6 +59,18 @@ impl Dice {
     }
 }
 
+/// Приводит папки программы к названным — по одной, как это делает карточка.
+fn set_folders(list: &mut Connectors, id: &ConnectorId, wanted: &[String]) {
+    let mut own = list.list().iter();
+    let known = own.find(|own| own.id == *id).unwrap().folders.clone();
+    for folder in known.iter().filter(|own| !wanted.contains(own)) {
+        list.remove_folder(id, folder).unwrap();
+    }
+    for folder in wanted.iter().filter(|own| !known.contains(own)) {
+        list.add_folder(id, folder).unwrap();
+    }
+}
+
 /// Случайные правки списка: прочитанное с диска заново — тот же список, до каждого срока и каждой папки.
 #[test]
 fn what_is_written_is_what_is_read_back() {
@@ -73,7 +85,7 @@ fn what_is_written_is_what_is_read_back() {
             match dice.below(5) {
                 0 => written.set_grants(&id, dice.grants()).unwrap(),
                 1 => written.set_until(&id, dice.until()).unwrap(),
-                2 => written.set_folders(&id, dice.folders()).unwrap(),
+                2 => set_folders(&mut written, &id, &dice.folders()),
                 3 => {
                     let name = format!("Role {step}");
                     let role = written.make_role(&name, &id);
@@ -115,8 +127,9 @@ fn folders_of_reading_and_writing_stay_apart() {
         let grant = own.grants.iter().find(|grant| grant.right == right);
         grant.map(|grant| grant.scope.folders.clone())
     };
-    let folders = |names: &[&str]| names.iter().map(|own| (*own).to_owned()).collect();
-    list.set_folders(&id, folders(&["/a", "/b", "/c"])).unwrap();
+    let folders =
+        |names: &[&str]| -> Vec<String> { names.iter().map(|own| (*own).to_owned()).collect() };
+    set_folders(&mut list, &id, &folders(&["/a", "/b", "/c"]));
     assert_eq!(
         of(&list, &id, Right::ReadFiles),
         Some(folders(&["/a", "/c"]))
@@ -125,7 +138,7 @@ fn folders_of_reading_and_writing_stay_apart() {
         of(&list, &id, Right::WriteFiles),
         Some(folders(&["/b", "/c"]))
     );
-    list.set_folders(&id, folders(&["/a"])).unwrap();
+    set_folders(&mut list, &id, &folders(&["/a"]));
     assert_eq!(of(&list, &id, Right::ReadFiles), Some(folders(&["/a"])));
     // Писать больше негде: разрешения без папок, открывающего весь диск, не остаётся.
     assert_eq!(of(&list, &id, Right::WriteFiles), None);

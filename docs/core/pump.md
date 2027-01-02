@@ -93,5 +93,5 @@
 | `pump_playback` | Плеер: показать кадр, который пора |
 | `remember_key_panel`, `remember_notes` | Как расставлены панели ключей и заметок |
 | `follow_close_approval` | Закрытие окна: то же, что делает без кадров цикл событий, `EditorApp::follow_closing`. Просьбу системы кадр не ждёт: её принимает `close_is_asked`, а окно показывают, только когда есть о чём спросить |
-| `show_unsaved_question`, `show_file_question`, `show_homeless_question`, `show_left_over`, `show_unfinished_voices`, `show_door_question`, `show_variant_questions`, `show_export_close_question`, `show_works_close_question` | Вопросы |
+| `show_unsaved_question`, `show_file_question`, `show_homeless_question`, `show_left_over`, `show_unfinished_voices`, `show_door_question`, `show_variant_questions`, `show_export_close_question`, `show_works_close_question`, `show_rights_close_question` | Вопросы |
 | `show_export_dialog`, `show_shortcuts_dialog`, `show_settings`, `show_project_settings`, `show_effect_source`, `show_dialog_wait`, `show_opening`, `show_drop_hint` | Окна и подсказки |

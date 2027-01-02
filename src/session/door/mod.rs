@@ -17,6 +17,7 @@ mod admission;
 mod connectors;
 mod errand;
 mod gates;
+mod holds;
 mod meet;
 mod private_file;
 mod profiles;
@@ -30,6 +31,7 @@ mod watch;
 
 pub use access::{Access, Allowed, Level, SettingsAccess};
 pub use connectors::{Connector, ConnectorsError, EngineeringAnswer, EngineeringLine};
+pub use holds::{Held, Subject};
 pub use profiles::Profile;
 pub use roles::{RightChoice, RoleId, counts_bytes, needs_folders};
 pub use settings::DoorSettings;
@@ -66,20 +68,24 @@ pub enum DoorAction {
         connector: ConnectorId,
         name: String,
     },
-    /// Ступень, выбранная на карточке: выдачи [`Access::grants_over`] заменяют всё прежнее.
+    /// Ступень, выбранная на карточке. Что она выдаёт, решают в миг записи по записанному.
     ChooseStep {
         connector: ConnectorId,
-        grants: Vec<Grant>,
+        level: Level,
     },
     /// Права целиком, какими их составили, без выбора ступени: прежние прямые запреты остаются.
     SetGrants {
         connector: ConnectorId,
         grants: Vec<Grant>,
     },
-    /// Папки программы, когда она носит роль: ступени, с которой их называют, у неё нет.
-    SetFolders {
+    /// Просьба называет одну папку или адрес, а не весь список: прежняя страница не вернёт убранного другим щелчком.
+    AddFolder {
         connector: ConnectorId,
-        folders: Vec<String>,
+        folder: String,
+    },
+    RemoveFolder {
+        connector: ConnectorId,
+        folder: String,
     },
     /// Когда кончаются права программы, носящей роль. `None` — пока не отключат.
     SetUntil {
@@ -143,6 +149,14 @@ pub enum DoorAction {
     /// Снять урезание с будущих подключений коннектора.
     LiftNewcomers(ConnectorId),
     /// Страницы браузера, которым можно стучаться от его имени.
+    AddPage {
+        connector: ConnectorId,
+        page: String,
+    },
+    RemovePage {
+        connector: ConnectorId,
+        page: String,
+    },
     SetPages {
         connector: ConnectorId,
         pages: Vec<String>,
@@ -282,6 +296,11 @@ impl DoorDesk {
         self.admission.is_at_rest()
     }
 
+    /// Есть ли отнятое, которое действует, а в файл не записалось.
+    pub fn is_unsaved(&self) -> bool {
+        self.admission.is_unsaved()
+    }
+
     /// То же над названным диском: на нём смотрят папки программ.
     fn closed_over(
         files: Arc<dyn Files>,
@@ -402,10 +421,6 @@ impl DoorDesk {
         }
         // Выдачи подписывают открытым проектом тем, что он есть сейчас.
         let action = match action {
-            DoorAction::ChooseStep { connector, grants } => DoorAction::ChooseStep {
-                connector,
-                grants: self.host.signed(grants),
-            },
             DoorAction::SetGrants { connector, grants } => DoorAction::SetGrants {
                 connector,
                 grants: self.host.signed(grants),
