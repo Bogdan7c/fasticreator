@@ -8,11 +8,12 @@ use super::{
 use crate::{
     editor::DocumentOrigin,
     model::{identity::ProjectIdentity, ids::ClipId, window_view::WindowView},
-    project_file::{FilePrint, LoadError, Locks, LostFile, OwnFile, WorkMarks},
+    project_file::{LoadError, Locks, LostFile, OwnFile, WorkMark, WorkMarks},
 };
 use kernel::{Opened, Whole};
 use protocol::VariantId;
 use std::{
+    io::ErrorKind,
     path::PathBuf,
     sync::Arc,
     time::{Duration, SystemTime},
@@ -35,8 +36,8 @@ pub struct ProjectFile {
     pub written_at: Option<SystemTime>,
     /// Источники, файлы которых недоступны.
     pub lost: Vec<LostFile>,
-    /// Что там лежало, когда этот файл выбрали: открыть обещали именно это.
-    pub seen: Option<FilePrint>,
+    /// Какая работа там лежала, когда эту копию выбрали: открыть обещали именно её.
+    pub seen: Option<WorkMark>,
     /// Какая работа в нём лежит.
     pub marks: WorkMarks,
     /// Файл, где спасённая работа жила, записали уже после неё: предлагать его под сохранение нельзя.
@@ -57,12 +58,19 @@ impl ProjectFile {
     /// Всё, что нужно от диска, узнают здесь: дальше проект попадёт в поток окна.
     pub(super) fn read(wanted: Wanted, locks: &Locks) -> Result<Self, LoadError> {
         let Wanted { path, seen } = wanted;
-        let (loaded, place) = OwnFile::read(&path, locks)?;
-        if seen.is_some_and(|seen| place.left() != Some(seen)) {
+        let (loaded, place) = OwnFile::read(&path, locks).map_err(|error| match error {
+            LoadError::Read {
+                kind: ErrorKind::NotFound,
+                path,
+            } if seen.is_some() => LoadError::ChosenIsGone { path },
+            error => error,
+        })?;
+        let place = Arc::new(place);
+        let copy = KeptCopy::opened(&path, &place, &loaded);
+        let found = copy.as_ref().and_then(|copy| copy.work().own());
+        if seen.is_some() && seen != found {
             return Err(LoadError::NotTheChosen { path });
         }
-        let place = Arc::new(place);
-        let copy = KeptCopy::at(&path, &place);
         let is_older_than_its_file = copy.as_ref().is_some_and(|copy| {
             let copy = copy.clone();
             let asked = within(&|| FORMER_ANSWERS_WITHIN, move || {
@@ -70,7 +78,7 @@ impl ProjectFile {
             });
             asked.unwrap_or(false)
         });
-        let marks = copy.as_ref().map(|copy| copy.marks().clone());
+        let marks = copy.as_ref().map(|copy| copy.work().clone());
         Ok(Self {
             seen,
             marks: marks.unwrap_or(loaded.marks),
@@ -116,8 +124,7 @@ impl ProjectFile {
             window: self.view,
             variant: VariantId(self.document.variants.shown),
         };
-        // Копия спасённой работы — не файл проекта: на неё никто не ссылается.
-        let in_file = matches!(lives, Lives::InFile { .. }).then(|| self.document.clone());
+        let whole = self.document.clone();
         let opened = Opened {
             document: self.document.document,
             origin,
@@ -127,7 +134,7 @@ impl ProjectFile {
         let at = At {
             lives,
             look,
-            in_file,
+            whole,
             marks: self.marks,
             physics_left_at: self.physics_left_at,
         };

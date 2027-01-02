@@ -431,7 +431,7 @@ pub fn show(
         originals::badge(ui, frame_rect.intersect(frame_area_rect), check, config);
     }
     let voice = (state.voice.as_ref(), state.microphone_is_open);
-    voice::show_progress(&stage, frame_area_rect, voice, config);
+    state.drawn_program = voice::show_progress(&stage, frame_area_rect, voice, config);
     let canvas_actions = canvas_actions.into_iter().map(Box::new);
     actions.extend(canvas_actions.map(PreviewAction::Editor));
     // Полоса транспорта использует requested time из PlayerState, а не shown_at текстуры.

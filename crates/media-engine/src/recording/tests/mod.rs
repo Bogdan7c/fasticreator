@@ -442,6 +442,57 @@ fn a_cutoff_that_came_first_leaves_the_device_shut() {
     std::fs::remove_dir_all(home).unwrap();
 }
 
+/// Включить разрешили, но до срока, а ждали дольше: сперва диска, потом самого устройства. Микрофон не слушает, и пустых файлов не остаётся.
+#[test]
+fn a_permission_that_grew_old_leaves_the_device_shut() {
+    let waited = Duration::from_millis(60);
+    for waits_for_device in [false, true] {
+        let home = scratch("grew-old");
+        let listened = Arc::new(AtomicBool::new(false));
+        let own = Arc::clone(&listened);
+        let open = move |maker: FeedMaker| {
+            assert!(waits_for_device, "до устройства дойти не должно");
+            std::thread::sleep(waited * 2);
+            // Так и спрашивает настоящий микрофон: уже открытый, но ещё не пущенный.
+            maker.may_listen()?;
+            own.store(true, Ordering::Release);
+            steady(1.0, Instant::now())(maker)
+        };
+        let now = Instant::now();
+        let latest = if waits_for_device { now + waited } else { now };
+        let place = (folders(&home), Arc::new(RealDisk) as Arc<dyn Disk>);
+        let ways = (Cutoff::never().opens_by(latest), silent_wake());
+        let recorder = Recorder::start_with(place, RULES, ways, open);
+        let phase = wait_for(&recorder, is_over);
+        let late = RecordingPhase::Failed(EngineError::MicrophoneLate);
+        assert_eq!(phase, late, "{waits_for_device}");
+        assert!(!listened.load(Ordering::Acquire) && !recorder.is_microphone_open());
+        assert!(is_empty(&home.join("usual")));
+        std::fs::remove_dir_all(home).unwrap();
+    }
+}
+
+/// Запретили, пока устройство открывалось: слушать оно так и не начало.
+#[test]
+fn a_cutoff_while_the_device_opens_keeps_it_silent() {
+    let home = scratch("cut-while-opening");
+    let is_forbidden = Arc::new(AtomicBool::new(false));
+    let (asks, forbids) = (Arc::clone(&is_forbidden), is_forbidden);
+    let open = move |maker: FeedMaker| {
+        forbids.store(true, Ordering::Release);
+        maker.may_listen()?;
+        steady(1.0, Instant::now())(maker)
+    };
+    let cutoff = Cutoff::when(move || asks.load(Ordering::Acquire));
+    let place = (folders(&home), Arc::new(RealDisk) as Arc<dyn Disk>);
+    let recorder = Recorder::start_with(place, RULES, (cutoff, silent_wake()), open);
+    let phase = wait_for(&recorder, is_over);
+    assert!(matches!(phase, RecordingPhase::Failed(_)), "{phase:?}");
+    assert!(recorder.peaks_after(0).is_empty() && !recorder.is_microphone_open());
+    assert!(is_empty(&home.join("usual")));
+    std::fs::remove_dir_all(home).unwrap();
+}
+
 /// Карта сказала о пропуске раньше, чем отдала первый звук. Терять было ещё нечего, и запись идёт как обычно.
 #[test]
 fn a_skip_before_the_first_sound_does_not_cost_the_take() {
@@ -495,6 +546,41 @@ fn a_late_first_answer_does_not_shift_the_take() {
     }
     feed.accept(&block, start);
     assert_eq!(gauge.started(), Some(true_start));
+}
+
+/// Карта отдаёт звук не в тот миг, когда он прозвучал. Свою задержку она называет сама, и дубль начинается на столько раньше
+/// вызова: устройство здесь подставное, а вызов — тот самый, что получает настоящее.
+#[test]
+fn the_delay_of_the_microphone_is_taken_off_the_start_of_the_take() {
+    const DELAY: Duration = Duration::from_millis(250);
+    let home = scratch("delayed");
+    let (called, calls) = mpsc::channel();
+    let recorder = started(&home, move |maker| {
+        let mut callback = microphone::heard::<f32>(maker.feed(RATE, 1));
+        let sounded = cpal::StreamInstant::new(1_000, 0);
+        let info = cpal::InputCallbackInfo::new(cpal::InputStreamTimestamp {
+            callback: sounded + DELAY,
+            capture: sounded,
+        });
+        let before = Instant::now();
+        callback(&[0.5; RATE as usize / 10], &info);
+        called.send((before, Instant::now())).unwrap();
+        Ok((callback, RATE))
+    });
+    let (before, after) = calls.recv_timeout(Duration::from_secs(10)).unwrap();
+    wait_for(&recorder, |phase| *phase == RecordingPhase::Recording);
+    recorder.finish();
+    let take = take_of(&recorder);
+    assert!(
+        take.captured_at + DELAY >= before && take.captured_at + DELAY <= after,
+        "начало дубля раньше вызова на {:?}, а задержка {DELAY:?}",
+        before.saturating_duration_since(take.captured_at)
+    );
+    assert_eq!(
+        take.length,
+        MediaTime::from_samples(i64::from(RATE) / 10, RATE)
+    );
+    std::fs::remove_dir_all(home).unwrap();
 }
 
 /// О потерянном картой и не поместившемся в очередь сказано точно: где и сколько. Дальнейшее не съезжает.

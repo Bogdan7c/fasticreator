@@ -7,13 +7,15 @@ use media_engine::{
     playback::Wake,
     recording::{Cutoff, LostSound, Recorder, RecordingPhase, RecordingRules, TakeFolders},
 };
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 /// Идущая запись. Отпустили её — микрофон закроется, а файл допишется и останется на диске.
 pub trait VoiceRun {
     fn phase(&self) -> RecordingPhase;
     /// Открыт ли микрофон на самом деле, а не по чьей-то просьбе. Другого повода показывать, что слушают, нет.
     fn is_microphone_open(&self) -> bool;
+    /// Тот же признак для чужого потока: спрашивать можно и без записи, и без кадра окна.
+    fn light(&self) -> Arc<dyn Fn() -> bool + Send + Sync>;
     /// Сколько сказанного уже пропало.
     fn lost(&self) -> LostSound;
     /// Файлы со сказанным, из которых дубля не вышло: они целы и ждут под рабочими именами. Известно, когда запись кончилась.
@@ -64,6 +66,10 @@ impl VoiceRun for Recorder {
         Recorder::is_microphone_open(self)
     }
 
+    fn light(&self) -> Arc<dyn Fn() -> bool + Send + Sync> {
+        Arc::new(Recorder::light(self))
+    }
+
     fn lost(&self) -> LostSound {
         Recorder::lost(self)
     }
@@ -93,7 +99,7 @@ pub mod fake {
     use media_engine::error::EngineError;
     use std::{
         collections::HashMap,
-        sync::{Arc, Mutex, MutexGuard},
+        sync::{Mutex, MutexGuard},
     };
 
     pub struct FakeMicrophoneState {
@@ -110,6 +116,10 @@ pub mod fake {
         pub left: Vec<PathBuf>,
         /// Устройство не отпускает: закрыть его велели, а оно ещё слушает.
         pub holds_on: bool,
+        /// Диск ещё не дал завести файл, и до устройства дело не дошло.
+        pub is_disk_stuck: bool,
+        /// Устройство включали: последнее слово перед этим было «можно».
+        pub was_opened: bool,
         /// Закрыть микрофон велели.
         pub is_asked_to_close: bool,
         /// Чем последнюю запись обрывают со стороны.
@@ -135,6 +145,8 @@ pub mod fake {
                 lost: LostSound::default(),
                 left: Vec::new(),
                 holds_on: false,
+                is_disk_stuck: false,
+                was_opened: false,
                 is_asked_to_close: false,
                 cutoff: Cutoff::never(),
                 runs: 0,
@@ -148,7 +160,27 @@ pub mod fake {
             self.0.lock().unwrap()
         }
 
+        /// Дошло ли до устройства. Спрашивают о разрешении в этот миг, как и настоящий поток микрофона, и тоже без замка.
+        fn reaches_the_device(&self) -> bool {
+            let state = self.state();
+            if state.was_opened || state.is_disk_stuck || state.phase != RecordingPhase::Opening {
+                return !state.is_disk_stuck;
+            }
+            let cutoff = state.cutoff.clone();
+            drop(state);
+            let word = cutoff.allows_opening();
+            let mut state = self.state();
+            match word {
+                Ok(()) => state.was_opened = true,
+                Err(error) => state.phase = RecordingPhase::Failed(error),
+            }
+            state.was_opened
+        }
+
         pub fn is_microphone_open(&self) -> bool {
+            if !self.reaches_the_device() {
+                return self.state().holds_on;
+            }
             // Настоящий спрашивает из своего потока; здесь спрашивают, когда смотрят, и без замка: ответ ходит в ядро.
             let cutoff = self.state().cutoff.clone();
             let is_cut = cutoff.is_due();
@@ -169,6 +201,7 @@ pub mod fake {
             state.lost = LostSound::default();
             state.left.clear();
             state.is_asked_to_close = false;
+            state.was_opened = false;
             state.runs += 1;
             let folder = order.folders.usual.clone();
             let path = folder.join(format!("Voice {}.wav", state.started.len() + 1));
@@ -208,6 +241,7 @@ pub mod fake {
 
     impl VoiceRun for FakeRun {
         fn phase(&self) -> RecordingPhase {
+            self.microphone.reaches_the_device();
             let state = self.state();
             if state.runs == self.number {
                 return state.phase.clone();
@@ -220,6 +254,11 @@ pub mod fake {
             // Микрофон один, и он у последней записи.
             let is_latest = self.state().runs == self.number;
             is_latest && self.microphone.is_microphone_open()
+        }
+
+        fn light(&self) -> Arc<dyn Fn() -> bool + Send + Sync> {
+            let (microphone, number) = (self.microphone.clone(), self.number);
+            Arc::new(move || microphone.state().runs == number && microphone.is_microphone_open())
         }
 
         fn lost(&self) -> LostSound {

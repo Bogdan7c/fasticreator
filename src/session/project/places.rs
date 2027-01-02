@@ -3,25 +3,43 @@
 //! Мест несколько, и пробуют их по порядку: диск бывает полон, а папка — закрыта. Временная папка системы бывает и в памяти: копия в ней
 //! лучше, чем ничего, но перезагрузки не переживёт, и сбережённой такая работа не считается. Не вышло нигде — остаётся записка
 //! `.имя.lost` о том, что пропало: следующий запуск её покажет.
+//!
+//! | Модуль | За что отвечает |
+//! | --- | --- |
+//! | `tour` | Обход всех мест, где могут лежать копии: каждое смотрит свой поток |
+//! | `leftovers` | Что из найденного предложить человеку |
+//! | `sweep` | Что из найденного убрать и когда |
+//! | `answers` | Ответы человека: о чём больше не спрашивать и с каких пор |
+//! | `folders` | Папки проектов, рядом с которыми оставили копии |
+//! | `old_note` | Записки прежних сборок: их только читают |
+mod answers;
 #[cfg(test)]
 mod disk;
+mod folders;
 mod leftovers;
+mod old_note;
+mod sweep;
+mod tour;
 
+pub(super) use answers::Decided;
 #[cfg(test)]
 pub use disk::Step;
+use leftovers::PLACES_ANSWER_WITHIN;
 pub use leftovers::{LeftOver, Offered, Search};
+pub(super) use old_note::{OldNote, UnreadNote};
 
 #[cfg(test)]
-use disk::{DiskUnderCopies, Unfinished, WaitsAtMost};
+use disk::{Clock, DiskUnderCopies, Unfinished, WaitsAtMost};
 
 use super::{
-    copies::{BESIDE_ROOM, KeptCopy, NotKept, Work},
+    copies::{BESIDE_ROOM, KeptCopy, NotKept, TakenAway, Work},
     in_time::within_or,
     names::Wanted,
 };
 use crate::{
-    personal_home::Home,
-    project_file::{FILE_EXTENSION, FilePrint, WorkMarks},
+    personal_home::{Home, spare_homes},
+    project_file::{FILE_EXTENSION, WorkMark, WorkMarks},
+    saving::KeepsDiscarded,
     terminal::say,
 };
 use document::atomic_file::{LONGEST_NAME, fit_name, sibling_name};
@@ -32,7 +50,7 @@ use std::{
     io::{self, ErrorKind},
     path::{Path, PathBuf},
     sync::Arc,
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 /// Сколько ждать каждого места для копии. Не настройка: исправный диск отвечает за доли секунды, а зависшее место не должно отнять
@@ -42,8 +60,8 @@ pub const PLACE_ANSWERS_WITHIN: Duration = Duration::from_secs(2);
 const FOLDER: &str = "Unsaved projects";
 /// Чем кончаются имена записок о пропавшем.
 const LOST: &str = ".lost";
-/// И записок о копиях, о которых человек знает, а записать это рядом с ними нельзя: папка закрыта.
-const TOLD: &str = ".told";
+/// Так называют копию рядом с проектом: под его же именем лежит он сам.
+const UNSAVED: &str = " (unsaved copy)";
 
 /// Сколько копия проживёт на своём месте.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,6 +70,18 @@ pub enum Lifetime {
     Lasting,
     /// До перезагрузки: папка лежит в памяти, а не на диске.
     UntilRestart,
+    /// Диск не ответил, где она лежит. Надёжной такую не считают, а копию в ней не убирают ради ненадёжной.
+    Unknown,
+}
+
+impl Lifetime {
+    /// Годится ли место, когда просили прожить `wanted`. Не узнать, сколько оно проживёт, — значит, надёжным его не назвать.
+    fn suits(self, wanted: Self) -> bool {
+        match wanted {
+            Self::Lasting => self == Self::Lasting,
+            Self::UntilRestart | Self::Unknown => self != Self::Lasting,
+        }
+    }
 }
 
 /// Одно место для копий.
@@ -59,11 +89,13 @@ pub enum Lifetime {
 struct Place {
     folder: PathBuf,
     kind: Kind,
-    is_in_memory: fn(&Path) -> bool,
-    keeps_discarded_for: Duration,
+    lives: fn(&Path) -> Lifetime,
+    keeps_discarded: KeepsDiscarded,
     files_answer_within: Duration,
     #[cfg(test)]
     disk: DiskUnderCopies,
+    #[cfg(test)]
+    clock: Clock,
     #[cfg(test)]
     offers_open: bool,
 }
@@ -79,47 +111,57 @@ enum Kind {
 }
 
 impl Place {
-    /// Спрашивают только о временной папке системы: её выбрали мы. Личную папку и папку проекта выбрал сам человек, и что с ними
-    /// станет, он знает.
+    #[cfg(not(test))]
+    #[expect(clippy::unused_self, reason = "в проверках часы у места свои")]
+    fn now(&self) -> SystemTime {
+        SystemTime::now()
+    }
+
+    #[cfg(test)]
+    fn now(&self) -> SystemTime {
+        self.clock.now()
+    }
+
+    /// Решает само место, а не то, чья это папка: в память кладут и проекты, а живая система держит в ней и личную папку.
     fn lifetime(&self) -> Lifetime {
-        match self.kind == Kind::Temporary && (self.is_in_memory)(&self.folder) {
-            true => Lifetime::UntilRestart,
-            false => Lifetime::Lasting,
-        }
+        (self.lives)(&self.folder)
     }
 
     /// Кладёт копию под именем проекта. Прежних копий не затирает: занято — рядом встаёт «имя 2».
     ///
     /// Диск мог ответить и тогда, когда ждать его перестали и сберегли уже более новое. Прежней копии рядом не оставляют.
-    fn keep(&self, work: &Work) -> Result<KeptCopy, NotKept> {
+    fn keep(&self, work: &Work, places: &SafePlaces) -> Result<KeptCopy, NotKept> {
         self.prepare()?;
-        if work.is_outdated() {
+        if work.is_needless(places) {
             return Err(NotKept::Outdated);
         }
         // Не собралась — и места не занимают.
         work.prepared()?;
-        let copy = KeptCopy::in_a_blank(self.free_place(work.name(), work)?, work)?;
+        // Раньше самой копии: убьют программу между ними — искать будут зря, а наоборот её не нашли бы вовсе.
+        let noted = (self.kind == Kind::BesideProject).then(|| places.notes_folder(&self.folder));
+        let copy = KeptCopy::in_a_blank(self.free_place(work.name(), work)?, work);
         if let Err(why) = self.lay(&copy, work) {
             copy.has_not_landed();
             return Err(why);
         }
+        if let Some(Some(noted)) = noted {
+            noted.is_still_there();
+        }
         #[cfg(test)]
         work.is_written();
-        if work.is_outdated() {
-            copy.withdraw();
+        // Более новая работа была в надёжном месте. Там ли она до сих пор, спрашивают заново: стёрли её — и эта копия последнее, что есть.
+        if let Some(newest) = work.newest().filter(|_| work.is_outdated())
+            && copy.remove(&|| newest.still_replaces(&copy, places)) == TakenAway::Gone
+        {
             return Err(NotKept::Outdated);
         }
         Ok(copy)
     }
 
-    /// Сбережено — значит легли обе: и копия, и записка о ней.
     fn lay(&self, copy: &KeptCopy, work: &Work) -> Result<(), NotKept> {
         #[cfg(test)]
-        self.disk.comes_to(Step::Note, copy.path())?;
-        copy.lay_the_note()?;
-        #[cfg(test)]
         self.disk.comes_to(Step::Copy, copy.path())?;
-        copy.lay_itself(work)
+        copy.lay(work)
     }
 
     /// Занимает свободное имя. Файл заводят сразу: два окна, которые система закрывает в один миг, выбрали бы одно и то же.
@@ -133,7 +175,7 @@ impl Place {
         let _ = work;
         // Пометка «несохранённая копия» и номер остаются целыми: режется только имя проекта.
         let marker = match self.kind {
-            Kind::BesideProject => " (unsaved copy)",
+            Kind::BesideProject => UNSAVED,
             Kind::Own | Kind::Temporary => "",
         };
         for number in 1_u32.. {
@@ -181,33 +223,30 @@ impl Place {
         }
     }
 
-    /// Можно ли верить тому, что здесь лежит.
-    fn is_trusted(&self) -> bool {
-        let ours = self.folder.parent();
-        self.kind != Kind::Temporary || ours.is_some_and(|ours| is_private(ours).unwrap_or(false))
+    /// Можно ли верить тому, что здесь лежит. Ошибка — не узнать.
+    fn is_trusted(&self) -> io::Result<bool> {
+        match self.folder.parent() {
+            Some(ours) if self.kind == Kind::Temporary => is_private(ours),
+            _ => Ok(true),
+        }
     }
 }
 
-/// Копия, которую нашли или запомнили.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Копия, которую нашли.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LeftCopy {
     pub path: PathBuf,
-    /// Что в ней лежало тогда. Открывают именно это: пока человек думал, под её именем мог оказаться и другой проект.
-    pub print: FilePrint,
+    /// Какая работа в ней лежала тогда. Открывают именно её: пока человек думал, под тем же именем мог оказаться и другой проект.
+    pub work: WorkMark,
 }
 
 impl From<LeftCopy> for Wanted {
     fn from(copy: LeftCopy) -> Self {
         Self {
             path: copy.path,
-            seen: Some(copy.print),
+            seen: Some(copy.work),
         }
     }
-}
-
-/// Имя записки о копии, о которой человек знает.
-fn told_name(copy: &LeftCopy) -> String {
-    format!(".{}{TOLD}", copy.print)
 }
 
 /// Заводит папку, в которую чужим хода нет.
@@ -225,21 +264,47 @@ fn make_private(folder: &Path) -> io::Result<()> {
     }
 }
 
-/// Лежит ли папка в памяти: перезагрузка её сотрёт. Самой папки может ещё не быть, тогда смотрят на ту, где её заведут.
+/// Сколько проживёт папка: на диске она или в памяти, которую сотрёт перезагрузка. Самой папки может ещё не быть, тогда смотрят на ту, где её заведут.
 #[cfg(target_os = "linux")]
-fn is_in_memory(folder: &Path) -> bool {
+fn lifetime_on_disk(folder: &Path) -> Lifetime {
     /// Номера файловых систем в памяти: tmpfs и ramfs. Их назначило ядро Linux.
     const IN_MEMORY: [u32; 2] = [0x0102_1994, 0x8584_58f6];
-    let found = folder
-        .ancestors()
-        .find_map(|folder| rustix::fs::statfs(folder).ok());
-    found.is_some_and(|disk| u32::try_from(disk.f_type).is_ok_and(|kind| IN_MEMORY.contains(&kind)))
+    for folder in folder.ancestors() {
+        match rustix::fs::statfs(folder) {
+            Ok(disk) => {
+                let kind = u32::try_from(disk.f_type);
+                return match kind.is_ok_and(|kind| IN_MEMORY.contains(&kind)) {
+                    true => Lifetime::UntilRestart,
+                    false => Lifetime::Lasting,
+                };
+            }
+            Err(rustix::io::Errno::NOENT) => {}
+            Err(_) => return Lifetime::Unknown,
+        }
+    }
+    Lifetime::Unknown
 }
 
-/// Здесь временные папки лежат на диске.
+/// Узнать это мы умеем только под Linux. Здесь ненадёжной считают любую временную папку, и общую, и свою: систему, которая её чистит, не переспоришь, а лишнее предупреждение
+/// дешевле пропавшей работы.
 #[cfg(not(target_os = "linux"))]
-fn is_in_memory(_: &Path) -> bool {
-    false
+fn lifetime_on_disk(folder: &Path) -> Lifetime {
+    // Ссылок среди временных папок хватает: в macOS это и сама `/tmp`.
+    let real = folder
+        .ancestors()
+        .find_map(|folder| match fs::canonicalize(folder) {
+            Err(error) if error.kind() == ErrorKind::NotFound => None,
+            found => Some(found),
+        });
+    let Some(Ok(real)) = real else {
+        return Lifetime::Unknown;
+    };
+    let temporary = ["/tmp", "/var/tmp"].map(PathBuf::from);
+    let mut temporary = temporary.into_iter().chain([std::env::temp_dir()]);
+    match temporary.any(|own| fs::canonicalize(own).is_ok_and(|own| real.starts_with(own))) {
+        true => Lifetime::UntilRestart,
+        false => Lifetime::Lasting,
+    }
 }
 
 /// Наша ли это папка. В общей под нашим именем её мог завести и чужой.
@@ -273,8 +338,15 @@ pub struct Lost {
 }
 
 impl Lost {
-    fn at(note: &Path) -> Option<Self> {
-        serde_json::from_slice(&fs::read(note).ok()?).ok()
+    /// `None` — записки уже нет.
+    fn at(note: &Path) -> Result<Option<Self>, UnreadNote> {
+        match fs::read(note) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map(Some)
+                .map_err(|_| UnreadNote),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+            Err(_) => Err(UnreadNote),
+        }
     }
 }
 
@@ -286,18 +358,23 @@ pub struct SafePlaces {
     /// Недавние проекты: копия могла лечь и рядом с ними.
     recent: Vec<PathBuf>,
     /// Сколько лежит копия работы, которую человек сохранять отказался.
-    keeps_discarded_for: Duration,
+    keeps_discarded: KeepsDiscarded,
     files_answer_within: Duration,
     places_answer_within: Duration,
-    is_in_memory: fn(&Path) -> bool,
+    lives: fn(&Path) -> Lifetime,
     #[cfg(test)]
     disk: DiskUnderCopies,
+    #[cfg(test)]
+    clock: Clock,
     /// Каждого места ждут не дольше этого, что бы ни просили.
     #[cfg(test)]
     waits_at_most: WaitsAtMost,
     /// Сколько копий ещё пишут, в том числе те, которых уже не ждут.
     #[cfg(test)]
     unfinished: Unfinished,
+    /// Сколько мест ещё смотрят и прибирают.
+    #[cfg(test)]
+    tidying: Unfinished,
     /// Предлагать и то, что открыто: окна, которое это держит, в следующем запуске уже не будет.
     #[cfg(test)]
     offers_open: bool,
@@ -312,14 +389,7 @@ impl Default for SafePlaces {
 impl SafePlaces {
     /// Места нынешнего пользователя.
     pub fn usual() -> Self {
-        // Обычную временную папку система чистит при выключении, а гасят компьютер как раз тогда, когда копия и нужна. Поэтому
-        // сперва пробуют ту, что перезапуск переживает.
-        #[cfg(unix)]
-        let shared = [PathBuf::from("/var/tmp"), std::env::temp_dir()];
-        #[cfg(not(unix))]
-        let shared = [std::env::temp_dir()];
-        let own = Home::Own.folder();
-        Self::of(own, shared)
+        Self::of(Home::Own.folder(), spare_homes())
     }
 
     /// `own` — личная папка программы, `shared` — временные папки, общие для всех пользователей.
@@ -337,16 +407,20 @@ impl SafePlaces {
             own,
             temporary,
             recent: Vec::new(),
-            keeps_discarded_for: Duration::MAX,
+            keeps_discarded: KeepsDiscarded::FOREVER,
             files_answer_within: leftovers::FILES_ANSWER_WITHIN,
             places_answer_within: leftovers::PLACES_ANSWER_WITHIN,
-            is_in_memory,
+            lives: lifetime_on_disk,
             #[cfg(test)]
             disk: DiskUnderCopies::default(),
+            #[cfg(test)]
+            clock: Clock::default(),
             #[cfg(test)]
             waits_at_most: WaitsAtMost::default(),
             #[cfg(test)]
             unfinished: Unfinished::default(),
+            #[cfg(test)]
+            tidying: Unfinished::default(),
             #[cfg(test)]
             offers_open: false,
         }
@@ -359,9 +433,20 @@ impl SafePlaces {
     }
 
     /// То же, а копии работы, которую человек сохранять отказался, дольше этого не лежат. Не сказано — лежат всегда.
-    pub fn keeping_discarded_for(mut self, patience: Duration) -> Self {
-        self.keeps_discarded_for = patience;
+    pub const fn keeping_discarded(mut self, keeps: KeepsDiscarded) -> Self {
+        self.keeps_discarded = keeps;
         self
+    }
+
+    #[cfg(not(test))]
+    #[expect(clippy::unused_self, reason = "в проверках часы у мест свои")]
+    fn now(&self) -> SystemTime {
+        SystemTime::now()
+    }
+
+    #[cfg(test)]
+    fn now(&self) -> SystemTime {
+        self.clock.now()
     }
 
     /// Места, о которых знают без всякого проекта.
@@ -376,11 +461,13 @@ impl SafePlaces {
         Place {
             folder,
             kind,
-            is_in_memory: self.is_in_memory,
-            keeps_discarded_for: self.keeps_discarded_for,
+            lives: self.lives,
+            keeps_discarded: self.keeps_discarded,
             files_answer_within: self.files_answer_within,
             #[cfg(test)]
             disk: self.disk.clone(),
+            #[cfg(test)]
+            clock: self.clock.clone(),
             #[cfg(test)]
             offers_open: self.offers_open,
         }
@@ -403,11 +490,11 @@ impl SafePlaces {
         places
     }
 
-    /// Сколько проживёт копия, которая уже лежит. Спрашивает диск.
-    pub fn lifetime_of(&self, copy: &Path) -> Lifetime {
-        let mut places = self.known();
-        let place = places.find(|place| copy.parent() == Some(&*place.folder));
-        place.map_or(Lifetime::Lasting, |place| place.lifetime())
+    /// Сколько проживёт файл, который здесь лежит: копия или сам проект. Спрашивает диск.
+    pub fn lifetime_of(&self, file: &Path) -> Lifetime {
+        let folder = file.parent().unwrap_or(file);
+        let known = self.known().find(|place| folder == place.folder);
+        known.unwrap_or_else(|| self.beside(folder)).lifetime()
     }
 
     /// Кладёт копию в первое место, которое её примет и где она проживёт `wanted`. Каждого ждут не дольше `patience`. Ошибка — первая:
@@ -427,8 +514,11 @@ impl SafePlaces {
         work.prepare();
         let mut first = None;
         for place in self.in_order(work) {
-            let work = work.clone();
-            let put = move || (place.lifetime() == wanted).then(|| place.keep(&work));
+            let (work, places) = (work.clone(), self.clone());
+            let put = move || {
+                let suits = place.lifetime().suits(wanted);
+                suits.then(|| place.keep(&work, &places))
+            };
             let late = late.clone();
             #[cfg(test)]
             let (putting, hearing) = (self.unfinished.begin(), self.unfinished.begin());
@@ -454,31 +544,6 @@ impl SafePlaces {
         Err(first.unwrap_or(NotKept::NoPlace))
     }
 
-    /// О копии снова надо спросить.
-    pub(super) fn forgets_told(&self, copy: &LeftCopy) {
-        for place in self.known() {
-            // Обычно такой записки и нет.
-            let _ = fs::remove_file(place.folder.join(told_name(copy)));
-        }
-    }
-
-    /// О копии спрашивать больше не станут. Рядом с ней этого не записать, поэтому записывают в первое место, которое примет. Не приняло ни одно —
-    /// спросят ещё раз.
-    pub(super) fn remembers_told(&self, copy: &LeftCopy) {
-        let Ok(bytes) = serde_json::to_vec(copy) else {
-            return;
-        };
-        let name = told_name(copy);
-        let is_noted = self.known().any(|place| {
-            let note = place.folder.join(&name);
-            place.prepare().is_ok() && document::atomic_file::replace(&note, &bytes).is_ok()
-        });
-        if !is_noted {
-            let path = copy.path.display();
-            say(format_args!("{path} will be told about again"));
-        }
-    }
-
     /// Где искать оставшееся. `projects` — файлы, рядом с которыми стоит посмотреть, кроме недавних проектов.
     fn to_search(&self, projects: &[PathBuf]) -> Vec<Place> {
         let projects = projects.iter().chain(&self.recent);
@@ -490,12 +555,6 @@ impl SafePlaces {
         folders.retain(|folder| !known.iter().any(|place| place.folder == *folder));
         let beside = folders.into_iter().map(|folder| self.beside(folder));
         known.into_iter().chain(beside).collect()
-    }
-
-    /// Лежит ли этот файл там, куда кладут одни копии: обычному проекту здесь не место.
-    pub(super) fn is_among_copies(&self, file: &Path) -> bool {
-        let folder = file.parent();
-        self.known().any(|place| folder == Some(&*place.folder))
     }
 
     /// Оставляет записку о пропавшей работе там, где её найдёт следующий запуск. `None` — записать не удалось и её.
@@ -521,9 +580,11 @@ impl SafePlaces {
 
     /// Убирает записку о пропаже, если в ней сказано именно это.
     pub fn forget_lost(note: &Path, lost: &Lost) -> io::Result<()> {
-        match Lost::at(note).as_ref() == Some(lost) {
-            true => fs::remove_file(note),
-            false => Ok(()),
+        match Lost::at(note) {
+            Ok(Some(now)) if now == *lost => fs::remove_file(note),
+            Ok(_) => Ok(()),
+            // О той ли она пропаже, теперь не узнать.
+            Err(UnreadNote) => Err(ErrorKind::InvalidData.into()),
         }
     }
 }

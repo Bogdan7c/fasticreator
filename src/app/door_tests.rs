@@ -2,6 +2,7 @@
 //! просьбе человека, а сделанное рядом не пропадает ни при закрытии, ни при открытии другого проекта.
 mod meanwhile;
 mod never_stops;
+mod rights_lives;
 mod rights_matrix;
 mod rights_table;
 mod rights_window;
@@ -53,6 +54,8 @@ const CHANGES: &str = "Helper wants to change your variant “Main”";
 pub(super) struct Bench {
     folder: TempDir,
     pub(super) window: Window,
+    /// Чем входит последняя заведённая программа: соединений у неё бывает и несколько.
+    last_secret: Option<(String, String)>,
 }
 
 /// Окно пишет проект, только когда велят. Иначе проверку решало бы, успело ли сработать автосохранение.
@@ -73,6 +76,7 @@ impl Bench {
         let mut bench = Self {
             folder: TempDir::new("door-window"),
             window,
+            last_secret: None,
         };
         let settings = DoorSettings {
             local: true,
@@ -112,7 +116,14 @@ impl Bench {
         };
         let (connector, secret) = self.connector("Helper", access.grants_with(more));
         let client = self.enter(&connector, &secret);
+        self.last_secret = Some((connector.clone(), secret));
         (client, ConnectorId::new(connector).unwrap())
+    }
+
+    /// Ещё одно соединение последней такой программы.
+    pub(super) fn same_helper(&mut self) -> Client {
+        let (connector, secret) = self.last_secret.clone().expect("программы ещё нет");
+        self.enter(&connector, &secret)
     }
 
     /// Такая же программа, но трогать файлы ей можно в этой папке.

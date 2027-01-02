@@ -188,3 +188,76 @@ fn a_step_after_a_role_replaces_the_no_it_left() {
     let (_home, window) = kept.reopened();
     says_step(&window, Level::Suggest);
 }
+
+/// Файлы выключили в полном списке. Папка программы остаётся на карточке и подписана выключенной: иначе следующая ступень вернула бы доступ к папке, про которую только что сказано, что её нет.
+#[test]
+fn a_folder_that_is_switched_off_stays_on_the_card() {
+    let mut kept = Kept::with_a_card();
+    let folders = view(kept.window()).connector.folders;
+    kept.answer_one(Right::ReadFiles, "No");
+    kept.answer_one(Right::WriteFiles, "No");
+    let window = kept.window();
+    assert!(!is_shown(window, words::NO_FOLDERS));
+    assert!(is_shown(window, &folders[0]));
+    assert!(is_shown(window, words::FOLDER_OFF));
+
+    // Смена срока папку не теряет.
+    line_of(window, "Works");
+    let works = window.harness.get_by_value("Until I turn it off").rect();
+    press_at(window, works.center());
+    press(window, "1 hour");
+    assert!(view(window).connector.until.is_some());
+    assert_eq!(view(window).connector.folders, folders);
+    assert!(is_shown(window, &folders[0]));
+
+    // Убрали на карточке — и ступень, выбранная следом, файлов не открывает.
+    press(window, "Remove");
+    assert_eq!(view(window).connector.folders, Vec::<String>::new());
+    press(window, "Suggest");
+    assert_eq!(writing(window), []);
+}
+
+/// Тумблер под ступенью: слово строки и сам переключатель подписаны одинаково.
+fn flip(window: &mut Window, label: &str) {
+    let knob = |window: &mut Window| {
+        let mut named = window.harness.get_all_by_label(label);
+        let knob = named.find(|node| node.accesskit_node().role() != Role::Label);
+        let knob = knob.expect("тумблер");
+        knob.scroll_to_me();
+        knob.rect()
+    };
+    settled_line(window, knob);
+    let place = knob(window).center();
+    press_at(window, place);
+}
+
+/// Переключатели под ступенью — настройки, заготовки, свои эффекты, сети — новая ступень возвращает в своё исходное.
+#[test]
+fn a_chosen_step_resets_what_was_switched_on_beside_it() {
+    let mut kept = Kept::with_a_card();
+    let window = kept.window();
+    for switch in [
+        words::CHANGE_SETTINGS,
+        words::CHANGE_SHELVES,
+        words::OWN_EFFECTS,
+        words::DOWNLOAD_MODELS,
+    ] {
+        flip(window, switch);
+    }
+    let on = view(window).access.unwrap();
+    assert!(
+        on.settings.changes()
+            && on.shelves.is_yes()
+            && on.own_effects.is_yes()
+            && on.models.is_yes()
+    );
+    let folders = view(window).connector.folders;
+    for level in [Level::Watch, Level::Edit] {
+        press(window, level.title());
+        let chosen = Access {
+            folders: folders.clone(),
+            ..Access::usual(level)
+        };
+        assert_eq!(view(window).access, Some(chosen), "{level:?}");
+    }
+}

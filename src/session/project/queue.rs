@@ -2,6 +2,7 @@
 //!
 //! Диск бывает и зависшим. Ждать его перестают, а поток с записью остаётся жив и просыпается когда угодно. Поэтому каждому снимку дают номер
 //! в тот же миг, когда его берут, а очередь помнит, какой лёг в файл последним.
+use super::tidying::Confirmed;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -105,20 +106,37 @@ impl Drop for Turn<'_> {
 /// Самый новый снимок проекта, который лежит в надёжном месте, где бы оно ни было. Помнит его и тот, чью запись ждать перестали: проснётся она —
 /// и второй копии, со старой работой, рядом уже не заведёт. Копия стоит указателя.
 #[derive(Clone, Debug, Default)]
-pub(super) struct NewestSafe(Arc<AtomicU64>);
+pub(super) struct NewestSafe(Arc<Mutex<Newest>>);
+
+#[derive(Debug, Default)]
+struct Newest {
+    number: SnapshotNumber,
+    /// Где он лежит. Номер помнят навсегда, а лежит ли он там до сих пор, знает только диск.
+    place: Option<Confirmed>,
+}
 
 impl NewestSafe {
     /// Снимок лежит в надёжном месте. Ответ — первый ли он там такой: лежал уже он сам или более новый — `false`.
-    pub fn reach(&self, number: SnapshotNumber) -> bool {
-        self.0.fetch_max(number.0, Ordering::AcqRel) < number.0
+    pub fn reach(&self, number: SnapshotNumber, place: Confirmed) -> bool {
+        let mut newest = whole(&self.0);
+        let is_first = newest.number < number;
+        if is_first {
+            let place = Some(place);
+            *newest = Newest { number, place };
+        }
+        is_first
+    }
+
+    pub fn place(&self) -> Option<Confirmed> {
+        whole(&self.0).place.clone()
     }
 
     pub fn is_at(&self, number: SnapshotNumber) -> bool {
-        self.0.load(Ordering::Acquire) >= number.0
+        whole(&self.0).number >= number
     }
 
     pub fn is_past(&self, number: SnapshotNumber) -> bool {
-        self.0.load(Ordering::Acquire) > number.0
+        whole(&self.0).number > number
     }
 }
 

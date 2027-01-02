@@ -34,16 +34,7 @@ fn program() -> PathBuf {
 /// Команда программы с личными папками внутри `home`: настроек и подключений человека она не видит.
 fn command_at(home: &Path) -> Command {
     let mut command = Command::new(program());
-    command.env("HOME", home).env_remove("TMPDIR");
-    for (variable, folder) in [
-        ("XDG_CONFIG_HOME", "config"),
-        ("XDG_DATA_HOME", "data"),
-        ("XDG_CACHE_HOME", "cache"),
-        ("XDG_STATE_HOME", "state"),
-        ("XDG_RUNTIME_DIR", "run"),
-    ] {
-        command.env(variable, home.join(folder));
-    }
+    engine::test_program::lives_in(&mut command, home);
     command.env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY");
     // Эти намерения кадров не просят: видеокарта службе не нужна.
     command.env("VK_DRIVER_FILES", home.join("no-such-driver.json"));

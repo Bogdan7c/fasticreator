@@ -62,12 +62,21 @@ impl TempDir {
         // Тема теста: по ней каталог узнаётся среди прочих.
         name: &str,
     ) -> Self {
+        Self::within(&std::env::temp_dir(), name)
+    }
+
+    /// То же, но не в памяти: временная папка системы часто живёт в ней, а правила копий это видят. Лежит рядом с собранной проверкой.
+    pub fn on_disk(name: &str) -> Self {
+        let built = std::env::current_exe().expect("проверка знает, где она лежит");
+        Self::within(built.parent().expect("файл лежит в папке"), name)
+    }
+
+    fn within(folder: &Path, name: &str) -> Self {
         // Счётчик различает каталоги внутри одного процесса.
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         // Берём очередной номер.
         let nonce = COUNTER.fetch_add(1, Ordering::Relaxed);
-        // Собираем путь в системном каталоге временных файлов.
-        let path = std::env::temp_dir().join(format!(
+        let path = folder.join(format!(
             // Имя включает тему теста, номер процесса и счётчик.
             "fasticreator-test-{}-{}-{}",
             name,

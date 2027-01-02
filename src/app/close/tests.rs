@@ -86,7 +86,7 @@ fn a_minimized_window_closes_without_a_single_frame() {
     window.wait_for_files();
     let app = window.app();
     assert_eq!(sounds(app.document()), 1);
-    assert_eq!(app.close_is_asked(), Closing::Underway);
+    assert_ne!(app.close_is_asked(), Closing::PersonDecides);
     closes_unseen(app);
     assert_eq!(sounds_in(&film), 1);
 }

@@ -1,5 +1,7 @@
 //! Как называется файл проекта. Правило одно для человека и для чужой программы: другого имени диалог Open потом не покажет.
-use crate::project_file::{FILE_EXTENSION, FORMER_FILE_EXTENSIONS, FilePrint, real_place};
+use crate::project_file::{
+    FILE_EXTENSION, FORMER_FILE_EXTENSIONS, FilePrint, WorkMark, real_place,
+};
 use std::path::{Path, PathBuf};
 
 /// Называется ли файл как проект. Прежние имена тоже годятся: проект остаётся на своём месте.
@@ -72,7 +74,7 @@ impl Destination {
 pub struct Wanted {
     pub path: PathBuf,
     /// Что там лежало, когда этот файл выбрали. Окажется другое — открывать не его. `None` — просили файл с этим именем, что бы в нём ни было.
-    pub seen: Option<FilePrint>,
+    pub seen: Option<WorkMark>,
 }
 
 impl From<PathBuf> for Wanted {

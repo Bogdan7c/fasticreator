@@ -21,6 +21,10 @@ pub enum LoadError {
     NotTheChosen {
         path: PathBuf,
     },
+    /// Копию выбрали, а её тем временем убрали.
+    ChosenIsGone {
+        path: PathBuf,
+    },
     /// Форма маски не складывается: точек мало или позы не подходят друг к другу.
     BrokenMask {
         mask: u64,

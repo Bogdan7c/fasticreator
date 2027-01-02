@@ -622,29 +622,16 @@ fn a_copy_somebody_works_with_is_not_removed() {
 /// Личная папка была закрыта, и копия легла рядом с проектом. Службу перезапустили с другим проектом — о первом она знает из недавних, и копию находит.
 #[test]
 fn a_restarted_service_looks_beside_the_projects_known_here() {
-    let folder = TempDir::new("serve-recent");
-    let (film, settings) = (
-        folder.file("one/film.fcreator"),
-        folder.file("workspace.toml"),
-    );
-    std::fs::create_dir(film.parent().unwrap()).unwrap();
+    let (bench, folder) = (Bench::new(), TempDir::new("serve-recent"));
+    let (film, settings) = (&bench.film, folder.file("workspace.toml"));
     let text = format!("version = 2\n[recent]\nfiles = [{film:?}]\n");
     std::fs::write(&settings, text).unwrap();
-    let home = ProjectHome::default();
-    let bench = Bench::new();
-    let work = crate::session::project::Work::of(&bench.service.host, &home);
-    let beside = SafePlaces::within(film.parent().unwrap())
-        .keep_calmly(work)
-        .unwrap();
-    let copy = film.with_file_name("film (unsaved copy).fcreator");
-    let note = |path: &Path| {
-        let name = path.file_name().unwrap().to_str().unwrap();
-        path.with_file_name(format!(".{name}.note"))
-    };
-    std::fs::rename(note(beside.path()), note(&copy)).unwrap();
-    std::fs::rename(beside.path(), &copy).unwrap();
-    drop(beside);
-    let known = SettingsHome::at(settings.clone());
+    let work = crate::session::project::Work::of(&bench.service.host, &bench.service.home);
+    // Других мест, кроме папки проекта, у этой копии не было.
+    let beside = SafePlaces::default().that_live(Lifetime::Lasting);
+    let copy = beside.keep_calmly(work).unwrap().path().to_owned();
+    assert_eq!(copy.parent(), film.parent());
+    let known = SettingsHome::at(settings);
     let usual = SafePlaces::within(&folder.file("own"));
     assert!(usual.untold(&[]).is_empty());
     assert_eq!(near_known_projects(usual, &known).untold(&[]), [copy]);

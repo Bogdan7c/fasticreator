@@ -1,6 +1,7 @@
 //! Работа, которой сейчас не место в своём файле: куда её кладут, когда с ней расстаются, но терять не хотят, и что осталось от прошлых запусков.
 use super::{
-    KeptCopy, LeftOver, Lifetime, NotKept, PLACE_ANSWERS_WITHIN, ProjectHome, Search, Work, within,
+    KeptCopy, LeftOver, Lifetime, NotKept, PLACE_ANSWERS_WITHIN, ProjectHome, Search, Work,
+    copies::Identity, within,
 };
 use kernel::Parting;
 use std::{
@@ -72,34 +73,35 @@ pub enum NotSafe {
 
 impl ProjectHome {
     /// Ищет, что осталось от прошлых запусков. `wake` зовут, когда какое-нибудь место ответило.
-    pub fn seek_left_over(&self, wake: impl Fn() + Clone + Send + 'static) -> Search {
+    pub fn seek_left_over(&self, wake: impl Fn() + Clone + Send + Sync + 'static) -> Search {
         Search::begin(&self.safe_places(), &self.places_visited(), wake)
     }
 
-    /// То же, и ждёт всех, кто ответит вовремя. Второе — сколько мест не ответило.
+    /// То же по просьбе программы: ей нужен один ответ, и ждут всех, кто ответит вовремя. Второе — сколько мест не ответило или не прочлось.
     pub fn left_over(&self) -> (LeftOver, usize) {
         let mut search = self.seek_left_over(|| ());
-        let found = search.in_time();
-        (found, search.silent())
+        let found = search.waits(PLACE_ANSWERS_WITHIN);
+        (found, search.silent() + search.unread().len())
     }
 
-    /// Что ответило с прошлого раза. Копии, которые за это время положили мы сами, — не от прошлого запуска.
-    pub fn came_late(&self, search: &mut Search) -> LeftOver {
-        let mut found = search.late();
+    /// Всё, что нашлось, насколько известно сейчас. Копии, которые за это время положили мы сами, — не от прошлого запуска. `None` — с прошлого раза новостей нет.
+    pub fn found_so_far(&self, search: &mut Search) -> Option<LeftOver> {
+        let mut found = search.so_far()?;
         if !found.is_empty() {
             let ours = self.places_visited();
             found
                 .copies
                 .retain(|found| !ours.contains(&found.copy.path));
         }
-        found
+        Some(found)
     }
 
     /// Кладёт копию туда, где она проживёт `wanted`. Каждого места ждут не дольше `patience`. Ошибка — первая: дальше пробовали уже
     /// запасные места.
     ///
     /// Прежних копий не переписывают никогда: лежит в них не эта работа — новая ложится рядом. Дальше она копия проекта, как и они. А лежит в
-    /// какой-то ровно эта — она и нужна.
+    /// какой-то ровно эта — она и нужна, если о ней ещё спросят. О своей спросят, стоит забыть прежний ответ: новее неё ничего нет. А спасённую отказ мог задеть и чужой: с неё
+    /// открывали и другую работу.
     pub fn put_somewhere(
         &self,
         work: &Arc<Work>,
@@ -112,13 +114,16 @@ impl ProjectHome {
             let (kept, places) = (copy.clone(), places.clone());
             // Убрать её могли и мимо нас. А о той, о которой не спросят, работа всё равно что пропала.
             let is_there = move || {
-                let is_there = places.lifetime_of(kept.path()) == wanted
-                    && kept.is_in_place()
-                    && kept.is_the_last();
-                if is_there {
-                    places.forgets_told(&kept.as_left());
+                if places.lifetime_of(kept.path()) != wanted || !kept.is_in_place() {
+                    return false;
                 }
-                is_there
+                if kept.is_rescued() {
+                    let known = Identity::of(kept.path());
+                    return known.is_some_and(|known| known.former_answer.is_none())
+                        && !places.is_answered(kept.work());
+                }
+                places.forgets_answers_about(kept.work());
+                true
             };
             match within(patience, is_there) {
                 Some(true) => return Ok(copy.clone()),
@@ -171,11 +176,11 @@ impl ProjectHome {
         let kept = self.put_somewhere(work, wanted, patience)?;
         if wanted == Lifetime::Lasting {
             // Записи, ждать которых перестали, узнают об этом, когда проснутся.
-            work.is_safe();
+            work.is_safe_in(&kept);
         }
         let (home, work, copy) = (self.clone(), work.clone(), kept.clone());
         within(patience, move || {
-            home.is_safe_in_copy(&work, &copy, wanted);
+            home.is_safe_in_copy(work.turn, &copy, wanted);
         });
         Ok(kept)
     }
@@ -183,15 +188,17 @@ impl ProjectHome {
     /// Место, которого не дождались, всё-таки ответило, и копия легла. Такая же работа или поновее уже в надёжном месте — её забирают: о ней никто
     /// не помнит, и человеку потом предложили бы старое. А нет — это первая надёжная копия, и дальше она у проекта одна из его копий.
     fn copy_came_late(&self, copy: KeptCopy, work: &Work, lives: Lifetime) {
-        let is_needed = match lives {
-            Lifetime::Lasting => work.is_safe_at_last(),
-            Lifetime::UntilRestart => !work.is_safe_by_now(),
+        let newest = work.newest();
+        let is_first = match lives {
+            Lifetime::Lasting => work.is_safe_in(&copy),
+            Lifetime::UntilRestart | Lifetime::Unknown => !work.is_safe_by_now(),
         };
-        if is_needed {
+        // Лежит ли та работа на месте до сих пор, спрашивают заново: с тех пор её могли и стереть.
+        let is_taken_back =
+            !is_first && newest.is_some_and(|newest| self.take_away(&copy, &newest));
+        if !is_taken_back {
             self.has_been_at(copy.path());
             self.is_kept_in(copy, work.turn);
-        } else {
-            self.take_away(&copy);
         }
     }
 
@@ -203,12 +210,12 @@ impl ProjectHome {
         // С этой версией расстаются насовсем: копия до перезагрузки её не заменит. А зависшее место не держит ни
         // человека, который ждёт чужую версию, ни окно, которое закрывают.
         let copy = self.put_somewhere(&work, Lifetime::Lasting, &|| PLACE_ANSWERS_WITHIN)?;
-        work.is_safe();
+        work.is_safe_in(&copy);
         Ok(PutAside { copy, work })
     }
 
     /// Расстаться не вышло, и отложенная копия остаётся при проекте. Прежние свои она заменяет, как заменила бы любая новая.
     pub(super) fn stays_with(&self, aside: &PutAside) {
-        self.is_safe_in_copy(&aside.work, &aside.copy, Lifetime::Lasting);
+        self.is_safe_in_copy(aside.work.turn, &aside.copy, Lifetime::Lasting);
     }
 }

@@ -36,6 +36,9 @@ pub(super) fn engine_refusal_text(refusal: &EngineRefusal) -> String {
         }
         EngineRefusal::NoSoundOutput => "No sound output: check the audio device.",
         EngineRefusal::NoMicrophone => "No microphone: check the sound settings.",
+        EngineRefusal::MicrophoneLate => {
+            "The disk or the microphone took too long to answer, so the microphone stayed off. Try again."
+        }
         EngineRefusal::GraphicsCard => "The graphics card could not draw this frame.",
         EngineRefusal::Physics => {
             "The physics could not be calculated, so falling objects would have stood still. Try again."

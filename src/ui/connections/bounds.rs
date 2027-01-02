@@ -2,10 +2,11 @@
 use super::{ConnectionsAction, FIELD_WIDTH, HOUR, aligned, button, words, wrapped_row};
 use crate::{
     config::AppConfig,
-    session::door::ConnectorView,
+    session::door::{ConnectorView, DoorAction},
     ui::settings::rows::{hint, row},
 };
 use egui::{ComboBox, Ui};
+use protocol::{Decision, Right};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Сколько программа работает. `until` — секунды от начала 1970 года, `None` — пока не отключат.
@@ -38,12 +39,12 @@ pub(super) fn works(ui: &mut Ui, config: &AppConfig, until: &mut Option<u64>) {
     });
 }
 
-/// Папки, где программе можно читать и писать. Просьбу выбрать новую исполняет приложение.
+/// Папки программы: где ей читать и писать. Показывают именно их, а не папки отдельных строк записи, — и тогда, когда читать и писать в них сейчас нельзя: вернуть доступ может только то, что
+/// человек здесь видит. Просьбу выбрать новую исполняет приложение.
 pub(super) fn files(
     ui: &mut Ui,
     config: &AppConfig,
     view: &ConnectorView,
-    folders: &mut Vec<String>,
     asked: &mut Vec<ConnectionsAction>,
 ) {
     row(ui, config, "Files", |knob| {
@@ -51,9 +52,11 @@ pub(super) fn files(
             asked.push(ConnectionsAction::ChooseFolder(view.connector.id.clone()));
         }
     });
+    let folders = &view.connector.folders;
     if folders.is_empty() {
         hint(ui, config, words::NO_FOLDERS);
     }
+    let is_off = is_closed(view, Right::ReadFiles) && is_closed(view, Right::WriteFiles);
     let mut dropped = None;
     for (number, folder) in folders.iter().enumerate() {
         ui.push_id(number, |ui| {
@@ -62,13 +65,21 @@ pub(super) fn files(
                     dropped = Some(number);
                 }
                 line.colored_label(config.theme.text_secondary, folder);
+                if is_off {
+                    line.colored_label(config.theme.text_secondary, words::FOLDER_OFF);
+                }
             });
         });
     }
     if let Some(number) = dropped {
+        let mut folders = folders.clone();
         folders.remove(number);
+        asked.push(ConnectionsAction::Ask(DoorAction::SetFolders {
+            connector: view.connector.id.clone(),
+            folders,
+        }));
     }
-    if !view.connector.folders.is_empty() {
+    if !folders.is_empty() {
         for told in view.rulings.iter().filter_map(words::folder_unused) {
             hint(ui, config, told);
         }
@@ -80,4 +91,11 @@ pub(super) fn files(
             &format!("{} is not allowed: {}", problem.folder, problem.problem),
         );
     }
+}
+
+/// Нельзя ли этого права сейчас вовсе: словами ядра, а не по строкам записи.
+fn is_closed(view: &ConnectorView, right: Right) -> bool {
+    view.rulings
+        .iter()
+        .any(|own| own.right == right && own.decision == Decision::Deny)
 }
