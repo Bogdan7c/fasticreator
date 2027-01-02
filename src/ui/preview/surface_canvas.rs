@@ -5,6 +5,7 @@ use super::{
     hint,
     track_canvas::Brush,
 };
+use crate::widgets::deed::LeadsTo as _;
 use crate::{
     editor::{EditorAction, EditorCommand},
     model::{
@@ -105,7 +106,8 @@ pub(super) fn show(
             FitEdit::Remove { .. } => ("Remove fix", "Remove the corners of this frame"),
             _ => ("Reset", "Reset corners"),
         };
-        if overlay_button(ui, reset, label, name, false, brush.config).clicked() {
+        let reset = overlay_button(ui, reset, label, name, false, brush.config);
+        if reset.leads_to(&["tracking.edit_surface"]).clicked() {
             actions.push(surface.edit(edit));
             return actions;
         }
@@ -219,7 +221,8 @@ fn resize_buttons(
         ("Smaller", "Fit a smaller surface", -1),
     ] {
         place = place.translate(Vec2::new(-(CROP_BUTTON_WIDTH + BUTTON_GAP), 0.0));
-        let is_pressed = overlay_button(ui, place, label, name, false, brush.config).clicked();
+        let resize = overlay_button(ui, place, label, name, false, brush.config);
+        let is_pressed = resize.leads_to(&["tracking.edit_surface"]).clicked();
         if is_pressed && surfaces.can_resize(by) {
             surfaces.resize(by);
             is_changed = true;

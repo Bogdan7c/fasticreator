@@ -10,7 +10,7 @@ use crate::model::creative::{Joint, Transition};
 use crate::model::project::{LinkPolicy, Project, Track};
 use crate::model::time::Time;
 use crate::state::UiState;
-use crate::widgets::deed::LeadsTo as _;
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::widgets::menu::menu_row;
 use egui::{
     Color32, CursorIcon, Painter, PointerButton, Pos2, Rangef, Rect, Sense, Shape, Stroke,
@@ -52,15 +52,18 @@ pub(super) fn show(
         let Some(rect) = bar_rect(ctx, transition, cut, row) else {
             continue;
         };
-        show_bar(
-            ui,
-            ctx,
-            state,
-            (transition, cut),
-            rect.intersect(area),
-            rect,
-            actions,
-        );
+        let whom = [protocol::ObjectId::Transition(transition.id().value())];
+        deed::about(ui, whom, |ui| {
+            show_bar(
+                ui,
+                ctx,
+                state,
+                (transition, cut),
+                rect.intersect(area),
+                rect,
+                actions,
+            );
+        });
     }
 }
 

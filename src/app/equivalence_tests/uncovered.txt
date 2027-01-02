@@ -10,7 +10,6 @@ clip.hold_in_place	ещё не сделано
 clip.insert	ещё не сделано
 clip.line_up	ещё не сделано
 clip.link	ещё не сделано
-clip.move	ещё не сделано
 clip.move_to_new_track	ещё не сделано
 clip.paste	ещё не сделано
 clip.paste_attributes	ещё не сделано
@@ -26,7 +25,6 @@ clip.set_place_axes	ещё не сделано
 clip.set_speed_rendering	ещё не сделано
 clip.set_speeds	ещё не сделано
 clip.stand_beside	ещё не сделано
-clip.trim	ещё не сделано
 clip.unlink	ещё не сделано
 copies.add	ещё не сделано
 copies.add_zone	ещё не сделано

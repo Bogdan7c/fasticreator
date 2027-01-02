@@ -4,6 +4,7 @@ use super::{
     hint, object_canvas,
     track_canvas::Brush,
 };
+use crate::widgets::deed::LeadsTo as _;
 use crate::widgets::hand::hand_modifiers;
 use crate::{
     config::AppConfig,
@@ -20,7 +21,10 @@ use crate::{
         surface_search::SurfacePhase,
     },
 };
-use egui::{Align2, Context, DragAndDrop, FontId, Pos2, Rect, Stroke, Ui, Vec2};
+use egui::{
+    Align2, Context, DragAndDrop, FontId, Pos2, Rect, Sense, Stroke, Ui, Vec2, WidgetInfo,
+    WidgetType,
+};
 use std::f32::consts::TAU;
 
 /// Точек в овале: на глаз он уже гладкий.
@@ -32,6 +36,19 @@ const GLOW: f32 = 0.22;
 /// Подпись стоит над рукой: под ней едет сама плитка.
 const LABEL_LIFT: f32 = 26.0;
 const LABEL_MARGIN: Vec2 = Vec2::new(10.0, 5.0);
+
+/// Как картинку зовут чтецы экрана, пока над ней что-то несут.
+pub(crate) const LANDING: &str = "Drop on the picture";
+/// Брошенное встаёт на таймлайн, под руку и возле цели, а путь за ней ищут следом.
+const LEADS_TO: &[&str] = &[
+    "clip.connect",
+    "clip.insert",
+    "effect.add",
+    "material.place",
+    "clip.set_look",
+    "tracking.attach",
+    "tracking.object.search",
+];
 
 const HINT: &str = "Drop on a face or an object to make it follow";
 const EFFECT_HINT: &str = "Drop on a face or an object to change only it";
@@ -60,6 +77,9 @@ pub(super) fn show(
         viewport,
         config,
     };
+    let landing = ui.interact(placement.stage, ui.id().with("landing"), Sense::hover());
+    landing.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, LANDING));
+    let _ = landing.leads_to(LEADS_TO);
     let hand = Hand {
         cargo,
         at: brush.in_project(pointer),

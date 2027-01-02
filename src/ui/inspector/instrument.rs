@@ -58,10 +58,14 @@ pub(super) fn show(
         return;
     };
     let _ = section_header(ui, config, "Instrument", None, availability);
-    deed::leading(ui, &["instrument.rename"], |ui| {
-        name_row(ui, config, (performance, instrument), availability, edits)
+    // Имя, вид и ручки — у самого инструмента, а что играть, у каждого клипа своё.
+    let whom = protocol::ObjectId::Instrument(performance.instrument().value());
+    deed::about(ui, [&whom], |ui| {
+        deed::leading(ui, &["instrument.rename"], |ui| {
+            name_row(ui, config, (performance, instrument), availability, edits)
+        });
+        kind_row(ui, config, (performance, instrument), availability, edits);
     });
-    kind_row(ui, config, (performance, instrument), availability, edits);
     let Some(node) = instrument.node() else {
         note(ui, config, UNKNOWN);
         return;
@@ -86,7 +90,7 @@ pub(super) fn show(
         availability,
         frame_aspect: selection.document().settings().frame_size().aspect_ratio(),
     };
-    knobs::show(ui, &panel, edits);
+    deed::about(ui, [&whom], |ui| knobs::show(ui, &panel, edits));
 }
 
 /// Имя инструмента: у копий клипа оно общее, как и сам инструмент.

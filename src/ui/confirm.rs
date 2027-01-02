@@ -5,7 +5,7 @@
 //! а надписи приходят из `notices`: панель не сочиняет текст по месту.
 
 // Импортируем геометрию окна и модальный слой egui.
-use crate::widgets::deed::LeadsTo as _;
+use crate::widgets::deed::{self, LeadsTo as _, Onward};
 use egui::{Id, Ui};
 
 // Импортируем конфиг темы и размеров.
@@ -532,9 +532,17 @@ impl Answers for UnwantedAnswer {
     }
 }
 
+impl Answers for RemovalAnswer {
+    fn leads_to(self) -> &'static [&'static str] {
+        match self {
+            Self::Remove => &["variant.remove"],
+            Self::Keep => &[],
+        }
+    }
+}
+
 /// Такой вопрос закрывают, и больше в нём выбирать нечего.
 impl Answers for () {}
-impl Answers for RemovalAnswer {}
 impl Answers for bool {}
 
 // Общее окно вопроса: затемняет рабочую область, забирает ввод и отдаёт выбранный ответ.
@@ -550,6 +558,7 @@ fn ask<Answer: Answers>(
     dismissed: Answer,
 ) -> Option<Answer> {
     let mut answer = None;
+    let onward = Onward::from_here(ui);
     let modal = dialog(id, config).show(ui.ctx(), |ui| {
         // Ширина вопроса задана явно: перенос строк считается по ней.
         ui.set_min_width(DIALOG_WIDTH);
@@ -565,19 +574,14 @@ fn ask<Answer: Answers>(
                 for (label, role, choice) in choices {
                     let enabled = Availability::enabled();
                     let button = labelled_button(row, None, label, role.look(), enabled, config);
-                    let names = choice.leads_to();
-                    let button = if names.is_empty() {
-                        button
-                    } else {
-                        button.leads_to(names)
-                    };
-                    if button.clicked() {
+                    if button.leads_to(choice.leads_to()).clicked() {
                         answer = Some(*choice);
                     }
                 }
             });
         });
     });
+    onward.belongs_to(ui, [deed::QUESTION]);
     if modal.should_close() && answer.is_none() {
         answer = Some(dismissed);
     }

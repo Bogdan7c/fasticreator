@@ -1,8 +1,18 @@
 //! До каких имён языка доводят клавиши, кнопки и строки меню окна.
 use super::{EditorActionRequest, RangeEdit};
-use crate::state::player::TransportAction;
+use crate::{state::player::TransportAction, widgets::deed};
 
 impl EditorActionRequest {
+    /// Берёт из выделенного только то, что под курсором времени: тогда это сказано и на кнопке.
+    pub const fn at_playhead(self) -> Option<&'static str> {
+        match self {
+            Self::SplitAtPlayhead | Self::TrimToPlayhead(_) | Self::FreezeFrame => {
+                Some(deed::UNDER_PLAYHEAD)
+            }
+            _ => None,
+        }
+    }
+
     /// Имена языка, до которых действие доводит. Пусто — оно меняет только само окно: что выбрано, где стоит курсор, что открыто.
     pub const fn leads_to(self) -> &'static [&'static str] {
         match self {
@@ -13,14 +23,27 @@ impl EditorActionRequest {
             Self::SaveProjectAs => &["project.save_as"],
             Self::ImportMedia => &["media.import"],
             Self::ExportVideo => &["export.video"],
-            Self::DeleteSelection => &[
+            // Убирают то, что выбрали последним, а выбрать можно что угодно.
+            Self::DeleteSelection | Self::RippleDeleteSelection => &[
                 "clip.delete",
                 "transition.remove",
                 "marker.delete",
                 "key.delete",
                 "mask.remove",
+                "mask.edit_points",
+                "pin.remove",
+                "effect.remove",
+                "copies.remove_zone",
+                "particles.remove_force",
+                "shape.set",
+                "tracking.remove",
+                "timeline.remove_ranges",
+                "pattern.edit_notes",
+                "media.remove",
+                "graphic.remove",
+                "table.remove",
             ],
-            Self::RippleDeleteSelection | Self::CutSelection => &["clip.delete"],
+            Self::CutSelection => &["clip.delete"],
             Self::SplitAtPlayhead | Self::SplitAllAtPlayhead => &["clip.split"],
             Self::TrimToPlayhead(_) => &["clip.trim_to"],
             Self::PlaceSource(_) => &["material.place"],
@@ -55,7 +78,14 @@ impl EditorActionRequest {
             Self::Range(RangeEdit::Render) => &["cache.prepare"],
             Self::TogglePlayback => TransportAction::TogglePlayback.leads_to(),
             Self::Shuttle(direction) => TransportAction::Shuttle(direction).leads_to(),
-            Self::GoToEdit(_) | Self::GoToStart | Self::GoToEnd | Self::StepFrames(_) => {
+            Self::Range(RangeEdit::Play) => &["player.play"],
+            // Курсор встаёт в начало проверяемого. Кадры для него закажет уже показ, и заказ этот не правка человека.
+            Self::CheckOriginals => TransportAction::GoToStart.leads_to(),
+            Self::GoToEdit(_)
+            | Self::GoToStart
+            | Self::GoToEnd
+            | Self::StepFrames(_)
+            | Self::Range(RangeEdit::GoToStart | RangeEdit::GoToEnd) => {
                 TransportAction::GoToStart.leads_to()
             }
             Self::OpenSettings
@@ -71,8 +101,13 @@ impl EditorActionRequest {
             | Self::OpenChartTable
             | Self::CloseCompound
             | Self::CropSelection
-            | Self::Range(_)
-            | Self::CheckOriginals
+            // Отрезок — дело самого окна: у программ он стоит в каждой просьбе.
+            | Self::Range(
+                RangeEdit::SetStart
+                | RangeEdit::SetEnd
+                | RangeEdit::AroundClip
+                | RangeEdit::Clear,
+            )
             | Self::ZoomIn
             | Self::ZoomOut
             | Self::ZoomToFit => &[],

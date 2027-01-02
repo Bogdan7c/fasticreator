@@ -21,6 +21,7 @@ macro_rules! checked {
 mod ahead;
 mod editing;
 mod files;
+mod gestures;
 mod matching;
 mod objects;
 mod picture;
@@ -41,6 +42,7 @@ pub(super) fn all() -> impl Iterator<Item = &'static Intent> {
     let areas = [
         ahead::ALL,
         editing::ALL,
+        gestures::ALL,
         objects::ALL,
         steady::ALL,
         matching::ALL,

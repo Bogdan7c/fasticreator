@@ -10,7 +10,6 @@ use crate::{
 use egui::{Key, Modifiers, accesskit::Role};
 use egui_kittest::kittest::{By, Queryable as _};
 use model_store::Presence;
-use std::time::Duration;
 
 fn opened() -> Window {
     let mut window = Window::new();
@@ -139,19 +138,16 @@ fn the_storage_page_shows_and_clears_what_is_on_disk() {
     window.app().invoke_editor_action(open, &context);
     window.app().state.settings.page = SettingsPage::Storage;
     let wait = |window: &mut Window, bytes: u64| {
-        for _ in 0..200 {
-            window.settle();
+        window.wait_until("диск обошли", |window| {
             let known = window.app().state.settings.cache;
-            if known.is_some_and(|usage| usage.whole() == bytes) {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        panic!("диск так и не обошли");
+            known.is_some_and(|usage| usage.whole() == bytes)
+        });
     };
     wait(&mut window, 2_500_000);
     window.harness.get_by_label("2.5 MB");
-    // Очистить можно только то, что есть: остальные кнопки выключены.
+    // Очистить можно только то, что есть: остальные кнопки выключены. Строка бывает и ниже края страницы.
+    window.harness.get_by_label("Clear").scroll_to_me();
+    window.settle();
     window.click("Clear");
     wait(&mut window, 0);
     window.settle();

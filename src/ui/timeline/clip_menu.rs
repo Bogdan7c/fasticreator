@@ -4,30 +4,45 @@ use super::TimelineAction;
 use super::clips::ClipsContext;
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
-use crate::model::ids::TrackId;
+use crate::model::ids::{ClipId, TrackId};
 use crate::model::project::{Clip, ClipEdge, ClipMotion, LinkPolicy};
 use crate::model::time::Time;
 use crate::ui::editor_request::{EditorActionRequest, main_chord_of};
-use crate::widgets::deed::LeadsTo as _;
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::widgets::menu::{menu_hint_row, menu_row};
 use egui::{Response, Ui};
+use protocol::ObjectId;
+use std::iter;
 
 /// Пункты собирают, только когда меню открыто: ради них обходят весь монтаж, а клипов на экране бывают тысячи.
 pub(super) fn show(
     response: &Response,
     ctx: ClipsContext<'_>,
-    clip: &Clip,
+    (clip, selected): (&Clip, &[ClipId]),
     actions: &mut Vec<TimelineAction>,
 ) {
-    response.context_menu(|menu| rows(menu, ctx, clip, actions));
+    // Меню открывают на одном клипе, а правит оно всё выделенное.
+    let whom = selected.iter().map(|own| ObjectId::Clip(own.value()));
+    response.context_menu(|menu| {
+        deed::about(menu, whom, |menu| {
+            rows(menu, ctx, (clip, selected), actions)
+        })
+    });
 }
 
-fn rows(menu: &mut Ui, ctx: ClipsContext<'_>, clip: &Clip, actions: &mut Vec<TimelineAction>) {
+fn rows(
+    menu: &mut Ui,
+    ctx: ClipsContext<'_>,
+    (clip, selected): (&Clip, &[ClipId]),
+    actions: &mut Vec<TimelineAction>,
+) {
     use EditorActionRequest as Do;
     let link = if ctx.document.has_link(clip.id()) {
-        ("Detach audio", Do::DetachAudio)
+        Some(("Detach audio", Do::DetachAudio))
     } else {
-        ("Link clips", Do::LinkSelection)
+        // Связать можно не всякие клипы, и обещать то, в чём документ откажет, незачем.
+        let is_possible = ctx.document.check_link(selected).is_ok();
+        is_possible.then_some(("Link clips", Do::LinkSelection))
     };
     let presence = if clip.enabled() {
         "Disable clip"
@@ -64,6 +79,8 @@ fn rows(menu: &mut Ui, ctx: ClipsContext<'_>, clip: &Clip, actions: &mut Vec<Tim
     } else {
         &[]
     };
+    let switches = iter::once((presence, Do::ToggleClipsEnabled)).chain(link);
+    let switches: Vec<_> = switches.collect();
     let groups: [&[(&str, EditorActionRequest)]; 8] = [
         &[
             ("Split at playhead", Do::SplitAtPlayhead),
@@ -85,7 +102,7 @@ fn rows(menu: &mut Ui, ctx: ClipsContext<'_>, clip: &Clip, actions: &mut Vec<Tim
             ("Freeze frame", Do::FreezeFrame),
             ("Speed line", Do::ToggleSpeedLine),
         ],
-        &[(presence, Do::ToggleClipsEnabled), link],
+        &switches,
         family,
         mask,
         compound,
@@ -185,6 +202,7 @@ pub(super) fn editor_row(
     let hint = main_chord_of(request).unwrap_or_default();
     if menu_hint_row(menu, label, &hint, config)
         .leads_to(request.leads_to())
+        .about(request.at_playhead())
         .clicked()
     {
         actions.push(TimelineAction::Editor(request));

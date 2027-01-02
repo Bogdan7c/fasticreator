@@ -5,13 +5,14 @@ use crate::{
         editing_tests::{Window, seconds},
         effect_placing::tests::{notice, select, selected, three_clips},
     },
-    editor::{DocumentOrigin, EditorCommand},
+    editor::{DocumentOrigin, EditorAction, EditorCommand, PhysicsEdit},
     model::{
         creative::{EffectKind, EffectPlacement},
         effects::BuiltInEffect,
         ids::{ClipId, TrackId},
         media::{MediaKind, MediaSourceSpec, MediaStreams},
         motion::{Edge, MotionKind, MotionPlace},
+        physics::{Physics, PhysicsRole},
         project::{ClipSpec, MotionEdit, Project, Speed, TrackKind, TrackState},
         time::{Time, TimeRange},
     },
@@ -270,4 +271,40 @@ fn pasting_nowhere_says_why_and_changes_nothing() {
     window.settle();
     assert_eq!(window.app().document(), &before);
     assert!(notice(&window).is_some_and(|text| !text.starts_with("Nothing")));
+}
+
+/// Падение обоих лежит на ключах, а кнопка в карточке одна: к физике возвращаются оба, и отмена одна.
+#[test]
+fn every_selected_fall_goes_back_to_physics() {
+    let (mut window, [one, other, _]) = three_clips(|_, _| ());
+    for clip in [one, other] {
+        let falls = [
+            PhysicsEdit::Add(Box::new(Physics::new(PhysicsRole::Solid))),
+            PhysicsEdit::TurnIntoKeys {
+                from: Time::ZERO,
+                takes: Vec::new(),
+            },
+        ];
+        let commands = falls.map(|edit| EditorCommand::EditPhysics { clip, edit });
+        let actions = commands.map(EditorAction::Command);
+        window.app().apply_actions(actions.into());
+    }
+    select(&mut window, &[one, other]);
+    let on_keys = |window: &Window| {
+        let document = window.harness.state().document();
+        [one, other].map(|clip| {
+            let physics = document.clip(clip).unwrap().physics().unwrap();
+            physics.on_keys().is_some()
+        })
+    };
+    assert_eq!(on_keys(&window), [true; 2]);
+    window
+        .harness
+        .get_by_label("Back to physics")
+        .scroll_to_me();
+    window.settle();
+    window.click("Back to physics");
+    assert_eq!(on_keys(&window), [false; 2]);
+    window.press(Modifiers::CTRL, Key::Z);
+    assert_eq!(on_keys(&window), [true; 2], "отмена одна на обоих");
 }

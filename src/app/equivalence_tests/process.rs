@@ -41,6 +41,16 @@ fn command_at(home: &Path) -> Command {
     command
 }
 
+/// То же, но с видеокартой: той, которую назвали прогону, или настоящей.
+pub(super) fn command_on_a_card(home: &Path) -> Command {
+    let mut command = command_at(home);
+    match std::env::var_os("VK_DRIVER_FILES") {
+        Some(chosen) => command.env("VK_DRIVER_FILES", chosen),
+        None => command.env_remove("VK_DRIVER_FILES"),
+    };
+    command
+}
+
 /// Запущенная служба. Упала проверка — процесса после неё не остаётся.
 pub(super) struct Served(Option<Child>);
 
@@ -56,7 +66,14 @@ impl Drop for Served {
 impl Served {
     /// Открывает проект и отдаёт адрес своего канала.
     pub(super) fn start(home: &Path, project: &Path) -> (Self, String) {
-        let mut command = command_at(home);
+        Self::started(command_at(home), project)
+    }
+
+    pub(super) fn start_on_a_card(home: &Path, project: &Path) -> (Self, String) {
+        Self::started(command_on_a_card(home), project)
+    }
+
+    fn started(mut command: Command, project: &Path) -> (Self, String) {
         command.arg("--serve").arg(project);
         command.stdin(Stdio::null());
         command.stdout(Stdio::piped()).stderr(Stdio::inherit());
@@ -70,7 +87,7 @@ impl Served {
     }
 
     /// Просит закончить, как это делает система: при этом служба дописывает работу в файл.
-    fn stop(mut self) {
+    pub(super) fn stop(mut self) {
         let child = self.0.as_mut().unwrap();
         let pid = rustix::process::Pid::from_child(child);
         rustix::process::kill_process(pid, rustix::process::Signal::TERM).unwrap();

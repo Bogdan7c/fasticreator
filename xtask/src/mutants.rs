@@ -306,6 +306,19 @@ const MUTANTS: &[Mutant] = &[
         },
     },
     Mutant {
+        title: "кнопка второй дорожки запирает первую: имя дела верное, а адрес чужой",
+        needs: Needs::App,
+        changes: &[Change::Rename(
+            "src/ui/timeline/track_header.rs",
+            "    let mut request = |state: TrackState| {\n        let track = track.id();\n",
+            "    let mut request = |state: TrackState| {\n        static FIRST: std::sync::OnceLock<crate::model::ids::TrackId> =\n            \
+             std::sync::OnceLock::new();\n        let track = *FIRST.get_or_init(|| track.id());\n",
+        )],
+        caught: of_the_app(
+            "app::equivalence_tests::controls::rules::the_same_button_of_another_track_takes_its_own",
+        ),
+    },
+    Mutant {
         title: "отмена записи голоса стирает уже сказанное",
         needs: Needs::App,
         changes: &[Change::Rename(

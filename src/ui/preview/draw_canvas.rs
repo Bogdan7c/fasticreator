@@ -10,6 +10,7 @@ use super::{
     pen_draft::{self, PenStage},
 };
 use crate::model::knowledge::KnownProject;
+use crate::widgets::deed::LeadsTo as _;
 use crate::{
     config::AppConfig,
     editor::{EditorAction, EditorCommand},
@@ -259,7 +260,7 @@ fn buttons(ui: &mut Ui, strip: Rect, tool: &mut DrawTool, config: &AppConfig) {
         };
         ui.painter().rect_filled(place, SMALL_RADIUS, fill);
         shape_art::paint(ui.painter(), place.shrink2(Vec2::new(5.0, 5.5)), kind, ink);
-        if response.on_hover_text(name).clicked() {
+        if response.stays_here().on_hover_text(name).clicked() {
             tool.pick(kind);
         }
     }

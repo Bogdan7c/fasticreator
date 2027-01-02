@@ -263,6 +263,8 @@ impl EditorApp {
         let done = match answer {
             Ok(done) => done,
             Err(why) => {
+                #[cfg(test)]
+                super::reached::note_refused_by_shelf(&why);
                 self.call_off_closing();
                 let text = match awaited {
                     Awaited::Template(_) => notices::template_not_saved(&why),

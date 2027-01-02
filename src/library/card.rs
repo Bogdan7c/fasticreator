@@ -53,6 +53,17 @@ pub enum CardKey {
 }
 
 impl CardKey {
+    /// Как вещь карточки зовёт язык; у разбираемого файла имени ещё нет.
+    pub fn named(self) -> Option<protocol::ObjectId> {
+        use protocol::ObjectId as Name;
+        match self {
+            Self::Source(media) => Some(Name::Media(media.value())),
+            Self::Compound(compound) => Some(Name::Compound(compound.value())),
+            Self::Table(table) => Some(Name::Table(table.value())),
+            Self::Import(_) => None,
+        }
+    }
+
     /// Что ставят в монтаж с этой карточки; у разбираемого файла материала ещё нет.
     pub const fn material(self) -> Option<Material> {
         match self {

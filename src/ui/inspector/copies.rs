@@ -5,7 +5,7 @@ use super::{
     rows::{Edits, HeaderButton, combo_row, section_header_with},
     selection_view::{InspectorSelection, pack_commands},
 };
-use crate::widgets::deed;
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::{
     config::AppConfig,
     editor::{CopiesEdit, EditorCommand},
@@ -149,6 +149,7 @@ fn guide_row(
                 // Фигуры с одинаковыми именами не должны нажиматься вместе.
                 menu.push_id(shape.id(), |menu| {
                     let row = menu_marked_row(menu, shape.title(), is_own(shape), config);
+                    let row = row.about([protocol::ObjectId::Clip(shape.id().value())]);
                     if row.clicked() && !is_own(shape) {
                         edits.commands.push(EditorCommand::EditCopies {
                             clip: clip.id(),

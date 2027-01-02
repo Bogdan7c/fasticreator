@@ -116,7 +116,8 @@ fn source_rows(
         .iter()
         .find(|option| from == Some(KnobValue::Choice(option.id)));
     let shown = shown.map_or("", |option| option.name.as_str());
-    deed::leading(ui, &["physics.set"], |ui| {
+    // Ближний предмет берут той же правкой.
+    deed::leading(ui, &["physics.set", "physics.set_matter_object"], |ui| {
         combo_row(ui, config, knob.name(), shown, availability, |menu| {
             for option in options {
                 let value = KnobValue::Choice(option.id);

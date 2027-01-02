@@ -29,6 +29,7 @@ use crate::{
     },
     workspace::PanelId,
 };
+use egui::Context;
 use kernel::reasons;
 use operations::{
     Names, fault_of_place, object_name, place_name, place_of, reasons as language,
@@ -36,7 +37,7 @@ use operations::{
 };
 use protocol::{
     ObjectId, Place, Refusal, RefusalCode, Unit,
-    window::{ChosenKey, PointAt, PointTarget, TimeSpan},
+    window::{ChosenKey, FindControls, PointAt, PointTarget, TimeSpan},
 };
 use serde::Deserialize as _;
 
@@ -107,6 +108,7 @@ impl EditorApp {
             PointTarget::Span(span) => {
                 Pointed::Span(self.span_of(&ground.document, span, "at.span")?)
             }
+            PointTarget::Control(wanted) => self.pointed_control(ground, wanted)?,
             PointTarget::Place => Pointed::Place,
             // Погасить уже погасили: сюда с этим не приходят.
             PointTarget::Nothing => return Err(Refusal::new(RefusalCode::Malformed)),
@@ -134,6 +136,22 @@ impl EditorApp {
             _ => owner_among(clips, object),
         };
         Ok(Pointed::Object { object, owner })
+    }
+
+    fn pointed_control(&self, ground: &Ground, wanted: &FindControls) -> Result<Pointed, Refusal> {
+        const FIELD: &str = "at.control.object";
+        let object = wanted.object.as_ref();
+        let object = object
+            .map(|name| self.named(ground, name, FIELD))
+            .transpose()?;
+        self.check_control(wanted)
+            .map_err(|refusal| refusal.in_field("at.control.operation"))?;
+        let clips = ground.document.tracks().iter().flat_map(Track::clips);
+        Ok(Pointed::Control {
+            wanted: wanted.clone(),
+            object,
+            owner: object.and_then(|object| owner_among(clips, object)),
+        })
     }
 
     fn key_named(&self, ground: &Ground, name: &ChosenKey) -> Result<KeyframeSelection, Refusal> {
@@ -235,6 +253,7 @@ impl EditorApp {
                 let [from, to] = [span.start(), span.end()].map(format_timecode_compact);
                 format!("{from} – {to}")
             }
+            Pointed::Control { wanted, .. } => Self::title_of_control(wanted),
             Pointed::Place => self.title_of_place(ground),
         }
     }
@@ -289,7 +308,7 @@ impl EditorApp {
     }
 
     /// Человек нажал на подпись. Дальше всё делает он, и дороги здесь те же, что у его щелчков.
-    pub(in crate::app) fn follow_note_wish(&mut self, wish: NoteWish) {
+    pub(in crate::app) fn follow_note_wish(&mut self, wish: NoteWish, context: &Context) {
         let Some(note) = self.state.pointing.shown().cloned() else {
             return;
         };
@@ -297,6 +316,19 @@ impl EditorApp {
             if !self.go_to(&note) {
                 // Причину уже сказали, а подпись остаётся: закончив начатое, её нажмут ещё раз.
                 return;
+            }
+            if let Pointed::Control {
+                wanted,
+                object,
+                owner,
+            } = &note.what
+            {
+                // О ком управление, того и выбирают: у невыбранного клипа в инспекторе ничего не стоит.
+                if let Some(object) = *object {
+                    self.state.select_nothing();
+                    self.select_object(object, *owner);
+                }
+                return self.open_control(wanted, context);
             }
             self.select_pointed(&note.what);
         }
@@ -366,7 +398,7 @@ impl EditorApp {
                 self.state.select_range(*span);
                 self.seek_to(Some(span.start()));
             }
-            Pointed::Place => {}
+            Pointed::Control { .. } | Pointed::Place => {}
         }
     }
 
@@ -444,6 +476,9 @@ fn stands(document: &Project, what: &Pointed) -> bool {
             let track = document.clip(key.clip);
             let track = track.and_then(|clip| clip.keyframe_track(key.parameter));
             track.is_some_and(|track| track.key_at(key.at).is_some())
+        }
+        Pointed::Control { object, .. } => {
+            object.is_none_or(|object| super::named::is_open(document, object))
         }
         Pointed::Words(..) | Pointed::Span(_) | Pointed::Place => true,
     }

@@ -51,7 +51,8 @@ pub(super) fn show(
     menu_header(menu, "Track effects", config);
     for effect in track.effects().instances() {
         menu.push_id(effect.id().value(), |ui| {
-            show_effect(ui, effect, config, &mut edits);
+            let whom = [protocol::ObjectId::Effect(effect.id().value())];
+            deed::about(ui, whom, |ui| show_effect(ui, effect, config, &mut edits));
         });
     }
     show_additions(menu, config, &mut edits);

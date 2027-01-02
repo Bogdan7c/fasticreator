@@ -3,6 +3,7 @@ use super::{
     EditorApp, asked_works::AskedFor, black_box_desk::recorder_settings, file_dialogs::FilePurpose,
 };
 use crate::preferences::touched::Touched;
+use crate::widgets::deed;
 use crate::{
     engine::cache_folder::cache_home,
     model::{
@@ -21,7 +22,8 @@ use crate::{
         settings::{self, SettingsAction, SettingsView},
     },
     workspace::{
-        KeyPanelView, SettingsKeeper, UiScale, WorkspaceAction, WorkspaceSettings, facts_for_report,
+        KeyPanelView, Setting, SettingsKeeper, UiScale, WorkspaceAction, WorkspaceSettings,
+        facts_for_report,
     },
 };
 use kernel::Cause;
@@ -72,7 +74,10 @@ impl EditorApp {
                 past: past.as_ref(),
             }),
         };
-        let actions = settings::show(ui, &mut self.state.settings, &self.config, &view);
+        let page = self.state.settings.page.label();
+        let actions = deed::in_panel(ui, ("settings", Some(page)), |ui| {
+            settings::show(ui, &mut self.state.settings, &self.config, &view)
+        });
         for action in actions {
             self.apply_setting(action, ui.ctx());
         }
@@ -167,7 +172,7 @@ impl EditorApp {
         home.change_as_owner(cause, self.workspace.settings(), edit);
         self.follow_settings();
         #[cfg(test)]
-        super::reached::note_settings(&before, self.workspace.settings());
+        super::reached::note_settings(&before, self.workspace.settings(), "settings.set");
     }
 
     /// То же для раздела, который панель отдаёт целиком: из него берут только то, что человек тронул. Сличают с тем, что ему
@@ -188,7 +193,18 @@ impl EditorApp {
         });
         self.follow_settings();
         #[cfg(test)]
-        super::reached::note_settings(&before, self.workspace.settings());
+        super::reached::note_settings(&before, self.workspace.settings(), "settings.set");
+    }
+
+    /// Возвращает настройкам обычные значения. Забывается сам выбор: в файле этих ключей больше нет.
+    fn reset_settings(&mut self, settings: &[&'static Setting]) {
+        let cause = self.settings_signature();
+        #[cfg(test)]
+        let before = self.workspace.settings().clone();
+        self.workspace.home().reset_as_owner(cause, settings);
+        self.follow_settings();
+        #[cfg(test)]
+        super::reached::note_settings(&before, self.workspace.settings(), "settings.reset");
     }
 
     /// Одна на всё движение руки: ползунок меняет настройку каждый кадр, а операция у этого одна.
@@ -328,6 +344,7 @@ impl EditorApp {
             SettingsAction::SetRenderCache(wanted) => {
                 self.change_section(wanted, |own| &mut own.render_cache);
             }
+            SettingsAction::Return(settings) => self.reset_settings(&settings),
             SettingsAction::MeasureFormats => self.measure_formats(),
             SettingsAction::Track(request) => self.follow_track_request(request),
             SettingsAction::SetProxies(proxies) => {
@@ -406,6 +423,9 @@ impl EditorApp {
     }
 }
 
+#[cfg(test)]
+#[path = "settings_returns_tests.rs"]
+mod returns_tests;
 #[cfg(test)]
 #[path = "settings_desk_tests.rs"]
 mod tests;

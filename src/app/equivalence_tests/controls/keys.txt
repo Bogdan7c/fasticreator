@@ -1,0 +1,2 @@
+Export video — Modifiers { ctrl: true } E	открывает окно экспорта, а пишет видео кнопка в нём: app::export_tests::export_button_writes_the_montage_of_that_moment_and_reports_the_file
+Render range — Modifiers { ctrl: true } Slash	кадры готовит видеокарта, а в обходе её нет: app::frames_desk::tests::by_hand_renders_the_range_that_was_asked_for

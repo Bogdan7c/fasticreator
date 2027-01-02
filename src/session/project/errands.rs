@@ -3,7 +3,10 @@
 use super::{Leaving, Next, ReplacesProject};
 use crate::session::window::WindowWish;
 use kernel::{ProjectTurn, Warrant, reasons};
-use protocol::{ClientId, OperationId, Place, Refusal, RefusalCode};
+use protocol::{
+    ClientId, OperationId, Place, Refusal, RefusalCode,
+    window::{FindControls, FoundControls},
+};
 use std::{
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
@@ -40,6 +43,16 @@ pub enum Wish {
     },
     /// Указать, пустить, остановить. Документ от этого не меняется.
     Window { wish: Box<WindowWish>, by: Asker },
+    /// Найти управление. Найденное окно кладёт в `found` раньше, чем отвечает.
+    Find(Box<Finding>),
+}
+
+/// Какое управление ищут и где его видела программа.
+pub struct Finding {
+    pub wanted: FindControls,
+    pub project: ProjectTurn,
+    pub place: Place,
+    pub found: Arc<Mutex<FoundControls>>,
 }
 
 /// Просьба, за которую окно взялось.
@@ -242,12 +255,43 @@ impl Errands {
         within: Duration,
     ) -> Result<(), Refusal> {
         let wish = Box::new(wish);
+        self.ask_until_begun(Wish::Window { wish, by }, within, || {
+            Refusal::new(RefusalCode::Unavailable).because(reasons::WINDOW_HIDDEN)
+        })
+    }
+
+    /// Спрашивает окно, где стоит управление. Видно это на следующем кадре, а у свёрнутого окна его не будет: тогда отказ приходит по сроку.
+    pub fn ask_where(
+        &self,
+        wanted: FindControls,
+        project: ProjectTurn,
+        place: Place,
+    ) -> Result<FoundControls, Refusal> {
+        let found = Arc::<Mutex<FoundControls>>::default();
+        let finding = Finding {
+            wanted,
+            project,
+            place,
+            found: Arc::clone(&found),
+        };
+        self.ask_until_begun(Wish::Find(Box::new(finding)), self.taken_within, busy)?;
+        let mut found = found.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(std::mem::take(&mut found))
+    }
+
+    /// Ждёт, пока окно не начнёт, но не дольше `within`. Дальше начать оно уже не вправе, а отвечает известное препятствие или `late`.
+    fn ask_until_begun(
+        &self,
+        wish: Wish,
+        within: Duration,
+        late: fn() -> Refusal,
+    ) -> Result<(), Refusal> {
         let Asked {
             number,
             answered,
             bond,
             obstacle,
-        } = self.put(Wish::Window { wish, by });
+        } = self.put(wish);
         match answered.recv_timeout(within) {
             Ok(done) => done,
             Err(RecvTimeoutError::Timeout) if settle(&bond, Bond::GivenUp) => {
@@ -255,9 +299,7 @@ impl Errands {
                 // Окно могло успеть подписать, что сейчас начнёт: подпись уйдёт с первым же его кадром.
                 self.wake();
                 let known = obstacle.lock().unwrap_or_else(PoisonError::into_inner);
-                let unseen =
-                    || Refusal::new(RefusalCode::Unavailable).because(reasons::WINDOW_HIDDEN);
-                Err(known.clone().unwrap_or_else(unseen))
+                Err(known.clone().unwrap_or_else(late))
             }
             // Начало в последний миг: чем кончилось, теперь дождутся.
             Err(RecvTimeoutError::Timeout) => answered.recv().unwrap_or_else(|_| Err(busy())),

@@ -75,6 +75,9 @@ pub use port::SettingsPort;
 pub use proxies::{ProxyChoice, ProxyMeasure, ProxySettings, ProxySize};
 #[cfg(test)]
 pub(crate) use registry::changed as changed_settings;
+#[cfg(test)]
+pub(crate) use registry::settings as every_setting;
+pub use registry::{Setting, find as setting_named};
 pub use render_cache::{FrameChoice, FrameScale, RenderCacheSettings};
 #[cfg(test)]
 pub(crate) use settings::PitchSettings;

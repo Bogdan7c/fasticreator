@@ -90,6 +90,7 @@ pub use spread::SpreadRequest;
 pub use titles::{FontTarget, TitleRequest};
 
 use crate::model::knowledge::KnownProject;
+use crate::widgets::deed;
 use egui::Ui;
 
 use crate::model::copies::ZoneNumber;
@@ -220,6 +221,8 @@ use crate::state::recording::RecordRequest;
 use crate::ui::editor_request::EditorActionRequest;
 use crate::widgets::control::Selection;
 use crate::workspace::scopes::ScopeKind;
+use effect_catalog::EffectTarget;
+use std::iter;
 
 /// Вид содержимого инспектора. У разных видов разный набор ручек, поэтому прокрутка у каждого своя:
 /// после видео титр открывается с поля текста, а соседние видео листаются на одной и той же ручке.
@@ -235,6 +238,17 @@ enum InspectorPage {
     Force,
     Matter,
     Layer,
+}
+
+/// Выделенное, как его зовёт язык: о нём всё, что стоит в инспекторе.
+pub(in crate::ui) fn subjects_of(state: &UiState) -> Vec<protocol::ObjectId> {
+    use protocol::ObjectId as Name;
+    let selection = state.selection();
+    let transition = selection.transition();
+    let transition = transition.map(|own| Name::Transition(own.value()));
+    let clips = selection.clips().iter();
+    let clips = clips.map(|own| Name::Clip(own.value()));
+    clips.chain(transition).collect()
 }
 
 fn page(state: &UiState, project: &Project) -> InspectorPage {
@@ -262,6 +276,11 @@ fn page(state: &UiState, project: &Project) -> InspectorPage {
 }
 
 /// Нарисовать инспектор для всего актуального selection, не выдавая панели изменяемый документ.
+/// Открывает вкладку по её слову: `video`.
+pub fn open_tab(context: &egui::Context, section: &str) {
+    tabs::open(context, section);
+}
+
 pub fn show(
     ui: &mut Ui,
     state: &UiState,
@@ -311,7 +330,9 @@ pub fn show(
         tool: &state.track_tool,
         document: project,
     };
-    let object_name = tracks::finish_abandoned_name(ui, &selection, tracks);
+    // Раздел с именем стоит на вкладке картинки: звук, выделенный вместе с ней, его не закрывает.
+    let picture = selection.part(EffectTarget::Picture);
+    let object_name = tracks::finish_abandoned_name(ui, &picture, tracks);
     let panels = sections::ToolPanels {
         tiles: &state.effect_tiles,
         motion_length: state.motion_length,
@@ -335,15 +356,11 @@ pub fn show(
         color_hand: Selection::of(state.color_hand.is_out()),
     };
     let returning = formula::banner(ui, config, project);
-    let mut outcome = sections::show(
-        ui,
-        config,
-        page(state, project),
-        &selection,
-        transitions,
-        panels,
-        added,
-    );
+    let whom = iter::once_with(|| subjects_of(state)).flatten();
+    let mut outcome = deed::about(ui, whom, |ui| {
+        let page = page(state, project);
+        sections::show(ui, config, page, &selection, transitions, panels, added)
+    });
     outcome.select = outcome.select.or(returning);
     outcome.actions.extend(name.into_iter().chain(object_name));
     outcome

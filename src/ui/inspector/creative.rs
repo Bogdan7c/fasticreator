@@ -4,7 +4,7 @@
 
 use super::HandRequest;
 use super::applies_to::{self, EditedClips};
-use super::effect_list::EffectList;
+use super::effect_list::{self, EffectList};
 use super::effect_presets::{self, PresetMenu};
 use super::knob_owner::KnobOwner;
 use super::knobs::{self, KnobPanel};
@@ -114,7 +114,9 @@ pub(super) fn show_effect_stack(
                 is_revealed: reveal == Some(effect),
             };
             ui.push_id(scope, |ui| {
-                show_placed_effect(ui, config, &opened, tools, availability, edits);
+                deed::about(ui, [effect_list::named(instance)], |ui| {
+                    show_placed_effect(ui, config, &opened, tools, availability, edits);
+                });
             });
         }
     }

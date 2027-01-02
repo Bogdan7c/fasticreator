@@ -1,6 +1,6 @@
 //! Вопросы о ветке: как её назвать и точно ли убрать.
-use super::{VariantWish, changes, free_name, name_of};
-use crate::widgets::deed::{self, LeadsTo as _};
+use super::{VariantWish, address_of, changes, free_name, name_of};
+use crate::widgets::deed::{self, LeadsTo as _, Onward};
 use crate::{
     config::AppConfig,
     state::variants::{Naming, NamingOf, Stood, VariantsView},
@@ -85,7 +85,7 @@ fn ask_removal(
     }
     let into = stood.into_at.map_or(0, |version| version.0);
     let about = AskedAbout::versions(stood.at.0, into);
-    let answer = deed::leading(ui, &["variant.remove"], |ui| {
+    let answer = deed::about(ui, [address_of(asked)], |ui| {
         confirm::show_removal(ui, config, &title, &question, about)
     })?;
     view.removing = None;
@@ -114,6 +114,13 @@ fn ask_name(ui: &mut Ui, config: &AppConfig, naming: &mut Naming, usual: &str) -
     };
     let mut is_done = false;
     let mut is_dropped = false;
+    let whom = match naming.of {
+        // Её ещё нет, и звать её некак.
+        NamingOf::New => None,
+        NamingOf::Known(variant, _) => Some(address_of(variant)),
+    };
+    let onward = Onward::from_here(ui);
+    let in_question = Onward::from_here(ui);
     let modal = dialog(Id::new("variant_name"), config).show(ui.ctx(), |ui| {
         ui.set_width(WIDTH);
         ui.label(fonts::strong(title, TITLE, config.theme.text_primary));
@@ -156,6 +163,8 @@ fn ask_name(ui: &mut Ui, config: &AppConfig, naming: &mut Naming, usual: &str) -
             is_dropped = labelled_button(line, None, "Cancel", look, cancel, config).clicked();
         });
     });
+    onward.belongs_to(ui, whom);
+    in_question.belongs_to(ui, [deed::QUESTION]);
     if is_done {
         let name = naming.text.trim().to_owned();
         return NameAnswer::Given(match naming.of {

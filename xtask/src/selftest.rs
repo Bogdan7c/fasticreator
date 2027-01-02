@@ -4,6 +4,8 @@
 //! идут следом. Что переименованная кнопка и переставленная панель не ломают программу, доказывают тесты `ux` стенда в
 //! полном прогоне; что они не пропали, стережёт правило `mandatory`.
 
+mod matrix;
+
 use crate::{
     architecture::{self, Lockfile},
     check::cargo,
@@ -27,6 +29,7 @@ const COPIED_FOLDERS: &[&str] = &[
     ".cargo",
     ".github/workflows",
     "docs/core",
+    "tools",
 ];
 const EXCEPTIONS: &str = architecture::ratchet::EXCEPTIONS;
 const IGNORED: &str = architecture::ignored::LIST;
@@ -610,7 +613,10 @@ const CASES: &[Case] = &[
 
 pub fn run(root: &Path) -> Result<()> {
     let copy = std::env::temp_dir().join(format!("fasticreator-selftest-{}", std::process::id()));
-    let outcome = copy_repository(root, &copy).and_then(|()| try_cases(&copy));
+    let outcome = copy_repository(root, &copy).and_then(|()| {
+        let rules = try_cases(&copy, CASES, rules_said);
+        rules.and(try_cases(&copy, matrix::CASES, matrix::said))
+    });
     // Копия нужна только на время прогона, удаляется и после провала.
     fs::remove_dir_all(&copy).with_context(|| format!("не удалилась {}", copy.display()))?;
     let runner = cargo(root, ["test", "--locked"], &["-p", "xtask"]);
@@ -648,14 +654,19 @@ fn copy_repository(root: &Path, copy: &Path) -> Result<()> {
     Ok(())
 }
 
-fn try_cases(copy: &Path) -> Result<()> {
+/// Что сказали об этой копии правила архитектуры.
+fn rules_said(copy: &Path) -> Result<Vec<String>> {
+    let report = architecture::check(copy, Lockfile::MayChange)?;
+    Ok(report.problems.iter().map(ToString::to_string).collect())
+}
+
+fn try_cases(copy: &Path, cases: &[Case], checked: fn(&Path) -> Result<Vec<String>>) -> Result<()> {
     let mut failed = 0;
-    for case in CASES {
+    for case in cases {
         let originals = apply(copy, case.changes)?;
-        let report = architecture::check(copy, Lockfile::MayChange);
+        let said = checked(copy);
         restore(originals)?;
-        let report = report.with_context(|| format!("поломка «{}»", case.title))?;
-        let said: Vec<String> = report.problems.iter().map(ToString::to_string).collect();
+        let said = said.with_context(|| format!("поломка «{}»", case.title))?;
         let is_said = |expected: &&str| said.iter().any(|problem| problem.contains(expected));
         let is_right = if case.expected.is_empty() {
             said.is_empty()

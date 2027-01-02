@@ -46,7 +46,7 @@ mod scrollbar;
 // Маленькое поле имени маркера: переименование и удаление у его линии.
 mod marker_editor;
 mod path_bar;
-mod pointing_marks;
+pub(in crate::ui) mod pointing_marks;
 // Приём переноса материала из библиотеки: предпросмотр и команда вставки.
 mod drop_creative;
 mod effect_layer;
@@ -153,7 +153,10 @@ impl DocumentGesture {
 }
 
 use crate::model::knowledge::KnownProject;
+use crate::ui::inspector::subjects_of;
+use crate::widgets::deed::{self, Onward};
 use egui::{Rect, Ui, Vec2};
+use std::iter;
 
 use crate::config::AppConfig;
 use crate::editor::EditorAction;
@@ -172,6 +175,18 @@ use crate::ui::editor_request::EditorActionRequest;
 use crate::ui::inspector::TrackRequest;
 use crate::workspace::{OccupiedSettings, WorkspaceAction};
 pub use drop_creative::CreativeDrop;
+
+/// О ком кнопки панели: выделенное, а когда не выделено ничего — то, что под курсором времени.
+pub(in crate::ui) fn chosen_or_shown(state: &UiState) -> impl Iterator<Item = String> {
+    let names = move || {
+        let chosen = subjects_of(state);
+        match chosen.is_empty() {
+            true => vec![deed::UNDER_PLAYHEAD.to_owned()],
+            false => chosen.iter().map(ToString::to_string).collect(),
+        }
+    };
+    iter::once_with(names).flatten()
+}
 
 // Рисуем нижнюю зону таймлайна и собираем действия, которые запросил пользователь.
 pub fn show(
@@ -277,7 +292,8 @@ pub fn show(
     state.timeline.remember_body_width(clips_width);
     // Режимы монтажа кадра: прилипание снимается модификатором Alt на время жеста.
     let modes = edit_modes(ui, state, inputs.options.occupied);
-    // Тулбар: инструменты, зум и режимы.
+    // Тулбар: инструменты, зум и режимы. Кнопки правок берут выделенное, а без него — то, что под курсором времени.
+    let onward = Onward::from_here(ui);
     actions.extend(toolbar::show(
         // Место отрисовки: полоса тулбара с отступом в один пиксель под разделитель.
         ui,
@@ -297,6 +313,7 @@ pub fn show(
         },
         config,
     ));
+    onward.belongs_to(ui, chosen_or_shown(state));
     let (path_area, ends_area) = sections
         .path
         .split_top_bottom_at_y(sections.path.bottom() - ends_height);
@@ -320,6 +337,7 @@ pub fn show(
     graphic_ends::show(ui, ends_area, (frame, view), document, config, &mut actions);
     // Lanes занимают собственную полосу между toolbar и ruler: их ключи используют тот же
     // TimelineView, что clip boxes, marker и playhead, поэтому координаты не расходятся.
+    let onward = Onward::from_here(ui);
     actions.extend(keyframes::show(
         ui,
         sections.keyframes,
@@ -328,6 +346,7 @@ pub fn show(
         config,
         document,
     ));
+    onward.belongs_to(ui, chosen_or_shown(state));
     // Прокручиваемые дорожки: заголовки, клипы, линия плейхеда и действия пользователя.
     actions.extend(tracks::show(
         ui,
@@ -370,6 +389,7 @@ pub fn show(
         // Последняя точка закрывает фазу скраббинга.
         ruler::ScrubPhase::End(at) => TimelineAction::Transport(TransportAction::EndScrub(at)),
     }));
+    let onward = Onward::from_here(ui);
     notes::show(
         ui,
         sections.notes,
@@ -379,6 +399,7 @@ pub fn show(
         document,
         &mut actions,
     );
+    onward.belongs_to(ui, chosen_or_shown(state));
     // Полоса горизонтальной прокрутки: своё окно времени вместо встроенной прокрутки.
     scrollbar::show(
         ui,

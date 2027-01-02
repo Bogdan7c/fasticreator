@@ -6,7 +6,7 @@ use super::{
     repair_bar::{self, RepairBar},
 };
 use crate::model::knowledge::KnownProject;
-use crate::widgets::deed::LeadsTo as _;
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::{
     model::{
         ids::{ClipId, ObjectId},
@@ -176,7 +176,12 @@ impl<'a> ObjectLanes<'a> {
             let area =
                 Rect::from_x_y_ranges(ui.max_rect().x_range(), Rangef::new(top, top + LANE_HEIGHT));
             if ui.is_rect_visible(area) {
-                lane.show(ui, ctx, area, open, actions);
+                let object = match lane.kind {
+                    LaneKind::Object(object) => Some(object),
+                    LaneKind::Search { .. } => None,
+                };
+                let whom = object.map(|own| protocol::ObjectId::TrackedObject(own.value()));
+                deed::about(ui, whom, |ui| lane.show(ui, ctx, area, open, actions));
             }
         }
         if let Some(repair) = self.repair {

@@ -80,6 +80,7 @@ pub fn show(
             // Меню остаётся открытым: обе темы сравнивают, щёлкая туда и обратно.
             if menu_marked_row(ui, theme.label(), settings.theme == theme, config)
                 .leads_to(&["settings.set"])
+                .about(["interface.theme"])
                 .clicked()
             {
                 action = Some(WorkspaceAction::SetTheme(theme));
@@ -93,6 +94,7 @@ pub fn show(
             // Нажатие по строке выбирает масштаб.
             if menu_marked_row(ui, scale.label(), settings.scale == scale, config)
                 .leads_to(&["settings.set"])
+                .about(["interface.scale"])
                 .clicked()
             {
                 // Запоминаем выбранное действие.
@@ -106,6 +108,7 @@ pub fn show(
         // Возврат стартовой компоновки: размеры, видимость и масштаб.
         if menu_row(ui, "Reset layout", config)
             .leads_to(&["settings.set"])
+            .about(["interface.scale"])
             .clicked()
         {
             // Запоминаем выбранное действие.

@@ -1,4 +1,6 @@
 //! Строки окна настроек: слева подпись, справа ручка, под ней короткое пояснение.
+use super::returns;
+use crate::widgets::deed;
 use crate::widgets::spoken;
 use crate::{
     config::AppConfig,
@@ -11,10 +13,13 @@ use crate::{
         tick::tick,
     },
 };
-use egui::{Align, Label, Layout, RichText, Sense, Ui, Vec2};
+use egui::{Align, Label, Layout, Pos2, RichText, Sense, Ui, Vec2};
 use std::ops::RangeInclusive;
 
-const LABEL_WIDTH: f32 = 170.0;
+/// Подпись вместе с местом под стрелку возврата: появляется та рядом с ней, и ручка под мышью не сдвигается.
+const LABEL_WIDTH: f32 = 192.0;
+/// Середина стрелки от правого края подписи.
+const ARROW_INSET: f32 = 8.0;
 const HEIGHT: f32 = 32.0;
 const NUMBER_WIDTH: f32 = 84.0;
 const TICK_SIDE: f32 = 16.0;
@@ -29,7 +34,16 @@ pub(in crate::ui) fn row(ui: &mut Ui, config: &AppConfig, label: &str, knob: imp
             cell.set_min_width(LABEL_WIDTH);
             cell.colored_label(config.theme.text_primary, label);
         });
-        spoken::called(row, label, knob);
+        let arrow = Pos2::new(
+            row.max_rect().left() + LABEL_WIDTH - ARROW_INSET,
+            row.max_rect().center().y,
+        );
+        returns::beside(row, config, label, arrow);
+        let whom = returns::named_by(row, label);
+        // Без своего места одинаковые переключатели соседних строк egui принял бы за один.
+        row.push_id(label, |row| {
+            deed::about(row, whom, |row| spoken::called(row, label, knob))
+        });
     });
 }
 

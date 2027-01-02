@@ -1,5 +1,6 @@
 use super::*;
 use crate::model::{
+    motion::{Cycle, CycleKind, Subject},
     project::TrackState,
     settings::ProjectSettings,
     text::{TextColor, TextInk, TextLayer},
@@ -169,6 +170,23 @@ fn words_and_locked_tracks_are_not_touched_by_a_common_edit() {
     let replaced =
         project.place_captions(vec![caption("три", 0.0)], &plain(), &Knowledge::default());
     assert_eq!(replaced, Err(ClipOpError::TrackLocked));
+}
+
+/// Единственный субтитр равняться не с кем, но движение на него поставили, и правка об этом говорит: иначе её сочли бы пустой и бросили.
+#[test]
+fn a_lonely_caption_takes_an_animation() {
+    let mut project = captioned();
+    let (one, knowledge) = (vec![caption("раз", 0.0)], Knowledge::default());
+    project.place_captions(one, &plain(), &knowledge).unwrap();
+    let sample = project.captions().next().unwrap().id();
+    let pulse = MotionKind::Cycle(Cycle::new(CycleKind::Pulse, Subject::Letters));
+    let edit = [CaptionEdit::Motion {
+        sample,
+        edit: MotionEdit::Add(pulse),
+    }];
+    let changed = project.edit_captions(&edit, &knowledge);
+    assert_eq!(changed, Ok(EditOutcome::Changed));
+    assert_eq!(project.clip(sample).unwrap().motions().as_slice().len(), 1);
 }
 
 #[test]

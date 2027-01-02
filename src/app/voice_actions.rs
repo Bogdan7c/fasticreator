@@ -34,9 +34,9 @@ impl EditorApp {
         }
         match &self.voice {
             None => {
-                #[cfg(test)]
-                super::reached::note("voice.record");
                 self.start_voice_recording(StartedBy::Person);
+                #[cfg(test)]
+                super::reached::note_voice(self.voice.is_some());
             }
             Some(_) => {
                 #[cfg(test)]

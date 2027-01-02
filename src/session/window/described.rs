@@ -3,7 +3,10 @@ use kernel::reasons;
 use protocol::{
     ActsOn, Capability, CapabilityKind, HistoryEffect, NoInput, Right, Value, input_schema,
     output_schema,
-    window::{PlayerPlay, PlayerSeek, PointAt, RecordVoice, VoiceRecordingState, WindowState},
+    window::{
+        FindControls, FoundControls, PlayerPlay, PlayerSeek, PointAt, RecordVoice,
+        VoiceRecordingState, WindowState,
+    },
 };
 
 pub(super) const STATE: &str = "window.state";
@@ -14,6 +17,7 @@ pub(super) const SEEK: &str = "player.seek";
 pub(super) const RECORD: &str = "voice.record";
 pub(super) const STOP_RECORDING: &str = "voice.stop";
 pub(super) const VOICE: &str = "voice.recording";
+pub(super) const CONTROLS: &str = "window.controls";
 
 const ACTIONS: [&str; 6] = [POINT, PLAY, PAUSE, SEEK, RECORD, STOP_RECORDING];
 
@@ -44,7 +48,7 @@ pub(super) fn actions() -> Vec<Capability> {
     vec![
         action(
             POINT,
-            "Указывает человеку на клип, переход, маркер, ключ, слова, отрезок времени, часть клипа, таблицу или другое место: \
+            "Указывает человеку на клип, переход, маркер, ключ, слова, отрезок времени, часть клипа, таблицу, управление самого окна или другое место: \
              окно подсвечивает их и подписывает именем программы, а выбирает и открывает сам человек, кнопкой Show. Выбранного \
              и открытого не меняет. Подсветка живёт и после ухода программы.",
             input_schema::<PointAt>(),
@@ -69,6 +73,8 @@ pub(super) fn actions() -> Vec<Capability> {
                     language::KEY_NOT_FOUND,
                     language::RANGE_EMPTY,
                     language::VALUE_OUT_OF_RANGE,
+                    reasons::WINDOW_NO_CONTROL,
+                    reasons::ACTION_UNKNOWN,
                     reasons::SPEECH_NOT_HEARD,
                     reasons::SPEECH_NO_WORDS,
                 ],
@@ -158,7 +164,23 @@ pub(super) fn readings() -> Vec<Capability> {
             &[],
         )
     };
-    vec![state, voice]
+    let controls = Capability {
+        kind: CapabilityKind::Query,
+        output: output_schema::<FoundControls>(),
+        rights: vec![Right::ReadProject],
+        ..action(
+            CONTROLS,
+            "Где в окне делают это действие прямо сейчас: в какой панели и чем, а если управления не видно — почему и где оно бывает. Нужно, чтобы показать человеку дорогу, а не \
+             чтобы править: править просят самим действием. Ответ берут с экрана, поэтому ждёт он следующего кадра окна.",
+            input_schema::<FindControls>(),
+            &[&[
+                reasons::WINDOW_BUSY,
+                reasons::WINDOW_MOVED,
+                reasons::ACTION_UNKNOWN,
+            ]],
+        )
+    };
+    vec![state, voice, controls]
 }
 
 /// Общая причина отказа у всех одна: окно ещё не показало ни одного кадра.

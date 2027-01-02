@@ -48,7 +48,12 @@ pub(super) fn show(
     ui.spacing_mut().item_spacing.y = ROW_GAP;
     ui.add_space(ROW_GAP);
     deed::leading(ui, &["settings.set"], |ui| {
-        pause_row(ui, &mut rules, config);
+        let whom = [
+            "gaps.shorten_pauses",
+            "gaps.longer_than_ms",
+            "gaps.leave_ms",
+        ];
+        deed::about(ui, whom, |ui| pause_row(ui, &mut rules, config));
         let music = state.transcript.music;
         music::line_with_keep(ui, FIELD_HEIGHT, music, config, actions, |row| {
             row.spacing_mut().item_spacing.x = BUTTON_GAP;
@@ -56,7 +61,10 @@ pub(super) fn show(
                     It misses some and is sometimes wrong, so listen before you shorten.";
             let label = "Hesitations (experimental)";
             let position = Selection::of(rules.cuts_hums);
-            if music::labelled_switch(row, position, label, hint, config) {
+            let pressed = deed::about(row, ["gaps.cut_hesitations"], |row| {
+                music::labelled_switch(row, position, label, hint, config)
+            });
+            if pressed {
                 rules.cuts_hums = !rules.cuts_hums;
             }
         });

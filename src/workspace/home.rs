@@ -326,6 +326,16 @@ impl SettingsHome {
         self.settle(&mut known, now, cause, Origin::Here)
     }
 
+    /// Возвращает обычные значения от имени владельца: ему открыто и то, что от чужих программ закрыто.
+    pub fn reset_as_owner(&self, cause: Cause, settings: &[&'static Setting]) {
+        let usual = settings.iter().map(|own| (*own, own.usual().clone()));
+        let usual: Vec<_> = usual.collect();
+        // Отказать могут одному: программа уже заканчивает, и последние настройки записаны без этого.
+        if let Err(refused) = self.set(cause, None, Wanted::Reset, &usual) {
+            eprintln!("Настройки не вернулись к обычным: {refused:?}");
+        }
+    }
+
     /// Ставит названные значения разом. Проверил их и права на них тот, кто просит: здесь смотрят только, не менял ли названного
     /// кто-то после версии `expected`.
     pub(super) fn set(

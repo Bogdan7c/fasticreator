@@ -210,6 +210,7 @@ fn ground(
     let response = ui
         .interact(plot.area, id, Sense::click_and_drag())
         .leads_to(&["key.set"]);
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, "Keyframe graph"));
     let kind = state.timeline.keys.curve;
     let context = plot.context;
     let reach = context.config.layout.curves.reach;

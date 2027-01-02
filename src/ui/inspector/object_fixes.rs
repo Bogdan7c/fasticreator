@@ -83,9 +83,12 @@ pub(super) fn fix_rows(
                 usual,
                 fixing.scene.snap * 100.0,
             );
-            if let Some(percent) = deed::leading(ui, &["settings.set"], |ui| {
-                percent_row(ui, config, row, availability)
-            }) {
+            let wanted = deed::about(ui, ["object_masks.snapping"], |ui| {
+                deed::leading(ui, &["settings.set"], |ui| {
+                    percent_row(ui, config, row, availability)
+                })
+            });
+            if let Some(percent) = wanted {
                 edits.mask = Some(MaskRequest::SetEdgeSnapping(percent));
             }
         }
@@ -99,9 +102,12 @@ pub(super) fn fix_rows(
                 usual,
                 fixing.scene.reach * 200.0,
             );
-            if let Some(percent) = deed::leading(ui, &["settings.set"], |ui| {
-                percent_row(ui, config, row, availability)
-            }) {
+            let wanted = deed::about(ui, ["object_masks.brush"], |ui| {
+                deed::leading(ui, &["settings.set"], |ui| {
+                    percent_row(ui, config, row, availability)
+                })
+            });
+            if let Some(percent) = wanted {
                 edits.mask = Some(MaskRequest::SetFixBrush(percent));
             }
         }

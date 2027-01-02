@@ -1,0 +1,293 @@
+cache.clear	settings/storage
+cache.forget	status_bar
+cache.measure	settings/storage settings/connections settings/detail settings/diagnostics settings/general settings/noise_removal settings/object_masks settings/playback settings/proxies settings/render_cache settings/smooth_motion settings/timeline settings/tracking
+cache.prepare	inspector/video timeline
+captions.edit	inspector/video
+captions.export	library/captions
+captions.place	library/captions
+chart.add	library/graphics library/media
+chart.set	inspector/video
+clip.connect	library/captions library/graphics library/media library/text viewer
+clip.delete	timeline
+clip.freeze_frame	timeline
+clip.hold_in_place	inspector/video
+clip.insert	viewer
+clip.line_up	inspector/video
+clip.link	timeline
+clip.move	timeline
+clip.move_to_new_track	timeline
+clip.paste	timeline
+clip.paste_attributes	timeline
+clip.paste_effects	timeline
+clip.replace_look	viewer
+clip.set_blur	inspector/video
+clip.set_enabled	inspector/video timeline
+clip.set_ends	timeline
+clip.set_fades	inspector/video inspector/audio timeline
+clip.set_look	inspector/video inspector/audio timeline viewer
+clip.set_matte	inspector/video timeline
+clip.set_parent	inspector/video
+clip.set_pivot	inspector/video viewer
+clip.set_place_axes	inspector/video timeline viewer
+clip.set_reversed	inspector/video inspector/audio timeline
+clip.set_speed_rendering	inspector/video
+clip.set_speeds	inspector/video inspector/audio timeline
+clip.set_steadiness	inspector/video inspector/audio
+clip.set_voice_care	inspector/video inspector/audio
+clip.split	timeline
+clip.stand_beside	inspector/video
+clip.trim	timeline inspector/video
+clip.trim_to	timeline
+clip.unlink	timeline
+color.match	viewer
+copies.add	inspector/video
+copies.add_zone	inspector/video
+copies.remove	inspector/video
+copies.remove_zone	inspector/video timeline
+copies.set	inspector/video viewer
+copies.set_guide	inspector/video
+diagnostics.capture	settings/diagnostics
+diagnostics.save_report	settings/diagnostics
+drawing.import	library/media
+drawing.refresh	inspector/video
+effect.add	library/effects inspector/color library/audio library/color timeline viewer
+effect.add_layer	library/audio library/color library/effects
+effect.add_shared	inspector/color
+effect.check	library/effects
+effect.detach	inspector/color inspector/audio
+effect.move	inspector/color
+effect.remove	inspector/color inspector/audio timeline
+effect.remove_shared	inspector/color
+effect.rename	inspector/color inspector/audio
+effect.replace	inspector/video inspector/color inspector/audio library/color library/effects inspector
+effect.set	inspector/color inspector/audio viewer
+effect.set_code	inspector/video inspector/color inspector/audio library/color library/effects inspector
+effect.set_enabled	inspector/color inspector/audio
+effect.set_lut_input	inspector/color
+effect.share	inspector/color inspector/audio
+effect.update_everywhere	inspector/color
+effect_folder.add	inspector/color inspector/audio
+effect_folder.dissolve	inspector/color
+effect_folder.move	inspector/color
+effect_folder.remove	inspector/color
+effect_folder.rename	inspector/color
+effect_folder.set_enabled	inspector/color
+effect_folder.set_order	inspector/color
+export.retry	export
+export.video	export top_bar table
+format.add	viewer
+format.fit	inspector/video
+format.forget	inspector/video inspector
+format.remove	viewer
+format.rename	viewer
+format.set_zone	viewer
+graphic.break_apart	inspector/video timeline
+graphic.fold	inspector/video timeline
+graphic.make_independent	inspector/video timeline
+graphic.place_rows	table
+graphic.remove	library/media timeline
+graphic.rename	inspector/video
+graphic.repaint	inspector/video
+graphic.reset_paint	inspector/video
+graphic.set_ends	timeline
+graphic.set_followed	inspector/video
+group.make	inspector/video timeline
+group.release	inspector/video timeline
+group.set_folded	timeline
+history.revert	settings/connections
+instrument.place	library/audio
+instrument.play_hits	inspector/audio
+instrument.play_notes	inspector/audio
+instrument.rename	inspector/audio
+instrument.set	inspector/audio
+instrument.set_repeats	inspector/audio
+instrument.set_sound	inspector/audio
+job.cancel	inspector/video timeline settings/tracking status_bar
+key.delete	inspector/video inspector/color inspector/audio timeline viewer
+key.move	timeline
+key.repeat	inspector/video timeline viewer
+key.set	inspector/video inspector/color inspector/audio timeline viewer
+key.set_easing	inspector/video timeline viewer
+knob.bake	inspector/video inspector/color
+knob.lead	inspector/video inspector/color inspector/audio
+knob.record	inspector/video inspector/audio
+knob.stop	inspector/video inspector/audio timeline viewer
+look.add	viewer
+look.forget	inspector
+look.remove	viewer
+look.rename	viewer
+marker.add	timeline
+marker.delete	timeline
+marker.move	timeline
+marker.rename	timeline
+mask.add	inspector/video inspector/color viewer
+mask.edit_points	timeline viewer
+mask.follow	inspector/video
+mask.looks_right	inspector/video
+mask.remove	inspector/video inspector/color timeline viewer
+mask.reshape	viewer
+mask.set	inspector/video inspector/color viewer
+mask.set_settings	inspector/video inspector/color
+mask.show_object	inspector/video inspector/color
+masks.cut_out	inspector/video
+masks.pick	viewer
+material.place	library/media library/audio
+media.fix_speech	library/captions
+media.import	library/audio library/graphics library/media
+media.remove	library/media library/audio timeline
+media.set_color	inspector/color library/media
+media.source.relink	library/media
+models.fetch	inspector/video library/captions settings/tracking
+motion.add	inspector/video library/effects
+motion.change	inspector/video
+motion.remove	inspector/video inspector/audio
+motion.set_enabled	inspector/video
+motion.stretch	timeline
+music.set_key	timeline
+music.set_meter	timeline
+music.set_tempo	timeline
+outside.reset	inspector/video
+outside.reset_all	inspector/video
+outside.set	inspector/video
+outside_list.hide	inspector/video inspector
+outside_list.rename	inspector
+outside_list.show	inspector/video
+particles.add_force	inspector/video
+particles.remove_force	inspector/video timeline
+particles.set	inspector/video viewer
+particles.set_meeting	inspector/video
+particles.use_clip	inspector/video
+particles.use_media	inspector/video
+path.bend	inspector/video timeline viewer
+path.even_out	inspector/video timeline viewer
+path.mark	viewer
+path.pull	viewer
+path.set_point	inspector/video viewer
+path.shift	viewer
+pattern.edit_notes	timeline
+pattern.rename	timeline
+pattern.set_length	timeline
+physics.add	inspector/video
+physics.fasten	inspector/video
+physics.forget	inspector/video
+physics.grip	inspector/video viewer
+physics.keep	inspector/video
+physics.move	inspector/video
+physics.remove	inspector/video
+physics.return_from_keys	inspector/video
+physics.set	inspector/video viewer
+physics.set_force	inspector/video
+physics.set_joint	inspector/video
+physics.set_matter	inspector/video
+physics.set_matter_object	inspector/video
+physics.set_release	inspector/video
+physics.set_sound	inspector/video
+physics.toggle_name	inspector/video viewer
+physics.turn_into_keys	inspector/video
+pin.add	viewer
+pin.clear	inspector/video
+pin.remove	inspector/video timeline
+pin.set	inspector/video viewer
+plate.wrap	inspector/video
+player.pause	viewer library/captions
+player.play	viewer inspector/video library/captions timeline
+player.seek	viewer inspector/video library/captions timeline variant_changes
+project.new	top_bar
+project.open	top_bar
+project.save	top_bar question
+project.save_as	top_bar question
+project.set	timeline viewer project_settings top_bar
+proxy.try	settings/proxies
+settings.reset	settings/general settings/detail settings/noise_removal settings/object_masks settings/playback settings/proxies settings/render_cache settings/smooth_motion settings/timeline settings/tracking
+settings.set	settings/general inspector/video library/captions library/color library/effects library/media timeline viewer settings/detail settings/noise_removal settings/object_masks settings/playback settings/proxies settings/render_cache settings/smooth_motion settings/storage settings/timeline settings/tracking top_bar
+shape.become	inspector/video
+shape.reset	inspector/video
+shape.set	inspector/video timeline viewer
+shape.set_frame	viewer
+shelf.export	inspector/video inspector/color inspector/audio library/color library/effects inspector
+shelf.import	inspector/video
+shelf.put	inspector/video inspector/color inspector/audio library/color library/effects timeline viewer inspector
+shelf.remove	inspector/video library/graphics
+shelf.rename	library/graphics library/effects
+sound.balance	timeline
+speech.stop	library/captions
+speech.transcribe	library/captions
+stabilize.study	inspector/video
+table.add_column	table
+table.import	library/media
+table.insert_row	table
+table.paste_cells	table
+table.refresh	library/media table
+table.remove	library/media timeline
+table.remove_column	table
+table.remove_row	table
+table.rename	table
+table.rename_column	table
+table.replace_cells	table
+table.set_decimal_mark	table
+table.set_file	table
+table.write_cell	table
+template.accept	library/graphics
+template.mark	inspector/video
+timeline.fine_trim	timeline
+timeline.remove_ranges	library/captions timeline
+timeline.restore_cuts	library/captions
+title.align	inspector/video
+title.count_from	inspector/video
+title.dress	inspector/video
+title.hold_at	inspector/video
+title.put_behind	inspector/video
+title.replace_text	viewer inspector/video
+title.reset_part	inspector/video
+title.set	inspector/video viewer
+title.set_color	inspector/video
+title.set_font	inspector/video
+title.set_layer_enabled	inspector/video
+title.set_overflow	inspector/video viewer
+title.set_part_color	inspector/video
+title.set_part_font	inspector/video
+title.set_part_size	inspector/video
+title.set_plate	inspector/video
+title.set_spoken	inspector/video
+title.write	inspector/video
+track.add_effect	timeline
+track.clear_spot	timeline
+track.close_gap	timeline
+track.remove_effect	timeline
+track.replace_effect	timeline
+track.set_balance	timeline
+track.set_ducking	timeline
+track.set_effect_enabled	timeline
+track.set_locked	timeline
+track.set_muted	timeline
+track.set_role	timeline
+track.set_solo	timeline
+track.set_visible	timeline
+track.set_volume	timeline
+tracking.attach	viewer
+tracking.edit_surface	viewer
+tracking.follow	inspector/video
+tracking.hold_line_end	inspector/video
+tracking.lay	inspector/video
+tracking.looks_right	inspector/video
+tracking.mend	viewer
+tracking.object.repair	inspector/video viewer
+tracking.object.search	inspector/video viewer
+tracking.object.track_again	inspector/video
+tracking.remove	inspector/video timeline
+tracking.rename	inspector/video
+transition.add	library/effects
+transition.remove	inspector/video timeline inspector
+transition.set_duration	inspector/video timeline inspector
+transition.set_kind	inspector/video inspector
+variant.accept	variant_changes top_bar
+variant.choose	top_bar question
+variant.make	top_bar question
+variant.remove	top_bar question
+variant.rename	top_bar question
+voice.add_take	viewer
+voice.discard	question
+voice.find_unfinished	question
+voice.record	viewer
+voice.restore	question
+voice.stop	viewer

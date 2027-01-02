@@ -33,6 +33,7 @@ pub(super) fn bar<'a>(
             key: Some(look.id()),
             name: look.name().to_owned(),
             is_own: true,
+            address: Some(format!("look:{}/{}", compound.value(), look.id())),
         })
         .collect();
     let first = entry.looks().first().map(Look::id);
@@ -55,6 +56,7 @@ pub(super) fn bar<'a>(
         },
         chips,
         current,
+        whose: Some(protocol::ObjectId::Compound(compound.value()).to_string()),
     })
 }
 

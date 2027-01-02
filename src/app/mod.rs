@@ -26,6 +26,7 @@ mod variant_desk;
 mod variant_reading;
 
 use crate::library::CreativeEntry;
+use crate::widgets::deed;
 use egui::{Key, Modifiers, ViewportCommand};
 
 use crate::black_box::BlackBox;
@@ -396,6 +397,7 @@ pub struct EditorApp {
     /// Просьбы владельца о списке программ, которые ещё пишутся.
     door_asked: std::collections::VecDeque<crate::session::door::Pending>,
     errands: Arc<Errands>,
+    controls: window_desk::ControlDesk,
     /// Что окно рассказывает о себе чужим программам.
     window_teller: window_desk::WindowTeller,
     is_put_away: bool,
@@ -750,6 +752,7 @@ impl EditorApp {
             door,
             door_asked: Default::default(),
             errands,
+            controls: window_desk::ControlDesk::default(),
             window_teller,
             screen_teller,
             keeper: None,
@@ -1265,6 +1268,7 @@ impl EditorApp {
         self.show_door_question(ui);
         self.show_variant_questions(ui);
         self.show_drop_hint(ui);
+        self.show_asked_controls(ui.ctx());
         // Правки панелей уже в документе: видно, куда увела ручку рука.
         self.follow_recording(ui.ctx());
         // После панелей закрываем жест, который никто не подтвердил: объект мог исчезнуть из кадра.
@@ -1377,7 +1381,10 @@ impl EditorApp {
 
     fn show_project_settings(&mut self, ui: &mut egui::Ui) {
         let window = &mut self.project_settings;
-        if let Some(edits) = project_settings::show(ui, window, &self.config) {
+        let edits = deed::in_panel(ui, ("project_settings", None), |ui| {
+            project_settings::show(ui, window, &self.config)
+        });
+        if let Some(edits) = edits {
             self.apply_command(EditorCommand::EditProjectSettings { edits });
         }
     }

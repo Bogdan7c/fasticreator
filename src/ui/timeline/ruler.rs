@@ -15,7 +15,7 @@
 // Импортируем прямоугольник, живописец, отклик и текст: линейка только рисует и слушает ввод.
 use crate::widgets::clicks::Clicks as _;
 use crate::widgets::deed::LeadsTo as _;
-use egui::{Align2, FontId, Painter, Pos2, Rect, Sense, Stroke, Ui};
+use egui::{Align2, FontId, Painter, Pos2, Rect, Sense, Stroke, Ui, WidgetInfo, WidgetType};
 
 // Импортируем конфиг: цвета делений и маркеров берутся из него.
 use super::pointing_marks;
@@ -128,6 +128,7 @@ pub fn show(
         // Перетаскивание даёт скраббинг и перетаскивание маркера.
         Sense::click_and_drag(),
     );
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, "Time ruler"));
     // Без маркеров линейка только ведёт просмотр: правки за ней нет.
     let response = response.leads_to(if markers.is_empty() {
         &["player.seek"]

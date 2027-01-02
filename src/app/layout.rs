@@ -8,6 +8,7 @@
 //! полоса, место инспектора, таймлайн, библиотека, содержимое инспектора и центральное превью.
 
 // Импортируем панели egui.
+use crate::widgets::deed;
 use egui::{Panel, Ui};
 
 // Импортируем панели окна: каждая рисует свою зону.
@@ -85,14 +86,16 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
                 variants: app.controller.variants(),
             };
             // Шапка возвращает действия: меню файла, меню компоновки и кнопки окна.
-            top_bar::show(
-                ui,
-                &mut app.state,
-                &app.config,
-                app.workspace.settings(),
-                app.workspace.memory(),
-                file,
-            )
+            deed::in_panel(ui, ("top_bar", None), |ui| {
+                top_bar::show(
+                    ui,
+                    &mut app.state,
+                    &app.config,
+                    app.workspace.settings(),
+                    app.workspace.memory(),
+                    file,
+                )
+            })
         })
         // Забираем действия, которые собрала шапка.
         .inner;
@@ -109,10 +112,13 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
             // Статус читает документ: у панели нет права менять его.
             let document = app.controller.document();
             let waits_for = app.show_waits_for(ui.ctx());
-            match status_bar::show(ui, &app.state, &app.config, document, waits_for) {
+            let wish = deed::in_panel(ui, ("status_bar", None), |ui| {
+                status_bar::show(ui, &app.state, &app.config, document, waits_for)
+            });
+            match wish {
                 Some(StatusWish::ProjectSettings) => app.open_project_settings(),
                 Some(StatusWish::Diagnostics) => app.open_diagnostics(),
-                Some(StatusWish::Note(wish)) => app.follow_note_wish(wish),
+                Some(StatusWish::Note(wish)) => app.follow_note_wish(wish, ui.ctx()),
                 Some(StatusWish::StopWork(number)) => app.stop_awaited(number),
                 Some(StatusWish::Exports) => app.open_export(),
                 Some(StatusWish::Offer) => app.take_notice_offer(),
@@ -143,7 +149,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
             // Разделитель резервирует лишнюю полоску в отступе: зазор у нас уже задан токенами.
             .show_separator_line(false)
             .show(ui, |ui| {
-                if app.show_open_table(ui) {
+                if deed::in_panel(ui, ("table", None), |ui| app.show_open_table(ui)) {
                     ui.take_available_space();
                     return Vec::new();
                 }
@@ -165,20 +171,18 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
                     missing: app.save.unresolved_sources(),
                     automation: app.sound.automation(),
                 };
-                let actions = timeline::show(
-                    ui,
-                    &mut app.state,
-                    &app.config,
-                    &app.controller.known(),
-                    timeline::TimelineInputs {
-                        history,
-                        document_gesture,
-                        before_drag: app.controller.document_before_preview(),
-                        trail: app.controller.view().trail(),
-                        options,
-                        visuals: &visuals,
-                    },
-                );
+                let inputs = timeline::TimelineInputs {
+                    history,
+                    document_gesture,
+                    before_drag: app.controller.document_before_preview(),
+                    trail: app.controller.view().trail(),
+                    options,
+                    visuals: &visuals,
+                };
+                let known = app.controller.known();
+                let actions = deed::in_panel(ui, ("timeline", None), |ui| {
+                    timeline::show(ui, &mut app.state, &app.config, &known, inputs)
+                });
                 // Панель забирает отведённое ей место: иначе egui измерил бы её по содержимому,
                 // и таймлайн оказался бы короче, а остаток места ушёл бы центру.
                 ui.take_available_space();
@@ -208,7 +212,9 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
             .show_separator_line(false)
             .show(ui, |ui| {
                 contained(ui, "scopes", |ui| {
-                    scopes::show(ui, scopes, &mut app.state.scopes, &app.config)
+                    deed::in_panel(ui, ("scopes", None), |ui| {
+                        scopes::show(ui, scopes, &mut app.state.scopes, &app.config)
+                    })
                 })
             })
             .inner;
@@ -256,7 +262,10 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
             .show(ui, |ui| {
                 // Панель читает документ и возвращает намерения и видимую часть: менять документ она не может.
                 contained(ui, "library", |ui| {
-                    left_library::show(ui, state, config, controller.document(), inputs)
+                    let tab = state.library.tab.label();
+                    deed::in_panel(ui, ("library", Some(tab)), |ui| {
+                        left_library::show(ui, state, config, controller.document(), inputs)
+                    })
                 })
             })
             // Итог панели.
@@ -306,15 +315,10 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
                 quality: controller.view().preview_quality(),
             };
             // Выделение остаётся входом inspector и overlays, но не изображения preview.
-            preview::show(
-                ui,
-                state,
-                config,
-                settings,
-                &controller.known(),
-                duration,
-                surface,
-            )
+            let known = controller.known();
+            deed::in_panel(ui, ("viewer", None), |ui| {
+                preview::show(ui, state, config, settings, &known, duration, surface)
+            })
         })
         // Поверхность превью нужна для скругления углов, поэтому берём и ответ панели целиком.
         ;

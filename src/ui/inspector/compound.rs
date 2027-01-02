@@ -8,7 +8,7 @@ use crate::model::ids::CompoundId;
 use crate::model::project::{Clip, Project};
 use crate::ui::editor_request::EditorActionRequest;
 use crate::widgets::control::Availability;
-use crate::widgets::deed::LeadsTo as _;
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::widgets::spoken;
 use egui::{Align, Button, Key, TextEdit, Ui, Vec2};
 
@@ -30,7 +30,8 @@ pub(super) fn show(
         ("Compound clip", "Open")
     };
     section_header(ui, config, title, None, availability);
-    name_row(ui, config, id, document, edits);
+    let whom = [protocol::ObjectId::Compound(id.value())];
+    deed::about(ui, whom, |ui| name_row(ui, config, id, document, edits));
     let shared = selection
         .clips()
         .any(|clip| document.shares_compound(clip.id()));

@@ -1,0 +1,19 @@
+Button «Clear. Nothing to clear» [cache.clear]	кеш обхода пуст; app::settings_desk::tests::the_storage_page_shows_and_clears_what_is_on_disk
+Button «Keep the last minute. Nothing is being recorded» []	чёрный ящик в обходе выключен
+Button «Make # clips. *» [graphic.place_rows]	сначала ручке выбирают колонку; app::row_tests::one_click_makes_a_clip_of_every_row
+Button «Make # videos…. *» [export.video]	сначала ручке выбирают колонку; то же, что для клипов, а сам заказ проверяет app::row_tests::videos_go_through_the_export_window_with_their_names
+Button «Measure again. Already measuring» [cache.measure]	видеокарты в обходе нет, и измерение не кончается
+Button «Previous row. There are no more rows» []	показана первая строка: дальше ходят кнопкой «Next row»
+Button «Rename» [variant.rename]	закрыта списком отличий; app::variant_panel_tests::a_branch_is_renamed_and_removed_from_the_menu
+Button «Reset Rotation. A formula sets this control. Click the chain to change it.» [*]	поворотом правит формула: своё значение не трогают, и так и задумано
+Button «Reset recording settings. Everything here is as it came» []	всё и так стоит как было
+Button «Save. Type a name first.» [shelf.put]	имя ещё не набрано: с именем кнопку нажимают проверки полок
+Button «Take changes. There is nothing to take.» [variant.accept]	ветки не разошлись: принимать нечего
+Button «Take changes. Tick what to take first.» [variant.accept]	не отмечено ничего: с отметкой кнопка нажата в состоянии «работу версии принимают»
+Button «Take it apart now. Nothing is being recorded» [diagnostics.capture]	чёрный ящик в обходе выключен
+Button «Turn into keyframes. The fall is still being computed» [physics.turn_into_keys]	падение считает видеокарта, а в обходе её нет
+CheckBox «Follow position» [tracking.follow]	предмет поверхностью: место, размер и поворот титр берёт все вместе
+CheckBox «Follow rotation» [tracking.follow]	предмет поверхностью: место, размер и поворот титр берёт все вместе
+CheckBox «Follow size» [tracking.follow]	предмет поверхностью: место, размер и поворот титр берёт все вместе
+ComboBox «Applies to» [effect.add effect.add_shared]	правка цвета есть только у одного выделенного клипа: делить её не с кем
+SpinButton «Rotation. A formula sets this control. Click the chain to change it.: #°» [*]	поворотом правит формула: своё значение не трогают, и так и задумано

@@ -4,7 +4,7 @@ use super::{
     rows::{hint, row, wide},
 };
 use crate::preferences::touched::Touched;
-use crate::widgets::deed::LeadsTo as _;
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::{
     config::AppConfig,
     engine::format_trials::{FormatTrials, Verdict},
@@ -73,7 +73,9 @@ pub(super) fn show(
         "Used for new frames. What is already made stays as it is.",
     );
     heading(ui, config, (view.formats, view.measuring), actions);
-    table(ui, config, view.formats, &mut wanted);
+    deed::about(ui, ["render_cache.video"], |ui| {
+        table(ui, config, view.formats, &mut wanted)
+    });
     ui.add_space(6.0);
     ui.colored_label(theme.text_secondary, good_for(style.format));
     let touched = Touched::between(current, wanted);

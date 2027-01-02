@@ -1,4 +1,6 @@
 //! Фигуры глазами человека: рисование мышью, ручки в кадре, направляющие и инспектор.
+mod rope;
+
 use super::editing_tests::{PRIMARY, Window};
 use super::effect_list_tests::double_click;
 use super::mask_tests::drag;
@@ -57,7 +59,8 @@ fn on_screen(window: &Window, x: f32, y: f32) -> Pos2 {
     stage.center() + Vec2::new(x, y) * points(window)
 }
 
-fn points(window: &Window) -> f32 {
+/// Сколько точек экрана в одной точке проекта.
+pub(in crate::app) fn points(window: &Window) -> f32 {
     let stage = ["Draw a shape", "Project frame"];
     let stage = stage
         .into_iter()

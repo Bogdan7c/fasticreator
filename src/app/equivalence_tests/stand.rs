@@ -350,6 +350,15 @@ impl Stage {
         }
     }
 
+    /// Окно, в котором работают рукой или программой.
+    pub(super) fn window(&mut self) -> &mut Window {
+        match &mut self.actor {
+            Actor::Hand(window) => window,
+            Actor::Program(bench, _) => &mut bench.window,
+            Actor::Service(..) | Actor::Kernel { .. } => panic!("окна у них нет"),
+        }
+    }
+
     /// Одна отмена тем же способом, каким делали.
     pub(super) fn undo(&mut self, variant: VariantId) {
         match &mut self.actor {
@@ -370,6 +379,17 @@ impl Stage {
             panic!("так просят только голое ядро");
         };
         driver.edit(VariantId::MAIN, &[(op, input)]).err()
+    }
+
+    /// Одно действие программы в окне. Отдаёт причину отказа.
+    pub(super) fn acts(&mut self, name: &'static str, input: Value) -> Option<String> {
+        let Actor::Program(bench, client) = &mut self.actor else {
+            panic!("действует программа в окне");
+        };
+        let client: &Client = client;
+        bench
+            .while_it_lives(|| (&mut &*client).act(name, input))
+            .err()
     }
 
     pub(super) fn variants(&mut self) -> Vec<protocol::Variant> {

@@ -39,7 +39,7 @@ use crate::ui::notices;
 use crate::widgets::chrome::SliderTrack;
 use crate::widgets::chrome::toggle_switch_with;
 use crate::widgets::control::{Availability, Selection};
-use crate::widgets::deed;
+use crate::widgets::deed::{self, Onward};
 use crate::widgets::icons::IconKind;
 use crate::widgets::menu::{MENU_WIDTH, menu_row};
 use crate::widgets::segmented::{self, segmented};
@@ -257,6 +257,7 @@ fn show_masks(
         if is_open {
             edits.in_sight.push(LastChoice::Mask(mask.id()));
         }
+        let onward = Onward::from_here(ui);
         let shown = ui.push_id(("mask", mask.id().value()), |ui| {
             mask_header(ui, config, clip, mask, is_open, availability, edits);
             former_mask(ui, config, panel.tracks, (clip, mask), availability, edits);
@@ -323,6 +324,7 @@ fn show_masks(
                 ui.add_space(6.0);
             }
         });
+        onward.belongs_to(ui, [protocol::ObjectId::Mask(mask.id().value())]);
         if is_open && just_opened(ui, mask.id()) {
             shown.response.scroll_to_me(None);
         }
@@ -337,7 +339,10 @@ pub(super) fn object_networks(
     edits: &mut Edits,
 ) {
     let offer = notices::object_model_offer;
-    match network_rows(ui, config, network, offer) {
+    let asked = deed::about(ui, ["object_masks"], |ui| {
+        network_rows(ui, config, network, offer)
+    });
+    match asked {
         Some(NetworkAnswer::Fetch) => edits.mask = Some(MaskRequest::FetchNetworks),
         Some(NetworkAnswer::Stop) => edits.mask = Some(MaskRequest::StopFetching),
         None => {}

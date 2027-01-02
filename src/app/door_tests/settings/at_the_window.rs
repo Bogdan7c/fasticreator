@@ -109,10 +109,9 @@ fn a_window_that_stays_takes_changes_again() {
     bench.saves_as(&helper, "Film.fcreator");
     bench.window.app().request_close();
     mark_by_hand(bench.window.app(), 1.0);
-    bench.window.harness.step();
-    assert_eq!(bench.window.app().close, CloseState::Open);
+    bench.waits_for_the_question();
     let app = bench.window.app();
-    assert_eq!(app.save.question(), Some(PendingIntent::CloseWindow));
+    assert_eq!(app.close, CloseState::Open);
     answer(app, UnsavedChoice::Cancel);
     bench.window.settle();
     set(&helper, json!({ "noise.strength": 50 })).unwrap();

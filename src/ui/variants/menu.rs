@@ -1,7 +1,7 @@
 //! Кнопка с именем показанной ветки и список веток под ней.
 //!
 //! Пока ветка одна, здесь нет ничего: первую заводят из меню File.
-use super::{VariantWish, name_of};
+use super::{VariantWish, address_of, name_of};
 use crate::widgets::deed::{self, LeadsTo as _};
 use crate::{
     config::AppConfig,
@@ -63,9 +63,11 @@ pub fn show(
         list.show(ui, |ui| {
             for (variant, depth) in as_tree(variants) {
                 ui.push_id(variant.id.0, |ui| {
-                    wish = wish
-                        .take()
-                        .or(entry(ui, config, (variants, variant, depth), view));
+                    let whom = [address_of(variant.id)];
+                    let asked = deed::about(ui, whom, |ui| {
+                        entry(ui, config, (variants, variant, depth), view)
+                    });
+                    wish = wish.take().or(asked);
                 });
             }
         });

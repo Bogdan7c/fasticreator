@@ -11,7 +11,7 @@ use super::super::{
     },
     selection_view::{InspectorSelection, PropertyValue},
 };
-use crate::widgets::deed;
+use crate::widgets::deed::{self, Onward};
 use crate::{
     config::AppConfig,
     editor::EditorCommand,
@@ -21,7 +21,7 @@ use crate::{
         project::Clip,
         text::{
             Overflow, PART_SIZE_LIMITS, PartStyle, TextAlignment, TextColor, TextEdit, TextInk,
-            TextParameter, TextRange, TextStyle,
+            TextLayer, TextParameter, TextRange, TextStyle,
         },
     },
     widgets::{
@@ -204,6 +204,7 @@ impl TitleRows<'_, '_> {
         let shown = self.selection.title_style(|style| style.look.ink(ink));
         let color = shown.single().copied().unwrap_or(TextColor::WHITE);
         let usual = self.usual.look.ink(ink);
+        let onward = Onward::from_here(ui);
         let (mut picked, slot) = deed::leading(ui, self.led(&["title.set_color"]), |ui| {
             self.color_row(ui, label, color)
         });
@@ -214,6 +215,7 @@ impl TitleRows<'_, '_> {
         {
             picked = Some(usual);
         }
+        onward.belongs_to(ui, [word_of(ink)]);
         if let Some(color) = picked {
             self.apply(TextEdit::Ink { ink, color });
         }
@@ -351,4 +353,19 @@ pub(super) fn text_color_button(
     let picked = color_button(ui, label, shown, Alpha::OnlyBlend, availability, drag)?;
     let [red, green, blue, alpha] = picked.to_srgba_unmultiplied();
     Some(TextColor::rgba(red, green, blue, alpha))
+}
+
+/// Как краску зовёт язык: у слоёв и у самих букв подпись одна — «Color».
+const fn word_of(ink: TextInk) -> &'static str {
+    match ink {
+        TextInk::Fill => "fill",
+        TextInk::Layer(layer) => match layer {
+            TextLayer::Gradient => "gradient",
+            TextLayer::Outline => "outline",
+            TextLayer::Glow => "glow",
+            TextLayer::Shadow => "shadow",
+            TextLayer::Plate => "plate",
+            TextLayer::Spoken => "spoken",
+        },
+    }
 }

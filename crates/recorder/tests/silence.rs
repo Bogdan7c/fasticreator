@@ -63,6 +63,9 @@ fn the_rate_falls_to_nothing_in_silence() {
         write_steps(&writer, 0..50);
         stand.flight.status().cost.records_per_second > 0
     });
+    // Всплеск посреди следующего измерения, а за ним тишина: на всю её длину его не делят.
+    std::thread::sleep(Duration::from_millis(300));
+    write_steps(&writer, 0..5_000);
     wait_until("тишины", || {
         stand.flight.status().cost.records_per_second == 0
     });

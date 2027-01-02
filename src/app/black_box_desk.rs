@@ -161,10 +161,11 @@ impl EditorApp {
 
     /// Снимает кадр изнутри по просьбе человека. Захват от этого не остаётся включённым.
     fn capture_now(&mut self) {
-        #[cfg(test)]
-        super::reached::note("diagnostics.capture");
         let captures = self.black_box.captures();
-        if let Err(refusal) = captures.ask(&CaptureWish::default()) {
+        let asked = captures.ask(&CaptureWish::default());
+        #[cfg(test)]
+        super::reached::note_about("diagnostics.capture", [], super::reached::End::of(&asked));
+        if let Err(refusal) = asked {
             self.state.notify(words::pin_refusal(refusal));
         }
     }

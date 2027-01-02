@@ -100,6 +100,7 @@ const DECLARED: &[(&str, &[Right])] = &[
     ("shelf.list", &[Right::ReadContent]),
     ("shelf.get", &[Right::ReadContent]),
     ("window.state", &[Right::ReadProject]),
+    ("window.controls", &[Right::ReadProject]),
     ("preview.shown", &[Right::ReadProject]),
     ("player.levels", &[Right::ReadSound]),
     ("window.notice", &[Right::ReadProject]),

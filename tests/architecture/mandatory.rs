@@ -46,6 +46,11 @@ const fn meddling(text: &'static str) -> Required {
     guard("src/session/works/tests/meddling.rs", text)
 }
 
+/// Обход управлений окна: каждое нажатие сверяют с адресом, числом и исходом.
+const fn walk(text: &'static str) -> Required {
+    guard("src/app/equivalence_tests/controls/rules.rs", text)
+}
+
 const fn fallen(text: &'static str) -> Required {
     guard("src/session/works/tests/meddling/fallen.rs", text)
 }
@@ -87,6 +92,17 @@ const REQUIRED: &[Required] = &[
     ),
     guard("src/app/equivalence_tests/mod.rs", "mod compare_tests;"),
     guard("src/app/equivalence_tests/mod.rs", "mod process;"),
+    guard(
+        "src/app/equivalence_tests/controls/mod.rs",
+        "fn the_walk_keeps_every_rule()",
+    ),
+    walk("fn a_control_proves_itself()"),
+    walk("fn the_second_of_the_same_is_no_worse()"),
+    walk("fn a_press_is_done_once()"),
+    walk("fn a_press_is_about_what_the_control_stands_on()"),
+    walk("fn a_refusal_is_told()"),
+    walk("fn the_walk_falls_nowhere()"),
+    walk("fn the_same_button_of_another_track_takes_its_own()"),
     // Мир меняется посреди работы каждой службы реестра.
     meddling("fn every_service_says_how_a_hand_decides_the_same()"),
     meddling("fn a_newer_edit_of_the_same_thing_wins()"),

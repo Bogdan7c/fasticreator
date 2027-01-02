@@ -24,7 +24,7 @@ use crate::widgets::chrome::{
     IconButtonSpec, SliderTrack, icon_button_with, report_button_accessibility, toggle_switch_with,
 };
 use crate::widgets::control::{Availability, Selection};
-use crate::widgets::deed;
+use crate::widgets::deed::{self, LeadsTo as _, Onward};
 use crate::widgets::icons::IconKind;
 use crate::widgets::menu::menu_marked_row;
 use crate::widgets::number_field::{NumberEdit, NumberField, NumberSpec, NumberValue};
@@ -205,6 +205,7 @@ pub(super) fn group_header(
     let action = if is_folded { "Show" } else { "Hide" };
     let label = format!("{action} {title} settings");
     report_button_accessibility(&response, Availability::enabled(), &label);
+    let _ = response.stays_here();
     !is_folded
 }
 
@@ -233,6 +234,7 @@ pub(super) fn show_knob(ui: &mut Ui, panel: &KnobPanel<'_>, knob: &Knob, edits: 
     };
     let panel = &own;
     let top_left = ui.cursor().min;
+    let onward = Onward::from_here(ui);
     // Имена ручек могут совпасть, постоянные имена — нет.
     let shown = ui.push_id(key.as_str(), |ui| match (knob.kind(), value) {
         (KnobKind::Number(number), KnobValue::Number(value)) => {
@@ -307,6 +309,8 @@ pub(super) fn show_knob(ui: &mut Ui, panel: &KnobPanel<'_>, knob: &Knob, edits: 
             edits,
         );
     }
+    // Подписи двух ручек бывают одинаковы, а постоянное имя у каждой своё.
+    onward.belongs_to(ui, [key.as_str()]);
 }
 
 /// Ведёт ли ручку другая: тогда место перед названием занимает цепочка.

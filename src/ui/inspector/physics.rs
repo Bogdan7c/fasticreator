@@ -142,7 +142,8 @@ pub(super) fn show_card(
     let size = Vec2::new(ui.available_width(), TALL_ROW_HEIGHT);
     ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |row| {
         let hint = if is_open { "Close" } else { "Tune the physics" };
-        let title = row.selectable_label(is_open, name).on_hover_text(hint);
+        let title = row.selectable_label(is_open, name).stays_here();
+        let title = title.on_hover_text(hint);
         if title.clicked() {
             is_open = !is_open;
             row.data_mut(|kept| kept.insert_temp(open, is_open));
@@ -168,7 +169,7 @@ pub(super) fn show_card(
         return;
     }
     if physics.on_keys().is_some() {
-        on_keys_rows(ui, config, clip, availability, edits);
+        on_keys_rows(ui, config, selection, availability, edits);
         return;
     }
     let mut chosen = role;
@@ -333,7 +334,8 @@ pub(super) fn meeting_rows(
         ui.push_id(("met", other.id()), |ui| {
             let is_named = physics.named().contains(&other.id());
             let row = menu_marked_row(ui, other.title(), is_named, config)
-                .leads_to(&["physics.toggle_name"]);
+                .leads_to(&["physics.toggle_name"])
+                .about([protocol::ObjectId::Clip(other.id().value())]);
             if row.clicked() && availability.is_enabled() {
                 edits.commands.push(toggle(clip, other));
             }
@@ -386,11 +388,11 @@ fn keys_button(
     }
 }
 
-/// Карточка клипа, падение которого уже лежит на ключах.
+/// Карточка клипа, падение которого уже лежит на ключах. Возвращают к физике всех выделенных, у кого оно там лежит.
 fn on_keys_rows(
     ui: &mut Ui,
     config: &AppConfig,
-    clip: &Clip,
+    selection: &InspectorSelection<'_>,
     availability: Availability,
     edits: &mut Edits,
 ) {
@@ -406,10 +408,12 @@ fn on_keys_rows(
     })
     .clicked()
     {
-        edits.commands.push(EditorCommand::EditPhysics {
-            clip: clip.id(),
-            edit: PhysicsEdit::BackToPhysics,
+        let is_on_keys = |clip: &&Clip| clip.physics().is_some_and(|own| own.on_keys().is_some());
+        let commands = selection.clips().filter(is_on_keys).map(|clip| {
+            let (clip, edit) = (clip.id(), PhysicsEdit::BackToPhysics);
+            EditorCommand::EditPhysics { clip, edit }
         });
+        edits.commands.extend(pack_commands(commands.collect()));
     }
     ui.add_space(6.0);
 }

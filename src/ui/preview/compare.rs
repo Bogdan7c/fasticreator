@@ -1,5 +1,6 @@
 //! Шторка сравнения: слева образец или кадр до правки, справа — этот кадр.
 use crate::widgets::clicks::Clicks as _;
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::{
     config::AppConfig,
     state::compare::{Against, CompareView, CompareWish, CompareWork},
@@ -151,15 +152,17 @@ fn choose_other(label: &Response, view: &mut CompareView, config: &AppConfig) {
 
 /// Главная кнопка внизу кадра: сначала взять образец, потом подогнать под него.
 fn sample_button(ui: &mut Ui, seen: Rect, view: &mut CompareView, config: &AppConfig) {
-    let (text, hint, wish) = if view.is_against_sample() {
+    let (text, names, hint, wish): (_, &[&str], _, _) = if view.is_against_sample() {
         (
             "Match color",
+            &["color.match"],
             "Add a correction that makes this shot look like the sample",
             CompareWish::Match,
         )
     } else if view.shown.sample.is_none() {
         (
             "Use as sample",
+            &[],
             "Remember this frame, then go to another shot and match its color",
             CompareWish::TakeSample,
         )
@@ -192,6 +195,8 @@ fn sample_button(ui: &mut Ui, seen: Rect, view: &mut CompareView, config: &AppCo
         config,
     )
     .on_hover_text(hint)
+    .leads_to(names)
+    .about([deed::UNDER_PLAYHEAD])
     .clicked();
     if clicked {
         view.wish = Some(wish);

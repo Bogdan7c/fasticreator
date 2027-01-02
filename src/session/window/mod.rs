@@ -18,12 +18,15 @@ pub use held::{DeviceSigns, HeldVoice};
 pub use told::{Walk, WindowTold, in_passing, moment};
 
 use super::project::{Asker, Errands};
-use described::{PAUSE, PLAY, POINT, RECORD, SEEK, STATE, STOP_RECORDING, VOICE};
+use described::{CONTROLS, PAUSE, PLAY, POINT, RECORD, SEEK, STATE, STOP_RECORDING, VOICE};
 use held::{Stopped, VoiceBoard};
 use kernel::{Acted, Actions, Asked, Reading, ReadingAsked, Readings, reasons};
+use operations::Content;
 use protocol::{
     Capability, ClientId, NoInput, Place, Refusal, RefusalCode, Value,
-    window::{PlayerPlay, PlayerSeek, PointAt, RecordVoice, VoiceRecordingState, WindowBusy},
+    window::{
+        FindControls, PlayerPlay, PlayerSeek, PointAt, RecordVoice, VoiceRecordingState, WindowBusy,
+    },
 };
 use serde::de::DeserializeOwned;
 use std::{
@@ -166,6 +169,24 @@ impl WindowPort {
     }
 }
 
+impl WindowPort {
+    /// Где управление, знает только нарисованный кадр. Остальные чтения окна не будят, а это — будит.
+    fn find_controls(&self, asked: &ReadingAsked<'_>) -> Result<Reading, Refusal> {
+        let wanted: FindControls = parsed(asked.input)?;
+        let place = self.desk.told()?.place_seen_at(None)?;
+        let mut found = self
+            .errands
+            .ask_where(wanted, asked.frozen.project, place)?;
+        if asked.content == Content::Hidden {
+            found.shown.iter_mut().for_each(|own| own.label = None);
+        }
+        Ok(Reading {
+            items: serde_json::to_value(found).map_err(|_| Refusal::new(RefusalCode::Failed))?,
+            next: None,
+        })
+    }
+}
+
 impl Actions for WindowPort {
     fn list(&self) -> Vec<Capability> {
         described::actions()
@@ -229,6 +250,9 @@ impl Readings for WindowPort {
     }
 
     fn read(&self, asked: &ReadingAsked<'_>) -> Result<Reading, Refusal> {
+        if asked.query == CONTROLS {
+            return self.find_controls(asked);
+        }
         parsed::<NoInput>(asked.input)?;
         let items = if asked.query == VOICE {
             serde_json::to_value(self.desk.voice())
@@ -273,7 +297,7 @@ impl Readings for NoWindow {
     }
 
     fn why_absent(&self, query: &str) -> Option<Refusal> {
-        [STATE, VOICE].contains(&query).then(absent)
+        [STATE, VOICE, CONTROLS].contains(&query).then(absent)
     }
 
     fn read(&self, _: &ReadingAsked<'_>) -> Result<Reading, Refusal> {

@@ -151,8 +151,9 @@ fn model_choice(
         for (index, model) in transcript.models.iter().enumerate() {
             let selection = Selection::of(index == transcript.chosen);
             let detail = model_detail(model);
+            // Модель выбирает только владелец, но идущее распознавание ради неё останавливают.
             let row = menu_choice_row(menu, &model.name, &detail, selection, config)
-                .leads_to(deed::OWNER_ONLY);
+                .leads_to(&["speech.stop"]);
             if row.clicked() {
                 let choose = TranscriptAction::ChooseModel(model.id.clone());
                 actions.push(LibraryAction::Transcript(choose));

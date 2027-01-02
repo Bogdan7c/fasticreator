@@ -338,6 +338,13 @@ pub(in crate::app) fn matches_to_warm(window: &mut Window) {
     window.click("Compare");
 }
 
+/// Образец уже взят, и сравнивают с ним: внизу кадра стоит кнопка подгонки.
+pub(in crate::app) fn sampled() -> Window {
+    let (mut window, _) = comparing();
+    take_sample(&mut window);
+    window
+}
+
 /// Образец, каким его измеряет окно.
 pub(in crate::app) fn warm_portrait() -> Portrait {
     let tones = ScopePainter::new(gpu()).tones(&painted(WARM)).unwrap();

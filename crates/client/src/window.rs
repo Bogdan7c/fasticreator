@@ -7,7 +7,8 @@ use crate::{Client, Error};
 use protocol::{
     DocumentState, Place, Read, VariantId,
     window::{
-        PlayerPlay, PlayerSeek, PointAt, PointTarget, RecordVoice, VoiceRecordingState, WindowState,
+        FindControls, FoundControls, PlayerPlay, PlayerSeek, PointAt, PointTarget, RecordVoice,
+        VoiceRecordingState, WindowState,
     },
 };
 
@@ -21,15 +22,29 @@ impl Client {
     }
 
     fn read_window<Told: serde::de::DeserializeOwned>(&self, query: &str) -> Result<Told, Error> {
+        self.ask_window(query, protocol::Value::Null)
+    }
+
+    fn ask_window<Told: serde::de::DeserializeOwned>(
+        &self,
+        query: &str,
+        input: protocol::Value,
+    ) -> Result<Told, Error> {
         let page = self.read(Read {
             query: query.to_owned(),
-            input: protocol::Value::Null,
+            input,
             place: Place::root(VariantId::MAIN),
             state: DocumentState::Confirmed,
             at: None,
             page: None,
         })?;
         serde_json::from_value(page.items).map_err(|_| Error::Unexpected)
+    }
+
+    /// Где в окне делают это действие прямо сейчас, а если управления не видно — почему. Ждёт следующего кадра окна.
+    pub fn controls(&self, wanted: &FindControls) -> Result<FoundControls, Error> {
+        let input = serde_json::to_value(wanted).map_err(|_| Error::Unexpected)?;
+        self.ask_window("window.controls", input)
     }
 
     /// Указывает человеку на предмет или отрезок: они подсвечены, пока он не посмотрит или не закроет подпись, даже когда

@@ -145,7 +145,9 @@ fn take_note(
         let name = name_of(note.pitch.round() as i32, score.document.music().key);
         WidgetInfo::labeled(WidgetType::Button, true, format!("Note {name}"))
     });
-    let body = body.leads_to(&["pattern.edit_notes"]);
+    let body = body
+        .leads_to(&["pattern.edit_notes"])
+        .about([protocol::ObjectId::Note(played.note.value())]);
     // Край берут только у ноты, у которой есть и середина.
     let edge = score.config.layout.notes.edge.min(place.width() / 3.0);
     let edge = place.with_min_x(place.right() - edge);
@@ -203,8 +205,11 @@ fn take_note(
             0 | 1 => "Delete note",
             _ => "Delete selected notes",
         };
+        let chosen = state.timeline.notes.selected().iter();
+        let chosen = chosen.map(|note| protocol::ObjectId::Note(note.value()));
         if menu_row(menu, label, config)
             .leads_to(&["pattern.edit_notes"])
+            .about(chosen)
             .clicked()
         {
             actions.push(command(score.edit(removing(state))));

@@ -18,7 +18,7 @@ use crate::ui::{effect_menu, notices};
 use crate::widgets::chrome::report_button_accessibility;
 use crate::widgets::clicks::Clicks as _;
 use crate::widgets::control::{Availability, allocate_control};
-use crate::widgets::deed::LeadsTo as _;
+use crate::widgets::deed::{LeadsTo as _, Onward};
 use crate::widgets::icons::{IconKind, draw_icon};
 use crate::widgets::menu::menu_row;
 use egui::text::{LayoutJob, TextWrapping};
@@ -26,6 +26,7 @@ use egui::{Align, Layout};
 use egui::{
     FontId, LayerId, Order, Rect, Response, ScrollArea, Sense, Stroke, StrokeKind, Ui, Vec2,
 };
+use std::iter;
 use std::{borrow::Cow, collections::HashMap};
 
 /// Уже плитка не бывает; лишняя ширина панели делится между плитками поровну.
@@ -213,6 +214,7 @@ fn show_group(
         for &entry in &group.entries {
             let effect = entry.effect_id();
             let own = effect.and_then(|id| state.effects.own_effect(id));
+            let onward = Onward::from_here(row);
             let tile = tile(row, entry, width, tile_source(state), config);
             if let CreativeEntry::Drawing(compound) = entry
                 && let card = CardKey::Compound(compound)
@@ -229,7 +231,8 @@ fn show_group(
             {
                 actions.push(LibraryAction::ToggleFavorite { effect: id });
             }
-            let tile = tile.leads_to(action_for(entry).leads_to());
+            let action = action_for(entry);
+            let tile = tile.leads_to(action.leads_to()).about(action.at_playhead());
             if tile.clicked() && !tile.was_double_clicked() {
                 actions.push(action_for(entry));
             }
@@ -250,6 +253,14 @@ fn show_group(
                 Some(template) => templates::menu(&tile, template, config, actions),
                 None => show_menu(&tile, entry, &state.effects, selected, config, actions),
             }
+            let named = || match (template, entry) {
+                (Some(template), _) => Some(template.name.clone()),
+                (None, CreativeEntry::Drawing(own)) => {
+                    Some(protocol::ObjectId::Compound(own.value()).to_string())
+                }
+                (None, _) => effect.map(|own| own.as_str().to_owned()),
+            };
+            onward.belongs_to(row, iter::once_with(named).flatten());
             tile.on_hover_ui(|tip| {
                 if let Some(effect) = effect.and_then(|id| state.effects.effect(id)) {
                     tip.label(effect.about());
@@ -513,7 +524,8 @@ fn show_menu(
             }
             let layer = LibraryAction::AddEffectLayer { entry };
             let row = menu_row(menu, "Add as layer at playhead", config);
-            if row.leads_to(layer.leads_to()).clicked() {
+            let row = row.leads_to(layer.leads_to()).about(layer.at_playhead());
+            if row.clicked() {
                 actions.push(layer);
                 menu.close();
             }

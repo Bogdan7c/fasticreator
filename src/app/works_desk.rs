@@ -88,8 +88,6 @@ impl EditorApp {
         match number {
             AwaitedNumber::Order(number) => self.stop_order(number),
             AwaitedNumber::Range(request) => {
-                #[cfg(test)]
-                super::reached::note(FORGET);
                 // Чем кончилось, видно по самой полосе: просьба из неё уйдёт.
                 let _ = self.controller.order(FORGET, &ForgetInput { request });
             }

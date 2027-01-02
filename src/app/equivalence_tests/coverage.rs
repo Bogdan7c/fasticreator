@@ -13,7 +13,7 @@ const LISTED: &str = include_str!("uncovered.txt");
 ///
 /// Одно исключение, с 243 до 244: `voice.set_aside`. Окно зовёт его, только когда сменили проект, а смена проекта рвёт ленту событий стенда, и сравнивать руку с программой не с чем. Саму
 /// службу доказывает `a_restored_recording_nobody_took_is_offered_again`, дорогу окна — `a_restored_recording_stays_with_the_project_it_was_for`.
-const UNCOVERED_AT_MOST: usize = 244;
+const UNCOVERED_AT_MOST: usize = 242;
 
 const NO_PATH: &str = "нет пути в окне";
 const NOT_YET: &str = "ещё не сделано";

@@ -9,6 +9,7 @@ use super::{
     track_fix_canvas,
 };
 use crate::model::knowledge::KnownProject;
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::{
     config::AppConfig,
     editor::EditorAction,
@@ -59,7 +60,12 @@ pub(super) fn show(
     let at = document.shown_time(state.player.playhead());
     paint_objects(&brush, state, document, at);
     let Some(subject) = state.track_tool.subject() else {
-        return work_on_open(ui, placement, &brush, state, document, at);
+        let fixed = state.track_tool.fixed_object();
+        let whom = fixed.or(state.track_tool.fitted_object());
+        let whom = whom.map(|own| protocol::ObjectId::TrackedObject(own.value()));
+        return deed::about(ui, whom, |ui| {
+            work_on_open(ui, placement, &brush, state, document, at)
+        });
     };
     // Клип, для которого ищут, удалили или выделили другой: обводить больше незачем.
     let is_wanted = document
@@ -71,7 +77,8 @@ pub(super) fn show(
     }
     let controls = placement.controls;
     let button = controls.with_min_x(controls.right() - CROP_BUTTON_WIDTH);
-    if overlay_button(ui, button, "Cancel", "Cancel tracking box", false, config).clicked() {
+    let cancel = overlay_button(ui, button, "Cancel", "Cancel tracking box", false, config);
+    if cancel.stays_here().clicked() {
         state.track_tool.close();
         return Some(Vec::new());
     }
@@ -161,6 +168,7 @@ fn draw_box(ui: &mut Ui, stage: Rect, brush: &Brush<'_>, state: &mut UiState) {
     let id = ui.make_persistent_id("preview_track_box");
     let response = ui.interact(stage, id, Sense::drag());
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, "Object on the frame"));
+    let response = response.leads_to(&["tracking.object.search"]);
     ui.set_cursor_icon(CursorIcon::Crosshair);
     let place = |pointer| brush.in_project(pointer);
     let pointer = response.interact_pointer_pos();

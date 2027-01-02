@@ -45,7 +45,7 @@ pub(in crate::app) fn stage() -> Window {
     window
 }
 
-fn button(window: &mut Window, pos: Pos2, pressed: bool, modifiers: Modifiers) {
+pub(in crate::app) fn button(window: &mut Window, pos: Pos2, pressed: bool, modifiers: Modifiers) {
     window.harness.event(Event::PointerButton {
         pos,
         button: PRIMARY,

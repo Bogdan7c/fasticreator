@@ -42,6 +42,16 @@ impl WindowController {
     }
 }
 
+/// Записывает просьбу о ветке вместе с ответом ядра.
+#[cfg(test)]
+fn note_of<Answer>(variant: VariantId, name: &str, answer: &Result<Answer, Refusal>) {
+    use crate::{
+        app::reached::{End, note_about},
+        ui::variants::address_of,
+    };
+    note_about(name, [address_of(variant)], End::of(answer));
+}
+
 /// Просьбы панели.
 impl WindowController {
     /// Все ветки проекта, главная первой. Своего похода к ядру не стоит: список обновляют новости.
@@ -59,9 +69,10 @@ impl WindowController {
             return Err(NotShown::GestureOpen);
         }
         self.finish_typing();
+        let chosen = self.session.choose_variant(self.link, variant);
         #[cfg(test)]
-        crate::app::reached::note("variant.choose");
-        self.session.choose_variant(self.link, variant)?;
+        note_of(variant, "variant.choose", &chosen);
+        chosen?;
         self.look_at_variants();
         self.follow();
         Ok(())
@@ -79,17 +90,17 @@ impl WindowController {
 
     /// То же от названной версии названной ветки: например, от записи истории ([`PastEdit::revision`]).
     pub fn make_variant_from(&mut self, wanted: &MakeVariant) -> Result<VariantId, Refusal> {
-        #[cfg(test)]
-        crate::app::reached::note("variant.make");
         let made = self.session.make_variant(self.link, wanted);
+        #[cfg(test)]
+        crate::app::reached::note_about("variant.make", [], crate::app::reached::End::of(&made));
         self.look_at_variants();
         made.map(|made| made.id)
     }
 
     pub fn rename_variant(&mut self, wanted: RenameVariant) -> Result<(), Refusal> {
-        #[cfg(test)]
-        crate::app::reached::note("variant.rename");
         let done = self.session.rename_variant(self.link, &wanted);
+        #[cfg(test)]
+        note_of(wanted.variant, "variant.rename", &done);
         self.look_at_variants();
         done
     }
@@ -126,8 +137,10 @@ impl WindowController {
     /// её — окно оказывается в той, из которой она выросла.
     pub fn remove_variant(&mut self, wanted: RemoveVariant) -> Result<(), Refusal> {
         #[cfg(test)]
-        crate::app::reached::note("variant.remove");
+        let variant = wanted.variant;
         let done = self.session.remove_variant(self.link, wanted);
+        #[cfg(test)]
+        note_of(variant, "variant.remove", &done);
         self.look_at_variants();
         self.follow();
         done
@@ -152,9 +165,9 @@ impl WindowController {
 
     /// Принимает работу. С `mode: DryRun` только рассказывает, что вошло бы и что потянулось бы следом.
     pub fn accept_work(&mut self, work: &AcceptWork) -> Result<AcceptedWork, Refusal> {
-        #[cfg(test)]
-        crate::app::reached::note("variant.accept");
         let done = self.session.accept_work(self.link, work);
+        #[cfg(test)]
+        note_of(work.from, "variant.accept", &done);
         self.look_at_variants();
         self.follow();
         done
@@ -167,9 +180,9 @@ impl WindowController {
 
     /// Отменяет правку, чья бы она ни была: одну или вместе со всеми следующими того же автора.
     pub fn revert_work(&mut self, work: RevertWork) -> Result<RevertedWork, Refusal> {
-        #[cfg(test)]
-        crate::app::reached::note("history.revert");
         let done = self.session.revert_work(self.link, work);
+        #[cfg(test)]
+        note_of(self.variant(), "history.revert", &done);
         self.look_at_variants();
         self.follow();
         done

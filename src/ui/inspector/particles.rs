@@ -265,7 +265,13 @@ fn show_forces(
         }
     }
     let named = (open, simulation.force_name(open));
-    force_header(ui, config, clip, named, availability, edits);
+    let whom = protocol::ObjectId::Force {
+        clip: clip.id().value(),
+        force: open.value(),
+    };
+    deed::about(ui, [whom], |ui| {
+        force_header(ui, config, clip, named, availability, edits)
+    });
     let knobs = simulation.force_knobs(open, clip.local_time(selection.playhead()));
     let frame = selection.document().settings().frame_size();
     let panel = KnobPanel {

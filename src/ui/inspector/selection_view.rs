@@ -232,6 +232,12 @@ impl<'project> InspectorSelection<'project> {
 
     /// Только картинка или только звук выделения: видео и его звук лежат на таймлайне
     /// связанной парой, а правятся на разных вкладках инспектора.
+    /// Клипы, какими их зовёт язык.
+    pub(super) fn named(&self) -> Vec<protocol::ObjectId> {
+        let clips = self.items.iter().map(|item| item.clip.id().value());
+        clips.map(protocol::ObjectId::Clip).collect()
+    }
+
     pub(crate) fn part(&self, target: EffectTarget) -> Self {
         let items = self
             .items

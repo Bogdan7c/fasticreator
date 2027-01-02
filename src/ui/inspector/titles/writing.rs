@@ -109,7 +109,10 @@ pub(super) fn heading(ui: &mut Ui, rows: &mut TitleRows<'_, '_>) {
 fn part_note(end: &mut Ui, rows: &mut TitleRows<'_, '_>, range: text::TextRange) {
     let (availability, config) = (rows.availability, rows.config);
     let whole = "Style the whole text";
-    if small_button(end, IconKind::Close, whole, availability, config) {
+    let is_pressed = deed::leading(end, deed::STAYS_HERE, |end| {
+        small_button(end, IconKind::Close, whole, availability, config)
+    });
+    if is_pressed {
         rows.edits.title = Some(TitleRequest::Deselect);
     }
     let has_own_look = rows.selection.single_clip().is_some_and(|clip| {

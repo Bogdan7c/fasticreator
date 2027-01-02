@@ -1,0 +1,39 @@
+Button «#/#» [settings.set]	уже выбранное: от нажатия ничего не меняется, а выбор другого доказан соседней строкой
+Button «*» [timeline.fine_trim]	app::editing_tests::trim_tool_rolls_the_cut_with_the_mouse_as_one_undo_step
+Button «Apply crop» [clip.set_look]	app::beside_hand_tests::an_accepted_crop_and_a_late_file_are_two_steps_of_undo
+Button «Apply» [project.set]	app::project_settings_tests::everything_is_applied_as_one_step
+Button «Auto: *» [track.set_role]	роль и так угадана: от нажатия на выбранное ничего не меняется, а выбор другой доказан соседней строкой
+Button «Calm minor» [music.set_key]	уже выбранное: от нажатия ничего не меняется, а выбор другого доказан соседней строкой
+Button «Contour» [mask.add mask.show_object]	app::mask_tests::a_contour_is_drawn_point_by_point
+Button «Cross dissolve» [transition.set_kind]	уже выбранное: от нажатия ничего не меняется, а выбор другого доказан соседней строкой
+Button «C» [music.set_key]	уже выбранное: от нажатия ничего не меняется, а выбор другого доказан соседней строкой
+Button «Export video» [export.video]	app::export_tests::export_button_writes_the_montage_of_that_moment_and_reports_the_file
+Button «Export» [export.video]	app::export_tests::export_button_writes_the_montage_of_that_moment_and_reports_the_file
+Button «Fractions: by the numbers» [table.set_decimal_mark]	так и стоит: от нажатия на выбранное ничего не меняется, а выбор другого доказан соседней строкой
+Button «F» [*]	палитра egui: меняет вид чисел или кладёт цвет в буфер обмена, а имя досталось ей от строки цвета
+Button «More effect actions» [transition.set_kind]	app::transition_tests::a_knob_of_a_transition_turns_the_picture_and_is_undone_at_once
+Button «Object» [mask.add mask.show_object]	app::object_desk::tests::a_click_within_one_frame_is_not_lost
+Button «Original» [player.seek]	app::originals::tests::one_click_shows_the_range_at_full_size_and_plays_it_when_ready
+Button «Paste effects» [clip.paste_effects]	app::editing_tests::effects_travel_by_the_keyboard
+Button «Play range» [player.play]	app::range_tests::range_plays_once_and_stops_on_its_end
+Button «Prepare now» [cache.prepare]	app::frames_desk::tests::by_hand_renders_the_range_that_was_asked_for
+Button «Record a movement by hand» [knob.record]	app::record_tests::a_dragged_clip_records_its_path
+Button «Red» [effect.set effect.add]	уже выбранное: от нажатия ничего не меняется, а выбор другого доказан соседней строкой
+Button «Rename column» [table.rename_column]	открывает имя колонки прямо в клетке, и пишут его уже там
+Button «Rename» [variant.rename]	app::variant_panel_tests::a_branch_is_renamed_and_removed_from_the_menu
+Button «Render range» [cache.prepare]	app::frames_desk::tests::by_hand_renders_the_range_that_was_asked_for
+Button «Reset all clip properties» [clip.set_look knob.stop clip.set_reversed *]	сброс просит только о том, что у клипа и правда менялось: до такого клипа очередь доходит не всегда
+Button «Reset to defaults» [transition.set_kind]	app::transition_tests::a_knob_of_a_transition_turns_the_picture_and_is_undone_at_once
+Button «Stop waiting for a movement to record» [knob.record]	app::record_tests::a_dragged_clip_records_its_path
+Button «Take changes…» [variant.accept variant.choose]	app::variant_panel_tests::only_what_is_ticked_is_taken_as_one_step
+Button «Track an object» [tracking.object.search]	app::tracking_desk::tests::an_object_is_boxed_searched_and_becomes_one_undo
+Button «U#» [*]	палитра egui: меняет вид чисел или кладёт цвет в буфер обмена, а имя досталось ей от строки цвета
+Button «Warper» [effect.set effect.add]	app::color_tool_tests::a_warper_node_follows_the_mouse_and_returns_on_a_right_click
+Button «Warper» [effect.set effect.add_shared]	app::color_tool_tests::a_warper_node_follows_the_mouse_and_returns_on_a_right_click
+Button «Whisper*» [speech.stop]	идущее распознавание обрывают только ради другой модели: app::transcript_tests::a_stop_during_the_download_is_not_forgotten
+Button «📋» [*]	палитра egui: меняет вид чисел или кладёт цвет в буфер обмена, а имя досталось ей от строки цвета
+ComboBox «Clip» [knob.lead]	app::formula_tests::only_suitable_controls_can_be_picked
+Unknown «Color on the picture» [effect.set effect.add key.set]	app::color_hand::tests::a_hue_is_led_on_the_picture_and_shift_turns_it
+Unknown «Draw notes here» [pattern.edit_notes]	app::note_tests::notes_are_clicked_in_and_drawn
+Unknown «Keyframe graph» [key.set]	app::curve_tests::delete_takes_the_key_just_placed_on_the_curve
+Unknown «Mask on the frame» [mask.set mask.reshape mask.edit_points mask.add mask.remove key.set]	app::mask_tests::a_shape_is_added_opened_and_dragged_as_one_undo

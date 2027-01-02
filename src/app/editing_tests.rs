@@ -181,8 +181,9 @@ impl Window {
             .insert_media(spec, MediaPlace::NewTrack(NewTrackPlace::Bottom))
             .unwrap();
         app.replace_document(document, DocumentOrigin::New);
-        // Настоящее окно читает настройки кадра при запуске.
+        // Настоящее окно читает настройки кадра и движений при запуске.
         app.follow_path_settings();
+        app.follow_motion_settings();
         let after_press = AfterPress::default();
         let watched = after_press.clone();
         let draw = move |ui: &mut egui::Ui, app: &mut EditorApp| watched.draw(ui, app);

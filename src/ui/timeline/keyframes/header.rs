@@ -5,7 +5,8 @@ use crate::{
     config::AppConfig,
     editor::{EditorAction, EditorCommand},
     model::{
-        keyframe::{Graph, OtherHandle, Pull, ShownKey, Whisker},
+        ids::ClipId,
+        keyframe::{Graph, KeyframeParameter, OtherHandle, Pull, ShownKey, Whisker},
         project::Clip,
         time::Time,
     },
@@ -22,7 +23,10 @@ use crate::{
         segmented::segmented,
     },
 };
-use egui::{Align, Align2, Color32, FontId, Layout, Pos2, Rect, Sense, Stroke, Ui, Vec2};
+use egui::{
+    Align, Align2, Color32, FontId, Layout, Pos2, Rect, Sense, Stroke, Ui, Vec2, WidgetInfo,
+    WidgetType,
+};
 
 const SWITCH_WIDTH: f32 = 116.0;
 const FIELD_WIDTH: f32 = 52.0;
@@ -137,7 +141,7 @@ fn reach_field(
 ) {
     let clip = context.clip;
     let selected = state.timeline.keys.selected().iter();
-    let chosen: Vec<_> = selected
+    let chosen: Vec<Reached> = selected
         .filter(|key| key.clip == clip.id())
         .filter_map(|key| {
             let graph = Graph::of(clip.keyframe_track(key.parameter)?);
@@ -177,13 +181,27 @@ fn reach_field(
     let answer = deed::leading(row, &["key.set_easing"], |row| {
         NumberField::new(spec, value, context.config).show(row, availability)
     });
-    let NumberEdit::Changed(entered) = answer.edit else {
-        return;
-    };
+    if answer.response.drag_started() {
+        actions.push(EditorAction::BeginGesture.into());
+    }
+    if let NumberEdit::Changed(entered) = answer.edit {
+        let edits = reach_edits(&chosen, side, entered / 100.0, clip.id());
+        // Пока число ведут рукой, это кадры одного движения, а набранное с клавиатуры — сразу правка.
+        actions.push(EditorAction::Preview(EditorCommand::Group(edits)).into());
+    }
+    if answer.response.drag_stopped() {
+        actions.push(EditorAction::CommitGesture.into());
+    }
+}
+
+/// Выбранный ключ: чего он, на каком графике, какой по счёту и какую долю отрезка занимает его плавность.
+type Reached = (KeyframeParameter, Graph, usize, f64);
+
+/// Ставит плавности всех выбранных ключей с этой стороны одну и ту же долю отрезка.
+fn reach_edits(chosen: &[Reached], side: Whisker, share: f64, clip: ClipId) -> Vec<EditorCommand> {
     let edits = chosen.iter().flat_map(|(parameter, graph, index, _)| {
-        let pull = graph.with_reach(*index, side, entered / 100.0);
+        let pull = graph.with_reach(*index, side, share);
         let changed = pull.map(|pull: Pull| graph.pulled(*index, side, pull, OtherHandle::Stays));
-        let clip = clip.id();
         changed.into_iter().flatten().map(move |(at, easing)| {
             EditorCommand::SetClipKeyframeEasing {
                 clip,
@@ -193,8 +211,7 @@ fn reach_field(
             }
         })
     });
-    let edits: Vec<EditorCommand> = edits.collect();
-    actions.push(EditorAction::Command(EditorCommand::Group(edits)).into());
+    edits.collect()
 }
 
 /// Треугольник раскрытия: вниз — дорожки видны, вправо — свёрнуты.
@@ -268,6 +285,9 @@ pub(super) fn draw_navigation(
     let seek = |key: ShownKey| {
         TimelineAction::Transport(TransportAction::Seek(clip.key_on_timeline(key.at)))
     };
+    for (step, label) in [(&previous, "Previous keyframe"), (&next, "Next keyframe")] {
+        step.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label));
+    }
     if previous
         .leads_to(&["player.seek"])
         .on_hover_text("Previous keyframe")
