@@ -1,5 +1,6 @@
-//! Слова о пробе незнакомых эффектов.
+//! Слова об эффектах: кто их получил, проба незнакомых и версии из библиотеки.
 use crate::effect_trial::Refusal;
+use crate::model::{effects::EffectTarget, project::SkipReason};
 use effect_catalog::Effect;
 use std::time::Duration;
 
@@ -114,4 +115,66 @@ pub(crate) fn version_changes_text(now: &Effect, next: &Effect) -> String {
         lines.push("Only its description has changed.".to_owned());
     }
     lines.join("\n")
+}
+
+/// Почему эффект не получил никто. `skipped` пуст, когда речь об одном клипе или о пустом выделении.
+pub(crate) fn no_receiver_text(
+    is_nothing_chosen: bool,
+    target: EffectTarget,
+    skipped: &[SkipReason],
+) -> String {
+    if let Some(text) = skipped_text(0, skipped) {
+        return text;
+    }
+    match (is_nothing_chosen, target) {
+        (true, _) => "Select a clip first.",
+        (false, EffectTarget::Picture) => "This clip has no picture.",
+        (false, EffectTarget::Sound) => "This clip has no sound.",
+    }
+    .to_owned()
+}
+
+/// Что сказать, когда положили не всем выделенным: сколько получило, сколько нет и почему. `None` — получили все.
+pub(crate) fn skipped_text(added: usize, skipped: &[SkipReason]) -> Option<String> {
+    if skipped.is_empty() {
+        return None;
+    }
+    let mut told = vec![match added {
+        0 => "Nothing was added.".to_owned(),
+        1 => "Added to 1 clip.".to_owned(),
+        _ => format!("Added to {added} clips."),
+    }];
+    let reasons = [
+        SkipReason::LockedTrack,
+        SkipReason::MissingFile,
+        SkipReason::NoPicture,
+        SkipReason::NoSound,
+        SkipReason::NotAlike,
+        SkipReason::Unfit,
+        SkipReason::EdgeTaken,
+    ];
+    for reason in reasons {
+        let count = skipped.iter().filter(|skip| **skip == reason).count();
+        let (one, many) = match reason {
+            SkipReason::LockedTrack => ("is on a locked track", "are on locked tracks"),
+            SkipReason::MissingFile => ("has a missing file", "have missing files"),
+            SkipReason::NoPicture => ("has no picture", "have no picture"),
+            SkipReason::NoSound => ("has no sound", "have no sound"),
+            SkipReason::NotAlike => (
+                "does not match the copied clip",
+                "do not match the copied clip",
+            ),
+            SkipReason::Unfit => ("cannot take it", "cannot take it"),
+            SkipReason::EdgeTaken => (
+                "already has a transition there",
+                "already have a transition there",
+            ),
+        };
+        match count {
+            0 => {}
+            1 => told.push(format!("1 {one}.")),
+            _ => told.push(format!("{count} {many}.")),
+        }
+    }
+    Some(told.join(" "))
 }

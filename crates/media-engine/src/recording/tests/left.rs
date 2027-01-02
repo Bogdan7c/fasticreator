@@ -3,6 +3,9 @@ use super::*;
 use crate::recording::{unfinished::leave_unfinished, wav};
 use std::{fs, time::SystemTime};
 
+/// Ни один проект записи не держит.
+const NOT_HELD: IsHeld<'static> = &|_| false;
+
 /// Делает файл старым: свежему верят, что его ещё пишут.
 fn aged(path: &Path) {
     let long_ago = SystemTime::now() - Duration::from_secs(3600);
@@ -79,7 +82,7 @@ fn a_lock_held_for_a_moment_does_not_hide_a_recording() {
 fn a_recording_in_use_is_mended_under_its_own_name() {
     let home = scratch("in-place");
     let path = leave_unfinished(&home, 2);
-    restore_in_place(&path).unwrap();
+    assert_eq!(restore(&path, &|_| true).unwrap(), path);
     let bytes = fs::read(&path).unwrap();
     assert_eq!(bytes[..56], wav::header(8000, 16_000));
     fs::remove_dir_all(home).unwrap();
@@ -93,7 +96,7 @@ fn a_recording_is_handed_over_to_be_thrown_away() {
     let path = leave_unfinished(&home, 1);
     let sign = || unfinished_in(&home).unwrap()[0].sign.clone();
     let shown = sign();
-    let throws = |path: &Path| discard(path, &shown, |own| fs::rename(own, &bin));
+    let throws = |path: &Path| discard(path, &shown, NOT_HELD, |own| fs::rename(own, &bin));
     let other = home.join("Voice 2 (unfinished).wav");
     fs::write(&other, [1; 90]).unwrap();
     assert!(throws(&other).is_err() && other.exists());
@@ -117,12 +120,12 @@ fn a_recording_is_handed_over_to_be_thrown_away() {
     let mut sound = fs::read(&path).unwrap();
     sound[60] ^= 1;
     fs::write(&path, sound).unwrap();
-    let throws = |path: &Path| discard(path, &shown, |own| fs::rename(own, &bin));
+    let throws = |path: &Path| discard(path, &shown, NOT_HELD, |own| fs::rename(own, &bin));
     assert_eq!(throws(&path).unwrap(), Discarded::AnotherIsThere);
     assert!(path.exists() && !bin.exists());
     // Не убралась — осталась на месте, и об этом сказано.
     let refuses = |_: &Path| Err(io::ErrorKind::PermissionDenied.into());
-    assert!(discard(&path, &sign(), refuses).is_err() && path.exists());
+    assert!(discard(&path, &sign(), NOT_HELD, refuses).is_err() && path.exists());
     fs::remove_dir_all(home).unwrap();
 }
 
@@ -130,27 +133,29 @@ fn a_recording_is_handed_over_to_be_thrown_away() {
 #[test]
 fn only_our_own_recording_is_set_aside() {
     let home = scratch("set-aside");
-    let restored = restore(&leave_unfinished(&home, 2)).unwrap();
+    let restored = restore(&leave_unfinished(&home, 2), NOT_HELD).unwrap();
     assert_eq!(unfinished_in(&home).unwrap(), []);
     let sound = fs::read(&restored).unwrap();
-    let aside = set_aside(&restored).unwrap();
+    let SetAside::At(aside) = set_aside(&restored, NOT_HELD).unwrap() else {
+        panic!("проекта здесь нет");
+    };
     assert_eq!(aside, home.join("Voice 1 (unfinished).wav"));
     assert!(!restored.exists());
     assert_eq!(fs::read(&aside).unwrap(), sound);
     let found = unfinished_in(&home).unwrap();
     assert_eq!((found.len(), &found[0].path), (1, &aside));
     assert_eq!(
-        set_aside(&aside).unwrap(),
-        aside,
+        set_aside(&aside, NOT_HELD).unwrap(),
+        SetAside::At(aside.clone()),
         "второй раз менять нечего"
     );
 
     // Пока её не было, рабочее имя заняла другая.
-    let restored = restore(&aside).unwrap();
+    let restored = restore(&aside, NOT_HELD).unwrap();
     let other = leave_unfinished(&home, 1);
     assert_eq!(
-        set_aside(&restored).unwrap(),
-        home.join("Voice 2 (unfinished).wav")
+        set_aside(&restored, NOT_HELD).unwrap(),
+        SetAside::At(home.join("Voice 2 (unfinished).wav"))
     );
     assert!(other.exists());
 
@@ -159,7 +164,42 @@ fn only_our_own_recording_is_set_aside() {
     let named_otherwise = home.join("Interview.wav");
     fs::write(&named_otherwise, wav::header(8000, 0)).unwrap();
     for file in [&foreign, &named_otherwise] {
-        assert!(set_aside(file).is_err() && file.exists());
+        assert!(set_aside(file, NOT_HELD).is_err() && file.exists());
     }
     fs::remove_dir_all(home).unwrap();
+}
+
+/// Держит ли запись проект, спрашивают последним: всё остальное уже сделано и сверено, и за ответом идёт сам шаг. Ответили «держит» — файл лежит под прежним именем.
+#[test]
+fn whether_the_project_holds_it_is_asked_last() {
+    let home = scratch("held-late");
+    let path = leave_unfinished(&home, 1);
+    let sign = unfinished_in(&home).unwrap()[0].sign.clone();
+    let asked = std::cell::Cell::new(0);
+    let never = |_: &Path| -> io::Result<()> { panic!("файл отдали") };
+    let held = |own: &Path| {
+        asked.set(asked.get() + 1);
+        own == path
+    };
+    let discarded = discard(&path, &sign, &held, never).unwrap();
+    assert_eq!((discarded, asked.take()), (Discarded::InUse, 1));
+    let other = leave_unfinished(&scratch("held-other"), 2);
+    let found = discard(&other, &sign, &held, never).unwrap();
+    assert_eq!((found, asked.take()), (Discarded::AnotherIsThere, 1));
+
+    let is_mended = |own: &Path| {
+        let bytes = fs::read(own).unwrap();
+        assert_eq!(bytes[..56], wav::header(8000, 8000), "сначала чинят");
+        held(own)
+    };
+    assert_eq!(restore(&path, &is_mended).unwrap(), path);
+    assert_eq!(asked.take(), 1);
+
+    let named = restore(&leave_unfinished(&scratch("held-named"), 1), NOT_HELD).unwrap();
+    let is_held = |own: &Path| own == named;
+    assert_eq!(set_aside(&named, &is_held).unwrap(), SetAside::InUse);
+    assert!(path.exists() && other.exists() && named.exists());
+    for file in [&path, &other, &named] {
+        fs::remove_dir_all(file.parent().unwrap()).unwrap();
+    }
 }

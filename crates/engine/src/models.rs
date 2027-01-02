@@ -156,6 +156,8 @@ pub mod fake {
         is_slow_to_leave: bool,
         /// Скачаны и сверены, но места своего ещё не заняли: папка занята.
         fetched: HashSet<String>,
+        /// Скачивание кончается удачей само, едва началось.
+        is_prompt: bool,
         /// Кто смотрит, как готовое встаёт на место.
         on_publish: Option<Arc<dyn Fn() + Send + Sync>>,
         /// За какими моделями уже ходили, по порядку.
@@ -244,6 +246,11 @@ pub mod fake {
             drop(self.wait("скачивание осталось жить", |world| {
                 world.underway.is_empty()
             }));
+        }
+
+        /// Дальше всё скачивается сразу.
+        pub fn brings_at_once(&self) {
+            self.world().is_prompt = true;
         }
 
         /// Брошенное скачивание уходит не сразу, как настоящее: оно ждёт ответа сети.
@@ -401,7 +408,7 @@ pub mod fake {
             let underway = Underway {
                 awaits_network: false,
                 done: 0,
-                outcome: None,
+                outcome: world.is_prompt.then_some(Ok(())),
                 on_change,
             };
             world.underway.insert(model.id.clone(), underway);

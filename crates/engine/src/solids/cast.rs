@@ -33,6 +33,8 @@ pub(super) struct Cast {
     /// Препятствия — первыми: сосед у тела бывает не один десяток, и пол среди них важнее прочих.
     pub(super) actors: Vec<Actor>,
     pub(super) forms: Vec<Form>,
+    /// Величина точки силуэта, по которому обвели форму, в единицах расчёта. Нет в списке — край известен точно: у букв и фигур он посчитан, а не снят.
+    pub(super) dots: HashMap<usize, f32>,
     /// Твёрдые тела. Они в мире первые, за ними — узелки.
     pub(super) bodies: Vec<CastBody>,
     pub(super) strips: Vec<Strip>,
@@ -277,6 +279,7 @@ impl Troupe {
             units: self.units,
             actors: self.actors,
             forms: Vec::new(),
+            dots: HashMap::new(),
             bodies: Vec::new(),
             strips: Vec::new(),
             ties: Vec::new(),
@@ -305,6 +308,7 @@ impl Troupe {
         let solids = cast.actors.iter().enumerate();
         for (number, actor) in solids.filter(|(_, actor)| !actor.role.is_limp()) {
             let stretch = actor.stretch();
+            let dot = actor.dot(films).map(|dot| self.units.length(dot));
             if let Some(rings) = actor.living(films, frames.clone()) {
                 let living = LivingForms {
                     first: frames.start,
@@ -313,6 +317,8 @@ impl Troupe {
                 let Some(form) = living.forms.iter().flatten().next() else {
                     continue;
                 };
+                let filmed = living.forms.iter().flatten().zip(dot.iter().cycle());
+                cast.dots.extend(filmed.map(|(form, dot)| (*form, *dot)));
                 cast.bodies.push(CastBody {
                     actor: number,
                     part: 0,
@@ -334,6 +340,7 @@ impl Troupe {
                     forms.push(form);
                     forms.len() - 1
                 });
+                cast.dots.extend(dot.map(|dot| (form, dot)));
                 cast.bodies.push(CastBody {
                     actor: number,
                     part,
@@ -666,6 +673,8 @@ impl Cast {
             links: _,
             joints: _,
             forms,
+            // Следует из картинки, а меняет только то, насколько похожим верят.
+            dots: _,
             bodies,
             strips,
             ties,

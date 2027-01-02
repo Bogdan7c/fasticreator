@@ -28,6 +28,9 @@ impl craft::Craft for Recalling {
         Ok(craft::Ordered::about(asking.frozen()?, ()))
     }
 
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &tools::Memory, _: &Refusal) {}
+
     fn inputs(&self, (): &(), _: &Project, _: &Knowledge) -> craft::Inputs {
         craft::Inputs::none("ей нечего читать")
     }
@@ -56,7 +59,7 @@ impl craft::Craft for Recalling {
     }
 
     fn trial(&self) -> proof::Trial {
-        proof::Trial::Beside
+        proof::Trial::StandIn
     }
 }
 

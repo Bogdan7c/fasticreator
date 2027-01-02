@@ -47,6 +47,9 @@ impl craft::Craft for Spelling {
         Ok(craft::Ordered::about(asking.frozen()?, word))
     }
 
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &tools::Memory, _: &Refusal) {}
+
     fn inputs(&self, _: &String, _: &Project, _: &Knowledge) -> craft::Inputs {
         craft::Inputs::none("ей нечего читать")
     }
@@ -62,7 +65,7 @@ impl craft::Craft for Spelling {
 
     fn trial(&self) -> proof::Trial {
         // Подстава: её саму не проверяют.
-        proof::Trial::Beside
+        proof::Trial::StandIn
     }
 }
 
@@ -282,6 +285,9 @@ impl craft::Craft for Printing {
         Spelling::default().order(input, asking)
     }
 
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &tools::Memory, _: &Refusal) {}
+
     fn inputs(&self, _: &String, _: &Project, _: &Knowledge) -> craft::Inputs {
         craft::Inputs::none("ей нечего читать")
     }
@@ -305,7 +311,7 @@ impl craft::Craft for Printing {
 
     fn trial(&self) -> proof::Trial {
         // Подстава: её саму не проверяют.
-        proof::Trial::Beside
+        proof::Trial::StandIn
     }
 }
 

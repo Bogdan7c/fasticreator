@@ -4,9 +4,11 @@
 //! меняет путь не глядя.
 use crate::session::works::{
     craft::{
-        About, Asking, Craft, Described, Edit, Inputs, Made, Occupation, Ordered, SignsOfLife,
+        About, Asking, Craft, Described, Edit, Inputs, Made, Occupation, Ordered, Replaced,
+        SignsOfLife,
     },
     tools::Examined,
+    tools::Memory,
     underway::Underway,
 };
 use crate::{
@@ -134,9 +136,19 @@ impl Craft for Relink {
         Ok(Ordered::about(frozen, RelinkErrand { media, path }))
     }
 
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &Memory, _: &Refusal) {}
+
     /// Источник убрали или ему уже нашли другой файл — эта замена опоздала.
     fn inputs(&self, errand: &RelinkErrand, document: &Project, _: &Knowledge) -> Inputs {
         Inputs::default().with_files(document.media_source(errand.media))
+    }
+
+    /// Какой файл у источника сейчас. Тем временем его нашли рукой — этот выбор позже просьбы, и повтор его не меняет.
+    fn replaces(&self, errand: &RelinkErrand, document: &Project, _: &Knowledge) -> Vec<Replaced> {
+        let source = document.media_source(errand.media);
+        let file = source.map(|own| Replaced::of("file", &own.asset_path()));
+        file.into_iter().collect()
     }
 
     fn make(&self, errand: &RelinkErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
@@ -190,6 +202,11 @@ impl Craft for Relink {
         let found = crate::session::works::fake::voice()
             .to_string_lossy()
             .into_owned();
+        // Прежнего места больше нет: иначе искать было бы нечего, и замена ничего бы не меняла.
+        let former = film.media_source(media).and_then(|own| own.asset_path());
+        let former = former.expect("у голоса есть файл").to_owned();
+        let moved = [(former, "/lost/voice.wav".to_owned())].into();
+        let film = document::project_file::relocated(&film, &moved).unwrap();
         let input = RelinkInput::of(media, found, VariantId::MAIN);
         // Замену мерят по длине и потокам клипов, а клипы ищут и в составных: их тут нет.
         let lacks = [
@@ -201,7 +218,11 @@ impl Craft for Relink {
             kinds::SPEECH,
             &[kinds::ANSWERS],
         ];
-        proof::Stage::of(film, json!(input), lacks)
+        let other = EditorCommand::RelinkMediaSource {
+            media,
+            path: "/found/by/hand.wav".to_owned(),
+        };
+        proof::Stage::of(film, json!(input), lacks).by_hand([(Place::MAIN, other)])
     }
 }
 

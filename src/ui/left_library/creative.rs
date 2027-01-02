@@ -207,7 +207,7 @@ fn show_group(
     }
     list.add_space(4.0);
     let width = tile_width(list.available_width());
-    let has_clip = !state.selection().clips().is_empty();
+    let selected = state.selection().clips().len();
     list.horizontal_wrapped(|row| {
         row.spacing_mut().item_spacing = Vec2::splat(GAP);
         for &entry in &group.entries {
@@ -248,7 +248,7 @@ fn show_group(
             };
             match template {
                 Some(template) => templates::menu(&tile, template, config, actions),
-                None => show_menu(&tile, entry, &state.effects, has_clip, config, actions),
+                None => show_menu(&tile, entry, &state.effects, selected, config, actions),
             }
             tile.on_hover_ui(|tip| {
                 if let Some(effect) = effect.and_then(|id| state.effects.effect(id)) {
@@ -476,7 +476,7 @@ fn show_menu(
     tile: &Response,
     entry: CreativeEntry,
     library: &EffectLibrary,
-    has_selected_clip: bool,
+    selected_clips: usize,
     config: &AppConfig,
     actions: &mut Vec<LibraryAction>,
 ) {
@@ -499,8 +499,12 @@ fn show_menu(
     let own = entry.effect_id().and_then(|id| library.own_effect(id));
     tile.context_menu(|menu| {
         if goes_on_clips {
-            if has_selected_clip
-                && menu_row(menu, "Apply to selected clip", config)
+            let apply = match selected_clips {
+                1 => "Apply to selected clip",
+                _ => "Apply to selected clips",
+            };
+            if selected_clips > 0
+                && menu_row(menu, apply, config)
                     .leads_to(action_for(entry).leads_to())
                     .clicked()
             {
@@ -563,7 +567,7 @@ const fn hint(entry: CreativeEntry) -> &'static str {
             "Click to add it at the playhead, or drag it onto the picture or the timeline"
         }
         CreativeEntry::Effect { .. } | CreativeEntry::LutFile | CreativeEntry::Lut(_) => {
-            "Drag onto a clip, or past it to make a layer over everything beneath.\nClick: selected clip, or a layer if nothing is selected"
+            "Drag onto a clip, or past it to make a layer over everything beneath.\nClick or drag onto a selected clip: every selected clip gets it. With nothing selected a click makes a layer"
         }
         CreativeEntry::Transition(_) => {
             "Click: the nearest cut of the selected clip, or the start or end of a clip that stands alone.\nDrag: onto a cut or an edge of any clip"

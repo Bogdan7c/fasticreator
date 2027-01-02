@@ -59,7 +59,21 @@ pub enum Discarded {
     Away,
     /// Под этим именем лежит уже другая запись. Её не тронули.
     AnotherIsThere,
+    /// Запись держит открытый проект. Её не тронули.
+    InUse,
 }
+
+/// Чем кончилась просьба отложить возвращённую запись.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SetAside {
+    /// Теперь она лежит здесь.
+    At(PathBuf),
+    /// Её держит открытый проект, и имя у неё прежнее.
+    InUse,
+}
+
+/// Держит ли запись открытый проект. Спрашивают вплотную к шагу, который уводит файл с места: пока чинили, сверяли и ждали диска, её могли и положить на монтаж.
+pub type IsHeld<'a> = &'a dyn Fn(&Path) -> bool;
 
 /// Запись, которую никто не дописал.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -231,24 +245,22 @@ pub(super) fn life_of(file: &File, locks: Locks) -> io::Result<Life> {
     })
 }
 
-/// Делает незаконченную запись обычной: размеры в заголовке — по настоящей длине, имя — постоянное. Отдаёт новое место.
-pub fn restore(path: &Path) -> Result<PathBuf> {
+/// Делает незаконченную запись обычной: размеры в заголовке — по настоящей длине, имя — постоянное. Отдаёт её место. У той, что стоит в проекте, имя прежнее: под новым проект бы её не нашёл.
+pub fn restore(path: &Path, is_held: IsHeld<'_>) -> Result<PathBuf> {
     with_dead_recording(path, |file| {
         mend(file)?;
+        if is_held(path) {
+            return Ok(path.to_owned());
+        }
         give_name(path)
     })
 }
 
-/// То же, но имя остаётся прежним: файл уже стоит в проекте, и под новым проект его не нашёл бы.
-pub fn restore_in_place(path: &Path) -> Result<()> {
-    with_dead_recording(path, mend)
-}
-
 /// Снова считает возвращённую запись незаконченной: ни один проект её так и не взял. Меняется одно имя, по нему её и найдут: [`look_for_unfinished`]. Звук и так целый. Чужого файла не трогает.
-pub fn set_aside(path: &Path) -> Result<PathBuf> {
+pub fn set_aside(path: &Path, is_held: IsHeld<'_>) -> Result<SetAside> {
     if is_working(path) {
         // Имени ей и не меняли.
-        return Ok(path.to_owned());
+        return Ok(SetAside::At(path.to_owned()));
     }
     let mut file = File::open(path).map_err(|error| EngineError::open(path, error))?;
     let mut found = Vec::new();
@@ -259,7 +271,10 @@ pub fn set_aside(path: &Path) -> Result<PathBuf> {
         if !is_named_by_us(path) || !is_marked(&found) {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "not ours"));
         }
-        take_name_away(path)
+        if is_held(path) {
+            return Ok(SetAside::InUse);
+        }
+        take_name_away(path).map(SetAside::At)
     });
     named.map_err(|error| EngineError::Output {
         path: path.to_owned(),
@@ -271,6 +286,7 @@ pub fn set_aside(path: &Path) -> Result<PathBuf> {
 pub fn discard(
     path: &Path,
     shown: &RecordingSign,
+    is_held: IsHeld<'_>,
     away: impl FnOnce(&Path) -> io::Result<()>,
 ) -> Result<Discarded> {
     with_dead_recording(path, |file| {
@@ -282,6 +298,10 @@ pub fn discard(
         // Убирают по имени, а сверяли открытый файл: под именем он и должен лежать.
         let is_shown =
             RecordingSign::of(file)? == *shown && FileIdentity::at(path) == FileIdentity::of(file);
+        // Починенную на месте уже не узнать, но важнее то, что её держит проект: об этом и говорят.
+        if is_held(path) {
+            return Ok(Discarded::InUse);
+        }
         if !is_shown {
             return Ok(Discarded::AnotherIsThere);
         }

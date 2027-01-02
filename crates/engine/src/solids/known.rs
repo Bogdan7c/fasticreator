@@ -1,5 +1,10 @@
 //! Мир на экране глазами того, кто ищет его физику на диске.
-use super::{shelf::KeptShelf, stage::stage_of, standing::KeptStanding, track::Course};
+use super::{
+    shelf::KeptShelf,
+    stage::stage_of,
+    standing::{KeptStanding, KeptTrouble},
+    track::Course,
+};
 use crate::model::{physics::Bodies, time::Time};
 use media_engine::playback::Wake;
 use std::{
@@ -70,12 +75,22 @@ impl ShownWorld {
         }
         let standing = standing?;
         let mut left_at = left_at.iter().filter(|_| standing.own.is_none());
+        let mut is_unread = false;
         let left_at = left_at.find(|folder| {
             let there = shelf.moved_to(folder.to_path_buf());
-            let files = there.files();
-            there.made_for(&course.world, &layout, &files).is_some()
+            match there.files() {
+                Ok(files) => there.made_for(&course.world, &layout, &files).is_some(),
+                Err(error) => {
+                    eprintln!("Папка {} не прочиталась: {error}", folder.display());
+                    is_unread = true;
+                    false
+                }
+            }
         });
+        // Осталось ли оно там, неизвестно, и «ничего нет» было бы неправдой.
+        let unread = is_unread.then_some(KeptTrouble::FolderUnreadable);
         Some(KeptStanding {
+            trouble: standing.trouble.or(unread.filter(|_| left_at.is_none())),
             left_at: left_at.cloned(),
             ..standing
         })

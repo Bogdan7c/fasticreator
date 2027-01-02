@@ -23,6 +23,7 @@ use crate::{
             SignsOfLife, Wanted,
         },
         standing::Situation,
+        tools::Memory,
         underway::{Underway, left},
     },
 };
@@ -469,6 +470,9 @@ impl Craft for Hear {
             .map(|need| need.of(documents))
             .collect()
     }
+
+    /// О ходе не спрашивают, а «не расслышано» и есть ответ: о звуке по-прежнему ничего не известно.
+    fn will_not_retry(&self, _: &str, _: &Memory, _: &Refusal) {}
 
     /// Файл сменили, ноту поправили — слушали уже не то. Убрали движение, ради которого слушали, — ответ не нужен никому. Остальное
     /// звуку предмета не помеха: ни место клипа, ни его громкость.

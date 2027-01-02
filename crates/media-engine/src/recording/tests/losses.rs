@@ -630,14 +630,21 @@ fn a_file_cut_at_the_very_end_is_noticed_too() {
     assert_eq!(bench.recorder.lost().by_disk.to_samples(SLOW_RATE), 2000);
 }
 
-/// Файл переписали чужим, не меняя самого файла. Чужое остаётся как есть, и запись его не забирает, даже когда она отменена.
+/// Файл переписали чужим, не меняя самого файла, или положили под его имя другой. Чужое остаётся как есть, и запись его не забирает, даже когда она отменена.
 #[test]
 fn a_file_taken_over_by_someone_else_is_left_to_them() {
-    for is_cancelled in [false, true] {
+    let rewrite: fn(&Path) = |file| std::fs::write(file, b"someone else's work").unwrap();
+    let replace: fn(&Path) = |file| {
+        let other = file.with_extension("other");
+        std::fs::write(&other, b"someone else's work").unwrap();
+        std::fs::rename(other, file).unwrap();
+    };
+    let both = [rewrite, replace];
+    for (is_cancelled, take_over) in both.iter().flat_map(|own| [(false, own), (true, own)]) {
         let mut bench = Bench::new("taken-over", Duration::from_secs(60));
         bench.says_seconds(3);
         let file = bench.working().remove(0);
-        std::fs::write(&file, b"someone else's work").unwrap();
+        take_over(&file);
         bench.says_seconds(1);
         if is_cancelled {
             bench.recorder.abandon();

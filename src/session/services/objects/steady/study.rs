@@ -18,7 +18,7 @@
 use super::{
     super::replaced::Rest,
     KnownSteady, Student,
-    known::{Named, Outcome, OwnStudy, Print, is_told},
+    known::{Lost, Named, Outcome, OwnStudy, Print, is_told},
     progress::PathNumbers,
 };
 use crate::{
@@ -44,7 +44,7 @@ use crate::{
 };
 use kernel::{Frozen, Reading, ReadingAsked, reasons};
 use media_engine::{
-    error::EngineError,
+    error::{EngineError, NeuralFailure},
     steady::{Filmed, Steadied, SteadyBy},
 };
 use operations::{
@@ -287,16 +287,31 @@ impl Craft for Study {
             if let Some((motion, filmed)) = motion {
                 // Одно и то же движение ждут и разные просьбы: мерят его один раз.
                 if measured.insert(motion) {
-                    let key = format!("measure-{motion:016x}-{tries}{mark}");
+                    let key = format!("{MEASURE}{motion:016x}-{tries}{mark}");
                     let task = Task::Measure(motion, filmed.clone());
                     motions.push(need.wanted(first, key, task, whose));
                 }
             } else {
-                let key = format!("answer-{attempt}{mark}");
+                let key = format!("{ANSWER}{attempt}{mark}");
                 answers.push(need.wanted(first, key, Task::Answer, whose));
             }
         }
         news.into_iter().chain(answers).chain(motions).collect()
+    }
+
+    /// Упавшее и зависшее само ничего не сказало. Об остальном работа рассказывает, а остановил её человек — он и решает, что дальше.
+    fn will_not_retry(&self, key: &str, memory: &Memory, why: &Refusal) {
+        let is_untold = matches!(
+            why.reason.as_deref(),
+            Some(reasons::CRASHED | reasons::JOB_SILENT)
+        );
+        if let Some(lost) = lost_by(key).filter(|_| is_untold) {
+            let failure = EngineError::Neural(NeuralFailure {
+                fault: None,
+                reason: "счёт упал".to_owned(),
+            });
+            memory.objects.steady().is_given_up(lost, failure);
+        }
     }
 
     /// Вход пути — сама просьба вместе с местами предмета, который держат, и файл. Вход замера — только файл, профиль и отрезок: ползунок и другой способ его не роняют. Остальной
@@ -373,6 +388,23 @@ impl Craft for Study {
     fn trial(&self) -> crate::session::works::proof::Trial {
         crate::session::services::objects::trials::study()
     }
+}
+
+/// Так начинаются ключи замера и ответа, а дальше идёт отпечаток того, о чём дело.
+const MEASURE: &str = "measure-";
+const ANSWER: &str = "answer-";
+
+/// О чём было дело с этим ключом. `None` — ответ уже известен, и его лишь разносили.
+fn lost_by(key: &str) -> Option<Lost> {
+    let print = |own: &str| {
+        let (print, _) = own.split_once('-')?;
+        Print::from_str_radix(print, 16).ok()
+    };
+    let motion = key.strip_prefix(MEASURE).and_then(print);
+    let answer = || key.strip_prefix(ANSWER).and_then(print);
+    motion
+        .map(Lost::Motion)
+        .or_else(|| answer().map(Lost::Answer))
 }
 
 /// Всё, о чём просят открытые ветки и рука, по очереди: каждое дело один раз и вместе со всеми, кто его ждёт.

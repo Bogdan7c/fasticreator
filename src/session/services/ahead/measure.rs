@@ -153,6 +153,14 @@ impl Craft for Measure {
         wanted.collect()
     }
 
+    /// До самой пробы работа могла и не дойти, а на формат так и падало бы подозрение. Ответа о нём не будет.
+    fn will_not_retry(&self, key: &str, memory: &Memory, _: &Refusal) {
+        let films = &memory.ahead.films;
+        let suspects = films.suspects().into_iter();
+        let suspects = suspects.filter(|format| format.key() == key);
+        suspects.for_each(|format| films.is_settled(format));
+    }
+
     fn inputs(&self, _: &MeasureErrand, _: &Project, _: &Knowledge) -> Inputs {
         Inputs::none("итог зависит от видеокарты, а не от проекта")
     }
@@ -212,7 +220,7 @@ impl Craft for Measure {
 
     #[cfg(test)]
     fn trial(&self) -> crate::session::works::proof::Trial {
-        crate::session::works::proof::Trial::Beside
+        super::trials::measure()
     }
 }
 

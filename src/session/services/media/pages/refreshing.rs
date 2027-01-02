@@ -7,8 +7,8 @@ use crate::{
     model::{knowledge::Knowledge, project::Project},
     session::works::{
         craft::{
-            About, Asking, Craft, Described, Inputs, Made, Occupation, Ordered, SignsOfLife,
-            Telling, Wanted,
+            About, Asking, Craft, Described, Inputs, Made, Occupation, Ordered, Replaced,
+            SignsOfLife, Telling, Wanted,
         },
         standing::Situation,
         tools::Memory,
@@ -137,11 +137,21 @@ impl<Kind: Page> Craft for Refreshing<Kind> {
         wanted.collect()
     }
 
+    /// О неудаче чтения работа говорит сама, а «идёт» здесь не отвечают никому: вещь остаётся прежней, пока файл не сменится снова.
+    fn will_not_retry(&self, _: &str, _: &Memory, _: &Refusal) {}
+
     /// Тот же ли у вещи файл и идёт ли она за ним: дали другой — эта работа опоздала. Содержимое сверяют, когда правка ложится.
     fn inputs(&self, errand: &Self::Errand, document: &Project, _: &Knowledge) -> Inputs {
         let mut print = DefaultHasher::new();
         file_of::<Kind>(document, errand.thing).hash(&mut print);
         Inputs::of([("file".to_owned(), print.finish())])
+    }
+
+    /// За каким файлом вещь идёт и идёт ли. Велели тем временем не следить — дальше её правят рукой, и повтор принёс бы поверх содержимое файла. А правленное рукой внутри графики обновление бережёт само.
+    fn replaces(&self, errand: &Self::Errand, document: &Project, _: &Knowledge) -> Vec<Replaced> {
+        let file = file_of::<Kind>(document, errand.thing);
+        let file = file.map(|own| Replaced::of("file", &own));
+        file.into_iter().collect()
     }
 
     fn make(&self, errand: &Self::Errand, underway: &Underway<'_>) -> Result<Made, Refusal> {

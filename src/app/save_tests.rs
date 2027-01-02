@@ -122,7 +122,7 @@ impl FilePicker for ScriptedPicker {
 }
 
 // Собираем приложение с подставным выбором файла и заданным исполнителем записи.
-fn app_with_files(
+pub(super) fn app_with_files(
     // Путь, который вернёт выбор открытия.
     open: Option<PathBuf>,
     // Путь, который вернёт выбор сохранения.

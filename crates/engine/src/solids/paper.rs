@@ -68,20 +68,23 @@ impl PaperPhysics {
     }
 
     /// Файл с этим падением, которому ещё верят: записанный по этому же документу, а нет его — с другим видом тех же предметов.
-    pub fn kept_on(&self, shelf: &KeptShelf) -> Option<KeptFile> {
-        let files = shelf.files().into_iter();
+    pub fn kept_on(&self, shelf: &KeptShelf) -> io::Result<Option<KeptFile>> {
+        let files = shelf.files()?.into_iter();
         let files = files.filter(|path| !shelf.health.is_spoiled(path));
         let tapes = files.filter_map(|path| shelf.open(&path).ok());
         let mut tapes: Vec<_> = tapes.filter(|tape| tape.is_on_paper(self.fall())).collect();
         tapes.sort_by_key(|tape| !self.physics.names(tape));
-        let tape = tapes.into_iter().next()?;
-        let is_named_right = self.physics.names(&tape);
-        Some(KeptFile::on_paper(tape, is_named_right))
+        let tape = tapes.into_iter().next();
+        Ok(tape.map(|tape| {
+            let is_named_right = self.physics.names(&tape);
+            KeptFile::on_paper(tape, is_named_right)
+        }))
     }
 
     /// Лежит ли здесь испорченный файл с этим именем. Другого компьютера на бумаге нет.
     pub fn damage_on(&self, shelf: &KeptShelf) -> Option<CountedOn> {
         let damaged = shelf.spoiled_for(&self.physics);
-        (!damaged.is_empty()).then_some(CountedOn::ThisComputer)
+        let is_damaged = damaged.is_ok_and(|damaged| !damaged.is_empty());
+        is_damaged.then_some(CountedOn::ThisComputer)
     }
 }

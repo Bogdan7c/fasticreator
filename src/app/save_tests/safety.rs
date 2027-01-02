@@ -6,6 +6,7 @@ use super::{
 };
 use crate::{
     app::{Farewell, UnsavedAnswer},
+    desktop::FolderAnswer,
     preferences::{UnsavedWorkSettings, touched::Touched},
     saving::SafetyCopies,
     session::project::{Left, Lifetime, SafePlaces, Step, slow_file::SlowFile},
@@ -408,8 +409,8 @@ fn discarded_work_waits_its_days_and_goes() {
     app.controller.home().let_go();
     let (mut next, _) = nameless(&own);
     let shown = next.left_over.offered().unwrap().remove(0);
-    next.folder_opener = |_, on_shown| {
-        on_shown();
+    next.folder_opener = |_, on_answer| {
+        on_answer(FolderAnswer::Shown);
         Ok(())
     };
     next.answer_copy_question(CopyAnswer::ShowInFolder);

@@ -241,7 +241,7 @@ pub struct Works {
 impl Works {
     pub fn new(tools: Tools, settings: Choices, staff: Staff) -> Self {
         let services = services::all().into_iter();
-        let services = services.map(|own| own.0).collect();
+        let services = services.map(|own| own.own).collect();
         Self::of(services, tools, settings, staff)
     }
 

@@ -44,11 +44,13 @@ pub struct Coverage {
     pub shares: Vec<f32>,
 }
 
+/// Настолько точек картинки линия вправе отойти от найденного края. Какие точки уберут, решает последний знак покрытия, поэтому у двух обводок одного и того же края линии расходятся до
+/// двух таких отступов.
+pub const OUTLINE_TOLERANCE: f32 = 0.35;
+
 /// Линии вокруг того, что занято больше чем наполовину, в точках картинки: ноль — её левый верхний угол. Соринки
 /// мельче нескольких точек пропущены, а лишние точки на прямых убраны.
 pub fn outline_of_coverage(coverage: &Coverage) -> Loops {
-    /// Настолько точек линия вправе отойти от найденного края.
-    const TOLERANCE: f32 = 0.35;
     /// Площадь самой мелкой линии, в точках картинки.
     const SPECK: f32 = 6.0;
     if coverage.width == 0 {
@@ -66,7 +68,7 @@ pub fn outline_of_coverage(coverage: &Coverage) -> Loops {
     let found = loops(&field, width).into_iter();
     let found = found.filter(|ring| enclosed(ring).abs() >= SPECK);
     found
-        .map(|ring| straightened(&ring, TOLERANCE))
+        .map(|ring| straightened(&ring, OUTLINE_TOLERANCE))
         .filter(|ring| ring.len() >= 3)
         // Значения стоят посередине точек, а поле сдвинуто на одну.
         .map(|ring| {

@@ -4,6 +4,7 @@
 //! ([`KnownFootage`](crate::engine::ahead::KnownFootage), [`KnownProxies`](crate::engine::ahead::KnownProxies), [`KnownFrames`](crate::engine::ahead::KnownFrames)), за что взяться сейчас —
 //! [`Choice`]. Сама она берётся за дело, только когда монтаж показывает окно: без него готовое не нужно никому, пока о нём не попросят.
 use super::{
+    KnownAhead,
     choice::{Choice, pace_of},
     edges::EdgesTally,
     helper::Helper,
@@ -12,9 +13,9 @@ use super::{
     pieces::Piece,
     postponed::{Lack, Request},
     range::{AskedRange, FramesInput, do_range},
-    told::{self, CLIPS, FRAMES, clips_of, frames_of, frames_total, totals_of},
-    turns::{Drops, Obstacles, Urgent, Waits},
-    unseen::{Look, Unseen},
+    told::{self, CLIPS, FRAMES, MontageTold, clips_of, frames_of, frames_total, totals_of},
+    turns::{Drops, Obstacles, Urgent, Version, Waits},
+    unseen::{Look, Unseen, version_told},
 };
 use crate::{
     engine::to_media_time,
@@ -65,12 +66,14 @@ pub enum PrepareErrand {
     },
     /// Попросили приготовить всё, чего не хватает этому монтажу.
     Asked {
+        version: Version,
         document: Box<Project>,
         #[expect(dead_code, reason = "пока поручение живо, работа впрок ему уступает")]
         waits: Waits,
     },
     /// Попросили кадры отрезка.
     Range {
+        version: Version,
         /// Монтаж, о котором просили, каким его видно.
         document: Box<Project>,
         range: Box<AskedRange>,
@@ -165,6 +168,25 @@ impl Prepare {
         choice.has_left(piece, chosen_at)
     }
 
+    /// О каком монтаже говорят планы. `fresh` — ветка, по которой отвечают, и её правка сейчас.
+    fn montage_told(&self, known: &KnownAhead, fresh: Version) -> MontageTold {
+        let version = version_told(known);
+        let newer = self.unseen.newer(known);
+        let is_edited = version.is_none_or(|seen| self.unseen.is_edited_since(seen, fresh));
+        // Монтаж показали, а план ещё считают: на диск он ходит в своём потоке.
+        let plans = [
+            known.frames.is_of_shown(),
+            known.footage.is_of_shown(),
+            known.proxies.is_of_shown(),
+        ];
+        let is_counted = plans.into_iter().all(|is_of_shown| is_of_shown);
+        MontageTold {
+            version,
+            is_current: newer.is_none() && !is_edited && is_counted,
+            not_assembled: newer.and_then(|newer| newer.lost),
+        }
+    }
+
     /// Рассказывает планам то, что изменилось не в монтаже: окно могли и свернуть, а кадра от него не дождаться.
     fn keep_plans_fresh(&self, now: &Situation<'_>) -> Option<FilmStyle> {
         let known = &now.memory.ahead;
@@ -179,6 +201,14 @@ impl Prepare {
         }
         style
     }
+}
+
+/// Ответы о готовности теперь об этом монтаже, если окна, которое показало бы свой, нет.
+fn is_asked_about(version: Version, underway: &Underway<'_>) {
+    let known = &underway.tools().ahead.known;
+    known.hears_of(underway.project(), |known| {
+        known.preparing.is_asked_about(version);
+    });
 }
 
 /// Каких кусков краёв не хватает. Сами за них берутся, только когда монтаж показывает окно.
@@ -228,6 +258,7 @@ impl Craft for Prepare {
         asking: &Asking<'_>,
     ) -> Result<Ordered<PrepareErrand>, Refusal> {
         let frozen = asking.frozen()?;
+        let version = (frozen.variant, frozen.revision);
         if let Some(frames) = input.frames {
             let request = Box::new(Request {
                 variant: frozen.variant,
@@ -236,6 +267,7 @@ impl Craft for Prepare {
             });
             let (document, range) = frames.read(&frozen, asking.settings)?;
             let errand = PrepareErrand::Range {
+                version,
                 document: Box::new(document),
                 range: Box::new(range),
                 request,
@@ -244,6 +276,7 @@ impl Craft for Prepare {
             return Ok(Ordered::about(frozen, errand));
         }
         let errand = PrepareErrand::Asked {
+            version,
             document: Box::new(frozen.document.clone()),
             waits: self.urgent.waits(Drops::LightWork),
         };
@@ -257,6 +290,7 @@ impl Craft for Prepare {
             ..
         } = now.memory;
         self.urgent.tells(attention);
+        self.unseen.sees(&now.open.documents);
         let style = self.keep_plans_fresh(now);
         let mut documents = now.open.documents.iter();
         let Some(shown) = documents.find(|own| own.variant == now.open.shown) else {
@@ -358,13 +392,22 @@ impl Craft for Prepare {
                     Ended::Ready | Ended::Empty | Ended::TooEarly => Ok(Made::told(Map::new())),
                 }
             }
-            PrepareErrand::Asked { document, .. } => do_everything(document, underway),
+            PrepareErrand::Asked {
+                version, document, ..
+            } => {
+                is_asked_about(*version, underway);
+                do_everything(document, underway)
+            }
             PrepareErrand::Range {
+                version,
                 document,
                 range,
                 request,
                 ..
-            } => do_range((document, range), (None, request), underway),
+            } => {
+                is_asked_about(*version, underway);
+                do_range((document, range), (None, request), underway)
+            }
             PrepareErrand::Again { number, frozen, .. } => {
                 let postponed = &underway.tools().ahead.known.postponed;
                 let Some(request) = postponed.starts(*number) else {
@@ -376,8 +419,16 @@ impl Craft for Prepare {
                     // Монтаж стал короче или кадры выключили: ждать больше нечего.
                     postponed.is_over(*number);
                 })?;
+                is_asked_about((frozen.variant, frozen.revision), underway);
                 do_range((&document, &range), (Some(*number), &request), underway)
             }
+        }
+    }
+
+    /// Работа могла упасть посреди дела и ничего о нём не сказать. О кусках скажет план: он и так называет их недостающими.
+    fn will_not_retry(&self, key: &str, memory: &Memory, why: &Refusal) {
+        if !memory.ahead.postponed.is_lost(key) {
+            self.unseen.is_lost(key, why);
         }
     }
 
@@ -387,8 +438,10 @@ impl Craft for Prepare {
 
     fn read(&self, asked: &ReadingAsked<'_>, memory: &Memory) -> Result<Reading, Refusal> {
         let known = &memory.ahead;
+        // Раньше самих планов: досчитают их посреди ответа — он назовёт нынешнее прежним, а не наоборот.
+        let montage = self.montage_told(known, (asked.frozen.variant, asked.frozen.revision));
         let footage = known.footage.plan();
-        let items = match asked.query {
+        let mut items = match asked.query {
             CLIPS => clips_of(&footage, &known.preparing),
             FRAMES => frames_of(&known.frames.plan(), &known.preparing, &memory.media.cache),
             _ => {
@@ -403,6 +456,7 @@ impl Craft for Prepare {
                 totals
             }
         };
+        items.iter_mut().for_each(|row| montage.is_told_in(row));
         Ok(Reading {
             items: Value::Array(items),
             next: None,
@@ -411,7 +465,10 @@ impl Craft for Prepare {
 
     #[cfg(test)]
     fn trial(&self) -> crate::session::works::proof::Trial {
-        use crate::session::works::{proof, proof_kinds as kinds};
+        use crate::session::works::{
+            proof::{self, midst::Files},
+            proof_kinds as kinds,
+        };
         let film = crate::session::works::fake::spoken_film_with_music();
         let lacks = [
             kinds::PICTURE,
@@ -422,6 +479,6 @@ impl Craft for Prepare {
             kinds::SPEECH,
             &[kinds::ANSWERS],
         ];
-        proof::Stage::of(film, serde_json::json!({}), lacks)
+        proof::Stage::of(film, serde_json::json!({}), lacks).reading(Files::OfTheFilm)
     }
 }

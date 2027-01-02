@@ -67,6 +67,7 @@ mod compound;
 // Буфер копирования клипов: модель сохраняет и вставляет фрагменты без участия UI.
 mod captions;
 mod clipboard;
+mod receivers;
 mod tables;
 // Подмодуль типизированных текстовых свойств, effect stack и переходов.
 mod close_up;
@@ -213,6 +214,7 @@ pub use playing::{
     PerformanceEdit, PlacedInstrument, Placing, PlayedKey, PlayedNote,
 };
 pub use presence::ClipFades;
+pub use receivers::{Receivers, SkipReason};
 pub use recording::{HandCare, KnobTake};
 pub use retime::ClipPace;
 pub use rules::{Breach, Crowded, Rule};

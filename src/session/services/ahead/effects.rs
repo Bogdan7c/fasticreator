@@ -139,6 +139,16 @@ impl Craft for Check {
         needed.collect()
     }
 
+    /// Работа могла упасть или не дойти до пробы, а эффект без неё в кадре не появится: пусть скажут почему, а не ждут.
+    fn will_not_retry(&self, key: &str, memory: &Memory, why: &Refusal) {
+        let known = &memory.ahead.effects;
+        let needed = known.needed().into_iter();
+        let mut needed = needed.filter(|own| own.fingerprint().to_string() == key);
+        if let Some(effect) = needed.next() {
+            known.is_given_up(&effect, trouble_of(why));
+        }
+    }
+
     fn inputs(&self, _: &CheckErrand, _: &Project, _: &Knowledge) -> Inputs {
         Inputs::none("итог зависит от кода эффекта и видеокарты, а не от проекта")
     }
@@ -185,7 +195,7 @@ impl Craft for Check {
 
     #[cfg(test)]
     fn trial(&self) -> crate::session::works::proof::Trial {
-        crate::session::works::proof::Trial::Beside
+        super::trials::effect_check()
     }
 }
 
@@ -209,7 +219,7 @@ impl Check {
         if let Some(outcome) = settled {
             return Ok(outcome);
         }
-        known.begin(effect);
+        let trial = BeingTried::begins(known, effect);
         let judged = (ahead.judging)(underway).map(|judge| {
             if is_again {
                 judge.forget(effect);
@@ -219,18 +229,54 @@ impl Check {
         let outcome = match judged {
             Ok(Ok(outcome)) => outcome,
             Ok(Err(Stopped)) => {
-                known.settle(effect, Outcome::Refused(Trouble::Stopped));
+                trial.ends(Outcome::Refused(Trouble::Stopped));
                 return Err(left());
             }
             Err(refusal) => {
                 let why = "there is no graphics card to check it on".to_owned();
-                known.settle(effect, Outcome::Refused(Trouble::NotStarted(why)));
+                trial.ends(Outcome::Refused(Trouble::NotStarted(why)));
                 return Err(refusal);
             }
         };
-        known.settle(effect, outcome.clone());
+        trial.ends(outcome.clone());
         Ok(outcome)
     }
+}
+
+/// Эффект, который пробуют прямо сейчас. Чем бы работа ни кончилась, проба кончается вместе с ней: иначе об упавшей вечно отвечали бы «идёт».
+struct BeingTried<'a> {
+    known: &'a KnownEffects,
+    effect: &'a Arc<Effect>,
+}
+
+impl<'a> BeingTried<'a> {
+    fn begins(known: &'a KnownEffects, effect: &'a Arc<Effect>) -> Self {
+        known.begin(effect);
+        Self { known, effect }
+    }
+
+    fn ends(self, outcome: Outcome) {
+        self.known.settle(self.effect, outcome);
+    }
+}
+
+impl Drop for BeingTried<'_> {
+    fn drop(&mut self) {
+        // Итог уже сказали — здесь менять нечего.
+        if self.known.is_underway(self.effect) {
+            let refusal = Refusal::new(RefusalCode::Failed).because(reasons::CRASHED);
+            let outcome = Outcome::Refused(trouble_of(&refusal));
+            self.known.settle(self.effect, outcome);
+        }
+    }
+}
+
+/// Почему об эффекте так ничего и не узнали: сам он тут ни при чём.
+fn trouble_of(why: &Refusal) -> Trouble {
+    if why.code == RefusalCode::Cancelled {
+        return Trouble::Stopped;
+    }
+    Trouble::NotStarted("the check broke off".to_owned())
 }
 
 /// Годится ли известный итог. Кто просит проверить снова, тому прежний срыв не ответ, а кому эффект просто понадобился — ответ: сорвавший работу сам больше не запускается.

@@ -19,6 +19,7 @@ use media_engine::{error::EngineError, playback::Wake, stacks::Absent};
 use protocol::{Refusal, RefusalCode};
 use std::{
     collections::BTreeSet,
+    io,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -53,8 +54,8 @@ pub trait Bodies {
     /// Куда на этой полке ложится их файл. `None` — такого места у полки нет.
     fn place_on(&self, shelf: &KeptShelf) -> Option<PathBuf>;
 
-    /// Лежащий там файл с этим самым падением. Цел ли он, ещё не проверено.
-    fn kept_on(&self, shelf: &KeptShelf) -> Option<KeptFile>;
+    /// Лежащий там файл с этим самым падением. Цел ли он, ещё не проверено. Отказ — диск не ответил, и есть ли он там, неизвестно.
+    fn kept_on(&self, shelf: &KeptShelf) -> io::Result<Option<KeptFile>>;
 
     /// Досчитывает и пишет в черновик. `did` — какая доля готова.
     fn record(
@@ -129,7 +130,7 @@ impl Bodies for ByTheWorks {
         self.0.place_on(shelf)
     }
 
-    fn kept_on(&self, shelf: &KeptShelf) -> Option<KeptFile> {
+    fn kept_on(&self, shelf: &KeptShelf) -> io::Result<Option<KeptFile>> {
         self.0.kept_on(shelf)
     }
 
@@ -224,7 +225,11 @@ pub mod fake {
         },
         session::{
             services::ahead::physics::place::{Documents, Evidence, Hold, Homestead, NoDocuments},
-            works::{DraftBook, proof, proof_kinds as kinds},
+            works::{
+                DraftBook,
+                proof::{self, midst::Files},
+                proof_kinds as kinds,
+            },
         },
         test_support::{DirectEdits as _, TempDir},
     };
@@ -307,7 +312,7 @@ pub mod fake {
             self.physics.place_on(shelf)
         }
 
-        fn kept_on(&self, shelf: &KeptShelf) -> Option<KeptFile> {
+        fn kept_on(&self, shelf: &KeptShelf) -> io::Result<Option<KeptFile>> {
             self.physics.kept_on(shelf)
         }
 
@@ -591,7 +596,8 @@ pub mod fake {
             folder: Some(folders.beside("film.fcreator")),
             film: dressed_fall(),
         });
-        stage.tools.drafts = DraftBook::at(folders.folder.path().join("drafts"));
+        let home = folders.folder.path().to_owned();
+        stage.tools.drafts = DraftBook::at(home.join("drafts"));
         stage.tools.workshop = Arc::new(folders);
         stage.tools.ahead.recorder = Paper(Arc::new(Page {
             taken: Some(Mutex::default()),
@@ -599,5 +605,7 @@ pub mod fake {
         }))
         .recorder();
         proof::Trial::On(stage)
+            .reading(Files::None("физику считают по самому монтажу"))
+            .watching(home)
     }
 }

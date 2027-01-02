@@ -218,6 +218,16 @@ fn a_suspected_format_is_tried_without_being_asked() {
     assert_eq!(lab.started(), 1);
 }
 
+/// Пробовать не на чем: видеокарты нет. Подозрение от этого вечным не становится.
+#[test]
+fn a_suspicion_ends_even_when_nothing_can_be_tried() {
+    let bench = Bench::new();
+    let films = &bench.engine.ahead().films;
+    films.suspect(FilmFormat::Hevc);
+    until("конца подозрения", || !films.is_in_doubt());
+    assert_eq!(films.trials(), None);
+}
+
 /// Запись этим форматом не вышла, а следом погиб и помощник, который его пробовал. Навсегда формат не запрещают, но до перезапуска автоматика берёт другой: иначе не вышло бы и
 /// всё остальное. А если просто кончился диск, выбор не меняют.
 #[test]

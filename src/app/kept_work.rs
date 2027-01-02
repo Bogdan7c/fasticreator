@@ -10,6 +10,7 @@ use crate::{
     },
 };
 use std::{
+    io,
     path::{Path, PathBuf},
     time::SystemTime,
 };
@@ -297,10 +298,9 @@ impl EditorApp {
                 let on_shown = Box::new(move || {
                     seen.iter().for_each(|found| home.is_told_about(found));
                 });
-                if let Err(error) = (self.folder_opener)(folder, on_shown) {
-                    eprintln!("Папка с копиями не открылась: {error}");
-                    self.state.notify(folder.display().to_string());
-                }
+                // Не открылась — человеку остаётся путь, по которому копии лежат.
+                let path = |folder: &Path, _: &io::Error| folder.display().to_string();
+                self.show_folder_telling(folder, path, on_shown);
             }
             CopyAnswer::Later => {}
         }
