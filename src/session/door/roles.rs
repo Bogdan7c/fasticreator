@@ -74,7 +74,7 @@ fn acting(mut charter: Charter) -> Charter {
     let Some(shown) = charter.folders.clone().filter(|shown| !shown.is_empty()) else {
         return charter;
     };
-    let gone = keep_seen(&mut charter.own, &shown, Kept::AllPlaced);
+    let gone = keep_seen(&mut charter.own, &shown, Kept::AllPlaced, lies_inside);
     for right in gone {
         if !charter.own.iter().any(|own| own.right == right) {
             charter.own.push(off(right));
@@ -83,9 +83,18 @@ fn acting(mut charter: Charter) -> Charter {
     charter
 }
 
-/// Свои выдачи коннектора в его сроке, без роли: по ним узнают ступень и папки, которые выбрал человек.
+/// Свои выдачи коннектора в его сроке, без роли: по ним узнают ступень и папки, которые выбрал человек. Строку, которой в списке
+/// программы негде действовать (вопрос, помнящий убранную папку), карточка не читает: ядро по ней ничего не даёт. Читают это в
+/// кадре, поэтому папки сравнивают по записанному, без диска.
 pub fn own(connector: &Connector) -> Vec<Grant> {
-    let own = connector.grants.iter().cloned();
+    let mut own = connector.grants.clone();
+    keep_seen(
+        &mut own,
+        &connector.folders,
+        Kept::AllPlaced,
+        is_written_inside,
+    );
+    let own = own.into_iter();
     own.map(|grant| bounded(connector, grant)).collect()
 }
 
@@ -160,7 +169,7 @@ pub fn move_to(connector: &mut Connector, folders: Vec<String>) {
             return true;
         }
         if grant.decision == Decision::Allow {
-            grant.scope.folders = seen_part(&grant.scope.folders, &folders);
+            grant.scope.folders = seen_part(&grant.scope.folders, &folders, lies_inside);
         }
         let own = &mut grant.scope.folders;
         for folder in &added {
@@ -195,14 +204,14 @@ enum Kept {
 }
 
 /// Оставляет у строк только то, что видно в списке, и убирает те, где не осталось ничего. Отвечает, о каких правах они были.
-fn keep_seen(grants: &mut Vec<Grant>, shown: &[String], kept: Kept) -> Vec<Right> {
+fn keep_seen(grants: &mut Vec<Grant>, shown: &[String], kept: Kept, inside: Inside) -> Vec<Right> {
     let mut gone = Vec::new();
     grants.retain_mut(|grant| {
         let is_kept_whole = kept == Kept::Allowed && grant.decision != Decision::Allow;
         if !is_placed(grant) || is_kept_whole {
             return true;
         }
-        let seen = seen_part(&grant.scope.folders, shown);
+        let seen = seen_part(&grant.scope.folders, shown, inside);
         if seen.is_empty() {
             gone.push(grant.right);
             return false;
@@ -217,7 +226,7 @@ fn keep_seen(grants: &mut Vec<Grant>, shown: &[String], kept: Kept) -> Vec<Right
 /// не видит. Их убирают из строки при чтении: иначе расширенный потом список открыл бы их.
 pub fn drop_unseen_folders(connector: &mut Connector) {
     let shown = connector.folders.clone();
-    let gone = keep_seen(&mut connector.grants, &shown, Kept::Allowed);
+    let gone = keep_seen(&mut connector.grants, &shown, Kept::Allowed, lies_inside);
     switch_off_gone(connector, gone);
 }
 
@@ -234,7 +243,7 @@ pub fn remember_in_rows(connector: &mut Connector) {
         .filter(|grant| {
             grant.decision == Decision::Ask
                 && is_placed(grant)
-                && seen_part(&grant.scope.folders, &connector.folders).is_empty()
+                && seen_part(&grant.scope.folders, &connector.folders, lies_inside).is_empty()
                 && is_silent(grant.right)
         })
         .collect();
@@ -244,8 +253,16 @@ pub fn remember_in_rows(connector: &mut Connector) {
     connector.grants.extend(back);
 }
 
+/// Лежит ли первая папка внутри второй. Ядру отвечает диск ([`lies_inside`]), карточке в кадре — записанное
+/// ([`is_written_inside`]).
+type Inside = fn(&str, &str) -> bool;
+
+fn is_written_inside(folder: &str, bound: &str) -> bool {
+    Path::new(folder).starts_with(bound)
+}
+
 /// Общее у двух списков папок, как его складывает ядро: из вложенных одна в другую остаётся внутренняя.
-fn seen_part(own: &[String], shown: &[String]) -> Vec<String> {
+fn seen_part(own: &[String], shown: &[String], lies_inside: Inside) -> Vec<String> {
     let mut seen: Vec<String> = Vec::new();
     for folder in own {
         for bound in shown {
@@ -327,7 +344,7 @@ pub fn choose(
                     && let Places::Folders(shown) = places
                     && is_placed(grant)
                 {
-                    let seen = seen_part(&grant.scope.folders, shown);
+                    let seen = seen_part(&grant.scope.folders, shown, lies_inside);
                     grant.scope.folders = match seen.is_empty() {
                         true => shown.to_vec(),
                         false => seen,
