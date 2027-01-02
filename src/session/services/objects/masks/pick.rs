@@ -152,6 +152,7 @@ impl Craft for Pick {
                 reasons::MASKS_FIXED_BY_HAND,
                 reasons::MASKS_MODEL_ABSENT,
                 reasons::MEDIA_FILE_MISSING,
+                reasons::MEDIA_FILE_UNREADABLE,
                 reasons::MEDIA_FILE_CHANGED,
                 reasons::ENGINE_NOT_HERE,
                 reasons::ENGINE_FAILED,
@@ -252,7 +253,8 @@ impl Craft for Pick {
     }
 
     fn make(&self, errand: &PickErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
-        let file = errand.still.witnessed();
+        // Точки ставили на том ролике, который видели.
+        let file = errand.still.film().witnessed_as_known()?;
         let mut eye = (underway.tools().objects.means.eye)(underway)?;
         let question = (errand.hint, &errand.network);
         let answer = errand.still.things(eye.as_mut(), question, underway)?;

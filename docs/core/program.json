@@ -6299,6 +6299,7 @@
         "masks.fixed_by_hand",
         "masks.model_absent",
         "media.file_missing",
+        "media.file_unreadable",
         "media.file_changed",
         "engine.not_available_here",
         "engine.failed",
@@ -7175,7 +7176,7 @@
             "type": "object"
           },
           "repeats": {
-            "description": "Ключ прежней просьбы, operation, которую эта повторяет: пока смотрели на кадр, картинку под точкой подвинули. Ставят по нынешнему монтажу, но клип целиком: разрезали\nего — ответ `tracking.clip_cut`.",
+            "description": "Ключ прежней просьбы, operation, которую эта повторяет: пока смотрели на кадр, картинку под точкой подвинули. Ставят по нынешнему монтажу, но клип целиком: разрезали\nего — ответ `tracking.clip_cut`, привязали к другому — `job.target_changed`.",
             "maxLength": 128,
             "minLength": 1,
             "type": ["string","null"]
@@ -7305,11 +7306,13 @@
         "track.locked",
         "follow.rejected",
         "tracking.clip_cut",
+        "job.target_changed",
         "media.has_no_picture",
         "tracking.nothing_here",
         "tracking.surfaces_absent",
         "masks.model_absent",
         "media.file_missing",
+        "media.file_unreadable",
         "media.file_changed",
         "engine.not_available_here",
         "engine.failed",
@@ -7461,6 +7464,7 @@
         "media.has_no_picture",
         "value.out_of_range",
         "media.file_missing",
+        "media.file_unreadable",
         "media.file_changed",
         "model.unknown",
         "tracking.model_absent",
@@ -7775,7 +7779,7 @@
             "type": ["object","null"]
           },
           "repeats": {
-            "description": "Ключ прежней просьбы, operation, которую эта повторяет или продолжает: пока ту исполняли, монтаж поменялся. Ищут уже по нынешнему, но в том же ролике и ради целого клипа:\nпереехал ролик — ищут, стал другим — ответ `media.file_changed`, разрезали клип из `attach` — `tracking.clip_cut`.",
+            "description": "Ключ прежней просьбы, operation, которую эта повторяет или продолжает: пока ту исполняли, монтаж поменялся. Ищут уже по нынешнему, но в том же ролике и ради целого клипа:\nпереехал ролик — ищут, стал другим — ответ `media.file_changed`, разрезали клип из `attach` — `tracking.clip_cut`, привязали его к другому — `job.target_changed`.",
             "maxLength": 128,
             "minLength": 1,
             "type": ["string","null"]
@@ -7878,7 +7882,9 @@
         "value.out_of_range",
         "follow.rejected",
         "tracking.clip_cut",
+        "job.target_changed",
         "media.file_missing",
+        "media.file_unreadable",
         "media.file_changed",
         "model.unknown",
         "tracking.model_absent",
@@ -7987,6 +7993,7 @@
         "media.has_no_picture",
         "value.out_of_range",
         "media.file_missing",
+        "media.file_unreadable",
         "media.file_changed",
         "model.unknown",
         "tracking.model_absent",

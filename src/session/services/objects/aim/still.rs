@@ -1,6 +1,6 @@
 //! Кадр файла, на который смотрят по просьбе, и вопросы о нём.
 use super::{
-    super::footage::{Footage, Witnessed},
+    super::footage::{Film, Footage},
     eye::SpotEye,
 };
 use crate::{
@@ -21,12 +21,10 @@ use media_engine::{
 use model_store::{Model, Presence};
 use operations::wire::ids::Numbered as _;
 use protocol::Refusal;
-use std::path::{Path, PathBuf};
 
 /// Где этот кадр лежит и каким цветом снят.
 pub(in super::super) struct Still {
-    source: MediaId,
-    file: PathBuf,
+    film: Film,
     profile: Option<color::Profile>,
     /// Время файла.
     at: Time,
@@ -41,24 +39,18 @@ impl Still {
     ) -> Result<Self, Refusal> {
         let footage = Footage::of(document, source, field)?;
         Ok(Self {
-            source,
-            file: footage.file,
+            film: footage.film,
             profile: footage.profile,
             at,
         })
     }
 
     pub const fn source(&self) -> MediaId {
-        self.source
+        self.film.media
     }
 
-    pub fn file(&self) -> &Path {
-        &self.file
-    }
-
-    /// Каким файл был до того, как на него посмотрели.
-    pub fn witnessed(&self) -> Witnessed {
-        Witnessed::before(&self.file, self.source)
+    pub const fn film(&self) -> &Film {
+        &self.film
     }
 
     /// Самые уверенные первыми. Сеть для лиц лежит в самой программе.
@@ -69,7 +61,7 @@ impl Still {
         underway: &Underway<'_>,
     ) -> Result<Vec<Face>, Refusal> {
         let order = FaceOrder {
-            file: self.file.clone(),
+            file: self.film.file.clone(),
             profile: self.profile,
             at: to_media_time(self.at),
             least_sure,
@@ -91,7 +83,7 @@ impl Still {
             return Err(absent(reason, [model], tools.models.known()));
         }
         let order = SceneOrder {
-            file: self.file.clone(),
+            file: self.film.file.clone(),
             profile: self.profile,
             at: to_media_time(self.at),
             follower: tools.models.known().folder(model),
@@ -115,7 +107,7 @@ impl Still {
         }
         let has_cutout = tools.models.look_at(cutout) == Presence::Ready;
         let order = FacetOrder {
-            file: self.file.clone(),
+            file: self.film.file.clone(),
             profile: self.profile,
             at: to_media_time(self.at),
             relief: tools.models.known().folder(relief),
@@ -130,7 +122,7 @@ impl Still {
             return left();
         }
         eprintln!("На кадр не посмотреть: {error}");
-        input::engine_failed(error).with("media", self.source.name())
+        input::engine_failed(error).with("media", self.film.media.name())
     }
 }
 

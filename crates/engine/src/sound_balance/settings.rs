@@ -2,6 +2,7 @@
 //!
 //! Хранят их не командами: пока считали, документ ушёл вперёд, и команды собирают по нынешнему. Чего в нём уже нет или что под замком, то пропускают, а
 //! соседние настройки того же клипа остаются такими, какими их сделали.
+use super::reach::{is_ducking_up_to_us, is_even_up_to_us};
 use crate::editor::EditorCommand;
 use crate::model::ids::{ClipId, TrackId};
 use crate::model::project::{Project, TrackState};
@@ -55,12 +56,11 @@ impl Settings {
     pub fn commands_for(&self, document: &Project) -> Vec<EditorCommand> {
         let even = self.even.iter().filter_map(|clip| {
             let track = document.track_of_clip(*clip)?;
-            let care = track.clip(*clip)?.voice_care();
+            let own = track.clip(*clip)?;
             // Ползунок, который за это время тронули рукой, остаётся как есть.
-            let is_needed = !track.locked() && !care.is_even_needed();
-            is_needed.then(|| EditorCommand::SetClipVoiceCare {
+            is_even_up_to_us(track, own).then(|| EditorCommand::SetClipVoiceCare {
                 clip: *clip,
-                care: care.with_evenness(FULLY_EVEN),
+                care: own.voice_care().with_evenness(FULLY_EVEN),
             })
         });
         let tracks = self.tracks.iter().flat_map(|own| {
@@ -71,7 +71,7 @@ impl Settings {
             };
             let volume = mix.filter(|mix| mix.volume != own.volume);
             let volume = volume.map(|_| state(TrackState::Volume(own.volume)));
-            let ducking = mix.filter(|mix| own.gives_way && !mix.ducking.is_on());
+            let ducking = mix.filter(|mix| own.gives_way && is_ducking_up_to_us(*mix));
             let ducking = ducking.map(|_| state(TrackState::Ducking(Ducking::USUAL)));
             volume.into_iter().chain(ducking)
         });

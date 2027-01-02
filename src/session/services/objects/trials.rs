@@ -48,7 +48,7 @@ use crate::{
     },
 };
 use color::Profile;
-use document::editor::Rehearsal;
+use document::{editor::Rehearsal, file_stamp::ContentMark};
 use operations::wire::ids::Numbered as _;
 use property::{Curve, Id, KnobValue};
 use protocol::{Value, VariantId};
@@ -63,15 +63,20 @@ fn film() -> (Scene, Project) {
         clip,
         speed: Speed::from_multiplier(0.5).unwrap().into(),
     };
-    let content = |number: u64| format!("{number}-{number:032x}").parse().unwrap();
+    let former = format!("1-{:032x}", 1).parse().unwrap();
     let source = scene.project.media_source(scene.media).unwrap();
     let found = FileContent::new(source.streams(), source.duration()).unwrap();
     let found = found.with_frame_size(source.frame_size().unwrap()).unwrap();
+    let file = fake::film_without_frames();
     let commands = [
+        EditorCommand::RelinkMediaSource {
+            media: scene.media,
+            path: file.to_str().unwrap().to_owned(),
+        },
         // Видео подменили уже после того, как нашли предмет: проект помнит и прежнее содержимое, и нынешнее.
         EditorCommand::RecognizeMediaSource {
             media: scene.media,
-            mark: content(1),
+            mark: former,
         },
         EditorCommand::EditTracking(TrackingEdit::Retrack {
             object: scene.object,
@@ -79,7 +84,7 @@ fn film() -> (Scene, Project) {
         }),
         EditorCommand::RenewMediaSource {
             media: scene.media,
-            found: Some(found.with_mark(Some(content(2)))),
+            found: Some(found.with_mark(ContentMark::at(&file))),
         },
         EditorCommand::EditTracking(TrackingEdit::Mend {
             object: scene.object,
@@ -179,6 +184,10 @@ fn stage(film: Project, input: Value) -> Trial {
     let mut trial = Stage::of(film, input, lacks);
     if let Trial::On(stage) = &mut trial {
         stage.tools.objects = fake::objects(&fake::prompt_tracker());
+        // Кадров в файле нет: о длине его рассказывают по имени.
+        let files = fake::FakeFiles::default();
+        files.answer(fake::FileAnswer::Named);
+        stage.tools.examine = files.examine();
     }
     trial
 }

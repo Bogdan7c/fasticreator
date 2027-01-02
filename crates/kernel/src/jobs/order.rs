@@ -38,7 +38,7 @@ impl Inputs<'_> {
             return false;
         };
         let is_same_project = order.project.is_none_or(|own| project == Some(own));
-        is_same_project && *versions == order.versions
+        is_same_project && is_same_but_spared(versions, &order.versions)
     }
 }
 
@@ -60,11 +60,22 @@ pub const REPLACED: &str = "replaced/";
 /// Отпечаток того, чего ещё никто не касался: новая дорожка звучит так, как её завели. Появилось оно уже после просьбы — заменить его повтор вправе, решения человека в нём нет.
 pub const AS_NEW: u64 = 0;
 
-/// Что из этих входов работа заменит.
-pub fn replaced_among(versions: &InputVersions) -> InputVersions {
+/// С этого — имена того, что работа сейчас оставит, каким оно есть, а следующая попытка, посчитанная заново, могла бы и заменить: «spared/track:4». Помнят и его: иначе решение, принятое после
+/// первой просьбы, сошло бы за исходное. Результат от него не зависит, и перемена в нём работе не мешает.
+pub const SPARED: &str = "spared/";
+
+/// Каким при этой просьбе было всё, что работа или её повтор могли бы заменить.
+pub fn target_among(versions: &InputVersions) -> InputVersions {
     let own = versions.iter();
-    let own = own.filter(|(name, _)| name.starts_with(REPLACED));
+    let own = own.filter(|(name, _)| name.starts_with(REPLACED) || name.starts_with(SPARED));
     own.map(|(name, print)| (name.clone(), *print)).collect()
+}
+
+/// Те же ли это входы. О том, чего работа не тронет, не спрашивают.
+pub(super) fn is_same_but_spared(one: &InputVersions, other: &InputVersions) -> bool {
+    let is_read = |own: &(&String, &u64)| !own.0.starts_with(SPARED);
+    let (one, other) = (one.iter(), other.iter());
+    one.filter(is_read).eq(other.filter(is_read))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -93,12 +104,16 @@ pub struct JobOrder {
 
 impl JobOrder {
     /// Берётся за дело, только если всё, что она заменит, лежит таким же, как при первой просьбе. Отказ называет, что с тех пор стало другим: поправили, убрали или отменили. Чего эта работа
-    /// уже не заменяет, о том и спрашивать незачем: затирать там нечего.
-    pub(crate) fn check_untouched(&self, first: &InputVersions) -> Result<(), Refusal> {
-        let now = replaced_among(&self.versions).into_iter();
-        let changed = now.filter(|(name, print)| first.get(name).unwrap_or(&AS_NEW) != print);
-        let changed = changed.map(|(name, _)| name.trim_start_matches(REPLACED).to_owned());
-        let changed: Vec<String> = changed.collect();
+    /// уже не заменяет, о том и спрашивать незачем: затирать там нечего. `first` — [`target_among`] входов первой.
+    pub fn check_untouched(&self, first: &InputVersions) -> Result<(), Refusal> {
+        let now = self.versions.iter();
+        let now = now.filter_map(|(name, print)| Some((name.strip_prefix(REPLACED)?, print)));
+        let was = |name: &str| {
+            let of = |kind: &str| first.get(&format!("{kind}{name}"));
+            of(REPLACED).or_else(|| of(SPARED)).unwrap_or(&AS_NEW)
+        };
+        let changed = now.filter(|(name, print)| was(name) != *print);
+        let changed: Vec<String> = changed.map(|(name, _)| name.to_owned()).collect();
         if changed.is_empty() {
             return Ok(());
         }
