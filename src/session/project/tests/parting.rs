@@ -239,7 +239,11 @@ fn a_copy_erased_during_the_replacement_is_laid_again() {
     }));
     let opened = case.open_other("keep_copy").unwrap();
     let kept = PathBuf::from(opened["kept_copy"].as_str().unwrap());
-    assert_eq!(markers_in(&kept), case.marks + 1, "назвали то, чего уже нет");
+    assert_eq!(
+        markers_in(&kept),
+        case.marks + 1,
+        "назвали то, чего уже нет"
+    );
     assert_eq!(case.copies(), [kept]);
 }
 

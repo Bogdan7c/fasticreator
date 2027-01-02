@@ -490,11 +490,13 @@ impl Life {
             // Пустой проект, каким его завёл запуск. Найденная рядом такая же пустая копия — не его.
             return;
         }
-        if found
-            .iter()
-            .any(|found| found.is_copy && found.work == self.open)
-        {
-            self.ledger.owes(self.line, &self.open);
+        let mut copies = found.iter().filter(|found| found.is_copy);
+        if let Some(copy) = copies.find(|copy| copy.work == self.open) {
+            match self.places.will_find(&copy.path) {
+                true => self.ledger.owes(self.line, &self.open),
+                // Запомнить, где она, было негде. Об этом человеку сказано, и открывать её ему самому.
+                false => self.ledger.may_be_asked_about(&self.open),
+            }
             return;
         }
         // Человек ушёл от своих правок отменой. Отказом это не считается, и о копии с ними спросить вправе.
@@ -531,6 +533,10 @@ impl Life {
             let is_it = |found: &&Found| found.is_copy && found.work == self.open;
             if let Some(copy) = disk.iter().find(is_it) {
                 self.ledger.is_rescued(copy);
+            }
+            if !self.is_own_open() {
+                // В закрытой папке её не запереть. Откроют папку — соседнее окно о том, что с ней сидят, не узнает.
+                self.ledger.may_be_asked_about(&self.open);
             }
         }
         self.aimed = None;

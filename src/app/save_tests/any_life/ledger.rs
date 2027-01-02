@@ -332,7 +332,9 @@ impl Ledger {
     ) -> Result<(), String> {
         let is_hidden = |owed: &Owed| {
             let hidden_by = owed.hidden_by.as_ref();
-            hidden_by.is_some_and(|(file, saved)| lies(file).as_ref() == Some(saved))
+            // Тот же файл с тех пор могли и дописать: прежняя работа в нём осталась.
+            let holds = |lies: &Work, saved| lies == saved || self.is_newer(&owed.work, lies);
+            hidden_by.is_some_and(|(file, saved)| lies(file).is_some_and(|lies| holds(&lies, saved)))
         };
         let owed = self.owed.iter().filter(|owed| Some(owed.line) != held);
         let owed: Vec<_> = owed.filter(|owed| !is_hidden(owed)).collect();

@@ -27,7 +27,13 @@ impl Seat {
 /// Человек пересаживается. Второго окна ещё нет — открывает его, а работу первого, оставшуюся несохранённой, ему при этом не предлагают: она жива.
 pub(super) fn changes_the_window(life: &mut Life) {
     // Дожидается того, что здесь открывают: иначе о копии, которую уже читают, пришлось бы помнить отдельно.
-    life.app.wait_for_opening();
+    match life.disk.now().is_held {
+        false => life.app.wait_for_opening(),
+        // Диск под файлом держат, а с ним и взгляд в этот файл: его не дождаться. Читают проекты мимо этого диска.
+        true => life
+            .app
+            .pump_until("проект прочитали", |app| app.save.opening().is_none()),
+    }
     life.check();
     if life.other.is_none() {
         let (copies, places) = CopiesDisk::under(&life.folder, life.has_more_places, &life.clock);
