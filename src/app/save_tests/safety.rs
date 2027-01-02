@@ -35,7 +35,7 @@ impl ProjectWriter for HungDisk {
         &self,
         path: &Path,
         bytes: &[u8],
-        over: Over,
+        over: Grounds<'_>,
     ) -> Result<SystemTime, crate::project_file::WriteError> {
         self.reached.send(()).unwrap();
         self.may_go_on.recv_timeout(PATIENCE).unwrap();

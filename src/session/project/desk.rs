@@ -23,7 +23,10 @@ pub use person::{Choice, Person};
 pub use told::{FileChoice, PendingIntent, SaveEvent, UnsavedChoice};
 pub use trouble::Urgency;
 
-use super::{ChosenFile, Leaving, Next, ProjectHome, Scribe, Told, Wanted, has_nothing_to_lose};
+use super::{
+    ChosenFile, Leaving, Left, Next, NotKept, ProjectHome, Scribe, Told, Wanted,
+    has_nothing_to_lose,
+};
 use crate::{
     model::{project::Project, settings::ProjectSettings},
     project_file::ProjectWriter,
@@ -36,7 +39,10 @@ use parting::{Question, Waiting};
 use protocol::Refusal;
 use std::{
     path::{Path, PathBuf},
-    sync::mpsc::{Receiver, TryRecvError, channel},
+    sync::{
+        Arc,
+        mpsc::{Receiver, TryRecvError, channel},
+    },
 };
 use trouble::Stuck;
 
@@ -51,6 +57,8 @@ pub struct ProjectDesk {
     scribe: Scribe,
     /// Что писарь рассказал с прошлого кадра.
     told: Receiver<Told>,
+    /// Зовёт окно: есть что сказать.
+    wake: Arc<dyn Fn() + Send + Sync>,
     /// Писаря больше нет: рассказывать о записи некому, и начинать новую нельзя.
     has_no_scribe: bool,
     /// Вопрос о несохранённых правках.
@@ -69,6 +77,12 @@ pub struct ProjectDesk {
     close_approved: bool,
     /// До какого места дошла работа, с которой человек согласился расстаться.
     parted_at: Option<Parting>,
+    /// Закрыть окно согласились, не отказываясь от работы: копии её лежат, и о них спросит следующий запуск.
+    leaves_its_copies: bool,
+    /// Отложенная копия прежнего проекта: его уже сменили, и её сверяют в последний раз.
+    parted_copy: Option<Receiver<Result<PathBuf, NotKept>>>,
+    /// Диск под файлом проекта в прошлый раз не ответил. Ждать его снова без просьбы человека не станут.
+    is_disk_silent: bool,
     /// Человек отказался сохранять правки, но с проектом ещё не расстались. Появилась новая — вопрос о ней уже второй.
     has_refused_to_save: bool,
 }
@@ -79,17 +93,20 @@ impl ProjectDesk {
         host: &Host,
         home: &ProjectHome,
         writer: Box<dyn ProjectWriter>,
-        wake: impl Fn() + Send + 'static,
+        wake: impl Fn() + Send + Sync + 'static,
     ) -> std::io::Result<Self> {
         let (tell, told) = channel();
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
+        let wakes = wake.clone();
         let tell = move |news| {
             // Окно закрылось — рассказывать некому.
             drop(tell.send(news));
             // Неподвижное окно кадров не рисует, и без этого новость ждала бы мыши.
-            wake();
+            wakes();
         };
         Ok(Self {
-            scribe: Scribe::start(host.clone(), home.clone(), writer, tell)?,
+            scribe: Scribe::start(host.clone(), home.clone(), Arc::from(writer), tell)?,
+            wake,
             host: host.clone(),
             home: home.clone(),
             location: None,
@@ -104,6 +121,9 @@ impl ProjectDesk {
             reader: Reader::default(),
             close_approved: false,
             parted_at: None,
+            leaves_its_copies: false,
+            parted_copy: None,
+            is_disk_silent: false,
             has_refused_to_save: false,
         })
     }
@@ -168,7 +188,10 @@ impl ProjectDesk {
 
     /// Нужен ли окну следующий кадр: дело ещё не кончено, а ждёт оно не человека.
     pub fn is_waiting(&self) -> bool {
-        self.after_write.is_some() || self.is_writing() || self.reader.is_reading()
+        self.after_write.is_some()
+            || self.is_writing()
+            || self.reader.is_reading()
+            || self.parted_copy.is_some()
     }
 
     /// Открывает проект, который человек выберет в диалоге.
@@ -214,6 +237,13 @@ impl ProjectDesk {
         std::mem::take(&mut self.close_approved)
     }
 
+    /// Что стало с работой, с которой окно закрывают.
+    pub fn left(&self) -> Left {
+        let parting = self.parted_at;
+        let parting = parting.filter(|_| !self.leaves_its_copies);
+        parting.map_or(Left::Kept, |parting| Leaving::from(parting).left)
+    }
+
     /// Двигает начатые дела. Зовут каждый кадр.
     pub fn pump(&mut self, person: &mut dyn Person, events: &mut Vec<SaveEvent>) {
         // Спрашивают раньше, чем читают: у свободного писаря рассказано уже всё.
@@ -238,7 +268,7 @@ impl ProjectDesk {
                 Told::SafeAgain => {}
                 Told::AllInFile(path) => events.push(SaveEvent::saved_for_person(path)),
                 Told::NotNext(why) => self.has_not_begun(why, person, events),
-                Told::StillWriting => events.push(SaveEvent::StillWriting),
+                Told::DiskIsSilent(silent) => self.is_silent(silent, events),
             }
         }
         if !is_writing {
@@ -249,6 +279,11 @@ impl ProjectDesk {
         self.follow_stuck(person, events);
         self.follow_choice(person, events);
         self.follow_reading(events);
+        self.follow_parted_copy(events);
+        if self.after_write.is_some() {
+            // Замолчит диск — держать человека вечно он не вправе.
+            self.scribe.is_waited_for();
+        }
     }
 
     /// Чужая программа записала проект в другой файл: дальше он живёт там, и человеку об этом говорят.
@@ -307,6 +342,8 @@ impl ProjectDesk {
         self.stuck = None;
         self.to_take = None;
         self.parted_at = None;
+        self.leaves_its_copies = false;
+        self.is_disk_silent = false;
         self.has_refused_to_save = false;
     }
 

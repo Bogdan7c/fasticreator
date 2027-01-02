@@ -8,24 +8,33 @@
 //! | --- | --- |
 //! | `tour` | Обход всех мест, где могут лежать копии: каждое смотрит свой поток |
 //! | `leftovers` | Что из найденного предложить человеку |
+//! | `asked_files` | Файлы, в которых работа копии могла уже лежать |
 //! | `sweep` | Что из найденного убрать и когда |
+//! | `lifetime` | Сколько место проживёт и дошёл ли файл до диска |
+//! | `notes` | Записки самим себе: как их кладут и читают |
 //! | `answers` | Ответы человека: о чём больше не спрашивать и с каких пор |
 //! | `folders` | Папки проектов, рядом с которыми оставили копии |
+//! | `destinations` | Новые места проекта, куда его собрались записать |
 //! | `old_note` | Записки прежних сборок: их только читают |
 mod answers;
+mod asked_files;
+mod destinations;
 #[cfg(test)]
 mod disk;
 mod folders;
 mod leftovers;
+mod lifetime;
+mod notes;
 mod old_note;
 mod sweep;
 mod tour;
 
-pub(super) use answers::Decided;
 #[cfg(test)]
 pub use disk::Step;
 use leftovers::PLACES_ANSWER_WITHIN;
-pub use leftovers::{LeftOver, Offered, Search};
+pub use leftovers::{Doubt, LeftOver, Offered, Search};
+pub use lifetime::Lifetime;
+use lifetime::lifetime_on_disk;
 pub(super) use old_note::{OldNote, UnreadNote};
 
 #[cfg(test)]
@@ -38,7 +47,7 @@ use super::{
 };
 use crate::{
     personal_home::{Home, spare_homes},
-    project_file::{FILE_EXTENSION, WorkMark, WorkMarks},
+    project_file::{DEFAULT_FILE_NAME, FILE_EXTENSION, WorkMark, WorkMarks},
     saving::KeepsDiscarded,
     terminal::say,
 };
@@ -62,27 +71,6 @@ const FOLDER: &str = "Unsaved projects";
 const LOST: &str = ".lost";
 /// Так называют копию рядом с проектом: под его же именем лежит он сам.
 const UNSAVED: &str = " (unsaved copy)";
-
-/// Сколько копия проживёт на своём месте.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Lifetime {
-    /// Пока её не уберут.
-    Lasting,
-    /// До перезагрузки: папка лежит в памяти, а не на диске.
-    UntilRestart,
-    /// Диск не ответил, где она лежит. Надёжной такую не считают, а копию в ней не убирают ради ненадёжной.
-    Unknown,
-}
-
-impl Lifetime {
-    /// Годится ли место, когда просили прожить `wanted`. Не узнать, сколько оно проживёт, — значит, надёжным его не назвать.
-    fn suits(self, wanted: Self) -> bool {
-        match wanted {
-            Self::Lasting => self == Self::Lasting,
-            Self::UntilRestart | Self::Unknown => self != Self::Lasting,
-        }
-    }
-}
 
 /// Одно место для копий.
 #[derive(Debug, Clone)]
@@ -151,7 +139,7 @@ impl Place {
         work.is_written();
         // Более новая работа была в надёжном месте. Там ли она до сих пор, спрашивают заново: стёрли её — и эта копия последнее, что есть.
         if let Some(newest) = work.newest().filter(|_| work.is_outdated())
-            && copy.remove(&|| newest.still_replaces(&copy, places)) == TakenAway::Gone
+            && copy.remove(&|| newest.replaces(&copy, places)) == TakenAway::Gone
         {
             return Err(NotKept::Outdated);
         }
@@ -184,7 +172,7 @@ impl Place {
                 number => format!("{marker} {number}.{FILE_EXTENSION}"),
             };
             let room = LONGEST_NAME - BESIDE_ROOM - ending.len();
-            let mut name = fit_name(OsStr::new(name), room).into_owned();
+            let mut name = fit_name(OsStr::new(visible(name)), room).into_owned();
             name.push(ending);
             let place = self.folder.join(name);
             match options.open(&place) {
@@ -232,6 +220,15 @@ impl Place {
     }
 }
 
+/// Имя, которое видно в папке. Проект могли назвать и с точки, но копию человек ищет глазами. От имени не осталось ничего — её зовут как проект без имени.
+fn visible(name: &str) -> &str {
+    let unnamed = Path::new(DEFAULT_FILE_NAME).file_stem();
+    match name.trim_start_matches('.') {
+        "" => unnamed.and_then(OsStr::to_str).unwrap_or_default(),
+        name => name,
+    }
+}
+
 /// Копия, которую нашли.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LeftCopy {
@@ -261,49 +258,6 @@ fn make_private(folder: &Path) -> io::Result<()> {
     match is_private(folder)? {
         true => Ok(()),
         false => Err(ErrorKind::PermissionDenied.into()),
-    }
-}
-
-/// Сколько проживёт папка: на диске она или в памяти, которую сотрёт перезагрузка. Самой папки может ещё не быть, тогда смотрят на ту, где её заведут.
-#[cfg(target_os = "linux")]
-fn lifetime_on_disk(folder: &Path) -> Lifetime {
-    /// Номера файловых систем в памяти: tmpfs и ramfs. Их назначило ядро Linux.
-    const IN_MEMORY: [u32; 2] = [0x0102_1994, 0x8584_58f6];
-    for folder in folder.ancestors() {
-        match rustix::fs::statfs(folder) {
-            Ok(disk) => {
-                let kind = u32::try_from(disk.f_type);
-                return match kind.is_ok_and(|kind| IN_MEMORY.contains(&kind)) {
-                    true => Lifetime::UntilRestart,
-                    false => Lifetime::Lasting,
-                };
-            }
-            Err(rustix::io::Errno::NOENT) => {}
-            Err(_) => return Lifetime::Unknown,
-        }
-    }
-    Lifetime::Unknown
-}
-
-/// Узнать это мы умеем только под Linux. Здесь ненадёжной считают любую временную папку, и общую, и свою: систему, которая её чистит, не переспоришь, а лишнее предупреждение
-/// дешевле пропавшей работы.
-#[cfg(not(target_os = "linux"))]
-fn lifetime_on_disk(folder: &Path) -> Lifetime {
-    // Ссылок среди временных папок хватает: в macOS это и сама `/tmp`.
-    let real = folder
-        .ancestors()
-        .find_map(|folder| match fs::canonicalize(folder) {
-            Err(error) if error.kind() == ErrorKind::NotFound => None,
-            found => Some(found),
-        });
-    let Some(Ok(real)) = real else {
-        return Lifetime::Unknown;
-    };
-    let temporary = ["/tmp", "/var/tmp"].map(PathBuf::from);
-    let mut temporary = temporary.into_iter().chain([std::env::temp_dir()]);
-    match temporary.any(|own| fs::canonicalize(own).is_ok_and(|own| real.starts_with(own))) {
-        true => Lifetime::UntilRestart,
-        false => Lifetime::Lasting,
     }
 }
 
@@ -488,13 +442,6 @@ impl SafePlaces {
             places.insert(at, self.beside(folder));
         }
         places
-    }
-
-    /// Сколько проживёт файл, который здесь лежит: копия или сам проект. Спрашивает диск.
-    pub fn lifetime_of(&self, file: &Path) -> Lifetime {
-        let folder = file.parent().unwrap_or(file);
-        let known = self.known().find(|place| folder == place.folder);
-        known.unwrap_or_else(|| self.beside(folder)).lifetime()
     }
 
     /// Кладёт копию в первое место, которое её примет и где она проживёт `wanted`. Каждого ждут не дольше `patience`. Ошибка — первая:

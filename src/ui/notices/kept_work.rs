@@ -2,12 +2,15 @@
 use crate::{
     refusal_words::not_kept_text,
     session::{
-        project::{Lost, NotSafe, Offered},
+        project::{Doubt, Lost, NotSafe, Offered},
         services::media::unfinished::FoundVoice,
     },
     ui::when::when,
 };
-use std::{path::Path, time::SystemTime};
+use std::{
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
 
 pub const CHANGED_OUTSIDE_TITLE: &str = "This file was changed by another program.";
 /// Чего стоит каждый ответ: два из трёх оставляют чью-то работу.
@@ -37,6 +40,10 @@ pub const RESCUED_HINT: &str = "It has no file of its own until you save it.";
 pub const RESCUED_IS_OLDER_HINT: &str = "The file it came from is newer than this copy, so it gets a name of its own until you \
      save it.";
 
+/// То же, а файл не ответил.
+pub const RESCUED_MAY_BE_OLDER_HINT: &str = "The file it came from does not answer and may be newer than this copy, so it gets a name of its own \
+     until you save it.";
+
 /// Имя спасённой работы, под прежним именем которой лежит работа поновее.
 pub fn rescued_name(name: &str) -> String {
     format!("{name} (recovered)")
@@ -44,6 +51,9 @@ pub fn rescued_name(name: &str) -> String {
 
 pub const HOMELESS_TITLE: &str = "Your work could not be saved anywhere.";
 pub const ONLY_FOR_NOW_TITLE: &str = "Your work is kept only until the computer restarts.";
+
+pub const ONLY_BY_HAND_TITLE: &str = "The editor will not find your work next time.";
+pub const SILENT_DISK_TITLE: &str = "The disk of this project does not answer.";
 
 pub const LOST_TITLE: &str = "Some work could not be saved last time.";
 pub const LOST_SEEN: &str = "OK";
@@ -119,7 +129,37 @@ pub fn voice_restored_before(file: &Path) -> String {
     )
 }
 
-/// Вопрос о работе, которой не нашлось надёжного места.
+/// Почему окно не закрылось само, хотя его просили.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HoldsTheWindow {
+    /// Работе не нашлось надёжного места.
+    NoPlace(NotSafe),
+    /// Диск под файлом молчит, а работа лежит копией.
+    SilentDisk { file: PathBuf, copy: PathBuf },
+}
+
+impl HoldsTheWindow {
+    /// Диск под файлом молчит. `kept` — где работа лежит вместо него.
+    pub fn silent(file: PathBuf, kept: Result<PathBuf, NotSafe>) -> Self {
+        match kept {
+            Ok(copy) => Self::SilentDisk { file, copy },
+            Err(why) => Self::NoPlace(why),
+        }
+    }
+
+    /// Копия, в которой работа лежит, что бы человек ни ответил.
+    pub fn copy(&self) -> Option<&Path> {
+        match self {
+            Self::SilentDisk { copy, .. }
+            | Self::NoPlace(NotSafe::UntilRestart { copy, .. } | NotSafe::OnlyByHand { copy }) => {
+                Some(copy)
+            }
+            Self::NoPlace(NotSafe::Nowhere(_)) => None,
+        }
+    }
+}
+
+/// Вопрос о работе, с которой окно не закрылось само.
 #[derive(Debug)]
 pub struct HomelessWords {
     pub title: &'static str,
@@ -129,7 +169,21 @@ pub struct HomelessWords {
 }
 
 /// Почему не вышло, говорят до того, как человек выберет место.
-pub fn homeless_words(why: &NotSafe) -> HomelessWords {
+pub fn homeless_words(held: &HoldsTheWindow) -> HomelessWords {
+    let why = match held {
+        HoldsTheWindow::NoPlace(why) => why,
+        HoldsTheWindow::SilentDisk { file, copy } => {
+            return HomelessWords {
+                title: SILENT_DISK_TITLE,
+                text: format!(
+                    "{} could not be saved. Your work is kept in {} and will be offered next time. Save the project somewhere else, or close the editor.",
+                    file.display(),
+                    copy.display()
+                ),
+                close: "Close",
+            };
+        }
+    };
     match why {
         NotSafe::Nowhere(why) => HomelessWords {
             title: HOMELESS_TITLE,
@@ -148,12 +202,40 @@ pub fn homeless_words(why: &NotSafe) -> HomelessWords {
             ),
             close: "Close anyway",
         },
+        NotSafe::OnlyByHand { copy } => HomelessWords {
+            title: ONLY_BY_HAND_TITLE,
+            text: format!(
+                "Your work is kept in {}, but no folder of the editor can remember that, so it will not be offered next time. Open it from there yourself, or save the project now.",
+                copy.display()
+            ),
+            close: "Close anyway",
+        },
+    }
+}
+
+/// Диск под файлом молчит, а работа лежит в стороне.
+pub fn silent_disk_text(file: &Path, kept: Result<&PathBuf, &NotSafe>) -> String {
+    let name = file.file_stem().unwrap_or(file.as_os_str()).display();
+    let silent = format!("The disk under \u{201c}{name}\u{201d} does not answer.");
+    match kept {
+        Ok(_) | Err(NotSafe::OnlyByHand { .. }) => format!(
+            "{silent} Your work is kept as a copy. You can save the project somewhere else."
+        ),
+        Err(why) => format!("{silent} {}", no_safety_copy_text(why)),
     }
 }
 
 /// Страховочной копии нет места. Работа пока только в памяти, и человек должен об этом знать.
 pub fn no_safety_copy_text(why: &NotSafe) -> String {
-    let (NotSafe::Nowhere(why) | NotSafe::UntilRestart { why, .. }) = why;
+    let why = match why {
+        NotSafe::Nowhere(why) | NotSafe::UntilRestart { why, .. } => why,
+        NotSafe::OnlyByHand { copy } => {
+            return format!(
+                "A copy of your work is in {}, but no folder of the editor can remember that. After a restart, open it from there, or save the project now.",
+                copy.display()
+            );
+        }
+    };
     format!(
         "No safety copy of your work: {}. Save the project to keep it.",
         not_kept_text(why)
@@ -173,6 +255,8 @@ pub fn lost_work_text(lost: &[&Lost]) -> String {
 
 pub const KEPT_COPY_TITLE: &str = "Fasticreator kept a copy of your unsaved work.";
 pub const OPEN_COPY: &str = "Open";
+/// То же, пока неизвестно, последняя ли это работа.
+pub const OPEN_COPY_ANYWAY: &str = "Open anyway";
 pub const SHOW_IN_FOLDER: &str = "Show in folder";
 /// Копия остаётся, и о ней спросят в следующий раз.
 pub const COPY_LATER: &str = "Later";
@@ -188,8 +272,31 @@ pub fn kept_copy_text(copies: &[Offered], missed: Missed, now: SystemTime) -> St
     };
     let unread = (missed.unread > 0).then(|| unread_copies_text(missed.unread));
     let found = found_copies_text(copies, now);
-    let parts: Vec<_> = [Some(found), still, unread].into_iter().flatten().collect();
+    let doubts = copies.first().map(|newest| doubts_text(&newest.doubt));
+    let parts = [Some(found), still, unread].into_iter().flatten();
+    let parts: Vec<_> = parts.chain(doubts.into_iter().flatten()).collect();
     parts.join(" ")
+}
+
+/// Почему предложенная работа может оказаться не последней или уже не нужной.
+fn doubts_text(doubt: &Doubt) -> Vec<String> {
+    let files = match &doubt.files[..] {
+        [] => None,
+        [file] => {
+            let name = file.file_stem().unwrap_or(file.as_os_str()).display();
+            Some(format!(
+                "\u{201c}{name}\u{201d} could not be read: this work may already be saved there."
+            ))
+        }
+        files => Some(format!(
+            "{} project files could not be read: this work may already be saved in one of them.",
+            files.len()
+        )),
+    };
+    let note = doubt.has_unread_note.then(|| {
+        "An earlier note about your work could not be read: you may have saved this elsewhere or chosen not to keep it.".to_owned()
+    });
+    files.into_iter().chain(note).collect()
 }
 
 /// Чего поиск не увидел.
@@ -199,6 +306,12 @@ pub struct Missed {
     pub silent: usize,
     /// Места и копии, которые не прочлись.
     pub unread: usize,
+}
+
+impl Missed {
+    pub const fn is_nothing(self) -> bool {
+        self.silent == 0 && self.unread == 0
+    }
 }
 
 /// О том, что не прочлось. Копию это не тронуло, и «её нет» не значит.
@@ -258,6 +371,7 @@ mod tests {
             },
             work: WorkMarks::none().continued(mark),
             kept_at: now,
+            doubt: Doubt::default(),
         });
         let moment = when(now, now);
         assert!(moment.starts_with("today at "), "{moment}");

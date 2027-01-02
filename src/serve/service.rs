@@ -343,7 +343,7 @@ impl Service {
 
     /// Служит, пока не попросят закончить, и сохраняет проект.
     pub fn serve_until(mut self, stop: &Stop) -> anyhow::Result<()> {
-        let writer = Box::new(AtomicProjectWriter::new());
+        let writer = Arc::new(AtomicProjectWriter::new());
         let scribe = Scribe::start(self.host.clone(), self.home.clone(), writer, tell)?;
         let following = Following::start(
             &self.settings,
@@ -408,6 +408,10 @@ impl Service {
                 "the project is kept only until the computer restarts, in {}: {}",
                 copy.display(),
                 not_kept_text(&why)
+            ),
+            NotSafe::OnlyByHand { copy } => anyhow::anyhow!(
+                "the project is kept in {}, but no folder remembers it: open it from there",
+                copy.display()
             ),
         })
     }
@@ -490,10 +494,18 @@ fn tell(told: Told) {
         }) => StoreError::NotStored(why).into(),
         Told::Stuck(_, trouble, _) => NotWritten::NotOurs(trouble),
         Told::NotSafe(why) => {
-            let why = match &why {
-                NotSafe::Nowhere(why) | NotSafe::UntilRestart { why, .. } => not_kept_text(why),
-            };
-            say(format_args!("No safety copy of the work: {why}"));
+            match &why {
+                NotSafe::Nowhere(why) | NotSafe::UntilRestart { why, .. } => {
+                    say(format_args!(
+                        "No safety copy of the work: {}",
+                        not_kept_text(why)
+                    ));
+                }
+                NotSafe::OnlyByHand { copy } => say(format_args!(
+                    "A safety copy of the work is in {}. No folder remembers it, so open it from there",
+                    copy.display()
+                )),
+            }
             return;
         }
         Told::SafeAgain => {
@@ -505,7 +517,7 @@ fn tell(told: Told) {
         | Told::PutAside { .. }
         | Told::AllInFile(_)
         | Told::NotNext(_)
-        | Told::StillWriting => return,
+        | Told::DiskIsSilent(_) => return,
     };
     say(format_args!("The project was not saved: {}", words(&why)));
 }

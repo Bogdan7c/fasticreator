@@ -12,7 +12,9 @@
 //! | `desk` | Стол, за которым дело с файлом ведут от просьбы до конца: человека о нужном спрашивает окно, а решают здесь |
 //! | `desk::judge` | Что делать с работой, которой нет в файле: один ответ человеку и чужой программе |
 //! | `aside` | Работа, которой не место в своём файле: куда её откладывают и что осталось от прошлых запусков |
-//! | `tidying` | Уборка лишних копий и файлов, из которых проект ушёл: только после подтверждения и не в потоке окна |
+//! | `proof` | Единственное место, где решают, что копия больше не нужна |
+//! | `tidying` | Уборка лишних копий и файлов, из которых проект ушёл: только по доказательству и не в потоке окна |
+//! | `silent` | Запись, которой диск не отвечает: как от неё отступаются |
 //! | `scribe` | Поток, который пишет по просьбе и по сроку: у окна и у службы один и тот же |
 //! | `names` | Как называется файл проекта, куда ведёт его имя и что с ним разрешили сделать |
 //! | `copies` | Копия работы, которой нет места в своём файле: как её кладут и узнают |
@@ -35,18 +37,20 @@ mod in_turn;
 mod lineage;
 mod names;
 mod places;
+mod proof;
 mod queue;
 mod saving;
 mod scribe;
+mod silent;
 #[cfg(test)]
 pub mod slow_file;
 #[cfg(test)]
 mod tests;
 mod tidying;
 
-pub use aside::{Leaving, NotSafe, PutAside};
+pub use aside::{Leaving, Left, NotSafe, PutAside};
 pub use beside::Beside;
-pub use copies::{KeptCopy, NotKept, Work};
+pub use copies::{BesideItsFile, KeptCopy, NotKept, Work};
 pub use desk::{
     Choice, FileChoice, Opening, PendingIntent, Person, ProjectDesk, Replacement, SaveEvent,
     Unsaved, UnsavedChoice, Urgency, coming,
@@ -60,10 +64,10 @@ pub use names::{ChosenFile, Destination, Spot, Wanted};
 #[cfg(test)]
 pub use places::Step;
 pub use places::{
-    LeftCopy, LeftOver, Lifetime, Lost, Offered, PLACE_ANSWERS_WITHIN, SafePlaces, Search,
+    Doubt, LeftCopy, LeftOver, Lifetime, Lost, Offered, PLACE_ANSWERS_WITHIN, SafePlaces, Search,
 };
 pub use saving::{NotWritten, Saving, StoreError, write};
-pub use scribe::{Ended, NotNext, Scribe, Told};
+pub use scribe::{Ended, NotNext, Scribe, SilentDisk, ThenWhat, Told};
 
 use crate::project_file::{FilePrint, FileTrouble, WriteError};
 use described::{
@@ -74,6 +78,7 @@ use kernel::{Acted, Actions, Asked, Cause, Host, WeakHost, reasons};
 use operations::Access;
 use protocol::{Capability, FileState, Refusal, RefusalCode, Right, Value};
 use std::{
+    io::ErrorKind,
     path::Path,
     sync::{Arc, OnceLock},
 };
@@ -179,6 +184,11 @@ impl ProjectActions {
             Err(NotWritten::File(error)) => Err(not_written(&error)),
             // Один счёт по просьбе не пишут.
             Err(NotWritten::Counter(_)) => Err(Refusal::new(RefusalCode::Failed)),
+            Err(NotWritten::Silent) => {
+                let path = self.home.lives_at().unwrap_or_default();
+                let kind = ErrorKind::TimedOut;
+                Err(not_written(&WriteError::Write { path, kind }))
+            }
         }
     }
 }

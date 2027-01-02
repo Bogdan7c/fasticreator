@@ -7,6 +7,7 @@
 //! Одно исключение: диск полон, и работу не положить никуда или только туда, где её сотрёт перезагрузка. Тогда окно остаётся и
 //! спрашивает, пока система не убьёт его сама.
 use super::{EditorApp, close::CloseState};
+use crate::ui::notices::HoldsTheWindow;
 use crate::{
     ending::{
         AtTheEnd, DISK_ANSWERS_WITHIN, HURRIED_PLACE_ANSWERS_WITHIN, Kept, LastSave, NotSafe, Stop,
@@ -183,6 +184,10 @@ impl LastWork {
                         copy.display(),
                         not_kept_text(why)
                     )),
+                    NotSafe::OnlyByHand { copy } => say(format_args!(
+                        "The project is kept in {}, but no folder remembers it: open it from there",
+                        copy.display()
+                    )),
                 }
                 Err(why)
             }
@@ -294,7 +299,7 @@ impl EditorApp {
             // Окно остаётся, и дверь следующий кадр откроет снова.
             self.engine_ports.resume();
             self.last_work.accept_again();
-            self.homeless = Some(why);
+            self.homeless = Some(HoldsTheWindow::NoPlace(why));
             self.homeless_asked_at = None;
             return Farewell::PersonDecides;
         }

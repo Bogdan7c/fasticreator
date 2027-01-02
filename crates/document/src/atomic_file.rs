@@ -109,7 +109,7 @@ fn refuses_length(error: &io::Error) -> bool {
     return error.kind() == io::ErrorKind::InvalidFilename;
 }
 
-/// Почему файл прежний.
+/// Почему файл прежний. Одно исключение: диск не подтвердил, что новый до него дошёл ([`is_unconfirmed`]), — тогда новый уже на месте.
 #[derive(Debug)]
 pub enum ReplaceError<Why> {
     Disk(std::io::Error),
@@ -142,10 +142,9 @@ pub fn replace_private(path: &Path, bytes: &[u8]) -> io::Result<SystemTime> {
     if moved.is_err() {
         discard_temporary(&temporary);
     }
-    moved.map(|()| {
-        folder_remembers(path);
-        SystemTime::now()
-    })
+    moved?;
+    folder_remembers(path)?;
+    Ok(SystemTime::now())
 }
 
 /// То же, но права файлу даёт сосед `like`, каким бы ни был прежний: рассказ о закрытом файле закрыт так же, как и он сам.
@@ -172,6 +171,12 @@ pub fn replace_if<Why>(
 /// Готовый файл или папка встаёт на место, только если оно свободно в этот миг: занято — `AlreadyExists`, и чужое цело.
 pub use free_place::{Settled, settle};
 
+mod reaching;
+#[cfg(any(test, feature = "test-support"))]
+pub use reaching::faults;
+use reaching::folder_remembers;
+pub use reaching::{is_unconfirmed, reaches_the_disk};
+
 /// Щель перед самым переездом: проверкам.
 #[cfg(feature = "test-support")]
 pub use free_place::test_support;
@@ -194,28 +199,50 @@ pub fn new_draft(folder: &Path) -> std::io::Result<(PathBuf, fs::File)> {
 
 /// Кладёт новый файл. Место, занятое к этому мигу чем угодно, остаётся как есть: `AlreadyExists`.
 pub fn put_new(path: &Path, bytes: &[u8]) -> std::io::Result<SystemTime> {
+    put_new_if(path, bytes, &|| Ok(()))
+}
+
+/// `may_put` спрашивают последним, когда новый файл уже на диске и ждать больше нечего.
+fn put_new_if(
+    path: &Path,
+    bytes: &[u8],
+    may_put: &dyn Fn() -> io::Result<()>,
+) -> io::Result<SystemTime> {
     let (temporary, mut file) = new_draft(path.parent().unwrap_or(Path::new(".")))?;
     let written = file.write_all(bytes).and_then(|()| file.sync_all());
     drop(file);
-    let settled = written.and_then(|()| settle(&temporary, path));
+    let settled = written
+        .and_then(|()| may_put())
+        .and_then(|()| settle(&temporary, path));
     // После переезда убирать нечего. А не легло или черновик остался рядом с готовым — лишний файл там не нужен.
     discard_temporary(&temporary);
-    settled.map(|_| {
-        folder_remembers(path);
-        SystemTime::now()
-    })
+    // Черновик мог остаться рядом с готовым; готового это не портит, и убрать его уже пробовали.
+    drop(settled?);
+    folder_remembers(path)?;
+    Ok(SystemTime::now())
 }
 
 /// Кладёт файл, только если место свободно: чужого не заменяют, занято — `AlreadyExists`.
 ///
 /// Бывают диски и папки, где неделимо так не умеют: флешка, облачная или сетевая. Туда всё равно сохраняют: имя сначала
 /// занимают своим пустым файлом, и уже на его место переезжает черновик.
-pub fn put_if_free(path: &Path, bytes: &[u8]) -> std::io::Result<SystemTime> {
-    match put_new(path, bytes) {
+///
+/// `may_put` спрашивают перед каждой попыткой занять место, последним. Отказал — место остаётся свободным, а ошибка возвращается как есть.
+pub fn put_if_free(
+    path: &Path,
+    bytes: &[u8],
+    may_put: &dyn Fn() -> io::Result<()>,
+) -> io::Result<SystemTime> {
+    match put_new_if(path, bytes, may_put) {
         Ok(written_at) => Ok(written_at),
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Err(error),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Err(error),
+        // Файл уже на месте, и занимать его второй раз незачем.
+        Err(error) if is_unconfirmed(&error) => Err(error),
         // Причина другая — запасной путь назовёт её ещё раз, если она не в переезде.
-        Err(_) => claim_and_fill(path, || write_draft(path, bytes, None)),
+        Err(_) => {
+            may_put()?;
+            claim_and_fill(path, || write_draft(path, bytes, None), may_put)
+        }
     }
 }
 
@@ -226,12 +253,13 @@ pub fn put_if_free(path: &Path, bytes: &[u8]) -> std::io::Result<SystemTime> {
 fn claim_and_fill(
     path: &Path,
     draft: impl FnOnce() -> io::Result<PathBuf>,
+    may_put: &dyn Fn() -> io::Result<()>,
 ) -> io::Result<SystemTime> {
     let claim = fs::File::create_new(path)?;
     let ours = claim.metadata().map(|own| Look::of(&own));
     // Файл закрыт до переезда: открытый Windows заменить не даст.
     drop(claim);
-    fill_the_claim(path, ours, draft)
+    fill_the_claim(path, ours, draft, may_put)
 }
 
 /// Ставит черновик на место своей пустышки `ours`.
@@ -239,13 +267,14 @@ fn fill_the_claim(
     path: &Path,
     ours: io::Result<Look>,
     draft: impl FnOnce() -> io::Result<PathBuf>,
+    may_put: &dyn Fn() -> io::Result<()>,
 ) -> io::Result<SystemTime> {
     // Своё ли там до сих пор, уже не проверить: пока диск молчал, место мог занять человек. Лишний пустой файл лучше пропавшего чужого.
     let ours = ours?;
     let moved = draft().and_then(|draft| {
         // Пока писали черновик, наше пустое могли убрать и положить своё.
         let replaced = match is_still_claimed(path, &ours) {
-            true => fs::rename(&draft, path),
+            true => may_put().and_then(|()| fs::rename(&draft, path)),
             false => Err(io::ErrorKind::AlreadyExists.into()),
         };
         replaced.inspect_err(|_| discard_temporary(&draft))
@@ -253,10 +282,9 @@ fn fill_the_claim(
     if moved.is_err() && is_still_claimed(path, &ours) {
         discard_temporary(path);
     }
-    moved.map(|()| {
-        folder_remembers(path);
-        SystemTime::now()
-    })
+    moved?;
+    folder_remembers(path)?;
+    Ok(SystemTime::now())
 }
 
 /// Лежит ли там всё тот же пустой файл, которым заняли имя.
@@ -324,30 +352,9 @@ fn put<Why>(
         // Сообщаем причину отказа вызывающему коду.
         return Err(ReplaceError::Disk(error));
     }
-    folder_remembers(path);
+    folder_remembers(path).map_err(ReplaceError::Disk)?;
     // Время записи берётся здесь: это момент, когда файл действительно заменён.
     Ok(SystemTime::now())
-}
-
-/// Сбрасывает на диск и саму папку: без этого после обрыва питания в ней под тем же именем может оказаться прежний файл, хотя новый уже дописан.
-///
-/// Отказ здесь не ошибка: файл уже на месте, а папок не сбрасывают многие сетевые и съёмные диски. Windows не даёт этого вовсе: там за переезд отвечает сама
-/// файловая система.
-fn folder_remembers(path: &Path) {
-    #[cfg(unix)]
-    {
-        let folder = path
-            .parent()
-            .filter(|folder| !folder.as_os_str().is_empty());
-        let folder = folder.unwrap_or(Path::new("."));
-        let synced = fs::File::open(folder).and_then(|folder| folder.sync_all());
-        #[cfg(test)]
-        tests::SYNCED.with_borrow_mut(|all| all.push((folder.to_owned(), synced.is_ok())));
-        #[cfg(not(test))]
-        drop(synced);
-    }
-    #[cfg(not(unix))]
-    let _ = path;
 }
 
 // Заводим новый временный файл, пишем в него и дожидаемся, пока байты окажутся на диске. Занятое имя — `AlreadyExists`, и
@@ -443,7 +450,7 @@ mod tests {
             &|| put_new(&other, b"4"),
             &|| {
                 fs::remove_file(&other)?;
-                claim_and_fill(&other, || write_draft(&other, b"5", None))
+                claim_and_fill(&other, || write_draft(&other, b"5", None), &|| Ok(()))
             },
         ];
         for put in puts {

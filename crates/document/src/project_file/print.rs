@@ -39,7 +39,8 @@ impl FilePrint {
 
 /// Файл, прочитанный целиком. Пока его читали, на его место могли положить другой: перед тем как на прочитанное положиться, об
 /// этом спрашивают [`Self::is_still_at`].
-pub(super) struct Found {
+#[derive(Debug)]
+pub struct Found {
     pub print: FilePrint,
     stamp: FileStamp,
 }

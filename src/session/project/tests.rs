@@ -7,7 +7,7 @@ use crate::{
         settings::{FrameSize, ProjectSettings},
     },
     project_file::{
-        AtomicProjectWriter, FilePrint, Over, ProjectWriter, load_document, save_document,
+        AtomicProjectWriter, FilePrint, Grounds, ProjectWriter, load_document, save_document,
     },
 };
 use crate::{
@@ -44,6 +44,7 @@ mod meanwhile;
 mod offered;
 mod opening;
 mod parting;
+mod proven;
 
 /// Дольше этого ничего здесь не ждут: проверка обязана упасть, а не зависнуть.
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -270,7 +271,12 @@ fn a_file_is_written_only_where_and_how_it_was_allowed() {
 struct AnotherWritesFirst(Mutex<Option<Vec<u8>>>);
 
 impl ProjectWriter for AnotherWritesFirst {
-    fn write(&self, path: &Path, bytes: &[u8], over: Over) -> Result<SystemTime, WriteError> {
+    fn write(
+        &self,
+        path: &Path,
+        bytes: &[u8],
+        over: Grounds<'_>,
+    ) -> Result<SystemTime, WriteError> {
         if let Some(theirs) = self.0.lock().unwrap().take() {
             std::fs::write(path, theirs).unwrap();
         }

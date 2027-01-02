@@ -315,8 +315,11 @@ impl OwnFile {
             Consent::OwnWork => self.state().left.map_or(Over::Nothing, Over::Known),
         };
         let saved = put(file.bytes(), &self.real, over, writer);
-        if let Err(WriteError::Changed { found, .. }) = &saved {
-            self.state().foreign = Some(*found);
+        match &saved {
+            Err(WriteError::Changed { found, .. }) => self.state().foreign = Some(*found),
+            // Диск не подтвердил, что файл до него дошёл, но лежит здесь уже он: чужим его не назовут.
+            Err(WriteError::NotConfirmed { now, .. }) => self.now_lies_here(*now),
+            Ok(_) | Err(_) => {}
         }
         Ok(self.now_holds(&saved.map_err(NotStored::File)?))
     }
@@ -333,15 +336,22 @@ impl OwnFile {
             .left()
             .ok_or(NotStored::Counter(CounterError::Changed))?;
         let known = (InFile { document, print }, reached);
-        let saved = raise_counter(&self.real, known, writer).map_err(NotStored::Counter)?;
-        Ok(self.now_holds(&saved))
+        let saved = raise_counter(&self.real, known, writer);
+        if let Err(CounterError::Unwritable(WriteError::NotConfirmed { now, .. })) = &saved {
+            self.now_lies_here(*now);
+        }
+        Ok(self.now_holds(&saved.map_err(NotStored::Counter)?))
     }
 
     fn now_holds(&self, saved: &SavedFile) -> SystemTime {
-        let mut state = self.state();
-        state.left = Some(saved.print);
-        state.foreign = None;
+        self.now_lies_here(saved.print);
         saved.written_at
+    }
+
+    fn now_lies_here(&self, print: FilePrint) {
+        let mut state = self.state();
+        state.left = Some(print);
+        state.foreign = None;
     }
 
     /// Берёт замок, если его ещё нет. Замков здесь не бывает — тоже успех: остаётся сверка.

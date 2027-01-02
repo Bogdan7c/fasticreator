@@ -6,17 +6,19 @@
 //!
 //! Можно ли писать в сам файл, решает [`OwnFile`]: диска он касается без этого замка.
 use super::{
-    aside::Leaving,
+    aside::{Leaving, Left},
     copies::KeptCopy,
     file::ProjectFile,
     has_nothing_to_lose,
     lineage::Lineage,
     names::{ChosenFile, Destination, Spot, Wanted},
-    places::{Decided, SafePlaces},
-    queue::{FileQueue, NewestSafe, SnapshotNumber, Turn},
+    places::SafePlaces,
+    proof::Claim,
+    queue::{FileQueue, NewestSafe, Silent, SnapshotNumber},
     reason_of,
     saving::{PhysicsLeft, Saving, StoreError, What, WholeSave},
-    tidying::{Chores, Confirmed},
+    silent::InFlight,
+    tidying::Chores,
 };
 use crate::{
     editor::{AutosaveScope, SaveTarget},
@@ -51,18 +53,22 @@ pub(super) struct Home {
     /// Файлы, которые держит эта программа: себе она не чужая.
     pub(super) locks: Locks,
     pub(super) chores: Chores,
-    writer: Arc<dyn ProjectWriter + Sync>,
+    writer: Arc<dyn ProjectWriter>,
     /// Пишет ли проект себя сам. По этому же выбору решают, трогать ли его файл в самом конце.
     autosaving: Mutex<Autosaving>,
     /// Кладут ли страховочные копии, пока проект открыт.
     safety_copies: Mutex<SafetyCopies>,
     /// Лишние копии убирает один: двое, каждый со своей новой, убрали бы друг друга обе.
     pub(super) tidying: Mutex<()>,
+    /// Проекты, работу которых человек сохранять отказался.
+    pub(super) declined: Mutex<BTreeSet<ProjectTurn>>,
     /// Куда класть работу, которой нет места в своём файле.
     safe_places: Mutex<SafePlaces>,
-    /// Проверкам: отложили ли работу, когда проект сменили. `None` — с прошлого вопроса его не меняли.
+    /// Проверкам: что стало с работой, когда проект сменили. `None` — с прошлого вопроса его не меняли.
     #[cfg(test)]
-    was_put_aside: Mutex<Option<bool>>,
+    was_left: Mutex<Option<Left>>,
+    #[cfg(test)]
+    pub(super) writes_end_within: Mutex<Duration>,
     /// Кому рассказать, что проект теперь живёт в другом файле.
     follower: OnceLock<Box<dyn Follower>>,
     /// Кончилась ещё одна запись.
@@ -130,6 +136,8 @@ pub(super) struct Place {
     pub(super) is_parted_with: bool,
     /// Файл, в который нынешний проект пишут, пока запись не принята.
     pub(super) claimed: Option<PathBuf>,
+    /// Запись, конца которой ждёт ядро.
+    pub(super) in_flight: Option<InFlight>,
     newest_safe: NewestSafe,
     pub(super) lineage: Lineage,
 }
@@ -272,7 +280,7 @@ pub(super) fn whole<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl ProjectHome {
     /// `writer` пишет файл, когда его просит не окно: у окна исполнитель свой.
-    pub fn written_by(writer: Arc<dyn ProjectWriter + Sync>) -> Self {
+    pub fn written_by(writer: Arc<dyn ProjectWriter>) -> Self {
         let never = Autosaving {
             is_on: false,
             every: Duration::MAX,
@@ -286,9 +294,12 @@ impl ProjectHome {
             autosaving: Mutex::new(never),
             safety_copies: Mutex::new(SafetyCopies::OFF),
             tidying: Mutex::default(),
+            declined: Mutex::default(),
             safe_places: Mutex::default(),
             #[cfg(test)]
-            was_put_aside: Default::default(),
+            was_left: Mutex::default(),
+            #[cfg(test)]
+            writes_end_within: Mutex::new(super::silent::WRITES_END_WITHIN),
             follower: OnceLock::new(),
             write_ended: Condvar::new(),
             visited: Mutex::default(),
@@ -367,8 +378,8 @@ impl ProjectHome {
             .retain(|file| !is_it(file));
     }
 
-    pub fn writer(&self) -> &dyn ProjectWriter {
-        &*self.0.writer
+    pub fn writer(&self) -> Arc<dyn ProjectWriter> {
+        self.0.writer.clone()
     }
 
     /// Имя, под которым файл знает человек.
@@ -429,9 +440,12 @@ impl ProjectHome {
             return;
         }
         drop(place);
-        // С тем проектом человек уже расстался.
+        // С тем проектом человек уже расстался. Расстаться — не значит отказаться: не говорил он «не сохранять» — о копии спросит следующий запуск.
+        let is_declined = whole(&self.0.declined).contains(&turn);
         self.chore(move |home| {
-            home.safe_places().remembers(copy.work(), Decided::Settled);
+            if is_declined {
+                home.safe_places().are_declined(copy.work());
+            }
             copy.let_go();
         });
     }
@@ -553,7 +567,7 @@ impl ProjectHome {
         next: Next,
         leaving: impl Into<Leaving>,
     ) -> Result<(), Refusal> {
-        let Leaving { parting, aside } = leaving.into();
+        let (parting, left, then) = leaving.into().into_parts();
         let (opened, at) = match next {
             Next::File(file) => {
                 let (opened, at) = file.split();
@@ -563,6 +577,9 @@ impl ProjectHome {
         };
         let mut next = at.map(Place::of).unwrap_or_default();
         let mut place = whole(&self.0.place);
+        // Спрашивают раньше, чем проекта не станет: лежит ли вся его работа в файле, знает только ядро.
+        let in_file = (!self.has_work(host)).then(|| host.work_version());
+        let in_file = in_file.and_then(|work| place.in_own_file(work));
         if let Err(refusal) = host.open_losing(opened, parting) {
             drop(place);
             // Непригодившийся файл отпускают тоже не здесь.
@@ -570,24 +587,27 @@ impl ProjectHome {
             return Err(refusal);
         }
         #[cfg(test)]
-        whole(&self.0.was_put_aside).get_or_insert(aside.is_some());
+        whole(&self.0.was_left).get_or_insert(left.clone());
         let turn = host.project_turn();
         next.lineage.begins(host.work_version());
         self.has_moved(&next);
-        let former = std::mem::replace(&mut *place, Place { turn, ..next });
+        let mut former = std::mem::replace(&mut *place, Place { turn, ..next });
         // Ждали записи прежнего проекта — ждать больше нечего.
         self.0.write_ended.notify_all();
         place.tell_trouble(host);
         drop(place);
         self.tell_opened();
-        self.chore(move |this| this.leave(&former, aside.as_ref()));
+        let copies = std::mem::take(&mut former.copies);
+        let former = former.parted(copies, in_file);
+        self.remembers_refusal(former.turn, &left);
+        self.chore(move |this| this.parts_with(&former, left, then));
         Ok(())
     }
 
-    /// Отложили ли работу копией, когда проект сменили в первый раз после прошлого вопроса.
+    /// Что стало с работой, когда проект сменили в первый раз после прошлого вопроса. `None` — его не меняли.
     #[cfg(test)]
-    pub fn was_put_aside(&self) -> bool {
-        whole(&self.0.was_put_aside).take().unwrap_or_default()
+    pub fn how_it_was_left(&self) -> Option<Left> {
+        whole(&self.0.was_left).take()
     }
 
     /// Рассказывает клиентам, что в файл не записать.
@@ -599,13 +619,23 @@ impl ProjectHome {
     pub(super) fn look_again(&self, host: &Host) -> Option<(Spot, FileTrouble)> {
         let own = whole(&self.0.place).own.clone()?;
         own.file.trouble()?;
-        let trouble = {
-            let _turn = self.take_turn(own.file.real());
-            own.file.look_again()
+        let real = own.file.real();
+        let number = self.0.queue.next_number();
+        // Файл держит замолчавшая запись: о беде известно то же, что и раньше.
+        let trouble = match self.0.queue.take(real, number, self.writes_end_within()) {
+            Ok(_turn) => own.file.look_again(),
+            Err(Silent) => own.file.trouble(),
         };
         self.tell_trouble(host);
         let spot = Spot::known(own.path, own.file.real().to_owned());
         Some((spot, trouble?))
+    }
+
+    /// Та же беда, насколько о ней известно и без диска.
+    pub(super) fn known_trouble(&self) -> Option<(Spot, FileTrouble)> {
+        let own = whole(&self.0.place).own.clone()?;
+        let trouble = own.file.trouble()?;
+        Some((Spot::known(own.path, own.file.real().to_owned()), trouble))
     }
 
     /// Начинает запись: снимок, место и проект, которому они принадлежат, берутся вместе. `about` — проект, о котором просили: согласие
@@ -636,7 +666,7 @@ impl ProjectHome {
         };
         let what = What::Project(Box::new(WholeSave::new(begin, (view, marks), physics)));
         // Место ещё под замком: чей снимок взяли позже, у того и номер больше.
-        Ok(self.saving(&place, target.own, target.consent, what))
+        Ok(self.saving(&mut place, target.own, target.consent, what))
     }
 
     /// Место проекта, о котором просили.
@@ -681,20 +711,23 @@ impl ProjectHome {
             }
             AutosaveStart::Counter(begin) => What::Counter(begin),
         };
-        Some(self.saving(&place, own, Consent::OwnWork, what))
+        Some(self.saving(&mut place, own, Consent::OwnWork, what))
     }
 
-    fn saving(&self, place: &Place, own: Own, consent: Consent, what: What) -> Saving {
-        Saving {
+    fn saving(&self, place: &mut Place, own: Own, consent: Consent, what: What) -> Saving {
+        let saving = Saving {
             home: self.clone(),
             turn: place.turn,
             is_at_home: place.is_in(&own.file),
             number: self.0.queue.next_number(),
+            line: place.lineage.whole(),
             path: own.path,
             file: own.file,
             consent,
             what,
-        }
+        };
+        place.in_flight = Some(InFlight::of(&saving));
+        saving
     }
 
     /// Принимает конец записи. `false` — проект уже другой: файл прежнего цел, а нынешнего это не касается.
@@ -713,6 +746,7 @@ impl ProjectHome {
             return false;
         }
         place.ended += 1;
+        place.in_flight = None;
         self.0.write_ended.notify_all();
         let (mut former, mut kept) = (None, None);
         let mut moved_in = Vec::new();
@@ -722,17 +756,16 @@ impl ProjectHome {
             // Место занято не нами: повтор туда же ничего не изменит, и в следующий раз о месте спросят снова.
             let is_taken =
                 matches!(stored, Err(StoreError::NotStored(why)) if why.is_place_taken());
-            let chosen = place.chosen.take();
-            // Согласие заменить то, что там лежало, было на одну попытку: пока диск чинят, туда могли положить чужое.
-            place.chosen = chosen
-                .filter(|_| stored.is_err() && !is_taken)
-                .map(ChosenFile::once_tried);
+            if stored.is_ok() || is_taken {
+                place.chosen = None;
+            }
+            place.chosen_is_tried();
             if stored.is_ok() {
                 // Записали прямо в копию: домом она становится под тем же замком, под которым перестаёт быть копией.
                 let is_home_now = |copy: &mut KeptCopy| copy.file().real() == saving.file.real();
                 moved_in = place.copies.extract_if(.., is_home_now).collect();
                 let saved = place.lineage.up_to(begin.at);
-                let saved = Confirmed::in_file(saving.turn, saved, &saving.file);
+                let saved = Claim::in_file(saving.turn, saved, &saving.file);
                 place.newest_safe.reach(saving.number, saved.clone());
                 kept = Some(saved);
                 place.is_homeless = false;
@@ -782,12 +815,13 @@ impl ProjectHome {
         }
         moved_in.iter().for_each(KeptCopy::is_a_project_now);
         // Работа всех веток легла в свой файл. Копия, в которой за это время появилось что-то новее, остаётся.
-        if let Some(confirmed) = kept {
+        if let Some(claim) = kept {
             self.has_been_at(&saving.path);
+            let file = saving.file.clone();
             // Файл уже записан, и просившему об этом пора знать: папка с копиями могла и зависнуть.
             self.chore(move |home| {
-                home.tidy(&confirmed);
-                home.clear_line(&confirmed);
+                home.tidy(&claim);
+                home.clear_line(&claim, &file);
             });
         }
         true
@@ -809,11 +843,6 @@ impl ProjectHome {
     /// Держит ли этот файл другая программа. Спрашивает диск.
     pub(super) fn is_open_elsewhere(&self, file: &Path) -> bool {
         self.0.locks.is_held_elsewhere(file)
-    }
-
-    /// Ждёт, пока файл освободят, и занимает его.
-    pub(super) fn take_turn(&self, real: &Path) -> Turn<'_> {
-        self.0.queue.take(real)
     }
 
     /// Есть ли работа, которой нет в файле.
@@ -839,6 +868,11 @@ impl Place {
             physics_left_at: at.physics_left_at,
             ..Self::default()
         }
+    }
+
+    /// Согласие заменить то, что лежало на выбранном месте, было на одну попытку: пока диск чинят, туда могли положить чужое.
+    pub(super) fn chosen_is_tried(&mut self) {
+        self.chosen = self.chosen.take().map(ChosenFile::once_tried);
     }
 
     fn lives_at(&self) -> Option<PathBuf> {

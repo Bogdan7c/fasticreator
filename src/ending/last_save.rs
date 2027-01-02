@@ -10,8 +10,8 @@ use crate::{
     project_file::AtomicProjectWriter,
     refusal_words::not_kept_text,
     session::project::{
-        Destination, LOOKS_EVERY, Lost, NotSafe, NotWritten, PLACE_ANSWERS_WITHIN, ProjectHome,
-        SafePlaces, Work, has_nothing_to_lose, in_time, within,
+        Destination, LOOKS_EVERY, Lost, NotKept, NotSafe, NotWritten, PLACE_ANSWERS_WITHIN,
+        ProjectHome, SafePlaces, Work, has_nothing_to_lose, in_time, within,
     },
     terminal::say,
 };
@@ -200,7 +200,7 @@ impl LastSave {
             time.without_the_disk(|| saving.prepare());
         }
         let written = in_time(&is_over, move || {
-            let stored = saving.carry_out(&host, home.writer());
+            let stored = saving.carry_out(&host, &*home.writer());
             stored.map_err(NotWritten::from)
         });
         match written {
@@ -215,6 +215,7 @@ impl LastSave {
         let (why, copy) = match why {
             NotSafe::Nowhere(why) => (why, None),
             NotSafe::UntilRestart { copy, why } => (why, Some(copy.clone())),
+            NotSafe::OnlyByHand { copy } => (&NotKept::NoPlace, Some(copy.clone())),
         };
         let lost = Lost {
             project: work.name().to_owned(),

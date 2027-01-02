@@ -3,17 +3,10 @@
 //! Поток при этом остаётся. Уйди он вместе с делом — окно вечно показывало бы «Saving…», ядро держало бы файл занятым, закрыть проект было бы нельзя, а страховочные копии
 //! кончились бы молча. О самой панике говорит терминал и чёрный ящик, а здесь решают, что услышит тот, кто ждал.
 use super::{
-    super::{
-        aside::NotSafe,
-        copies::NotKept,
-        saving::{Saving, StoreError},
-    },
+    super::{aside::NotSafe, copies::NotKept, saving::Saving},
     Desk, Job, NotNext, Told,
 };
-use crate::{
-    project_file::{NotStored, WriteError},
-    saving::SaveReason,
-};
+use crate::saving::SaveReason;
 use std::{
     io::ErrorKind,
     panic::{AssertUnwindSafe, catch_unwind},
@@ -52,16 +45,8 @@ impl Desk {
         };
         match deed {
             Deed::Write(saving, reason) => {
-                let path = saving.spot().path().to_owned();
-                let kind = ErrorKind::Other;
-                let why = NotStored::File(WriteError::Write { path, kind });
-                let stored = Err(StoreError::NotStored(why));
-                // Ядро ждёт конца этой записи: без него файл остался бы занят навсегда. Проект уже другой — и ответ не о нём.
-                let stored = match self.home.finish(&self.host, &saving, &stored) {
-                    true => stored.map(drop),
-                    false => Err(StoreError::Superseded),
-                };
-                self.tell_the_end(&saving, reason, stored);
+                let why = saving.is_cut_short(&self.host);
+                self.tell_the_end(&saving, reason, Err(why));
             }
             Deed::SaveNext => (self.tell)(Told::NotNext(NotNext::Crashed)),
             Deed::PutAside => {

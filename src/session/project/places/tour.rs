@@ -103,9 +103,11 @@ impl Place {
             name.strip_suffix(NOTE)
         });
         let is_ours = self.kind != Kind::BesideProject;
+        // Так macOS называет служебного соседа файла на чужом диске.
+        const BESIDE_ON_MAC: &str = "._";
         let named = names.iter().map(String::as_str).filter(move |name| {
-            let is_visible = !name.starts_with('.') && is_project_name(Path::new(name));
-            is_visible && (is_ours || is_named_as_copy(name))
+            let is_project = !name.starts_with(BESIDE_ON_MAC) && is_project_name(Path::new(name));
+            is_project && (is_ours || is_named_as_copy(name))
         });
         let all: BTreeSet<_> = noted.chain(named).collect();
         all.into_iter().map(|name| self.folder.join(name))

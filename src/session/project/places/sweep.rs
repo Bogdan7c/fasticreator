@@ -1,18 +1,20 @@
 //! Уборка среди копий, которые оставили прошлые запуски.
 //!
-//! Уходит копия, вся работа которой есть в файле проекта, и та, о которой человек решил, а её срок вышел. Решают дважды: сперва издали, потом под замком, и всё, по чему
-//! решили, читают заново. Между первым взглядом и замком другое окно успевает и открыть копию, и записать на её место настоящий проект. У проекта пометки «это копия» нет, и
-//! уборке он не принадлежит никогда.
+//! Уходит копия, вся работа которой доказанно лежит в файле на постоянном диске ([`proof`](super::super::proof)), и та, которую человек отказался сохранять, а её срок вышел. Решают
+//! дважды: сперва издали, потом под замком, и всё, по чему решили, читают заново. Между первым взглядом и замком другое окно успевает и открыть копию, и записать на её место настоящий
+//! проект. У проекта пометки «это копия» нет, и уборке он не принадлежит никогда.
+//!
+//! Делает это поток самого места, уже рассказав, что нашёл: окно уборки не ждёт, как бы медленно диск ни подтверждал файл.
 #[cfg(test)]
 use super::Step;
 use super::{
-    Kind, Lifetime, Place, SafePlaces,
-    answers::{Decided, answers_in, look_at_the_clock},
-    leftovers::is_in_a_file,
+    Kind, Place, SafePlaces,
+    answers::{answers_in, look_at_the_clock},
+    asked_files::any_file,
     old_note::OldNote,
 };
 use crate::{
-    project_file::WorkMarks,
+    project_file::{FoundFile, WorkMarks, file_covers},
     session::project::copies::{Contents, FormerAnswer, Identity},
     terminal::say,
 };
@@ -77,7 +79,7 @@ impl SafePlaces {
         self.tour(
             beside,
             move |_| busy.clone(),
-            move |place, _ticket| place.clears(|known| is_spare(&known.work)),
+            move |place, _ticket| place.clears(|_, known| is_spare(&known.work)),
         );
         let until = Instant::now() + patience;
         while let Err(RecvTimeoutError::Timeout) | Ok(()) =
@@ -109,8 +111,8 @@ impl Place {
     pub(super) fn tidies_up(&self, places: &SafePlaces, files: &BTreeSet<PathBuf>, rest: &Rest) {
         self.each_copy(sweep);
         self.each_copy(|copy| take_over(copy, places));
-        self.clears(|known| {
-            places.has_expired(&known.work) || is_in_lasting_file(known, places, files)
+        self.clears(|copy, known| {
+            places.has_expired(&known.work) || is_in_lasting_file((copy, known), places, files)
         });
         if self.kind != Kind::BesideProject {
             look_at_the_clock(&self.folder, self.now(), self.keeps_discarded);
@@ -122,6 +124,7 @@ impl Place {
         }
         if let Some(left) = rest.ends(left) {
             places.forgets_spare_answers(&left);
+            places.forgets_spare_destinations(&left);
         }
     }
 
@@ -160,9 +163,9 @@ impl Place {
     }
 
     /// Убирает копии, которые `is_spare`. Открытую, поправленную и чужую на её месте не трогают.
-    fn clears(&self, is_spare: impl Fn(&Identity) -> bool) {
+    fn clears(&self, is_spare: impl Fn(&Path, &Identity) -> bool) {
         self.each_copy(|copy| {
-            let Some(known) = Identity::of(copy).filter(&is_spare) else {
+            let Some(known) = Identity::of(copy).filter(|known| is_spare(copy, known)) else {
                 return;
             };
             #[cfg(test)]
@@ -170,13 +173,13 @@ impl Place {
             let Ok(_lock) = FileLock::take(copy) else {
                 return;
             };
-            // Пока шли к замку, на этом месте могло оказаться что угодно.
-            let now = Identity::of(copy).filter(|now| now.work == known.work);
-            let Some(now) = now.filter(&is_spare) else {
+            // Пока шли к замку, на этом месте могло оказаться что угодно. Копию читают раньше, чем снова спрашивают о файле с той же работой: его ответа ждут, и последним остаётся
+            // взгляд на то, та ли это всё ещё копия. Замок останавливает только свои программы.
+            let Ok(Some(held)) = FoundFile::at(copy) else {
                 return;
             };
-            // О файле с той же работой диск отвечает не сразу, а замок останавливает только свои программы. Поэтому последним, когда ждать уже нечего, смотрят на саму копию.
-            if Identity::of(copy).as_ref() != Some(&now) {
+            let now = Identity::of(copy).filter(|now| *now == known);
+            if !now.is_some_and(|now| is_spare(copy, &now)) || !held.is_still_at(copy) {
                 return;
             }
             match fs::remove_file(copy) {
@@ -187,22 +190,28 @@ impl Place {
     }
 }
 
-/// Лежит ли вся работа копии в файле, который переживёт и перезагрузку.
-fn is_in_lasting_file(known: &Identity, places: &SafePlaces, files: &BTreeSet<PathBuf>) -> bool {
+/// Доказано ли, что вся работа копии лежит в каком-нибудь файле, который её переживёт. Сперва смотрят, стоит ли спрашивать диск дальше; потом — сколько он проживёт и дошёл ли до него
+/// файл; и последним, когда ждать больше нечего, файл читают ещё раз.
+fn is_in_lasting_file(
+    (copy, known): (&Path, &Identity),
+    places: &SafePlaces,
+    files: &BTreeSet<PathBuf>,
+) -> bool {
     let Some(mark) = known.work.own() else {
         return false;
     };
-    let files = known.former.iter().chain(files);
-    let lasts = {
-        let places = places.clone();
-        move |file: &Path| places.lifetime_of(file) == Lifetime::Lasting
+    let mut files = files.clone();
+    files.extend(known.former.clone());
+    files.extend(places.destinations_of(&known.work));
+    let proves = {
+        let (places, copy) = (places.clone(), copy.to_owned());
+        move |file: &Path| {
+            file_covers(file, &mark)
+                && places.outlives(file, Some(&copy))
+                && file_covers(file, &mark)
+        }
     };
-    is_in_a_file(
-        files,
-        mark,
-        places.files_answer_within * WAITS_LONGER,
-        lasts,
-    )
+    any_file(files, places.files_answer_within * WAITS_LONGER, proves)
 }
 
 /// Прежняя сборка записала отказ рядом с копией. Отсюда он живёт там же, где и остальные: иначе срок ему считать не от чего.
@@ -211,7 +220,7 @@ fn take_over(copy: &Path, places: &SafePlaces) {
     if let Some(known) = known.filter(|known| known.former_answer == Some(FormerAnswer::Discarded))
         && !places.is_answered(&known.work)
     {
-        places.remembers(&known.work, Decided::Settled);
+        places.are_declined(&known.work);
     }
 }
 

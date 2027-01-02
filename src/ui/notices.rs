@@ -579,11 +579,9 @@ pub fn save_event_text(
              here."
                 .to_string(),
         ),
-        SaveEvent::StillWriting => Some(
-            "The disk is still busy with the previous save. Your latest changes will be saved \
-             right after it."
-                .to_string(),
-        ),
+        SaveEvent::DiskIsSilent { path, kept } => Some(silent_disk_text(path, kept.as_ref())),
+        // Об этом спрашивает окно.
+        SaveEvent::DiskHoldsTheWindow { .. } => None,
         // Записать прямо сейчас нельзя.
         SaveEvent::SaveUnavailable => {
             Some("The project file cannot be written right now.".to_string())
@@ -595,6 +593,10 @@ pub fn save_event_text(
         SaveEvent::NoSafetyCopy { why } => Some(no_safety_copy_text(why)),
         SaveEvent::VersionNotKept { why } => Some(format!(
             "Your version could not be kept as a copy: {}. Nothing was changed.",
+            not_kept_text(why)
+        )),
+        SaveEvent::VersionIsLost { why } => Some(format!(
+            "The copy of your version disappeared, and it could not be written again: {}.",
             not_kept_text(why)
         )),
         // Отказ чтения называет путь и причину.

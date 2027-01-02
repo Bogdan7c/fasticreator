@@ -3,18 +3,26 @@ use super::{
     KeptCopy, LeftOver, Lifetime, NotKept, PLACE_ANSWERS_WITHIN, ProjectHome, Search, Work,
     copies::Identity, within,
 };
-use kernel::Parting;
+use kernel::{MayLose, Parting};
 use std::{
+    fmt,
     path::{Path, PathBuf},
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
+/// Сколько верят взгляду на отложенную копию. Не настройка: между ним и сменой проекта стоит один кадр окна, а всё, что дольше, — уже ожидание, и за него с копией могло случиться что угодно.
+const SIGHT_IS_FRESH_FOR: Duration = Duration::from_secs(1);
+
 /// Работа, которую отложили копией, чтобы расстаться с её проектом. Пока не расстались, это обычная копия проекта, одна из его копий.
+///
+/// Сама работа остаётся при ней в памяти, пока копию не сверят уже после смены проекта: обещали её сберечь, а с файлом за это время могло случиться что угодно.
 #[derive(Clone, Debug)]
 pub struct PutAside {
     copy: KeptCopy,
     work: Arc<Work>,
+    /// Когда копию видели на месте в последний раз.
+    seen_at: Instant,
 }
 
 impl PutAside {
@@ -22,8 +30,9 @@ impl PutAside {
         &self.copy
     }
 
-    pub(super) fn work(&self) -> &Work {
-        &self.work
+    /// Видели ли копию на месте только что.
+    pub(super) fn is_seen_lately(&self) -> bool {
+        self.seen_at.elapsed() < SIGHT_IS_FRESH_FOR
     }
 
     /// Согласие расстаться ровно с тем, что в копию попало: о правке, вышедшей позже, спросят отдельно.
@@ -32,33 +41,100 @@ impl PutAside {
     }
 }
 
-/// С чем согласились расстаться и отложена ли эта работа копией.
-#[derive(Debug)]
+/// Что стало с работой, с которой расстаются. «Не сохранять» — это прямое слово человека, и больше ничто за него не сходит.
+#[derive(Debug, Clone)]
+pub enum Left {
+    /// Её отложили копией, и о ней спросит следующий запуск.
+    Aside(PutAside),
+    /// Сохранять её отказались: больше о ней не спросят.
+    Declined,
+    /// Терять было нечего: работа в файле. Там ли она и правда, проверят, прежде чем тронут хоть одну копию.
+    Kept,
+}
+
+/// Слышит, лежит ли отложенная копия на месте, когда проект уже сменился.
+type HearsTheCopy = Box<dyn FnOnce(Result<PathBuf, NotKept>) + Send>;
+
+/// С чем согласились расстаться и что с этой работой стало.
 pub struct Leaving {
     pub parting: Parting,
-    pub aside: Option<PutAside>,
+    pub left: Left,
+    heard_by: Vec<HearsTheCopy>,
+}
+
+impl fmt::Debug for Leaving {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.debug_struct("Leaving")
+            .field("parting", &self.parting)
+            .field("left", &self.left)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Leaving {
+    const fn new(parting: Parting, left: Left) -> Self {
+        Self {
+            parting,
+            left,
+            heard_by: Vec::new(),
+        }
+    }
+
+    pub const fn aside(&self) -> Option<&PutAside> {
+        match &self.left {
+            Left::Aside(aside) => Some(aside),
+            Left::Declined | Left::Kept => None,
+        }
+    }
+
     /// Копия, в которой лежит отложенное.
     pub fn kept_copy(&self) -> Option<&Path> {
-        self.aside.as_ref().map(|aside| aside.copy.path())
+        self.aside().map(|aside| aside.copy.path())
+    }
+
+    /// Пора ли сверить отложенную копию ещё раз: смотрели на неё слишком давно.
+    pub(super) fn is_out_of_date(&self) -> bool {
+        self.aside().is_some_and(|aside| !aside.is_seen_lately())
+    }
+
+    /// Сказать «ваша версия лежит копией» можно, только когда проект уже сменился, а копию после этого сверили. Расскажут об этом `hears`; проект не сменится — не расскажут ничего.
+    pub fn is_heard_by(&mut self, hears: impl FnOnce(Result<PathBuf, NotKept>) + Send + 'static) {
+        self.heard_by.push(Box::new(hears));
+    }
+
+    pub(super) fn into_parts(self) -> (Parting, Left, AfterParting) {
+        (self.parting, self.left, AfterParting(self.heard_by))
+    }
+}
+
+/// Кому рассказать об отложенной копии, когда с проектом уже расстались.
+pub(super) struct AfterParting(Vec<HearsTheCopy>);
+
+impl AfterParting {
+    /// Рассказывать некому.
+    pub const fn nobody() -> Self {
+        Self(Vec::new())
+    }
+
+    pub fn tells(self, kept: &Result<PathBuf, NotKept>) {
+        self.0.into_iter().for_each(|hears| hears(kept.clone()));
     }
 }
 
 impl From<Parting> for Leaving {
+    /// Потерять работу, которую назвали, — это и есть отказ её сохранять. А согласие без работы говорит только, что терять нечего.
     fn from(parting: Parting) -> Self {
-        let aside = None;
-        Self { parting, aside }
+        let left = match parting.may_lose {
+            MayLose::Nothing => Left::Kept,
+            MayLose::Version(_) => Left::Declined,
+        };
+        Self::new(parting, left)
     }
 }
 
 impl From<PutAside> for Leaving {
     fn from(aside: PutAside) -> Self {
-        Self {
-            parting: aside.parting(),
-            aside: Some(aside),
-        }
+        Self::new(aside.parting(), Left::Aside(aside))
     }
 }
 
@@ -69,6 +145,8 @@ pub enum NotSafe {
     Nowhere(NotKept),
     /// Копия есть, но на диск её не взяло ни одно место, и перезагрузка её сотрёт.
     UntilRestart { copy: PathBuf, why: NotKept },
+    /// Копия лежит на диске, но запомнить, где она, негде: следующий запуск её не найдёт, и открыть её человеку придётся самому.
+    OnlyByHand { copy: PathBuf },
 }
 
 impl ProjectHome {
@@ -77,11 +155,11 @@ impl ProjectHome {
         Search::begin(&self.safe_places(), &self.places_visited(), wake)
     }
 
-    /// То же по просьбе программы: ей нужен один ответ, и ждут всех, кто ответит вовремя. Второе — сколько мест не ответило или не прочлось.
+    /// То же по просьбе программы: ей нужен один ответ, и ждут всех, кто ответит вовремя. Второе — чего узнать не удалось: сколько мест, файлов и записок не ответило или не прочлось.
     pub fn left_over(&self) -> (LeftOver, usize) {
         let mut search = self.seek_left_over(|| ());
         let found = search.waits(PLACE_ANSWERS_WITHIN);
-        (found, search.silent() + search.unread().len())
+        (found, search.unknown())
     }
 
     /// Всё, что нашлось, насколько известно сейчас. Копии, которые за это время положили мы сами, — не от прошлого запуска. `None` — с прошлого раза новостей нет.
@@ -151,7 +229,11 @@ impl ProjectHome {
         patience: &dyn Fn() -> Duration,
     ) -> Result<KeptCopy, NotSafe> {
         let why = match self.put_instead(work, Lifetime::Lasting, patience) {
-            Ok(copy) => return Ok(copy),
+            Ok(copy) if self.is_found_again(&copy, patience) => return Ok(copy),
+            Ok(copy) => {
+                let copy = copy.path().to_owned();
+                return Err(NotSafe::OnlyByHand { copy });
+            }
             Err(why) => why,
         };
         Err(
@@ -180,9 +262,15 @@ impl ProjectHome {
         }
         let (home, work, copy) = (self.clone(), work.clone(), kept.clone());
         within(patience, move || {
-            home.is_safe_in_copy(work.turn, &copy, wanted);
+            home.is_safe_in_copy(work.turn, &copy);
         });
         Ok(kept)
+    }
+
+    /// Найдёт ли эту копию следующий запуск сам. Диск не ответил — значит, не найдёт: обещать нечего.
+    pub fn is_found_again(&self, copy: &KeptCopy, patience: &dyn Fn() -> Duration) -> bool {
+        let (places, path) = (self.safe_places(), copy.path().to_owned());
+        within(patience, move || places.finds_again(&path)).unwrap_or(false)
     }
 
     /// Место, которого не дождались, всё-таки ответило, и копия легла. Такая же работа или поновее уже в надёжном месте — её забирают: о ней никто
@@ -206,16 +294,59 @@ impl ProjectHome {
     /// решено. Расстались — отложенную копию человек увидит при следующем запуске, и убирать её без него никто не станет. Не расстались — её
     /// приберут вместе с остальными, когда работа ляжет в свой файл.
     pub fn put_aside(&self, work: Work) -> Result<PutAside, NotKept> {
-        let work = Arc::new(work);
+        self.put_this_aside(Arc::new(work))
+    }
+
+    fn put_this_aside(&self, work: Arc<Work>) -> Result<PutAside, NotKept> {
         // С этой версией расстаются насовсем: копия до перезагрузки её не заменит. А зависшее место не держит ни
         // человека, который ждёт чужую версию, ни окно, которое закрывают.
         let copy = self.put_somewhere(&work, Lifetime::Lasting, &|| PLACE_ANSWERS_WITHIN)?;
         work.is_safe_in(&copy);
-        Ok(PutAside { copy, work })
+        Ok(PutAside {
+            copy,
+            work,
+            seen_at: Instant::now(),
+        })
+    }
+
+    /// Держит обещание сберечь работу: копия на месте, и лежит в ней та самая работа. Нет её — кладёт работу ещё раз, пока она есть в памяти. Ошибка — копии нет, и положить её больше некуда.
+    pub(super) fn still_keeps(&self, aside: PutAside) -> Result<PutAside, NotKept> {
+        let (copy, places) = (aside.copy.clone(), self.safe_places());
+        let is_there = move || {
+            places.lifetime_of(copy.path()) == Lifetime::Lasting
+                && places.is_unanswered(copy.work())
+                && copy.is_in_place()
+        };
+        match within(&|| PLACE_ANSWERS_WITHIN, is_there) {
+            Some(true) => Ok(PutAside {
+                seen_at: Instant::now(),
+                ..aside
+            }),
+            // Не ответили — это не «на месте»: вторая копия лучше, чем ни одной.
+            Some(false) | None => self.put_this_aside(aside.work),
+        }
+    }
+
+    /// То же для всего, с чем собрались расстаться. Копии не откладывали — и обещать нечего.
+    pub(super) fn keeps_the_promise(&self, leaving: Leaving) -> Result<Leaving, NotKept> {
+        let Leaving {
+            parting,
+            left,
+            heard_by,
+        } = leaving;
+        let left = match left {
+            Left::Aside(aside) => Left::Aside(self.still_keeps(aside)?),
+            other => other,
+        };
+        Ok(Leaving {
+            parting,
+            left,
+            heard_by,
+        })
     }
 
     /// Расстаться не вышло, и отложенная копия остаётся при проекте. Прежние свои она заменяет, как заменила бы любая новая.
     pub(super) fn stays_with(&self, aside: &PutAside) {
-        self.is_safe_in_copy(aside.work.turn, &aside.copy, Lifetime::Lasting);
+        self.is_safe_in_copy(aside.work.turn, &aside.copy);
     }
 }

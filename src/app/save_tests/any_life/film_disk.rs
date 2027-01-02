@@ -35,7 +35,12 @@ pub(super) struct DiskOfProgram {
 }
 
 impl ProjectWriter for DiskOfProgram {
-    fn write(&self, path: &Path, bytes: &[u8], over: Over) -> Result<SystemTime, WriteError> {
+    fn write(
+        &self,
+        path: &Path,
+        bytes: &[u8],
+        over: Grounds<'_>,
+    ) -> Result<SystemTime, WriteError> {
         let (state, changed) = &*self.disk.0;
         let until = Instant::now() + HELD_AT_MOST;
         let mut now = state.lock().unwrap();

@@ -1,21 +1,25 @@
-//! Ответы человека о работе, которой нет в файле проекта: показали ему копию, отказался он от работы или сохранил её, а копию убрать не вышло.
+//! Ответы человека о работе, которой нет в файле проекта: показали ему копию или отказался он её сохранять.
+//!
+//! Отказ — это его прямое слово, и другого источника у него нет. Сменили проект, закрыли окно, записали работу в файл — ответа об этом не пишут: лежит ли работа в файле, каждый раз спрашивают у самого
+//! файла. Запиши такое ответом — и копия молчала бы и тогда, когда файла уже нет.
 //!
 //! Ответ относится ко всей работе до своего места: к старшим копиям той же работы тоже, в какой бы папке они ни лежали. Поэтому живёт он отдельно от копий, в личной папке
 //! программы. Папку копии могли закрыть, диск — вынуть, а решение уже есть.
 //!
-//! Каждый ответ — свой маленький файл. Две программы друг друга не ждут и чужого не затирают, а испорченный файл стоит одного лишнего вопроса. Пути в нём нет.
-use super::SafePlaces;
+//! Каждый ответ — своя записка ([`notes`](super::notes)). Пути в ней нет.
+use super::{
+    SafePlaces,
+    notes::{Notes, notes_in, write_note},
+};
 use crate::{
     project_file::{WorkMark, WorkMarks},
     saving::KeepsDiscarded,
     terminal::say,
 };
-use document::atomic_file::replace_private;
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
-    io::ErrorKind,
-    path::{Path, PathBuf},
+    path::Path,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -24,10 +28,10 @@ const ANSWER: &str = ".answer";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(in super::super) enum Decided {
+enum Decided {
     /// Копию показали в папке: человек знает, где она, и распорядится ею сам.
     Shown,
-    /// Работа больше не нужна: от неё отказались, или она уже в файле. Копия полежит, пока не выйдет срок: вдруг человек передумает.
+    /// От работы отказались. Копия полежит, пока не выйдет срок: вдруг человек передумает.
     Settled,
 }
 
@@ -93,51 +97,8 @@ fn name_of(mark: &WorkMark) -> String {
     format!(".{mark}{ANSWER}")
 }
 
-/// Ответы, которые лежат в одной папке.
-#[derive(Debug, Default)]
-pub(super) struct Answers {
-    pub known: Vec<(PathBuf, Answer)>,
-    /// Испорченные: что в них было сказано, уже не узнать никому.
-    damaged: Vec<PathBuf>,
-    /// Не прочлась папка или какой-то ответ в ней.
-    is_partial: bool,
-}
-
-impl Answers {
-    /// Известно ли всё, что здесь сказано. Спросить лишний раз можно и не зная, а прятать и убирать копию — нет.
-    fn are_whole(&self) -> bool {
-        !self.is_partial && self.damaged.is_empty()
-    }
-}
-
-pub(super) fn answers_in(folder: &Path) -> Answers {
-    let mut answers = Answers::default();
-    let entries = match fs::read_dir(folder) {
-        Ok(entries) => entries,
-        Err(error) => {
-            answers.is_partial = error.kind() != ErrorKind::NotFound;
-            return answers;
-        }
-    };
-    for entry in entries {
-        let Ok(path) = entry.map(|entry| entry.path()) else {
-            answers.is_partial = true;
-            continue;
-        };
-        if !path.to_str().is_some_and(|name| name.ends_with(ANSWER)) {
-            continue;
-        }
-        match fs::read(&path) {
-            Ok(bytes) => match serde_json::from_slice(&bytes) {
-                Ok(answer) => answers.known.push((path, answer)),
-                Err(_) => answers.damaged.push(path),
-            },
-            // Его только что убрали.
-            Err(error) if error.kind() == ErrorKind::NotFound => {}
-            Err(_) => answers.is_partial = true,
-        }
-    }
-    answers
+pub(super) fn answers_in(folder: &Path) -> Notes<Answer> {
+    notes_in(folder, ANSWER)
 }
 
 /// Сверяет ответы этой папки с часами и отмечает, с каких пор вышел их срок. Испорченный ответ не скажет уже ничего, а уборке мешал бы всегда: о копии просто спросят ещё раз.
@@ -153,19 +114,24 @@ pub(super) fn look_at_the_clock(folder: &Path, now: SystemTime, keeps: KeepsDisc
     }
     for (path, answer) in answers.known {
         if let Some(fresh) = answer.looked_at(seconds(now), keeps) {
-            write(&path, &fresh);
+            write_note(&path, &fresh);
         }
     }
 }
 
-fn write(path: &Path, answer: &Answer) -> bool {
-    let bytes = serde_json::to_vec(answer);
-    bytes.is_ok_and(|bytes| replace_private(path, &bytes).is_ok())
-}
-
 impl SafePlaces {
+    /// Человек сказал «не сохранять»: эту работу и всё, от чего она пошла.
+    pub(in super::super) fn are_declined(&self, work: &WorkMarks) {
+        self.remembers(work, Decided::Settled);
+    }
+
+    /// Копию с этой работой человеку показали.
+    pub(in super::super) fn are_shown(&self, work: &WorkMarks) {
+        self.remembers(work, Decided::Shown);
+    }
+
     /// Запоминает ответ в первом личном месте, которое примет. Не приняло ни одно — спросят ещё раз.
-    pub(in super::super) fn remembers(&self, about: &WorkMarks, decided: Decided) {
+    fn remembers(&self, about: &WorkMarks, decided: Decided) {
         let Some(mark) = about.own() else {
             return;
         };
@@ -178,7 +144,7 @@ impl SafePlaces {
         let is_noted = self.known().any(|place| {
             #[cfg(test)]
             let _ = self.disk.comes_to(super::Step::Answer, &place.folder);
-            place.prepare().is_ok() && write(&place.folder.join(name_of(&mark)), &answer)
+            place.prepare().is_ok() && write_note(&place.folder.join(name_of(&mark)), &answer)
         });
         if !is_noted {
             say(format_args!(

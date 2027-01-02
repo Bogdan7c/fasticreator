@@ -4,7 +4,7 @@
 //! жил этот проект там. Место названо нарочно: файл, который скопировали или унесли руками, копией быть перестаёт, и ни спрашивать о нём, ни убирать его никто не станет. А
 //! сохраняя проект, пометки не пишут вовсе.
 use super::{
-    FilePrint, PreparedFile, ProjectRecord, WriteError,
+    FilePrint, LoadError, PreparedFile, ProjectRecord, WriteError,
     marks::{WorkMark, WorkMarks},
     own_file::real_place,
     read::read_record,
@@ -179,13 +179,38 @@ impl<'de> Visitor<'de> for Top<'_> {
     }
 }
 
+/// Что файл проекта говорит о чужой работе.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileSays {
+    /// Вся она здесь.
+    Holds,
+    /// Здесь её нет: в файле другое, он испорчен или его нет вовсе.
+    DoesNot,
+    /// Файл есть, а диск его не отдал.
+    Unread,
+}
+
 /// Лежит ли в этом файле проекта вся работа до `mark`. Отметке верят, только когда и сам проект за ней читается: копию ради испорченного файла прятать
 /// нельзя. Сама копия файлом проекта не бывает, даже если путь к ней среди файлов и назвали: иначе она покрывала бы сама себя, и её убрали бы как лишнюю.
+pub fn file_says(path: &Path, mark: &WorkMark) -> FileSays {
+    let head = match Head::read(path) {
+        Ok(head) => head,
+        Err(Unread::Refused(_)) => return FileSays::Unread,
+        Err(Unread::Gone | Unread::Blank | Unread::Damaged) => return FileSays::DoesNot,
+    };
+    if !head.marks.cover(mark) || head.label_at(path).is_some() {
+        return FileSays::DoesNot;
+    }
+    match read_record(path) {
+        Ok((decoded, _)) if decoded.marks.cover(mark) => FileSays::Holds,
+        Err(LoadError::Read { kind, .. }) if kind != ErrorKind::NotFound => FileSays::Unread,
+        Ok(_) | Err(_) => FileSays::DoesNot,
+    }
+}
+
+/// То же для того, кому хватает «да» и всего остального.
 pub fn file_covers(path: &Path, mark: &WorkMark) -> bool {
-    let head = Head::of(path);
-    head.marks.cover(mark)
-        && head.label_at(path).is_none()
-        && read_record(path).is_ok_and(|(decoded, _)| decoded.marks.cover(mark))
+    file_says(path, mark) == FileSays::Holds
 }
 
 #[cfg(test)]

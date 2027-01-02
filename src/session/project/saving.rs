@@ -3,7 +3,7 @@
 use super::{
     home::{NotBegun, ProjectHome},
     names::{Destination, Spot},
-    queue::SnapshotNumber,
+    queue::{SnapshotNumber, Turn},
 };
 use crate::{
     editor::{CountBegin, SaveTicket},
@@ -11,7 +11,7 @@ use crate::{
     model::window_view::WindowView,
     project_file::{
         Consent, CounterError, FileTrouble, NotStored, OwnFile, PreparedFile, ProjectRecord,
-        ProjectWriter, WorkMarks, WriteError,
+        ProjectWriter, WhileWanted, WorkMarks, WriteError,
     },
 };
 use kernel::{Cause, Host, ProjectSave, ProjectTurn};
@@ -30,6 +30,8 @@ pub struct Saving {
     /// Пишут туда, где проект жил, когда запись начиналась, а не в новое место.
     pub(super) is_at_home: bool,
     pub(super) number: SnapshotNumber,
+    /// Вся работа этого открытия проекта и всё, от чего она пошла.
+    pub(super) line: WorkMarks,
     /// Имя, под которым файл знает человек.
     pub(super) path: PathBuf,
     pub(super) file: Arc<OwnFile>,
@@ -76,6 +78,8 @@ pub enum StoreError {
     NotStored(NotStored),
     /// Запись опоздала: пока она ждала, проект сменили или в этот файл уже легло более новое. Нынешнего это не касается.
     Superseded,
+    /// Диск не ответил за весь срок, и от записи отступились. Файл прежний, а успела она в последний миг его заменить — в нём эта же работа.
+    Silent,
 }
 
 impl Saving {
@@ -120,10 +124,23 @@ impl Saving {
 
     /// Пишет файл. Запись после этого обязаны принять: [`ProjectHome::finish`].
     pub(super) fn store(&self, writer: &dyn ProjectWriter) -> Result<SystemTime, StoreError> {
-        let turn = self.home.take_turn(self.file.real());
-        if turn.has_newer_than(self.number) || self.home.is_taken_from(self) {
+        let (queue, patience) = (&self.home.0.queue, self.home.writes_end_within());
+        let turn = queue.take(self.file.real(), self.number, patience);
+        // Прежнюю запись застали посреди самой замены: пока она не кончится, файл не тронет никто.
+        let turn = turn.map_err(|_| StoreError::Silent)?;
+        if self.is_late(&turn) {
             return Err(StoreError::Superseded);
         }
+        if !self.is_at_home {
+            // Раньше самого файла: убьют программу между ними — искать там будут зря, а наоборот о новом месте не узнал бы никто.
+            let places = self.home.safe_places();
+            places.notes_destination(&self.line, self.file.real());
+        }
+        // Пока диск не отвечал, могло измениться всё. Поэтому последним, когда новый файл уже на диске, спрашивают ещё раз, и «да» отменить уже нельзя.
+        let writer = &WhileWanted {
+            writer,
+            is_wanted: &|| !self.is_late(&turn) && turn.may_replace(),
+        };
         let stored = match &self.what {
             What::Project(own) => match &own.ready().text {
                 Ok(ready) => self.file.save(ready, self.consent, writer),
@@ -134,7 +151,29 @@ impl Saving {
         if stored.is_ok() {
             turn.holds(self.number);
         }
-        stored.map_err(StoreError::NotStored)
+        stored.map_err(|why| match why {
+            NotStored::File(WriteError::NoLongerWanted { .. })
+            | NotStored::Counter(CounterError::Unwritable(WriteError::NoLongerWanted { .. })) => {
+                StoreError::Superseded
+            }
+            why => StoreError::NotStored(why),
+        })
+    }
+
+    /// Легло ли в файл уже более новое или занял его другой проект.
+    fn is_late(&self, turn: &Turn<'_>) -> bool {
+        turn.has_newer_than(self.number) || self.home.is_taken_from(self)
+    }
+
+    /// Тот, кто писал, споткнулся, ничего не сказав. Ядро ждёт конца этой записи: без него файл остался бы занят навсегда.
+    pub(super) fn is_cut_short(&self, host: &Host) -> StoreError {
+        let (path, kind) = (self.path.clone(), io::ErrorKind::Other);
+        let why = StoreError::NotStored(NotStored::File(WriteError::Write { path, kind }));
+        match self.home.finish(host, self, &Err(why.clone())) {
+            true => why,
+            // Проект уже другой — и ответ не о нём.
+            false => StoreError::Superseded,
+        }
     }
 }
 
@@ -222,6 +261,9 @@ pub enum NotWritten {
     File(WriteError),
     #[error("the counter of numbers cannot be written: {0:?}")]
     Counter(CounterError),
+    /// Диск под файлом молчит. Ждать его перестали, и файла эта запись уже не тронет.
+    #[error("the disk does not answer")]
+    Silent,
 }
 
 const fn told(trouble: FileTrouble) -> &'static str {
@@ -248,6 +290,7 @@ impl From<StoreError> for NotWritten {
     fn from(why: StoreError) -> Self {
         let why = match why {
             StoreError::Superseded => return Self::Replaced,
+            StoreError::Silent => return Self::Silent,
             StoreError::NotStored(why) => why,
         };
         match (why.trouble(), why) {
@@ -260,7 +303,7 @@ impl From<StoreError> for NotWritten {
     }
 }
 
-/// Пишет проект `about` прямо сейчас, в этом же потоке: подтверждённое, без чьих-либо жестов.
+/// Пишет проект `about` прямо сейчас и ждёт конца: подтверждённое, без чьих-либо жестов.
 pub fn write(
     host: &Host,
     home: &ProjectHome,
@@ -270,5 +313,5 @@ pub fn write(
 ) -> Result<(), NotWritten> {
     // Взгляда у программы нет: в файле остаётся прежний.
     let saving = home.begin_save_in_turn(host, &to, about, None, &cause)?;
-    Ok(saving.carry_out(host, home.writer())?)
+    Ok(saving.carry_out_patiently(host, home.writer())?)
 }

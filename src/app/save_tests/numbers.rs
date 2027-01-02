@@ -104,7 +104,7 @@ impl ProjectWriter for BreakingWriter {
         &self,
         path: &std::path::Path,
         bytes: &[u8],
-        over: Over,
+        over: Grounds<'_>,
     ) -> Result<SystemTime, crate::project_file::WriteError> {
         self.attempts.fetch_add(1, Ordering::Relaxed);
         if self.is_broken.load(Ordering::Relaxed) {

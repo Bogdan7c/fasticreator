@@ -4,38 +4,42 @@
 //! поэтому старая копия, найденная первой, свежую не заслонит.
 //!
 //! Предлагают не всё, что лежит. Копию, вся работа которой уже есть в файле проекта или в другой копии, поновее, открывать незачем: человек
-//! получил бы старое поверх нового. О той, о которой человек уже ответил, не спрашивают. А сомневаются — предлагают.
+//! получил бы старое поверх нового. О той, о которой человек уже ответил, не спрашивают. А сомневаются — предлагают, и сомнение называют ([`Doubt`]).
 #[cfg(test)]
 use super::Step;
 use super::{
     Kind, LOST, LeftCopy, Lost, Place, SafePlaces,
     answers::{Answer, answers_in},
+    asked_files::{any_file, ask},
+    destinations::{Destination, destinations_in},
     folders::folders_in,
-    old_note::UnreadNote,
+    old_note,
     sweep::Rest,
 };
 use crate::{
-    project_file::{WorkMark, WorkMarks, file_covers},
+    project_file::{FileSays, WorkMarks, file_covers},
     session::project::copies::{Contents, Identity},
     terminal::say,
 };
 use document::file_lock::{FileLock, NoLock};
 use std::{
     cmp::Reverse,
-    collections::BTreeSet,
-    fs,
+    collections::{BTreeMap, BTreeSet},
+    fmt, fs,
     io::ErrorKind,
     path::{Path, PathBuf},
-    sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel},
+    sync::{
+        Arc,
+        mpsc::{Receiver, Sender, channel},
+    },
     time::{Duration, Instant, SystemTime},
 };
 
-/// Сколько окно ждёт каждого места, где могла остаться копия. Не настройка: исправный диск отвечает за миллисекунды, а с мёртвым окно не должно не
-/// открыться. Чего не дождались, предложат, когда оно ответит.
+/// Сколько окно ждёт каждого места, где могла остаться копия, и файлов, в которых её работа могла уже лежать. Не настройка: исправный диск отвечает за миллисекунды, а с мёртвым окно не
+/// должно не открыться. Чего не дождались, предложат, когда оно ответит, а о чём не узнали, скажут в самом вопросе.
 pub(super) const PLACES_ANSWER_WITHIN: Duration = Duration::from_millis(500);
 
-/// Сколько ждать файлов, в которых работа копии могла уже лежать. Не настройка: прочесть надо первые строки, и исправный диск успевает за
-/// миллисекунды. Не ответил — копию предложат, даже если она и лишняя.
+/// Сколько ждать файлов там, где человека не спрашивают, а копию без ответа просто оставляют. Не настройка: прочесть надо первые строки, и исправный диск успевает за миллисекунды.
 pub(super) const FILES_ANSWER_WITHIN: Duration = Duration::from_millis(250);
 
 /// Что осталось от прошлых запусков и о чём человеку ещё не сказали.
@@ -55,6 +59,22 @@ pub struct Offered {
     pub work: WorkMarks,
     /// Когда эту работу сберегли. Для человека: которая новее, решают не часы.
     pub kept_at: SystemTime,
+    pub doubt: Doubt,
+}
+
+/// Чего о копии узнать не удалось. Предложить её это не мешает, а молчать об этом нельзя: человек открыл бы старое вместо сохранённого.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Doubt {
+    /// Файлы, в которых эта работа, возможно, уже лежит: они молчат или не читаются.
+    pub files: Vec<PathBuf>,
+    /// Записка из личной папки не прочлась: возможно, от этой работы уже отказались или записали её в другое место.
+    pub has_unread_note: bool,
+}
+
+impl Doubt {
+    pub const fn is_empty(&self) -> bool {
+        self.files.is_empty() && !self.has_unread_note
+    }
 }
 
 impl LeftOver {
@@ -89,14 +109,41 @@ impl LeftOver {
 #[derive(Debug)]
 pub struct Search {
     news: Receiver<News>,
+    tells: Tells,
+    /// Файлы, в которых могла лежать работа любой копии: недавние проекты и те, где сеанс уже побывал.
+    files: BTreeSet<PathBuf>,
+    /// Места, куда работу записывали впервые: о них знают только личные папки.
+    destinations: Vec<Destination>,
     /// Места, которые ещё не ответили.
     silent: Vec<PathBuf>,
     found: Vec<Found>,
     answers: Vec<Answer>,
+    /// Ответы и места записи, которые не прочлись: какой из копий они касались, неизвестно.
+    unread_notes: Vec<PathBuf>,
     lost: Vec<(PathBuf, Lost)>,
     /// Что не прочлось: место, копия в нём или запись о папке. Там могла найтись и работа поновее.
     unread: Vec<PathBuf>,
     patience: Duration,
+}
+
+/// Кому рассказывают те, кто ищет.
+#[derive(Clone)]
+struct Tells {
+    news: Sender<News>,
+    wake: Arc<dyn Fn() + Send + Sync>,
+}
+
+impl fmt::Debug for Tells {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str("Tells")
+    }
+}
+
+impl Tells {
+    fn tell(&self, news: News) {
+        // Слушать перестали — рассказывать некому.
+        let _ = self.news.send(news);
+    }
 }
 
 #[derive(Debug)]
@@ -104,8 +151,16 @@ enum News {
     /// Осматривают ещё одно место: о папке, где оставили копию, узнают только из личной.
     Begins(PathBuf),
     Copy(Found),
+    /// Файл `file` ответил, есть ли в нём работа копии.
+    Said {
+        copy: PathBuf,
+        file: PathBuf,
+        says: FileSays,
+    },
     Lost(PathBuf, Lost),
     Answer(Answer),
+    UnreadNote(PathBuf),
+    Destination(Destination),
     Unread(PathBuf),
     /// Место осмотрено.
     Over(PathBuf, Looked),
@@ -125,8 +180,12 @@ struct Found {
     written_at: SystemTime,
     copy: LeftCopy,
     work: WorkMarks,
+    /// Файл, где проект жил.
+    former: Option<PathBuf>,
     /// Её держит живое окно. Спрашивать о ней нечего, а прежние копии той же работы лишние и при ней.
     is_held: bool,
+    /// Файлы, которых о ней спросили. `None` — ещё молчит.
+    asked: BTreeMap<PathBuf, Option<FileSays>>,
 }
 
 impl Found {
@@ -136,11 +195,30 @@ impl Found {
             && (!self.work.cover_all(&other.work) || self.age() < other.age())
     }
 
-    fn offered(&self) -> Offered {
+    fn is_in_a_file(&self) -> bool {
+        self.asked
+            .values()
+            .any(|says| *says == Some(FileSays::Holds))
+    }
+
+    /// Ждут ли ещё файла, от которого зависит, спрашивать ли о ней.
+    fn waits_for_files(&self) -> bool {
+        !self.is_held && !self.is_in_a_file() && self.asked.values().any(Option::is_none)
+    }
+
+    fn offered(&self, has_unread_note: bool) -> Offered {
+        let unsure = self
+            .asked
+            .iter()
+            .filter(|(_, says)| matches!(says, None | Some(FileSays::Unread)));
         Offered {
             copy: self.copy.clone(),
             work: self.work.clone(),
             kept_at: self.written_at,
+            doubt: Doubt {
+                files: unsure.map(|(file, _)| file.clone()).collect(),
+                has_unread_note,
+            },
         }
     }
 
@@ -150,60 +228,65 @@ impl Found {
 }
 
 /// Рассказывает о конце, даже если поиск упал посреди места.
-struct TellsTheEnd<Wake: Fn()> {
-    tell: Sender<News>,
-    wake: Wake,
+struct TellsTheEnd {
+    tells: Tells,
     folder: PathBuf,
     looked: Looked,
 }
 
-impl<Wake: Fn()> Drop for TellsTheEnd<Wake> {
+impl Drop for TellsTheEnd {
     fn drop(&mut self) {
-        // Слушать перестали — рассказывать некому.
         let folder = std::mem::take(&mut self.folder);
-        let _ = self.tell.send(News::Over(folder, self.looked));
-        (self.wake)();
+        self.tells.tell(News::Over(folder, self.looked));
+        (self.tells.wake)();
     }
 }
 
 impl Search {
-    /// `beside` — файлы, рядом с которыми тоже стоит посмотреть. `wake` зовут, когда какое-нибудь место ответило.
+    /// `beside` — файлы, рядом с которыми тоже стоит посмотреть. `wake` зовут, когда какое-нибудь место или файл ответили.
     ///
     /// Место, которое ответило, его же поток потом и прибирает: ждать уборки некому.
     pub fn begin(
         places: &SafePlaces,
         beside: &[PathBuf],
-        wake: impl Fn() + Clone + Send + Sync + 'static,
+        wake: impl Fn() + Send + Sync + 'static,
     ) -> Self {
         let (tell, news) = channel();
+        let tells = Tells {
+            news: tell,
+            wake: Arc::new(wake),
+        };
         let files: BTreeSet<_> = beside.iter().chain(&places.recent).cloned().collect();
         let rest = Rest::default();
         let arrives = {
-            let rest = rest.clone();
+            let (rest, tells) = (rest.clone(), tells.clone());
             move |place: &Place| {
                 let folder = place.folder.clone();
-                let _ = tell.send(News::Begins(folder.clone()));
+                tells.tell(News::Begins(folder.clone()));
                 rest.begins();
                 TellsTheEnd {
-                    tell: tell.clone(),
-                    wake: wake.clone(),
+                    tells: tells.clone(),
                     folder,
                     looked: Looked::CutShort,
                 }
             }
         };
-        let tidied = places.clone();
+        let (tidied, known) = (places.clone(), files.clone());
         places.tour(beside, arrives, move |place, mut end| {
-            place.search(&files, &end.tell);
+            place.search(&known, &end.tells);
             end.looked = Looked::Whole;
             drop(end);
-            place.tidies_up(&tidied, &files, &rest);
+            place.tidies_up(&tidied, &known, &rest);
         });
         let mut search = Self {
             news,
+            tells,
+            files,
+            destinations: Vec::new(),
             silent: Vec::new(),
             found: Vec::new(),
             answers: Vec::new(),
+            unread_notes: Vec::new(),
             lost: Vec::new(),
             unread: Vec::new(),
             patience: places.places_answer_within,
@@ -213,7 +296,7 @@ impl Search {
         search
     }
 
-    /// Ждёт все места, но не дольше их срока, и отдаёт то, что нашлось.
+    /// Ждёт все места и файлы, но не дольше их срока, и отдаёт то, что нашлось.
     pub fn in_time(&mut self) -> LeftOver {
         self.waits(self.patience)
     }
@@ -221,13 +304,13 @@ impl Search {
     /// То же, а срок свой.
     pub fn waits(&mut self, patience: Duration) -> LeftOver {
         let until = Instant::now() + patience;
-        while !self.silent.is_empty() {
+        while !self.is_over() {
             let left = until.saturating_duration_since(Instant::now());
-            match self.news.recv_timeout(left) {
-                Ok(news) => self.hear(news),
-                Err(RecvTimeoutError::Timeout) => break,
-                Err(RecvTimeoutError::Disconnected) => self.nobody_will_tell(),
-            }
+            // Рассказать обо всём обязаны: замолчать может только диск.
+            let Ok(news) = self.news.recv_timeout(left) else {
+                break;
+            };
+            self.hear(news);
         }
         self.offers()
     }
@@ -237,9 +320,9 @@ impl Search {
         self.hear_all().then(|| self.offers())
     }
 
-    /// Ответили ли все места.
-    pub const fn is_over(&self) -> bool {
-        self.silent.is_empty()
+    /// Ответили ли все: и места, и файлы, от которых зависит, о чём спрашивать.
+    pub fn is_over(&self) -> bool {
+        self.silent.is_empty() && !self.found.iter().any(Found::waits_for_files)
     }
 
     /// Сколько мест молчит до сих пор.
@@ -252,35 +335,50 @@ impl Search {
         &self.unread
     }
 
+    /// Сколько всего осталось неизвестным: молчащие места и файлы, непрочитанные копии и ответы.
+    pub fn unknown(&self) -> usize {
+        let mut files = BTreeSet::new();
+        for found in self.found.iter().filter(|found| !found.is_in_a_file()) {
+            files.extend(found.offered(false).doubt.files);
+        }
+        self.silent.len() + self.unread.len() + self.unread_notes.len() + files.len()
+    }
+
     /// Сказали ли что-нибудь.
     fn hear_all(&mut self) -> bool {
         let mut has_heard = false;
-        loop {
-            match self.news.try_recv() {
-                Ok(news) => self.hear(news),
-                Err(TryRecvError::Empty) => return has_heard,
-                // Так кончается и удачный поиск: тогда молчать уже некому.
-                Err(TryRecvError::Disconnected) => {
-                    has_heard |= !self.silent.is_empty();
-                    self.nobody_will_tell();
-                    return has_heard;
-                }
-            }
+        while let Ok(news) = self.news.try_recv() {
+            self.hear(news);
             has_heard = true;
         }
-    }
-
-    /// Говорить больше некому, а эти места так и не ответили. Ждать их нечего, и «копий там нет» из этого не следует.
-    fn nobody_will_tell(&mut self) {
-        self.unread.append(&mut self.silent);
+        has_heard
     }
 
     fn hear(&mut self, news: News) {
         match news {
             News::Begins(folder) => self.silent.push(folder),
-            News::Copy(found) => self.found.push(found),
+            News::Copy(found) => {
+                self.found.push(found);
+                self.ask_files_about(self.found.len() - 1);
+            }
+            News::Said { copy, file, says } => {
+                for found in self
+                    .found
+                    .iter_mut()
+                    .filter(|found| found.copy.path == copy)
+                {
+                    if let Some(asked) = found.asked.get_mut(&file) {
+                        *asked = Some(says);
+                    }
+                }
+            }
             News::Lost(note, lost) => self.lost.push((note, lost)),
             News::Answer(answer) => self.answers.push(answer),
+            News::UnreadNote(path) => self.unread_notes.push(path),
+            News::Destination(destination) => {
+                self.destinations.push(destination);
+                (0..self.found.len()).for_each(|copy| self.ask_files_about(copy));
+            }
             News::Unread(path) => self.unread.push(path),
             News::Over(folder, looked) => {
                 if let Some(at) = self.silent.iter().position(|silent| *silent == folder) {
@@ -293,6 +391,32 @@ impl Search {
         }
     }
 
+    /// Спрашивает о копии файлы, которых о ней ещё не спросили. Самого проекта для этого не читают, пока отметки не совпали: хватает первых строк.
+    fn ask_files_about(&mut self, copy: usize) {
+        let found = &mut self.found[copy];
+        let Some(mark) = found.work.own() else {
+            return;
+        };
+        let named = self.destinations.iter();
+        let named = named.filter(|named| named.is_about(&found.work));
+        let files = found.former.iter().chain(&self.files);
+        let files: Vec<_> = files
+            .chain(named.map(|named| &named.file))
+            .cloned()
+            .collect();
+        for file in files {
+            if found.asked.contains_key(&file) {
+                continue;
+            }
+            found.asked.insert(file.clone(), None);
+            let (tells, copy) = (self.tells.clone(), found.copy.path.clone());
+            ask(file.clone(), mark, move |says| {
+                tells.tell(News::Said { copy, file, says });
+                (tells.wake)();
+            });
+        }
+    }
+
     fn offers(&self) -> LeftOver {
         let is_answered = |found: &Found| {
             let mut answers = self.answers.iter();
@@ -300,13 +424,14 @@ impl Search {
         };
         let is_spare = |found: &Found| {
             let mut all = self.found.iter();
-            all.any(|other| found.is_spare_beside(other))
+            found.is_in_a_file() || all.any(|other| found.is_spare_beside(other))
         };
         let wanted = |found: &&Found| !found.is_held && !is_answered(found) && !is_spare(found);
         let mut offered: Vec<_> = self.found.iter().filter(wanted).collect();
         // Работы здесь разные, и друг друга они не старше и не новее: человеку показывают сперва ту, что свежее по часам.
         offered.sort_unstable_by_key(|found| Reverse(found.age()));
         offered.dedup_by_key(|found| &found.copy.path);
+        let has_unread_note = !self.unread_notes.is_empty();
         // Работа нашлась в копии — ничего не пропало.
         let is_found = |lost: &Lost| {
             let mut all = self.found.iter();
@@ -314,14 +439,17 @@ impl Search {
         };
         let lost = self.lost.iter().filter(|(_, lost)| !is_found(lost));
         LeftOver {
-            copies: offered.into_iter().map(Found::offered).collect(),
+            copies: offered
+                .into_iter()
+                .map(|found| found.offered(has_unread_note))
+                .collect(),
             lost: lost.cloned().collect(),
         }
     }
 }
 
 impl Place {
-    fn search(&self, files: &BTreeSet<PathBuf>, tell: &Sender<News>) {
+    fn search(&self, files: &BTreeSet<PathBuf>, tells: &Tells) {
         #[cfg(test)]
         if self.disk.comes_to(Step::Search, &self.folder).is_err() {
             return;
@@ -331,7 +459,7 @@ impl Place {
                 "{} was not read: a copy may be there",
                 path.display()
             ));
-            let _ = tell.send(News::Unread(path.to_owned()));
+            tells.tell(News::Unread(path.to_owned()));
         };
         let names = match self.names() {
             Ok(names) => names,
@@ -343,8 +471,8 @@ impl Place {
         for copy in self.copies_among(&names) {
             match Contents::at(&copy) {
                 Contents::Copy(known) => {
-                    if let Some(found) = self.untold(copy, known, files) {
-                        let _ = tell.send(News::Copy(found));
+                    if let Some(found) = self.untold(copy, known) {
+                        tells.tell(News::Copy(found));
                     }
                 }
                 Contents::NotACopy => {}
@@ -354,22 +482,33 @@ impl Place {
         if self.kind == Kind::BesideProject {
             return;
         }
-        folders_in(&self.folder)
-            .unread
-            .iter()
-            .for_each(|record| unread(record));
-        for (_, answer) in answers_in(&self.folder).known {
-            let _ = tell.send(News::Answer(answer));
-        }
+        self.tell_notes(tells, unread);
         for name in names.iter().filter(|name| name.ends_with(LOST)) {
             let note = self.folder.join(name);
             match Lost::at(&note) {
                 Ok(Some(lost)) if self.is_still_lost(&note, &lost, files) => {
-                    let _ = tell.send(News::Lost(note, lost));
+                    tells.tell(News::Lost(note, lost));
                 }
                 Ok(_) => {}
-                Err(UnreadNote) => unread(&note),
+                Err(old_note::UnreadNote) => unread(&note),
             }
+        }
+    }
+
+    /// Рассказывает, что записано в личном месте: ответы человека, папки с копиями и места, куда работу записывали.
+    fn tell_notes(&self, tells: &Tells, unread: impl Fn(&Path)) {
+        folders_in(&self.folder)
+            .unread()
+            .for_each(|record| unread(record));
+        let (answers, destinations) = (answers_in(&self.folder), destinations_in(&self.folder));
+        for path in answers.unread().chain(destinations.unread()) {
+            tells.tell(News::UnreadNote(path.clone()));
+        }
+        for (_, answer) in answers.known {
+            tells.tell(News::Answer(answer));
+        }
+        for (_, destination) in destinations.known {
+            tells.tell(News::Destination(destination));
         }
     }
 
@@ -377,9 +516,13 @@ impl Place {
     fn is_still_lost(&self, note: &Path, lost: &Lost, files: &BTreeSet<PathBuf>) -> bool {
         let is_here = lost.copy.as_ref().is_some_and(|copy| copy.exists());
         let is_in_file = || {
-            let mark = lost.marks.own();
-            let patience = self.files_answer_within;
-            mark.is_some_and(|mark| is_in_a_file(files.iter(), mark, patience, |_| true))
+            lost.marks.own().is_some_and(|mark| {
+                any_file(
+                    files.iter().cloned(),
+                    self.files_answer_within,
+                    move |file| file_covers(file, &mark),
+                )
+            })
         };
         let is_found = is_here || is_in_file();
         if is_found {
@@ -398,8 +541,8 @@ impl Place {
         !self.offers_open
     }
 
-    /// Стоит ли спросить о том, что здесь лежит. Самого проекта для этого не читают: хватает первых строк, сколько бы копия ни весила.
-    fn untold(&self, path: PathBuf, known: Identity, files: &BTreeSet<PathBuf>) -> Option<Found> {
+    /// Стоит ли спросить о том, что здесь лежит, если её работы нет ни в одном файле: о файлах спросят потом, и каждого отдельно.
+    fn untold(&self, path: PathBuf, known: Identity) -> Option<Found> {
         if known.former_answer.is_some() {
             return None;
         }
@@ -411,48 +554,18 @@ impl Place {
             Err(_) => self.now(),
         };
         let mark = known.work.own()?;
-        // Та, что открыта в соседнем окне, уже нашла человека. А в той, которую держит живое окно, лежит работа, с которой в нём сидят прямо сейчас.
-        let is_held = self.skips_open() && is_open(&path);
-        let files = known.former.iter().chain(files);
-        if is_in_a_file(files, mark, self.files_answer_within, |_| true) {
-            return None;
-        }
         Some(Found {
             written_at,
+            // Та, что открыта в соседнем окне, уже нашла человека. А в той, которую держит живое окно, лежит работа, с которой в нём сидят прямо сейчас.
+            is_held: self.skips_open() && is_open(&path),
             copy: LeftCopy { path, work: mark },
             work: known.work,
-            is_held,
+            former: known.former,
+            asked: BTreeMap::new(),
         })
     }
 }
 
 fn is_open(copy: &Path) -> bool {
     matches!(FileLock::take(copy), Err(NoLock::Taken))
-}
-
-/// Лежит ли вся работа до `mark` в одном из этих файлов, который к тому же `suits`. Спрашивают их все разом: диски у них разные, и любой мог зависнуть.
-pub(super) fn is_in_a_file<'a>(
-    files: impl Iterator<Item = &'a PathBuf>,
-    mark: WorkMark,
-    patience: Duration,
-    suits: impl Fn(&Path) -> bool + Clone + Send + 'static,
-) -> bool {
-    let files: BTreeSet<_> = files.cloned().collect();
-    let (tell, told) = channel();
-    for file in files {
-        let (tell, suits) = (tell.clone(), suits.clone());
-        let asking = std::thread::Builder::new()
-            .name("copies-search".to_owned())
-            .spawn(move || {
-                // Ответа могли уже и не дождаться.
-                let _ = tell.send(file_covers(&file, &mark) && suits(&file));
-            });
-        if let Err(error) = asking {
-            say(format_args!("A file was not asked about a copy: {error}"));
-        }
-    }
-    drop(tell);
-    let until = Instant::now() + patience;
-    let left = || until.saturating_duration_since(Instant::now());
-    std::iter::from_fn(|| told.recv_timeout(left()).ok()).any(|is_there| is_there)
 }

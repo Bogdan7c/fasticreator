@@ -140,6 +140,15 @@ pub enum WriteError {
     },
     /// Место просили свободное, а на нём уже есть файл.
     PlaceTaken { path: PathBuf },
+    /// Новый файл уже стоит на месте, но диск не подтвердил, что обрыв питания он переживёт. Сохранённой работу назвать нельзя.
+    NotConfirmed {
+        path: PathBuf,
+        kind: io::ErrorKind,
+        /// Что там лежит теперь.
+        now: FilePrint,
+    },
+    /// Пока диск не отвечал, от этой записи отступились. Файл прежний.
+    NoLongerWanted { path: PathBuf },
 }
 
 impl WriteError {

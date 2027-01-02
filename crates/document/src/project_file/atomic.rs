@@ -6,8 +6,9 @@
 //! Саму замену выполняет общий модуль [`crate::atomic_file`]: тот же способ использует
 //! файл настроек рабочего пространства. Здесь остаётся только язык ошибок файла проекта.
 
+use std::cell::Cell;
 // Импортируем пути: исполнитель записи работает с путями, а не со строками.
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 // Импортируем системное время: время успешной записи берётся в момент замены файла.
 use std::time::SystemTime;
@@ -17,7 +18,7 @@ use super::error::WriteError;
 use super::print::{FilePrint, Found};
 // Импортируем кодирование документа в байты файла.
 use super::write::{ProjectRecord, encode};
-use crate::atomic_file::ReplaceError;
+use crate::atomic_file::{ReplaceError, is_unconfirmed};
 
 // Результат успешной записи файла проекта.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,6 +68,27 @@ impl Over {
     }
 }
 
+/// На каких основаниях заменяют файл: что разрешили заменить и нужна ли ещё сама замена.
+#[derive(Clone, Copy)]
+pub struct Grounds<'a> {
+    pub over: Over,
+    /// Спрашивают последним, когда новый файл уже на диске, а ждать больше нечего. Сказал «да» — замену уже не отменить.
+    is_wanted: &'a dyn Fn() -> bool,
+}
+
+impl<'a> Grounds<'a> {
+    pub const fn new(over: Over, is_wanted: &'a dyn Fn() -> bool) -> Self {
+        Self { over, is_wanted }
+    }
+}
+
+impl From<Over> for Grounds<'static> {
+    /// Передумать некому: ждёт тот, кто и просил.
+    fn from(over: Over) -> Self {
+        Self::new(over, &|| true)
+    }
+}
+
 /// Сколько раз перечитывать файл, который меняют прямо под нами. Не настройка: дважды подряд попадают только в того, кто пишет не
 /// переставая, а заменить его работу всё равно нельзя.
 const LOOKS: usize = 3;
@@ -109,9 +131,34 @@ fn not_written(path: &Path, kind: ErrorKind) -> WriteError {
 // Исполнитель записи файла проекта.
 // Типаж нужен приложению и тестам: фоновая запись принимает любого исполнителя,
 // а настоящая атомарная замена файла остаётся в одном месте.
-pub trait ProjectWriter: Send {
-    /// Кладёт готовые байты файла по пути и сообщает время успешной записи. `over` сверяют перед самой заменой.
-    fn write(&self, path: &Path, bytes: &[u8], over: Over) -> Result<SystemTime, WriteError>;
+// Пишут и несколько потоков сразу: одна запись бывает и зависшей, а следующая её не ждёт.
+pub trait ProjectWriter: Send + Sync {
+    /// Кладёт готовые байты файла по пути и сообщает время успешной записи. Основания сверяют перед самой заменой.
+    fn write(
+        &self,
+        path: &Path,
+        bytes: &[u8],
+        grounds: Grounds<'_>,
+    ) -> Result<SystemTime, WriteError>;
+}
+
+/// Тот же исполнитель, но от записи можно и отступиться: файл он заменит, только если `is_wanted` в последний миг скажет «да».
+pub struct WhileWanted<'a> {
+    pub writer: &'a dyn ProjectWriter,
+    pub is_wanted: &'a (dyn Fn() -> bool + Sync),
+}
+
+impl ProjectWriter for WhileWanted<'_> {
+    fn write(
+        &self,
+        path: &Path,
+        bytes: &[u8],
+        grounds: Grounds<'_>,
+    ) -> Result<SystemTime, WriteError> {
+        let is_wanted = || (grounds.is_wanted)() && (self.is_wanted)();
+        self.writer
+            .write(path, bytes, Grounds::new(grounds.over, &is_wanted))
+    }
 }
 
 // Настоящая запись файла проекта: временный файл рядом с целевым и атомарная замена.
@@ -131,24 +178,57 @@ impl AtomicProjectWriter {
 impl ProjectWriter for AtomicProjectWriter {
     /// Байты сначала целиком ложатся во временный файл и на диск, и только потом смотрят, что лежит на месте: между последним
     /// взглядом и заменой остаётся одно переименование. А свободное место занимает сама система, одним движением.
-    fn write(&self, path: &Path, bytes: &[u8], over: Over) -> Result<SystemTime, WriteError> {
+    fn write(
+        &self,
+        path: &Path,
+        bytes: &[u8],
+        grounds: Grounds<'_>,
+    ) -> Result<SystemTime, WriteError> {
+        let Grounds { over, is_wanted } = grounds;
+        let not_wanted = || WriteError::NoLongerWanted {
+            path: path.to_owned(),
+        };
         if over == Over::Nothing {
-            return crate::atomic_file::put_if_free(path, bytes).map_err(|error| {
+            // Язык ошибок у чужого модуля свой, поэтому о передуманном помнят здесь.
+            let is_refused = Cell::new(false);
+            let may_put = || {
+                is_refused.set(!is_wanted());
+                match is_refused.get() {
+                    true => Err(io::Error::from(ErrorKind::Interrupted)),
+                    false => Ok(()),
+                }
+            };
+            return crate::atomic_file::put_if_free(path, bytes, &may_put).map_err(|error| {
                 match error.kind() {
+                    _ if is_refused.get() => not_wanted(),
                     ErrorKind::AlreadyExists => {
                         let path = path.to_owned();
                         WriteError::PlaceTaken { path }
                     }
-                    kind => not_written(path, kind),
+                    _ => not_written_by((path, bytes), &error),
                 }
             });
         }
-        crate::atomic_file::replace_if(path, bytes, || over.check(path)).map_err(|refused| {
-            match refused {
-                ReplaceError::Disk(error) => not_written(path, error.kind()),
-                ReplaceError::Refused(why) => why,
-            }
+        let may_replace = || {
+            over.check(path)?;
+            is_wanted().then_some(()).ok_or_else(not_wanted)
+        };
+        crate::atomic_file::replace_if(path, bytes, may_replace).map_err(|refused| match refused {
+            ReplaceError::Disk(error) => not_written_by((path, bytes), &error),
+            ReplaceError::Refused(why) => why,
         })
+    }
+}
+
+/// Отказ диска на языке файла проекта. Новый файл мог уже и встать на место, а до диска дойти не успел: это говорят отдельно.
+fn not_written_by((path, bytes): (&Path, &[u8]), error: &io::Error) -> WriteError {
+    match is_unconfirmed(error) {
+        true => WriteError::NotConfirmed {
+            path: path.to_owned(),
+            kind: error.kind(),
+            now: FilePrint::of(bytes),
+        },
+        false => not_written(path, error.kind()),
     }
 }
 
@@ -180,7 +260,7 @@ pub(super) fn put(
     over: Over,
     writer: &dyn ProjectWriter,
 ) -> Result<SavedFile, WriteError> {
-    let written_at = writer.write(path, bytes, over)?;
+    let written_at = writer.write(path, bytes, over.into())?;
     Ok(SavedFile {
         path: path.to_path_buf(),
         written_at,

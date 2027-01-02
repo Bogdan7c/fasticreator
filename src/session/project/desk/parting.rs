@@ -41,6 +41,15 @@ pub(super) enum Leftover {
     JudgeAgain,
 }
 
+/// С чем согласился человек, когда расставался с проектом.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Consents {
+    /// Он прямо сказал «не сохранять».
+    ToLoseIt,
+    /// Ни с чем: вся работа уже в файле.
+    NothingToLose,
+}
+
 /// Чем хотели заменить проект.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Replacement {
@@ -90,8 +99,12 @@ impl ProjectDesk {
         self.has_refused_to_save = choice == UnsavedChoice::Discard;
         match choice {
             UnsavedChoice::Cancel => {}
-            UnsavedChoice::Discard => self.carry_out(intent, person, events),
+            UnsavedChoice::Discard => {
+                self.carry_out((intent, Consents::ToLoseIt), person, events);
+            }
             UnsavedChoice::Save => {
+                // Человек просит сам: диск мог с тех пор и проснуться.
+                self.is_disk_silent = false;
                 self.after_write = Some(Waiting::writing(intent));
                 // Запись уже идёт: дождутся её, а потом сделают то, о чём просили.
                 if person.view().is_writing {
@@ -161,8 +174,10 @@ impl ProjectDesk {
 
     /// Что человек разрешил делать с несохранённым наперёд: включил автосохранение — записывать, если писать есть куда и можно.
     fn allowed_without_asking(&self) -> Unsaved {
-        let keeps_itself =
-            self.autosave_enabled() && self.has_file() && self.home.trouble().is_none();
+        let keeps_itself = self.autosave_enabled()
+            && self.has_file()
+            && self.home.trouble().is_none()
+            && !self.is_disk_silent;
         match keeps_itself {
             true => Unsaved::Save,
             false => Unsaved::Refuse,
@@ -172,12 +187,17 @@ impl ProjectDesk {
     /// Делает то, что ждало ответа или записи: терять больше нечего или с этим согласились.
     pub(super) fn carry_out(
         &mut self,
-        intent: PendingIntent,
+        (intent, consents): (PendingIntent, Consents),
         person: &mut dyn Person,
         events: &mut Vec<SaveEvent>,
     ) {
-        // Соглашаются с тем, что видели, а не с тем, что вышло мгновение назад.
-        self.parted_at = Some(person.known_work());
+        self.leaves_its_copies = false;
+        self.parted_at = Some(match consents {
+            // Соглашаются с тем, что видели, а не с тем, что вышло мгновение назад.
+            Consents::ToLoseIt => person.known_work(),
+            // Отказом сохранять это не считается: выйдет ещё одна правка — о ней спросят.
+            Consents::NothingToLose => Parting::losing_nothing(person.view().project),
+        });
         match intent {
             PendingIntent::NewProject => self.create_new(person, events),
             PendingIntent::OpenProject => self.pick_and_open(person, events),
@@ -251,6 +271,14 @@ impl ProjectDesk {
     /// Закрывает окно вместе с работой, которую сберечь негде. `known` — работа, о которой человек знает.
     pub const fn close_losing(&mut self, known: Parting) {
         self.parted_at = Some(known);
+        self.leaves_its_copies = false;
+        self.close_approved = true;
+    }
+
+    /// Закрывает окно, оставляя работу копиям: в свой файл ей не попасть, но и отказываться от неё человек не стал.
+    pub const fn close_leaving_copies(&mut self, known: Parting) {
+        self.parted_at = Some(known);
+        self.leaves_its_copies = true;
         self.close_approved = true;
     }
 

@@ -1,7 +1,7 @@
 //! Чужая программа правит проект без остановки, а человек с ним расстаётся.
 use super::*;
 use crate::{
-    project_file::{Over, ProjectWriter, WriteError, load_document},
+    project_file::{Grounds, ProjectWriter, WriteError, load_document},
     ui::file_menu::FileMenuChoice,
 };
 use std::{
@@ -29,7 +29,12 @@ fn mark_without_a_pause(client: &Client, is_going: &AtomicBool, until: Instant) 
 struct SlowWriter(Arc<AtomicUsize>);
 
 impl ProjectWriter for SlowWriter {
-    fn write(&self, path: &Path, bytes: &[u8], over: Over) -> Result<SystemTime, WriteError> {
+    fn write(
+        &self,
+        path: &Path,
+        bytes: &[u8],
+        over: Grounds<'_>,
+    ) -> Result<SystemTime, WriteError> {
         self.0.fetch_add(1, Ordering::AcqRel);
         std::thread::sleep(Duration::from_millis(150));
         AtomicProjectWriter::new().write(path, bytes, over)
@@ -115,7 +120,7 @@ fn a_program_that_never_stops_editing_does_not_hold_the_closing_window() {
 struct FullDisk;
 
 impl ProjectWriter for FullDisk {
-    fn write(&self, path: &Path, _: &[u8], _: Over) -> Result<SystemTime, WriteError> {
+    fn write(&self, path: &Path, _: &[u8], _: Grounds<'_>) -> Result<SystemTime, WriteError> {
         Err(WriteError::Write {
             path: path.to_owned(),
             kind: std::io::ErrorKind::StorageFull,

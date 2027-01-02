@@ -312,14 +312,19 @@ pub enum CopyAnswer {
 }
 
 /// `text` — что это за копии и когда их оставили.
-pub fn show_kept_copy(ui: &mut Ui, config: &AppConfig, text: &str) -> Option<CopyAnswer> {
+pub fn show_kept_copy(
+    ui: &mut Ui,
+    config: &AppConfig,
+    text: &str,
+    open: &str,
+) -> Option<CopyAnswer> {
     ask(
         ui,
         config,
         Id::new("kept_copy"),
         (notices::KEPT_COPY_TITLE, text, AskedAbout::FIXED),
         &[
-            (notices::OPEN_COPY, ButtonRole::Main, CopyAnswer::Open),
+            (open, ButtonRole::Main, CopyAnswer::Open),
             (
                 notices::SHOW_IN_FOLDER,
                 ButtonRole::Secondary,

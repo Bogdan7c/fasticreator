@@ -62,11 +62,27 @@ impl AskedAboutLeftOver {
 
     /// О чём спросят: какие копии нашлись и чего поиск не увидел.
     pub(super) fn question_text(&self) -> String {
-        let missed = notices::Missed {
+        notices::kept_copy_text(&self.found.copies, self.missed(), SystemTime::now())
+    }
+
+    fn missed(&self) -> notices::Missed {
+        notices::Missed {
             silent: self.search.as_ref().map_or(0, Search::silent),
             unread: self.unread.len(),
-        };
-        notices::kept_copy_text(&self.found.copies, missed, SystemTime::now())
+        }
+    }
+
+    /// Что написано на кнопке, которая открывает копию. Пока неизвестно, последняя ли это работа, кнопка говорит и об этом.
+    pub(super) fn open_label(&self) -> &'static str {
+        let is_sure = self
+            .found
+            .copies
+            .first()
+            .is_none_or(|first| first.doubt.is_empty());
+        match is_sure && self.missed().is_nothing() {
+            true => notices::OPEN_COPY,
+            false => notices::OPEN_COPY_ANYWAY,
+        }
     }
 
     /// Что предложат, самое свежее первым. `None` — какое-то место ещё не ответило.
@@ -231,7 +247,8 @@ impl EditorApp {
             }
         } else {
             let text = self.left_over.question_text();
-            if let Some(answer) = confirm::show_kept_copy(ui, &self.config, &text) {
+            let open = self.left_over.open_label();
+            if let Some(answer) = confirm::show_kept_copy(ui, &self.config, &text, open) {
                 self.answer_copy_question(answer);
             }
         }
@@ -291,10 +308,10 @@ impl EditorApp {
 
     /// Система просит закончить, а надёжного места работе не нашлось.
     pub(super) fn show_homeless_question(&mut self, ui: &mut egui::Ui) {
-        let Some(why) = &self.homeless else {
+        let Some(held) = &self.homeless else {
             return;
         };
-        let words = notices::homeless_words(why);
+        let words = notices::homeless_words(held);
         // Пока спрашивают, чужие программы правят: ответ относится к той работе, о которой написано.
         let work = self.controller.seen_work();
         let mut text = words.text.clone();
@@ -308,11 +325,16 @@ impl EditorApp {
     }
 
     pub(super) fn answer_homeless(&mut self, answer: HomelessAnswer) {
-        self.homeless = None;
+        // Закрыть окно, когда копия лежит, — не отказ от работы: о ней спросит следующий запуск.
+        let held = self.homeless.take();
+        let leaves_a_copy = held.is_some_and(|held| held.copy().is_some());
         let name = self.state.project_name.clone();
         let (controller, events) = (&mut self.controller, &mut self.save_events);
         match answer {
             HomelessAnswer::SaveAs => self.save.close_after_saving_as(&name, controller, events),
+            HomelessAnswer::CloseAnyway if leaves_a_copy => {
+                self.save.close_leaving_copies(controller);
+            }
             HomelessAnswer::CloseAnyway => self.save.close_losing_all(controller),
             HomelessAnswer::Stay => self.last_work.person_stays(),
         }

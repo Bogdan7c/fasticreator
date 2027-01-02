@@ -167,7 +167,7 @@ impl ProjectWriter for GatedWriter {
         &self,
         path: &std::path::Path,
         bytes: &[u8],
-        over: Over,
+        over: Grounds<'_>,
     ) -> Result<SystemTime, crate::project_file::WriteError> {
         // Кому-то важно лишь, что запись стоит, а не когда она началась.
         let _ = self.started.send(());
@@ -417,7 +417,7 @@ impl ProjectWriter for RepairableDisk {
         &self,
         path: &std::path::Path,
         bytes: &[u8],
-        over: Over,
+        over: Grounds<'_>,
     ) -> Result<SystemTime, crate::project_file::WriteError> {
         if !self.0.load(Ordering::Relaxed) {
             return Err(crate::project_file::WriteError::Write {

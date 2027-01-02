@@ -129,6 +129,10 @@ pub(crate) fn write_error_text(
         WriteError::Write { kind, .. } => disk_error_text(*kind).to_string(),
         WriteError::Changed { .. } => "it was changed by another program".to_string(),
         WriteError::PlaceTaken { .. } => "a file with this name already exists".to_string(),
+        WriteError::NotConfirmed { .. } => {
+            "the file is written, but the disk reported an error and may lose it".to_string()
+        }
+        WriteError::NoLongerWanted { .. } => "the disk answered too late".to_string(),
     }
 }
 
