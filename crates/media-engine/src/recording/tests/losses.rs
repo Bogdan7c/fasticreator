@@ -45,8 +45,12 @@ impl Bench {
     }
 
     pub(super) fn with(name: &str, rules: RecordingRules) -> Self {
+        Self::on(BadDisk::default(), name, rules)
+    }
+
+    /// Запись на этом диске: беда у него могла быть и до неё.
+    pub(super) fn on(disk: BadDisk, name: &str, rules: RecordingRules) -> Self {
         let home = scratch(name);
-        let disk = BadDisk::default();
         let feed = Arc::new(Mutex::new(None));
         let own = feed.clone();
         let (tell, told) = mpsc::channel();
@@ -182,7 +186,7 @@ impl Drop for Bench {
 }
 
 /// Места и отсчёты готового файла. Заголовок обязан обещать ровно их.
-fn sound_of(part: &TakePart, note: &str) -> (Range<usize>, Vec<f32>) {
+pub(super) fn sound_of(part: &TakePart, note: &str) -> (Range<usize>, Vec<f32>) {
     let bytes = std::fs::read(&part.path).unwrap();
     let (head, sound) = bytes.split_at(HEADER_BYTES as usize);
     assert_eq!(rate_in(head), Some(SLOW_RATE), "{note}: заголовок испорчен");

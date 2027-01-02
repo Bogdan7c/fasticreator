@@ -7,6 +7,7 @@ use super::wav::{
 use crate::error::{EngineError, Result};
 use free_place::FileIdentity;
 use std::{
+    cell::Cell,
     fs::{File, OpenOptions, TryLockError},
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
@@ -24,6 +25,21 @@ pub(super) trait Disk: Send + Sync {
     }
     /// Новый файл. Занятое имя — отказ [`io::ErrorKind::AlreadyExists`].
     fn create(&self, path: &Path) -> io::Result<Box<dyn DiskFile>>;
+    /// Меняет рабочее имя на постоянное и отвечает, на какое.
+    fn give_name(&self, working: &Path) -> io::Result<PathBuf> {
+        shelf::give_name(working)
+    }
+    /// Который файл лежит под этим именем. `None` — никакого.
+    fn identity_at(&self, path: &Path) -> io::Result<Option<FileIdentity>> {
+        Ok(FileIdentity::at(path))
+    }
+    fn remove(&self, path: &Path) -> io::Result<()> {
+        std::fs::remove_file(path)
+    }
+    /// Есть ли под этим именем звук записи, а не одна примета и не чужое.
+    fn has_sound(&self, path: &Path) -> io::Result<bool> {
+        shelf::has_sound(path)
+    }
 }
 
 pub(super) trait DiskFile: Send {
@@ -162,6 +178,9 @@ impl Broken {
 
 pub(super) struct Draft {
     file: Box<dyn DiskFile>,
+    disk: Arc<dyn Disk>,
+    /// Диск промолчал, когда его спросили об имени этого файла.
+    is_folder_silent: Cell<bool>,
     path: PathBuf,
     sample_rate: u32,
     /// Сколько отсчётов дописано.
@@ -182,6 +201,8 @@ impl Draft {
     pub(super) fn create(disk: &Arc<dyn Disk>, path: PathBuf) -> io::Result<Self> {
         let mut own = Self {
             file: disk.create(&path)?,
+            disk: Arc::clone(disk),
+            is_folder_silent: Cell::new(false),
             path,
             sample_rate: 0,
             written: 0,
@@ -280,11 +301,27 @@ impl Draft {
 
     /// Верно ли, что под этим именем лежит он сам: за час записи папку могли переименовать, а файл убрать, подменить или переписать.
     pub(super) fn is_at(&self, path: &Path) -> bool {
-        if self.is_silent() {
+        if !self.is_ours || self.is_silent() {
             return false;
         }
         let own = self.file.identity();
-        self.is_ours && own.is_some() && FileIdentity::at(path) == own
+        let found = self.of_folder(self.disk.identity_at(path));
+        own.is_some() && found.is_ok_and(|found| found == own)
+    }
+
+    /// Ответ диска об именах. Промолчал — дальше не трогают ни файл, ни его папку.
+    fn of_folder<T>(&self, answer: io::Result<T>) -> io::Result<T> {
+        if let Err(error) = &answer
+            && error.kind() == io::ErrorKind::TimedOut
+        {
+            self.is_folder_silent.set(true);
+        }
+        answer
+    }
+
+    /// Просит постоянное имя.
+    pub(super) fn takes_name(&self) -> io::Result<PathBuf> {
+        self.of_folder(self.disk.give_name(&self.path))
     }
 
     pub(super) fn identity(&self) -> Option<FileIdentity> {
@@ -293,7 +330,7 @@ impl Draft {
 
     /// Диск с этим файлом молчит, и трогать нельзя ни его, ни его папку.
     pub(super) fn is_silent(&self) -> bool {
-        self.file.is_silent()
+        self.file.is_silent() || self.is_folder_silent.get()
     }
 
     /// Папка, в которой он лежит.
@@ -456,8 +493,10 @@ impl Draft {
 
     /// Убирает файл, если под этим именем всё ещё он.
     pub(super) fn remove(&self) {
-        if self.is_at(&self.path) {
-            remove(&self.path);
+        if self.is_at(&self.path)
+            && let Err(error) = self.of_folder(self.disk.remove(&self.path))
+        {
+            not_removed(&self.path, &error);
         }
     }
 
@@ -471,6 +510,10 @@ impl Draft {
 
 pub(super) fn remove(path: &Path) {
     if let Err(error) = std::fs::remove_file(path) {
-        eprintln!("Не удалось убрать {}: {error}", path.display());
+        not_removed(path, &error);
     }
+}
+
+fn not_removed(path: &Path, error: &io::Error) {
+    eprintln!("Не удалось убрать {}: {error}", path.display());
 }

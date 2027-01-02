@@ -305,6 +305,34 @@ const MUTANTS: &[Mutant] = &[
             name: "ports::tests::diagnostics::records_need_a_deeper_right_than_numbers",
         },
     },
+    Mutant {
+        title: "отмена записи голоса стирает уже сказанное",
+        needs: Needs::App,
+        changes: &[Change::Rename(
+            "crates/media-engine/src/recording/mod.rs",
+            "self.is_cancelled() && !self.has_speech()",
+            "self.is_cancelled()",
+        )],
+        caught: Caught::Test {
+            package: "media-engine",
+            target: &["--lib"],
+            name: "recording::tests::said::a_cancelled_recording_goes_away_only_when_nothing_was_said",
+        },
+    },
+    Mutant {
+        title: "сказанное на замолчавшем диске не названо",
+        needs: Needs::App,
+        changes: &[Change::Rename(
+            "crates/media-engine/src/recording/shelf.rs",
+            "own.for_each(|own| own.is_out_of_reach = true);",
+            "own.for_each(|own| own.is_out_of_reach = false);",
+        )],
+        caught: Caught::Test {
+            package: "media-engine",
+            target: &["--lib"],
+            name: "recording::tests::every_call::whatever_one_call_to_the_disk_does_the_words_are_in_a_named_file",
+        },
+    },
 ];
 
 /// Где собирать копию: рядом с обычной сборкой, чтобы зависимости не компилировались каждый раз заново.

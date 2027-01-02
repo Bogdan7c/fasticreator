@@ -1,4 +1,5 @@
 //! Запись от звука карты до файла, который читает сам движок.
+mod every_call;
 mod killed;
 mod left;
 pub(super) mod losses;

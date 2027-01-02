@@ -11,7 +11,7 @@ use std::{
     fs::File,
     io::{self, Read as _},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
 const NAME: &str = "Voice";
@@ -75,10 +75,13 @@ pub(super) struct Shelf {
 }
 
 /// Все рабочие файлы этой записи. Копия — та же самая память: о них спрашивают и тогда, когда поток записи упал.
-#[derive(Clone, Debug, Default)]
-pub(super) struct Begun(Arc<Mutex<Vec<BegunFile>>>);
+#[derive(Clone)]
+pub(super) struct Begun {
+    files: Arc<Mutex<Vec<BegunFile>>>,
+    disk: Arc<dyn Disk>,
+}
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct BegunFile {
     path: PathBuf,
     /// Сам файл: под тем же именем потом может лежать уже другой.
@@ -88,10 +91,13 @@ struct BegunFile {
 }
 
 impl Begun {
-    fn note(&self, draft: &Draft) {
+    fn files(&self) -> MutexGuard<'_, Vec<BegunFile>> {
         // Под замком только список: упавший сосед его не портит.
-        let mut begun = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        begun.push(BegunFile {
+        self.files.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn note(&self, draft: &Draft) {
+        self.files().push(BegunFile {
             path: draft.path().to_owned(),
             identity: draft.identity(),
             is_out_of_reach: false,
@@ -99,38 +105,51 @@ impl Begun {
     }
 
     fn is_out_of_reach(&self, path: &Path) {
-        let mut begun = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut begun = self.files();
         let own = begun.iter_mut().filter(|own| own.path == path);
         own.for_each(|own| own.is_out_of_reach = true);
     }
 
     /// Что из них так и лежит под рабочим именем со звуком внутри. Ходит на диск.
     pub(super) fn left(&self) -> Vec<PathBuf> {
-        let begun = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let left = begun.iter().filter(|own| {
-            own.is_out_of_reach
-                || (own.identity.is_some()
-                    && FileIdentity::at(&own.path) == own.identity
-                    && has_sound(&own.path))
-        });
-        left.map(|own| own.path.clone()).collect()
+        // Диска ждут без замка.
+        let begun = self.files().clone();
+        let left = begun.into_iter().filter(|own| self.holds_sound(own));
+        left.map(|own| own.path).collect()
+    }
+
+    /// Диск не ответил — звук там, скорее всего, есть: назвать лишнее не страшно, а промолчать нельзя.
+    fn holds_sound(&self, own: &BegunFile) -> bool {
+        if own.is_out_of_reach {
+            return true;
+        }
+        let Some(identity) = own.identity else {
+            return false;
+        };
+        let found = self.disk.identity_at(&own.path);
+        found.map_or(true, |found| {
+            found == Some(identity) && self.disk.has_sound(&own.path).unwrap_or(true)
+        })
     }
 }
 
 /// Есть ли под этим именем наш звук. Сам файл может быть прежним, а лежать в нём — уже чужое.
-fn has_sound(path: &Path) -> bool {
+pub(super) fn has_sound(path: &Path) -> io::Result<bool> {
     let mut start = Vec::new();
     let most = u64::from(HEADER_BYTES) + 1;
-    let read = File::open(path).and_then(|file| file.take(most).read_to_end(&mut start));
-    read.is_ok_and(|read| read as u64 == most) && is_marked(&start)
+    let read = File::open(path)?.take(most).read_to_end(&mut start)?;
+    Ok(read as u64 == most && is_marked(&start))
 }
 
 impl Shelf {
     pub(super) fn new(folders: TakeFolders, disk: Arc<dyn Disk>) -> Self {
         Self {
             folders,
+            begun: Begun {
+                files: Arc::default(),
+                disk: Arc::clone(&disk),
+            },
             disk,
-            begun: Begun::default(),
             silent: Mutex::default(),
         }
     }
@@ -212,16 +231,17 @@ impl Shelf {
     /// файл остаётся под рабочим именем, если он всё ещё под ним, а нет — остаётся то, что успели переписать.
     pub(super) fn settle(&self, mut draft: Draft) -> Settled {
         let own = draft.path().to_owned();
+        if draft.is_whole()
+            && draft.is_at(&own)
+            && let Ok(path) = draft.takes_name()
+            // Имя сменилось, а взглянуть на него диск уже не дал: это всё ещё он, сверяли прямо перед сменой.
+            && (draft.is_at(&path) || draft.is_silent())
+        {
+            return Settled::at(self.placed(path, &draft), Vec::new());
+        }
         if draft.is_silent() {
             let why = draft.failure(SILENT);
             return Settled::nowhere(why, vec![draft]);
-        }
-        if draft.is_whole()
-            && draft.is_at(&own)
-            && let Ok(path) = give_name(&own)
-            && draft.is_at(&path)
-        {
-            return Settled::at(self.placed(path, &draft), Vec::new());
         }
         let (copies, why) = self.copies_of(&mut draft);
         let mut spare = copies;
@@ -244,7 +264,7 @@ impl Shelf {
             return Settled::nowhere(nowhere, spare);
         }
         let working = copy.path().to_owned();
-        let path = give_name(&working).unwrap_or(working);
+        let path = copy.takes_name().unwrap_or(working);
         // Исходник уйдёт лишь после сверки: разошлось прочитанное — верить можно только ему, и он остаётся.
         if copy.is_at(&path) && copy.holds_confirmed_of(&mut draft) {
             spare.push(draft);

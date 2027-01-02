@@ -32,9 +32,32 @@ pub enum Then {
     IsDead,
 }
 
+/// Беда одного обращения к диску.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mishap {
+    Refuses,
+    /// Не отвечает, пока беду не снимут. Остальные обращения отвечают.
+    Hangs,
+    /// Читает не то, что в файле.
+    Lies,
+}
+
+/// Можно ли верить ответу.
+#[derive(Clone, Copy, PartialEq)]
+enum Told {
+    Truth,
+    Lie,
+}
+
 /// Чего ждать от диска.
 #[derive(Default)]
 pub struct Trouble {
+    /// Сколько раз к нему уже обращались.
+    pub calls: usize,
+    /// Беда обращения с этим номером.
+    pub at_call: Option<(usize, Mishap)>,
+    /// Начиная с этого обращения не отвечает ничего: программы не стало.
+    pub dies_at: Option<usize>,
     /// Столько байт ещё примет, а на следующем откажет.
     pub bytes_left: Option<u64>,
     pub then: Then,
@@ -68,14 +91,28 @@ impl BadDisk {
         self.change(|own| own.refuses_to_confirm = times);
     }
 
-    fn answer(&self, path: &Path) -> MutexGuard<'_, Trouble> {
+    fn answer(&self, path: &Path) -> io::Result<Told> {
         let is_hung = |own: &mut Trouble| {
             let is_here = own.hangs_in.as_deref();
             own.hangs && is_here.is_none_or(|folder| path.starts_with(folder))
         };
         let mut trouble = self.trouble();
+        let number = trouble.calls;
+        trouble.calls += 1;
+        trouble.hangs |= trouble.dies_at.is_some_and(|last| number >= last);
         trouble.asked_in_silence += usize::from(is_hung(&mut trouble));
-        self.0.1.wait_while(trouble, is_hung).unwrap()
+        let mishap = trouble.at_call.filter(|(at, _)| *at == number);
+        let trouble = self.0.1.wait_while(trouble, is_hung).unwrap();
+        match mishap.map(|(_, mishap)| mishap) {
+            None => Ok(Told::Truth),
+            Some(Mishap::Lies) => Ok(Told::Lie),
+            Some(Mishap::Refuses) => Err(io::Error::other("the disk refuses")),
+            Some(Mishap::Hangs) => {
+                let waits = |own: &mut Trouble| own.at_call.is_some();
+                drop(self.0.1.wait_while(trouble, waits).unwrap());
+                Ok(Told::Truth)
+            }
+        }
     }
 }
 
@@ -88,7 +125,7 @@ struct BadFile {
 impl BadFile {
     /// Сколько из этих байт диск примет.
     fn accepts(&self, bytes: usize) -> usize {
-        let mut trouble = self.disk.answer(&self.path);
+        let mut trouble = self.disk.trouble();
         let Some(left) = &mut trouble.bytes_left else {
             return bytes;
         };
@@ -102,19 +139,40 @@ impl BadFile {
 
     /// На полном диске написанное раньше менять ещё можно: нового места это не просит.
     fn accepts_rewrite(&self, bytes: usize) -> usize {
-        let is_full = self.disk.answer(&self.path).then == Then::StaysFull;
+        let is_full = self.disk.trouble().then == Then::StaysFull;
         if is_full { bytes } else { self.accepts(bytes) }
     }
 }
 
 impl Disk for BadDisk {
     fn latest_number(&self, folder: &Path) -> io::Result<u32> {
-        drop(self.answer(folder));
+        self.answer(folder)?;
         RealDisk.latest_number(folder)
     }
 
+    fn give_name(&self, working: &Path) -> io::Result<PathBuf> {
+        self.answer(working)?;
+        RealDisk.give_name(working)
+    }
+
+    fn identity_at(&self, path: &Path) -> io::Result<Option<FileIdentity>> {
+        self.answer(path)?;
+        RealDisk.identity_at(path)
+    }
+
+    fn remove(&self, path: &Path) -> io::Result<()> {
+        self.answer(path)?;
+        RealDisk.remove(path)
+    }
+
+    fn has_sound(&self, path: &Path) -> io::Result<bool> {
+        self.answer(path)?;
+        RealDisk.has_sound(path)
+    }
+
     fn create(&self, path: &Path) -> io::Result<Box<dyn DiskFile>> {
-        self.answer(path).created += 1;
+        self.answer(path)?;
+        self.trouble().created += 1;
         Ok(Box::new(BadFile {
             disk: self.clone(),
             path: path.to_owned(),
@@ -129,6 +187,7 @@ fn full() -> io::Error {
 
 impl DiskFile for BadFile {
     fn append(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.disk.answer(&self.path)?;
         let accepted = self.accepts(bytes.len());
         self.file.append(&bytes[..accepted])?;
         if accepted == bytes.len() {
@@ -139,6 +198,7 @@ impl DiskFile for BadFile {
     }
 
     fn rewrite(&mut self, at: u64, bytes: &[u8]) -> io::Result<()> {
+        self.disk.answer(&self.path)?;
         let accepted = self.accepts_rewrite(bytes.len());
         self.file.rewrite(at, &bytes[..accepted])?;
         if accepted == bytes.len() {
@@ -149,11 +209,17 @@ impl DiskFile for BadFile {
     }
 
     fn read(&mut self, at: u64, into: &mut [u8]) -> io::Result<()> {
-        self.file.read(at, into)
+        let told = self.disk.answer(&self.path)?;
+        self.file.read(at, into)?;
+        if told == Told::Lie {
+            into.fill(0);
+        }
+        Ok(())
     }
 
     fn confirm(&mut self) -> io::Result<()> {
-        let mut trouble = self.disk.answer(&self.path);
+        self.disk.answer(&self.path)?;
+        let mut trouble = self.disk.trouble();
         if trouble.refuses_to_confirm > 0 {
             trouble.refuses_to_confirm -= 1;
             return Err(io::Error::other("the drive does not answer"));
@@ -163,11 +229,13 @@ impl DiskFile for BadFile {
     }
 
     fn length(&mut self) -> io::Result<u64> {
-        drop(self.disk.answer(&self.path));
-        self.file.length()
+        let told = self.disk.answer(&self.path)?;
+        let length = self.file.length()?;
+        Ok(if told == Told::Lie { 0 } else { length })
     }
 
     fn clear(&mut self) -> io::Result<()> {
+        self.disk.answer(&self.path)?;
         self.file.clear()
     }
 

@@ -390,22 +390,27 @@ impl Written {
         let mut spare: Vec<Reel> = Vec::new();
         let mut out_of_reach: Option<EngineError> = None;
         for Reel { mut draft, from } in self.reels {
+            draft.recheck();
             if draft.is_silent() {
                 shelf.loses_reach_of(&draft);
-                // Подтверждённое лежит в этом файле и не пропало, хотя в дубль сейчас не попадёт. Сам файл не трогают.
-                out_of_reach = Some(draft.failure(SILENT));
-                aside.push((from, from + draft.confirmed()));
-                continue;
             }
-            draft.recheck();
             // Нового сверх прежних в нём нет. Нужен ли он, видно, когда улягутся все: неподтверждённого могло не оказаться больше нигде.
             if draft.confirmed() == 0 || from + draft.confirmed() <= saved_to {
                 spare.push(Reel { draft, from });
                 continue;
             }
             let settled = shelf.settle(draft);
-            let left = settled.spare.into_iter();
-            spare.extend(left.map(|draft| Reel { draft, from }));
+            let mut is_out_of_reach = false;
+            for draft in settled.spare {
+                if draft.is_silent() {
+                    shelf.loses_reach_of(&draft);
+                    // Подтверждённое лежит в этом файле и не пропало, хотя в дубль сейчас не попадёт. Сам файл не трогают.
+                    out_of_reach = Some(draft.failure(SILENT));
+                    aside.push((from, from + draft.confirmed()));
+                    is_out_of_reach = true;
+                }
+                spare.push(Reel { draft, from });
+            }
             match settled.placed {
                 Ok(placed) => {
                     missing.push((saved_to, from.max(saved_to)));
@@ -419,6 +424,7 @@ impl Written {
                         identity: placed.identity,
                     });
                 }
+                Err(_) if is_out_of_reach => {}
                 Err(error) => {
                     eprintln!("Запись голоса не сохранена: {error}");
                     trouble.get_or_insert(error);

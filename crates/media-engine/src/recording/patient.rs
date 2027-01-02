@@ -4,7 +4,7 @@
 //! Пока просьба висит, к этому файлу больше не обращаются. Ответит диск потом — файл снова годится: что в нём есть на самом деле, видно по его длине.
 use super::{
     draft::{self, Disk, DiskFile},
-    shelf::SILENT,
+    shelf::{self, SILENT},
 };
 use free_place::FileIdentity;
 use std::{
@@ -117,6 +117,34 @@ impl Disk for PatientDisk {
         )?;
         PatientFile::new(file, self.patience.clone())
             .map(|file| Box::new(file) as Box<dyn DiskFile>)
+    }
+
+    fn give_name(&self, working: &Path) -> io::Result<PathBuf> {
+        let working = working.to_owned();
+        self.ask(
+            move |disk| disk.give_name(&working),
+            // Об этом файле уже сказали, что он остался под рабочим именем: под ним его и предложат вернуть.
+            |named| {
+                if let Err(error) = shelf::take_name_away(&named) {
+                    eprintln!("{} уже под постоянным именем: {error}", named.display());
+                }
+            },
+        )
+    }
+
+    fn identity_at(&self, path: &Path) -> io::Result<Option<FileIdentity>> {
+        let path = path.to_owned();
+        self.ask(move |disk| disk.identity_at(&path), |_| {})
+    }
+
+    fn remove(&self, path: &Path) -> io::Result<()> {
+        let path = path.to_owned();
+        self.ask(move |disk| disk.remove(&path), |()| {})
+    }
+
+    fn has_sound(&self, path: &Path) -> io::Result<bool> {
+        let path = path.to_owned();
+        self.ask(move |disk| disk.has_sound(&path), |_| {})
     }
 }
 
