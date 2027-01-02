@@ -134,20 +134,18 @@ impl EditorApp {
 
     /// Почему управления не видно. О самом действии спрашивают ядро: причины у окна и у программы одни.
     fn why_hidden(&self, wanted: &FindControls) -> Result<HiddenControls, Refusal> {
-        let panels = panels::of(wanted);
         let refused = self.why_not_now(wanted)?;
-        let because = match (refused, panels.as_slice()) {
-            (_, []) => {
-                Refusal::new(RefusalCode::NotAllowedHere).because(reasons::WINDOW_NO_CONTROL)
-            }
-            (Some(refusal), _) => refusal,
-            (None, _) => {
+        let because = match (panels::chosen(wanted), refused) {
+            (Err(absent), _) => absent,
+            (Ok(_), Some(refusal)) => refusal,
+            (Ok(_), None) => {
                 Refusal::new(RefusalCode::NotReady).because(reasons::WINDOW_CONTROL_HIDDEN)
             }
         };
+        let panels = panels::of(&wanted.operation);
         Ok(HiddenControls {
             because,
-            panels: panels.into_iter().map(str::to_owned).collect(),
+            panels: panels.iter().map(|own| (*own).to_owned()).collect(),
         })
     }
 
@@ -184,22 +182,20 @@ impl EditorApp {
     /// Можно ли на такое указать. Нельзя сделать сейчас — нечего и показывать: причина та же.
     pub(super) fn check_control(&self, wanted: &FindControls) -> Result<(), Refusal> {
         let refused = self.why_not_now(wanted)?;
-        if panels::of(wanted).is_empty() {
-            let refusal = Refusal::new(RefusalCode::NotAllowedHere);
-            return Err(refusal.because(reasons::WINDOW_NO_CONTROL));
-        }
+        panels::chosen(wanted)?;
         refused.map_or(Ok(()), Err)
     }
 
     /// Как назвать управление, пока его не видно: «a control in Inspector › Video».
     pub(super) fn title_of_control(wanted: &FindControls) -> String {
-        let panel = panels::of(wanted).first().map(|panel| panels::words(panel));
-        format!("a control in {}", panel.unwrap_or_default())
+        // Указать разрешили, значит, панель есть.
+        let panel = panels::chosen(wanted).map_or_else(|_| String::new(), panels::words);
+        format!("a control in {panel}")
     }
 
     /// Открывает панель управления, на которое указали. Подсветка остаётся: ради неё и открывали.
     pub(super) fn open_control(&mut self, wanted: &FindControls, context: &Context) {
-        if let Some(panel) = panels::of(wanted).first() {
+        if let Ok(panel) = panels::chosen(wanted) {
             self.open_panel(panel, context);
         }
         self.controls.bring = Bring::Wanted;

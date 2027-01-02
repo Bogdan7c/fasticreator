@@ -10,7 +10,8 @@ use crate::{
     workspace::PanelId,
 };
 use egui::Context;
-use protocol::window::FindControls;
+use kernel::reasons;
+use protocol::{Refusal, RefusalCode, window::FindControls};
 use std::{collections::BTreeMap, sync::LazyLock};
 
 /// Строка: имя действия, а за ним его панели. Первая — та, которую откроют человеку.
@@ -22,12 +23,31 @@ static PANELS: LazyLock<BTreeMap<&str, Vec<&str>>> = LazyLock::new(|| {
         .collect()
 });
 
-/// Где бывает управление этого действия. Назвали панель — только она. Пусто — в окне его нет.
-pub(super) fn of(wanted: &FindControls) -> Vec<&'static str> {
-    let panels = PANELS.get(wanted.operation.as_str()).into_iter().flatten();
-    let named = wanted.panel.as_deref();
-    let panels = panels.filter(|panel| named.is_none_or(|named| named == **panel));
-    panels.copied().collect()
+/// Где бывает управление этого действия. Пусто — в окне его нет.
+pub(super) fn of(operation: &str) -> &'static [&'static str] {
+    PANELS.get(operation).map_or(&[], Vec::as_slice)
+}
+
+/// Какую панель открыть человеку: названную или первую из тех, где оно бывает. Отказ — такого управления не бывает вовсе или не бывает в названной панели.
+pub(super) fn chosen(wanted: &FindControls) -> Result<&'static str, Refusal> {
+    let known = of(&wanted.operation);
+    let Some(first) = known.first() else {
+        let refusal = Refusal::new(RefusalCode::NotAllowedHere);
+        return Err(refusal.because(reasons::WINDOW_NO_CONTROL));
+    };
+    let Some(named) = &wanted.panel else {
+        return Ok(first);
+    };
+    known
+        .iter()
+        .find(|own| *own == named)
+        .copied()
+        .ok_or_else(|| {
+            Refusal::new(RefusalCode::NotFound)
+                .because(reasons::WINDOW_NOT_IN_PANEL)
+                .in_field("panel")
+                .with("panels", known)
+        })
 }
 
 /// Панель словами для человека: «Inspector › Video».

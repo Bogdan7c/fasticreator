@@ -139,6 +139,24 @@ fn a_deed_of_programs_has_no_control() {
     assert_eq!(reason(unknown.refusal().unwrap()), reasons::ACTION_UNKNOWN);
 }
 
+/// Ошиблись панелью — так и сказано, и где искать, тоже: действие ведь в окне есть.
+#[test]
+fn a_wrong_panel_is_not_a_missing_control() {
+    let mut desk = Desk::new();
+    let own = desk.video(0);
+    desk.choose(own);
+    let find = FindControls {
+        panel: Some("inspector/audio".to_owned()),
+        ..wanted(BLUR, Some(own))
+    };
+    let client = desk.client.clone();
+    let hidden = desk.find_as(&client, &find).unwrap().hidden.unwrap();
+    assert_eq!(reason(&hidden.because), reasons::WINDOW_NOT_IN_PANEL);
+    assert_eq!(hidden.panels, ["inspector/video"]);
+    let refused = desk.refused("window.point_at", json!({ "at": { "control": find } }));
+    assert_eq!(refused, reasons::WINDOW_NOT_IN_PANEL);
+}
+
 /// Подпись бывает и чужим словом: именем клипа. Кому содержимое закрыто, тот её не читает.
 #[test]
 fn a_label_is_content() {
