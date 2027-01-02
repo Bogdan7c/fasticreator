@@ -119,12 +119,15 @@ fn a_big_order_is_kept_once() {
         jobs_at_most: 100,
     };
     let settings = fake::settings().now();
-    let models = bench.engine.works.tools().models.known().clone();
-    let asking = Asking::new(
-        (&asked, craft::RequestNumber::next()),
-        models.catalogue(),
-        &settings,
-    );
+    let memory = bench.engine.works.tools().memory();
+    let asking = Asking {
+        asked: &asked,
+        models: memory.models.catalogue(),
+        settings: &settings,
+        memory: &memory,
+        number: craft::RequestNumber::next(),
+        kept: &target::Kept::default(),
+    };
     let input = json!({ "words": vec!["word"; 100] });
     let composed = service::compose(&Spelling::default(), &input, &asking);
     let Ok(Acted::OrderedAll(series)) = composed else {

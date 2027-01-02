@@ -129,18 +129,24 @@ impl EditorApp {
 
     pub(super) fn paste_attributes(&mut self) {
         if let Some(fragment) = self.clipboard.clone() {
-            self.apply_command(EditorCommand::PasteClipAttributes {
-                fragment,
-                clips: self.state.selection().clips().to_vec(),
+            let selected = self.state.selection().clips().to_vec();
+            let document = self.controller.document();
+            let lost = self.save.unresolved_sources();
+            let receivers = document.pasted_attribute_receivers(&fragment, &selected, lost);
+            self.send_to_receivers(&receivers, selected, |clips| {
+                EditorCommand::PasteClipAttributes { fragment, clips }
             });
         }
     }
 
     pub(super) fn paste_effects(&mut self) {
         if let Some(fragment) = self.clipboard.clone() {
-            self.apply_command(EditorCommand::PasteClipEffects {
-                fragment,
-                clips: self.state.selection().clips().to_vec(),
+            let selected = self.state.selection().clips().to_vec();
+            let document = self.controller.document();
+            let lost = self.save.unresolved_sources();
+            let receivers = document.pasted_effect_receivers(&selected, lost);
+            self.send_to_receivers(&receivers, selected, |clips| {
+                EditorCommand::PasteClipEffects { fragment, clips }
             });
         }
     }

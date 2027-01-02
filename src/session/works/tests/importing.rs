@@ -388,6 +388,45 @@ fn a_picture_given_by_a_former_wish_is_not_a_choice_of_the_person() {
     }
 }
 
+/// Картинку А частицам дал ввоз, потом человек взял другую, попросил ввезти третью и, не дождавшись её, вернулся к А. Последним решил он: третья остаётся источником. Что А когда-то дала служба,
+/// ничего не меняет.
+#[test]
+fn a_picture_chosen_again_by_hand_is_not_taken_for_the_given_one() {
+    let files = FakeFiles::default();
+    let bench = bench_with(&files);
+    let cloud = snow(&bench);
+    files.answer(FileAnswer::Named);
+    let asks = |path: &str| bench.imports(json!({ "paths": [path], "for": cloud.name() }))[0];
+    let given = media_of(&bench.ended(asks("/files/given.mp4")));
+    let other = media_of(&bench.import_one("/files/other.mp4"));
+    let picks = |media| {
+        let edit = crate::editor::ParticlesEdit::Media(media);
+        bench.person(EditorCommand::EditParticles { clip: cloud, edit });
+    };
+    picks(other);
+    files.answer(FileAnswer::Silent);
+    let late = asks("/files/late.mp4");
+    bench.wait(late, "чтения", is_running);
+    picks(given);
+    let before = bench.document();
+    files.answer(FileAnswer::Named);
+    let end = bench.ended(late);
+    assert!(result(&end)["for"].is_null(), "{end:?}");
+    let document = bench.document();
+    let clip = document.clip(cloud).unwrap();
+    let shown = clip.simulation().unwrap().picture();
+    assert_eq!(shown, Some(&ParticlePicture::Media(given)));
+    assert_eq!(
+        document.media_sources().len(),
+        before.media_sources().len() + 1
+    );
+}
+
+fn media_of(end: &JobState) -> MediaId {
+    let name = result(end)["media"].as_str().unwrap().parse().unwrap();
+    MediaId::of_name(&name).unwrap()
+}
+
 /// Пока файл читали, ушли в другую ветку или открыли другой проект. Файл ложится туда, где о нём просили, а в чужой проект не ложится.
 #[test]
 fn a_file_lands_where_it_was_asked_for() {

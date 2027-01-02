@@ -119,6 +119,8 @@ impl EditorApp {
     /// Останавливает видео по строке списка. Строка меняется сразу, а работа ядра уходит вместе с ней: ждущей своей очереди для этого не надо.
     fn cancel_export(&self, export: ExportJobId) {
         let job = self.engine_ports.export_job(export);
+        #[cfg(test)]
+        self.controller.note_stop();
         self.exports.queue().cancel(export);
         if let Some(job) = job {
             self.controller.cancel_job(job);

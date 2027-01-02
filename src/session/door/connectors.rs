@@ -414,8 +414,12 @@ impl Connectors {
     ) -> Result<(), ConnectorsError> {
         self.edit(id, |connector| {
             let former = connector.folders.clone();
+            // Забывают лишь то, о чём сказано заново: тумблер под ступенью файлов не называет, и ответ, запомненный при уборке папки, он не отменяет.
+            let named: BTreeSet<Right> = grants.iter().map(|grant| grant.right).collect();
+            connector
+                .lost_with_folder
+                .retain(|lost| !named.contains(&lost.right));
             connector.grants = keeping_denials(&connector.grants, grants);
-            connector.lost_with_folder.clear();
             roles::remember_bounds(connector);
             // Выдачи без единой папки о списке не говорят: папки принадлежат программе и остаются на карточке, пока их не уберут там же. При роли список и есть то, где действует её слово,
             // поэтому без своих выдач на файлы он пустеет.
@@ -436,16 +440,15 @@ impl Connectors {
             let is_step = connector.role.is_none()
                 && Access::read(&roles::own(connector))
                     .is_some_and(|own| own.level > Level::NoAccess);
-            let is_added = folders
+            let added = folders
                 .iter()
-                .any(|folder| !connector.folders.contains(folder));
+                .filter(|folder| !connector.folders.contains(folder));
+            let added: Vec<String> = added.cloned().collect();
             roles::move_to(connector, folders);
             // У ступени файлы идут вместе с нею: выключенное уборкой папки помнить незачем, добавленная папка открывает их заново, а убранная не открывает ничего.
             if is_step {
                 connector.lost_with_folder.clear();
-                if is_added {
-                    open_unsaid_files(connector);
-                }
+                open_unsaid_files(connector, added);
             }
         })
     }
@@ -455,7 +458,11 @@ impl Connectors {
         id: &ConnectorId,
         until: Option<u64>,
     ) -> Result<(), ConnectorsError> {
-        self.edit(id, |connector| connector.until = until)
+        self.edit(id, |connector| {
+            // Общий срок, записанный на самих строках (файл правят и руками), сначала переезжает на программу: иначе новый срок не мог бы его продлить. Права от этого не меняются.
+            roles::remember_term(connector);
+            connector.until = until;
+        })
     }
 
     /// Своё слово коннектора об одном праве.
@@ -633,10 +640,14 @@ fn dress(connector: &mut Connector, role: Option<RoleId>) {
     connector.lost_with_folder.clear();
 }
 
-/// Ступень без папок файловых выдач не заводит, поэтому добавленная папка открывает их здесь. То из чтения и записи, о чём у программы уже есть своя строка, — запрет, свои пределы — не трогают.
-fn open_unsaid_files(connector: &mut Connector) {
+/// Ступень без папок файловых выдач не заводит, поэтому добавленная папка открывает их здесь — и только в себе: остальные названы не этим действием. То из чтения и записи, о чём у программы уже
+/// есть своя строка, — запрет, свои пределы — не трогают.
+fn open_unsaid_files(connector: &mut Connector, added: Vec<String>) {
+    if added.is_empty() {
+        return;
+    }
     let scope = Scope {
-        folders: connector.folders.clone(),
+        folders: added,
         ..Scope::default()
     };
     for right in [Right::ReadFiles, Right::WriteFiles] {

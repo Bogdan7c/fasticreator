@@ -16,7 +16,10 @@ use crate::session::works::{
 use crate::widgets::words::OtherWords;
 use crate::workspace::{PanelId, WorkspaceAction};
 use crate::{
-    app::{door_tests::Bench, editing_tests::Window},
+    app::{
+        door_tests::{Bench, saves_only_when_asked},
+        editing_tests::Window,
+    },
     engine::{
         format_trials::FormatTrials,
         ports::{LentCard, WindowCard},
@@ -186,6 +189,7 @@ impl Stage {
                 give_card(&mut window);
                 keep_settings(&mut window);
                 answer_at_once(&mut window);
+                saves_only_when_asked(&mut window);
                 Actor::Hand(window)
             }
             Way::Program => {
@@ -232,6 +236,16 @@ impl Stage {
                 }
             }
         };
+        let window = match &actor {
+            Actor::Hand(window) => Some(window),
+            Actor::Program(bench, _) => Some(&bench.window),
+            Actor::Service(..) | Actor::Kernel { .. } => None,
+        };
+        // Запись по часам под нагрузкой попадала между правкой и её отменой, и у руки выходило лишнее «сохранено».
+        assert!(
+            window.is_none_or(|own| !own.harness.state().save.autosave_enabled()),
+            "окно стенда пишет проект само"
+        );
         let host = match &actor {
             Actor::Hand(window) => window.harness.state().controller.host().clone(),
             Actor::Program(bench, _) => bench.window.harness.state().controller.host().clone(),

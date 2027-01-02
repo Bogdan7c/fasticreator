@@ -14,9 +14,11 @@ use crate::{
         time::{Time, TimeRange},
         tracking::{MotionPath, WhenHidden},
     },
+    session::works::fake::film_without_frames,
     state::{last_choice::LastChoice, track_tool::SearchStage},
     ui::inspector::{LivePreview, TrackRequest},
 };
+use document::file_stamp::ContentMark;
 use egui::{Event, Key, Modifiers, Pos2, Vec2, accesskit::Role};
 use egui_kittest::kittest::{By, Queryable as _};
 use media_engine::{
@@ -24,19 +26,26 @@ use media_engine::{
     tracking::{Sighting, TrackOrder, Trust},
 };
 use projection::Quad;
+use std::path::Path;
 
 /// Кадров в найденном пути: восемь секунд по тридцать.
 pub(in crate::app) const FRAMES: u32 = 240;
 
 /// Окно с роликом на восемь секунд и титром над ним; инспектор виден целиком.
-fn staged(mut window: Window) -> (Window, ClipId, ClipId) {
+fn staged(window: Window) -> (Window, ClipId, ClipId) {
+    staged_over(window, &film_without_frames())
+}
+
+/// То же, а файл ролика проект ищет здесь.
+fn staged_over(mut window: Window, film: &Path) -> (Window, ClipId, ClipId) {
     window.harness.set_size(Vec2::new(1360.0, 1700.0));
     let mut project = Project::new(ProjectSettings::default());
     let streams = MediaStreams::only(MediaKind::Video);
     let file = MediaSourceSpec::new("street.mp4", streams, seconds(20.0));
     let file = file
         .with_video_frame_size(FrameSize::new(1920, 1080).unwrap())
-        .with_path("/tmp/street.mp4");
+        .with_path(film.to_str().unwrap())
+        .with_mark(ContentMark::at(film));
     let media = project.add_source(file).unwrap();
     let titles = project.add_track(TrackKind::Text, "T1");
     let video = project.add_track(TrackKind::Video, "V1");
@@ -57,6 +66,14 @@ pub(in crate::app) fn opened() -> (Window, ClipId) {
 /// То же в этом окне.
 pub(in crate::app) fn opened_in(window: Window) -> (Window, ClipId) {
     let (mut window, clip, _) = staged(window);
+    window.app().state.select_clip(clip);
+    window.settle();
+    (window, clip)
+}
+
+/// То же, но файла на диске нет, и спрашивать о нём некому: иначе его взялись бы слушать и взвешивать.
+pub(in crate::app) fn opened_off_disk() -> (Window, ClipId) {
+    let (mut window, clip, _) = staged_over(Window::new(), Path::new("/nowhere/street.mp4"));
     window.app().state.select_clip(clip);
     window.settle();
     (window, clip)

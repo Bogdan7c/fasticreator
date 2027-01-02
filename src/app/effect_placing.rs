@@ -10,7 +10,7 @@ use crate::{
         effects::EffectTarget,
         ids::{ClipId, EffectId},
         lut::{LutSettings, fitting_input},
-        project::{EffectReceivers, Project},
+        project::{Project, Receivers},
         source_color::SourceColor,
     },
     ui::notices,
@@ -61,11 +61,7 @@ fn colors_of(document: &Project, clips: &[ClipId]) -> HashMap<ClipId, SourceColo
 
 impl EditorApp {
     /// Клипы, которые получат эффект, если выделены `selected`, и те, что останутся без него.
-    pub(super) fn planned_receivers(
-        &self,
-        selected: &[ClipId],
-        target: EffectTarget,
-    ) -> EffectReceivers {
+    pub(super) fn planned_receivers(&self, selected: &[ClipId], target: EffectTarget) -> Receivers {
         let document = self.controller.document();
         let lost = self.save.unresolved_sources();
         let receivers = document.effect_receivers(selected, target, lost);
@@ -73,11 +69,13 @@ impl EditorApp {
             return receivers;
         }
         // Один клип берёт эффект как всегда: замку откажет само ядро своими словами.
-        EffectReceivers {
-            clips: document
-                .effect_receiver(selected, target)
-                .into_iter()
-                .collect(),
+        let only: Vec<_> = document
+            .effect_receiver(selected, target)
+            .into_iter()
+            .collect();
+        Receivers {
+            got: only.len(),
+            clips: only,
             skipped: Vec::new(),
         }
     }
@@ -131,8 +129,7 @@ impl EditorApp {
         if !self.answers_late() {
             self.state.narrow_to_effect(shown, added);
         }
-        let got = receivers.clips.len();
-        if let Some(text) = notices::skipped_effect_text(got, &receivers.skipped, target) {
+        if let Some(text) = notices::skipped_text(receivers.got, &receivers.skipped) {
             self.state.notify(text);
         }
         aimed.map(|_| added)
@@ -152,4 +149,4 @@ impl EditorApp {
 
 #[cfg(test)]
 #[path = "effect_placing_tests.rs"]
-mod tests;
+pub(super) mod tests;

@@ -55,6 +55,7 @@ mod shape;
 /// Ручки-кривые, градиенты и сетки.
 mod shape_knobs;
 mod source_color;
+mod spread;
 mod steadiness;
 mod tabs;
 mod template;
@@ -85,6 +86,7 @@ pub use effect_presets::PresetRequest;
 pub use live_preview::{LivePreview, OtherVariant};
 pub use masks::MaskRequest;
 pub(super) use open_correction::{OpenCorrection, with_open_correction};
+pub use spread::SpreadRequest;
 pub use titles::{FontTarget, TitleRequest};
 
 use crate::model::knowledge::KnownProject;
@@ -110,6 +112,8 @@ pub struct InspectorOutcome {
     /// Что просят сделать с эффектом, кроме правки ручек.
     pub effect: Option<(EffectSubject, EffectAction)>,
     pub effect_list: Option<EffectListRequest>,
+    /// Что положить из меню Animate на выделенные.
+    pub spread: Option<SpreadRequest>,
     /// Что сделать с набором настроек эффекта.
     pub preset: Option<PresetRequest>,
     /// Правка под мышью: её видно в просмотре до щелчка.

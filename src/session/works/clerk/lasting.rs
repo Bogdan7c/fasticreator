@@ -14,7 +14,7 @@ use super::{Early, Fate, Look, Ripeness, Scribe, Terms, Ticket, UNTIL_A_RING};
 use crate::{
     editor::DocumentRevision, identity::SystemIdentities, model::identity::IdentitySource as _,
 };
-use kernel::{Link, Session, View, replaced_among};
+use kernel::{Link, Session, View, target_among};
 use protocol::{
     Action, InputVersions, JobState, OperationId, Refusal, RefusalCode, Value, VariantId,
 };
@@ -135,7 +135,7 @@ struct Repeats {
     action: Asked,
     pursuit: Pursuit,
     calm: Calm,
-    /// Что заменила бы самая первая работа, каким оно было тогда. Пусто — она ещё не кончилась.
+    /// Каким при первой работе было всё, что она или её повтор могли бы заменить. Пусто — она ещё не кончилась.
     over: Option<Vec<InputVersions>>,
 }
 
@@ -167,7 +167,7 @@ impl Repeats {
             return Ripeness::Never(Refusal::new(RefusalCode::Failed));
         };
         let in_hands = scribe.take_up().seated(seat);
-        self.now = in_hands.ticket.clone();
+        let former = std::mem::replace(&mut self.now, in_hands.ticket.clone());
         self.calm = Calm::unknown();
         self.ticket.goes_on_as(self.now.clone());
         if self.ticket.0.stop.is_raised() {
@@ -176,6 +176,7 @@ impl Repeats {
         }
         let terms = Terms {
             over: self.over.clone(),
+            former: Some(former),
             ..Terms::default()
         };
         scribe.compose(in_hands, action, terms);
@@ -189,7 +190,7 @@ impl Repeats {
             let jobs = self.now.placed()?.jobs();
             let replaced = jobs.map(|job| {
                 let job = session.job(link, job)?;
-                Ok(replaced_among(&job.versions))
+                Ok(target_among(&job.versions))
             });
             self.over = Some(replaced.collect::<Result<_, Refusal>>()?);
         }
