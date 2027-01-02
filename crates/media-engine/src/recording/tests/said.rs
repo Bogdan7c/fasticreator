@@ -29,8 +29,11 @@ fn a_cancelled_recording_goes_away_only_when_nothing_was_said() {
         bench.is_heard();
         let is_said = heard > lead_in as usize;
         assert_eq!(bench.recorder.has_speech(), is_said, "{note}");
+        // Пока устройство слушает, последнее слово ещё может прийти, и «беречь нечего» сказать нельзя.
+        assert!(bench.recorder.unsaved().is_some(), "{note}");
         bench.recorder.abandon();
         let phase = wait_for(&bench.recorder, is_over);
+        assert_eq!(bench.recorder.unsaved(), None, "{note}");
         if is_said {
             bench.is_accounted_for(&phase, &note);
             let RecordingPhase::Finished(take) = phase else {
@@ -48,6 +51,24 @@ fn a_cancelled_recording_goes_away_only_when_nothing_was_said() {
             );
             assert!(is_empty(&bench.home.join("usual")), "{note}");
         }
+    }
+}
+
+/// Последнее слово ещё лежит у карты, а запись уже отменили. Движок его не слышал, но и потерять не вправе. И как только знак погас, о сказанном известно всё: раньше этого программе не отвечают.
+#[test]
+fn the_word_the_card_still_holds_is_not_lost() {
+    for _ in 0..20 {
+        let mut bench = Bench::with("held-word", rules(Duration::from_millis(500)));
+        bench.says(503);
+        bench.recorder.abandon();
+        while bench.recorder.is_microphone_open() {
+            assert!(bench.recorder.unsaved().is_some(), "сохранять нечего?");
+            std::hint::spin_loop();
+        }
+        assert!(bench.recorder.has_speech(), "знак погас раньше времени");
+        let phase = wait_for(&bench.recorder, is_over);
+        bench.is_accounted_for(&phase, "слово у карты");
+        assert!(matches!(phase, RecordingPhase::Finished(_)), "{phase:?}");
     }
 }
 

@@ -310,6 +310,8 @@ pub(crate) const MICROPHONE_STILL_CLOSES: &str =
     "The microphone is still closing after the last recording. Try again in a moment.";
 pub(crate) const VOICE_PROJECT_CLOSED: &str = "The project of this recording is closed.";
 pub(crate) const VOICE_PLACE_GONE: &str = "The place this recording was made for has been removed.";
+pub(crate) const VOICE_TOO_SHORT: &str =
+    "The recording is shorter than one frame, so it is not on the timeline.";
 pub(crate) const RECORDING_STUTTERED: &str =
     " Playback stuttered while recording: check that the voice is in time.";
 /// Заголовок окна `name`, пока открыт микрофон.

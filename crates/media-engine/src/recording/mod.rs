@@ -409,19 +409,25 @@ impl Recorder {
         self.shared.speech_since()
     }
 
-    /// Сколько записанного ещё не лежит на накопителе: закроется программа — его не станет.
-    pub fn unsaved(&self) -> MediaTime {
+    /// Сколько записанного есть только в памяти: закроется программа — его не станет. `None` — беречь нечего: запись кончилась, или в ней ничего не сказано и уже не скажут. Ноль — всё на
+    /// накопителе, но дубля ещё нет.
+    pub fn unsaved(&self) -> Option<MediaTime> {
         let is_over = !matches!(
             self.phase(),
             RecordingPhase::Opening | RecordingPhase::Recording
         );
-        let (Some(rate), Some(stock)) = (self.shared.sample_rate.get(), self.shared.stock.get())
-        else {
-            return MediaTime::ZERO;
-        };
+        // Пока устройство слушает, последнее слово может ещё лежать у карты: неизвестное не считают сохранённым. Спрашивают о нём раньше, чем о сказанном: знак гаснет последним.
+        let may_hear_more = self.shared.device.is_open();
+        if is_over || !(may_hear_more || self.shared.has_speech()) {
+            return None;
+        }
+        let known = self.shared.sample_rate.get().zip(self.shared.stock.get());
         let saved = self.shared.saved.load(Ordering::Acquire);
-        let left = stock.length().saturating_sub(saved);
-        MediaTime::from_samples(if is_over { 0 } else { left as i64 }, *rate)
+        let left = known.map(|(rate, stock)| {
+            let left = stock.length().saturating_sub(saved);
+            MediaTime::from_samples(left as i64, *rate)
+        });
+        Some(left.unwrap_or(MediaTime::ZERO))
     }
 
     /// Сколько сказанного уже пропало.
@@ -533,7 +539,6 @@ fn record<Source>(
             return Err(error);
         }
     };
-    let _ = shared.sample_rate.set(opened.sample_rate);
     shared.lock().phase = RecordingPhase::Recording;
     (shared.wake)();
     let writer = Writer {

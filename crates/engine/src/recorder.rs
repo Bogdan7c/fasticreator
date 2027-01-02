@@ -27,8 +27,8 @@ pub trait VoiceRun {
     fn speech(&self) -> Arc<dyn Fn() -> bool + Send + Sync>;
     /// Когда кончился отсчёт, по часам микрофона. `None` — он ещё ничего не передал.
     fn speech_since(&self) -> Option<Instant>;
-    /// Сколько записанного есть только в памяти.
-    fn unsaved(&self) -> MediaTime;
+    /// Сколько записанного есть только в памяти: кончится программа — его не станет. `None` — беречь нечего или дубль уже готов.
+    fn unsaved(&self) -> Option<MediaTime>;
     /// Сколько сказанного уже пропало.
     fn lost(&self) -> LostSound;
     /// Файлы со сказанным, из которых дубля не вышло: они целы и ждут под рабочими именами. Известно, когда запись кончилась.
@@ -98,7 +98,7 @@ impl VoiceRun for Recorder {
         Recorder::speech_since(self)
     }
 
-    fn unsaved(&self) -> MediaTime {
+    fn unsaved(&self) -> Option<MediaTime> {
         Recorder::unsaved(self)
     }
 
@@ -334,8 +334,13 @@ pub mod fake {
             state.speech_since.filter(|_| state.runs == self.number)
         }
 
-        fn unsaved(&self) -> MediaTime {
-            self.state().unsaved
+        fn unsaved(&self) -> Option<MediaTime> {
+            let (phase, left) = {
+                let state = self.state();
+                (state.phase.clone(), state.unsaved)
+            };
+            let is_going = matches!(phase, RecordingPhase::Opening | RecordingPhase::Recording);
+            (is_going && self.has_speech()).then_some(left)
         }
 
         fn lost(&self) -> LostSound {

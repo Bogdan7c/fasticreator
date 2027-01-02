@@ -1,7 +1,7 @@
 //! Кто и когда решает, что микрофон включат: имя программы нарисовано и показано, а последнее слово — у того, кто открывает устройство. Мир здесь меняют посередине, и кадров окну не дают.
 use super::*;
 use crate::{
-    app::{Closing, tests::text_center},
+    app::{Closing, tests::text_center, voice_recording::tests::said::Talker},
     export::RunEvent,
 };
 
@@ -276,6 +276,77 @@ fn a_stop_closes_the_microphone_without_a_frame() {
     assert_eq!(studio.takes(), 0, "дубль — один шаг");
     // Останавливать больше нечего, и ответ от этого не портится.
     studio.desk.done("voice.stop", Value::Null);
+}
+
+/// Микрофон открылся, а кадров окну больше не дали: ни отсчёта, ни записи оно не показало. Программа при этом слушала по-настоящему. Остановила — сказанное после отсчёта стоит на монтаже, и чтение
+/// говорит «сохраняется», а не «отменено». Отобрали право — оно лежит в папке записей. Не сказали ничего — нет ни дубля, ни файла.
+#[test]
+fn what_a_program_heard_without_a_frame_is_never_cancelled() {
+    for (countdown, said, by_right) in [
+        (0, 2500, false),
+        (1, 3500, false),
+        (0, 2500, true),
+        (1, 600, false),
+    ] {
+        let note = format!("отсчёт {countdown}, прозвучало {said}, право {by_right}");
+        let mut studio = Studio::new();
+        let second = studio.desk.bench.same_helper();
+        let mut talker = Talker::at(studio.desk.app(), countdown);
+        // Пока просьбу исполняют, кадры ещё есть: устройство открывается только после них.
+        talker.stand.falls_silent(true);
+        studio.desk.done("voice.record", json!({}));
+        talker.stand.falls_silent(false);
+        talker.is_heard();
+        assert!(talker.says(said));
+        let is_spoken = said > countdown as usize * 1000;
+        if by_right {
+            studio.take_microphone_away();
+            let until = Instant::now() + PATIENCE;
+            while talker.stand.is_open() {
+                assert!(Instant::now() < until, "{note}: всё ещё слушают");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        } else {
+            studio.stops_unseen(&second);
+            assert!(!talker.stand.is_open(), "{note}");
+            let told = second.voice_recording().unwrap();
+            let stage = if is_spoken {
+                VoiceRecordingStage::Saving
+            } else {
+                VoiceRecordingStage::Idle
+            };
+            assert_eq!(
+                (told.stage, told.is_microphone_open),
+                (stage, false),
+                "{note}"
+            );
+        }
+        studio.steps_until(VoiceRecordingStage::Idle);
+        let last = studio.last();
+        let is_as_promised = match &last {
+            Some(VoiceRecordingEnd::Placed { interrupted, .. }) => {
+                is_spoken && !by_right && interrupted.is_none()
+            }
+            Some(VoiceRecordingEnd::Failed { .. }) => by_right,
+            Some(VoiceRecordingEnd::Cancelled) => !is_spoken,
+            _ => false,
+        };
+        assert!(is_as_promised, "{note}: {last:?}");
+        assert_eq!(
+            studio.takes(),
+            usize::from(is_spoken && !by_right),
+            "{note}"
+        );
+        let folders = studio.desk.app().voice_folders().unwrap();
+        assert!(
+            talker
+                .missing(std::slice::from_ref(&folders.usual))
+                .is_empty(),
+            "{note}"
+        );
+        let files = std::fs::read_dir(folders.usual).unwrap().count();
+        assert_eq!(files, usize::from(is_spoken), "{note}");
+    }
 }
 
 /// Запись человека программа не останавливает ни кадром, ни без него.

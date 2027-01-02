@@ -19,6 +19,7 @@ use kernel::reasons;
 use media_engine::{
     error::EngineError,
     recording::{RecordingPhase, Take, TakePart},
+    time::MediaTime,
 };
 use protocol::{ObjectId, Refusal, RefusalCode, window::VoiceRecordingEnd};
 use std::{
@@ -77,6 +78,8 @@ enum KeptAside {
     Refused,
     /// Программа, которая записывала, лишилась права: вот чем отказано.
     RightTaken(Refusal),
+    /// Сказанное короче одного кадра: клипа из него не выйдет.
+    ShorterThanFrame,
 }
 
 impl EditorApp {
@@ -254,6 +257,9 @@ impl EditorApp {
             let why = notices::engine_error_text(trouble);
             return self.tell_where_it_is(&take.parts, &why);
         }
+        if voice.has_speech() {
+            return self.keep_aside(take, &take.parts, KeptAside::ShorterThanFrame);
+        }
         // Файл уберут в стороне: диск бывает медленным.
         self.let_voice_go(voice);
         self.voice_end = Some(VoiceRecordingEnd::NothingSaid);
@@ -265,13 +271,17 @@ impl EditorApp {
             || Refusal::new(RefusalCode::NotAllowedHere).because(reasons::VOICE_NOT_PLACED);
         let refusal = match &why {
             KeptAside::RightTaken(refusal) => refusal.clone(),
-            KeptAside::ProjectClosed | KeptAside::PlaceGone | KeptAside::Refused => not_placed(),
+            KeptAside::ProjectClosed
+            | KeptAside::PlaceGone
+            | KeptAside::Refused
+            | KeptAside::ShorterThanFrame => not_placed(),
         };
         self.voice_end = Some(VoiceRecordingEnd::Failed { refusal });
         let mut said = match why {
             KeptAside::RightTaken(_) => notices::RECORDING_RIGHT_TAKEN.to_owned(),
             KeptAside::ProjectClosed => notices::VOICE_PROJECT_CLOSED.to_owned(),
             KeptAside::PlaceGone => notices::VOICE_PLACE_GONE.to_owned(),
+            KeptAside::ShorterThanFrame => notices::VOICE_TOO_SHORT.to_owned(),
             KeptAside::Refused => self.state.last_notice.clone().unwrap_or_default(),
         };
         said.push_str(&notices::voice_lost(take.lost));

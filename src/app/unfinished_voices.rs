@@ -57,6 +57,15 @@ impl UnfinishedVoices {
     pub(super) fn is_asked(&self) -> bool {
         self.asking != Asking::Nothing && !self.found.is_empty()
     }
+
+    /// О каких файлах сейчас спрашивают.
+    #[cfg(test)]
+    pub(super) fn shown_files(&self) -> Vec<PathBuf> {
+        self.found
+            .iter()
+            .map(|own| own.file.clone().into())
+            .collect()
+    }
 }
 
 impl EditorApp {

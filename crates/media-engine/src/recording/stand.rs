@@ -267,18 +267,43 @@ impl StandMicrophone {
         self.microphone().feed.is_some()
     }
 
-    /// Говорят столько отсчётов подряд. Ответ — их номера и сколько отсчётов от открытия прозвучало до них. `None` — микрофон закрыт, и слушать некому.
+    /// Говорят столько отсчётов подряд. Ответ — номера услышанных и сколько отсчётов от открытия прозвучало до них. `None` — микрофон закрыт, и слушать некому. Закрыть его могут и посреди
+    /// речи: тогда услышано меньше.
     pub fn says(&self, samples: usize) -> Option<(Range<usize>, usize)> {
+        /// Кусок, за которым поток микрофона успевает.
+        const PIECE: usize = RATE as usize / 2;
+        let (from, before) = {
+            let microphone = self.microphone();
+            microphone.feed.as_ref()?;
+            (microphone.said, microphone.given)
+        };
+        let mut heard = 0;
+        while heard < samples {
+            let piece = PIECE.min(samples - heard);
+            match self.says_piece(piece) {
+                Some(true) => heard += piece,
+                Some(false) => std::thread::sleep(Duration::from_millis(1)),
+                None => break,
+            }
+        }
+        Some((from..from + heard, before))
+    }
+
+    /// `Some(false)` — прошлое ещё не забрали, `None` — микрофон закрыт.
+    fn says_piece(&self, samples: usize) -> Option<bool> {
         let mut microphone = self.microphone();
         let (from, before) = (microphone.said, microphone.given);
         let (feed, opened) = microphone.feed.as_mut()?;
+        if feed.room() < samples {
+            return Some(false);
+        }
         let value = |number: usize| (number + 1) as f32 / (1 << 23) as f32;
         let sound: Vec<f32> = (from..from + samples).map(value).collect();
         let passed = Duration::from_secs_f64(before as f64 / f64::from(RATE));
         feed.accept(&sound, *opened + passed);
         microphone.said += samples;
         microphone.given += samples;
-        Some((from..from + samples, before))
+        Some(true)
     }
 }
 

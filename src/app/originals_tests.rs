@@ -302,7 +302,7 @@ fn a_repeated_range_does_not_cut_the_speaker_off() {
     );
     let app = bench.window.app();
     assert!(
-        app.voice.as_ref().is_some_and(|voice| voice.is_rolling()),
+        app.voice.as_ref().is_some_and(|voice| voice.is_speaking()),
         "запись оборвали"
     );
     assert_eq!(device.state().phase, PlaybackPhase::Playing);

@@ -254,12 +254,11 @@ impl VoiceRecording {
 
     /// Сказанное, которого ещё нет на диске: кончится программа — не станет и его. `None` — всё записано, беречь нечего или человек решил не ждать.
     pub(super) fn unsaved(&self) -> Option<MediaTime> {
-        let is_written = !matches!(
-            self.run.phase(),
-            RecordingPhase::Opening | RecordingPhase::Recording
-        );
-        let is_awaited = !is_written && !self.is_given_up && self.run.has_speech();
-        is_awaited.then(|| self.run.unsaved())
+        if self.is_given_up {
+            None
+        } else {
+            self.run.unsaved()
+        }
     }
 
     /// Человек закрывает окно, зная, что сказанное ещё не записано.

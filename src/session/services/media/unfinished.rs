@@ -378,11 +378,17 @@ impl RestoredFile {
     }
 }
 
+/// Возвращённая запись и всё, что держит проект: имя у неё уже обычное.
+pub(super) struct RestoredErrand {
+    file: String,
+    in_use: InUse,
+}
+
 pub(super) struct SetAside;
 
 impl Craft for SetAside {
     type Input = RestoredFile;
-    type Errand = FileErrand;
+    type Errand = RestoredErrand;
 
     fn described(&self) -> Described {
         Described {
@@ -409,18 +415,18 @@ impl Craft for SetAside {
         &self,
         input: RestoredFile,
         asking: &Asking<'_>,
-    ) -> Result<Ordered<FileErrand>, Refusal> {
-        Ok(beside(FileErrand {
+    ) -> Result<Ordered<RestoredErrand>, Refusal> {
+        Ok(beside(RestoredErrand {
             file: input.file,
             in_use: InUse::any(asking),
         }))
     }
 
-    fn inputs(&self, _: &FileErrand, _: &Project, _: &Knowledge) -> Inputs {
+    fn inputs(&self, _: &RestoredErrand, _: &Project, _: &Knowledge) -> Inputs {
         Inputs::none("запись лежит на диске, и до проекта ей дела нет")
     }
 
-    fn make(&self, errand: &FileErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
+    fn make(&self, errand: &RestoredErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
         underway.step();
         let real = underway.enter(Right::WriteFiles, &errand.file)?;
         if errand.in_use.holds(real.as_path()) {

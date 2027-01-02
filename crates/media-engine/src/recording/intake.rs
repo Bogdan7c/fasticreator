@@ -88,6 +88,7 @@ pub(super) fn listen<Source>(
     };
     let limit = stock_for.as_secs_f64() * f64::from(sample_rate);
     let stock = Arc::new(Stock::new(limit as usize));
+    let _ = shared.sample_rate.set(sample_rate);
     let _ = shared.stock.set(stock.clone());
     let closing = Closing(&stock, gauge);
     let told = ready.send(Ok(Opened {
@@ -107,10 +108,10 @@ pub(super) fn listen<Source>(
     }
     gauge.is_closing();
     drop(source);
-    // Микрофон закрыт на самом деле, а не «велели закрыть».
-    drop(light);
     intake.take(&stock, shared);
     intake.lose(gauge.tail(), &stock, shared);
+    // Микрофон закрыт на самом деле, а не «велели закрыть». И всё услышанное уже посчитано: погас знак — о том, сказано ли что-нибудь, больше не передумают.
+    drop(light);
     drop(closing);
 }
 

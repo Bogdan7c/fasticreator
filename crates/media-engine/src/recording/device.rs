@@ -41,6 +41,11 @@ impl Device {
         self.0.store(SHUT, Ordering::SeqCst);
     }
 
+    /// Слушает ли оно уже.
+    pub(super) fn is_open(&self) -> bool {
+        self.0.load(Ordering::SeqCst) == OPEN
+    }
+
     /// Горит ли знак: слушают или вот-вот начнут.
     pub(super) fn is_lit(&self) -> bool {
         matches!(self.0.load(Ordering::SeqCst), OPENING | OPEN)
@@ -56,7 +61,7 @@ mod tests {
         let late = Device::default();
         assert!(!late.is_lit() && !late.lets_in(), "его не просили");
         late.is_asked();
-        assert!(late.is_lit());
+        assert!(late.is_lit() && !late.is_open());
         assert!(late.is_given_up());
         assert!(!late.is_lit() && !late.lets_in(), "опоздало");
 
@@ -64,7 +69,8 @@ mod tests {
         quick.is_asked();
         assert!(quick.lets_in() && quick.lets_in());
         assert!(!quick.is_given_up() && quick.is_lit(), "уже слушает");
+        assert!(quick.is_open());
         quick.is_shut();
-        assert!(!quick.is_lit());
+        assert!(!quick.is_lit() && !quick.is_open());
     }
 }

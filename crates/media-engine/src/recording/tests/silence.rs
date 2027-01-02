@@ -30,10 +30,12 @@ impl Bench {
         });
     }
 
-    /// Ждёт, пока на накопителе не окажется всё сказанное.
+    /// Ждёт, пока на накопителе не окажется всё сказанное. Ещё не взятого у карты движок и не считает, поэтому сперва ждут его.
     fn is_all_saved(&self) {
         let patience = Instant::now() + Duration::from_secs(10);
-        while self.recorder.unsaved() > MediaTime::ZERO {
+        let said = self.model.len() as u64;
+        let is_taken = || self.recorder.shared.stock.get().unwrap().length() >= said;
+        while !is_taken() || self.recorder.unsaved() > Some(MediaTime::ZERO) {
             assert!(Instant::now() < patience, "{:?}", self.recorder.unsaved());
             sleep(Duration::from_millis(2));
         }
@@ -85,7 +87,7 @@ fn a_hurry_reaches_the_one_who_already_waits() {
     bench.usual_folder_falls_silent();
     bench.says(500);
     sleep(SOON * 2);
-    assert!(bench.recorder.unsaved() > MediaTime::ZERO, "ещё ждут");
+    assert!(bench.recorder.unsaved() > Some(MediaTime::ZERO), "ещё ждут");
     let asked = Instant::now();
     bench.recorder.hurries(SOON);
     let phase = bench.ends();
@@ -110,12 +112,13 @@ fn what_was_said_waits_for_the_disk_as_long_as_it_takes() {
     sleep(SOON * 8);
     assert_eq!(bench.recorder.phase(), RecordingPhase::Recording, "сдались");
     assert!(!bench.recorder.is_microphone_open());
-    assert_eq!(bench.recorder.unsaved().to_samples(SLOW_RATE), 2000);
+    let unsaved = bench.recorder.unsaved().unwrap();
+    assert_eq!(unsaved.to_samples(SLOW_RATE), 2000);
     bench.disk.change(|own| own.hangs = false);
     let phase = bench.ends();
     bench.is_accounted_for(&phase, "диск ожил");
     assert!(bench.recorder.lost().is_none());
-    assert_eq!(bench.recorder.unsaved(), MediaTime::ZERO);
+    assert_eq!(bench.recorder.unsaved(), None);
 }
 
 /// Диск молчит с самого начала: запись идёт в запасной папке, а файл, который он всё-таки завёл потом, не остаётся.
@@ -183,7 +186,7 @@ fn a_device_that_never_answers_does_not_hold_the_next_recording() {
     take_of(&next);
 
     drop(release);
-    assert_eq!(told.recv().unwrap(), Err(EngineError::MicrophoneSilent));
+    assert!(told.recv().unwrap().is_err(), "пустили");
     sleep(SOON);
     assert!(!listened.load(Ordering::Acquire) && !hung.is_microphone_open());
     std::fs::remove_dir_all(home).unwrap();

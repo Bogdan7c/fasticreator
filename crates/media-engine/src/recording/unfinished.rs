@@ -86,9 +86,10 @@ pub fn leave_unfinished(folder: &Path, seconds: u32) -> PathBuf {
 
 /// Примета того, что лежит под этим именем прямо сейчас.
 #[cfg(any(test, feature = "test-support"))]
+#[expect(clippy::unwrap_used, reason = "это часть тестов")]
 pub fn sign_of(path: &Path) -> RecordingSign {
     let sign = File::open(path).and_then(|mut file| RecordingSign::of(&mut file));
-    sign.unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+    sign.unwrap()
 }
 
 /// Чем кончился поиск.
