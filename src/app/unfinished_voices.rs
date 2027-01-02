@@ -173,8 +173,11 @@ impl EditorApp {
             }
             return;
         }
-        let text = notices::unfinished_voices_text(found);
-        if let Some(answer) = confirm::show_unfinished_voices(ui, &self.config, &text) {
+        let words = (
+            notices::unfinished_voices_title(found),
+            &*notices::unfinished_voices_text(found),
+        );
+        if let Some(answer) = confirm::show_unfinished_voices(ui, &self.config, words) {
             self.answer_unfinished_voices(answer);
         }
     }

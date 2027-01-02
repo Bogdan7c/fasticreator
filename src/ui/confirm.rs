@@ -353,13 +353,13 @@ pub enum UnfinishedAnswer {
 pub fn show_unfinished_voices(
     ui: &mut Ui,
     config: &AppConfig,
-    text: &str,
+    (title, text): (&'static str, &str),
 ) -> Option<UnfinishedAnswer> {
     ask(
         ui,
         config,
         Id::new("unfinished_voices"),
-        (notices::UNFINISHED_VOICES_TITLE, text, AskedAbout::FIXED),
+        (title, text, AskedAbout::FIXED),
         &[
             (
                 notices::RESTORE_VOICES,

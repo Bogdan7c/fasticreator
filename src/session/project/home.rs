@@ -19,6 +19,7 @@ use super::{
     saving::{PhysicsLeft, Saving, StoreError, What, WholeSave},
     silent::InFlight,
     tidying::{Chores, Landed},
+    voices::voices_of,
 };
 use crate::{
     editor::{AutosaveScope, SaveTarget, SaveTicket},
@@ -116,8 +117,8 @@ pub(super) struct Place {
     look: Look,
     /// Что в файле записано: на это ссылаются лежащие рядом расчёты.
     pub(super) in_file: Option<Whole>,
-    /// Записи голоса, которые встали в этот проект при нас.
-    pub(super) voices: Vec<PathBuf>,
+    /// Записи голоса, которые в этом проекте стояли: с какими его открыли и какие встали при нас. Убранную человеком помнят тоже.
+    pub(super) voices: BTreeSet<PathBuf>,
     /// Чужая запись на месте нашей: пока файл держало другое окно, оно успело его сохранить.
     rewritten: Option<Rewritten>,
     /// Прежние файлы проекта, рядом с которыми ещё лежит его физика.
@@ -558,6 +559,7 @@ impl ProjectHome {
         self.has_moved(&place);
         *whole(&self.0.place) = place;
         self.tell_opened();
+        self.takes_voices_over();
     }
 
     /// Сессия родилась с этим проектом. Зовут раньше, чем к ней пустят клиентов.
@@ -612,6 +614,7 @@ impl ProjectHome {
         place.tell_trouble(host);
         drop(place);
         self.tell_opened();
+        self.takes_voices_over();
         let copies = std::mem::take(&mut former.copies);
         let former = former.parted(copies, in_file);
         self.remembers_refusal(former.turn, &left);
@@ -873,6 +876,7 @@ impl Place {
         };
         Self {
             // Копия спасённой работы — не файл проекта: на неё никто не ссылается.
+            voices: voices_of(&at.whole),
             in_file: own.is_some().then(|| at.whole.clone()),
             lineage: Lineage::after(at.marks, Some(at.whole)),
             own,

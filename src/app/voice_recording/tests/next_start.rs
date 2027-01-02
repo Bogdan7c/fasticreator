@@ -3,27 +3,32 @@ use super::said::{Stage, voices};
 use crate::{
     app::{
         Closing, EditorApp,
-        close::tests::closes_unseen,
-        editing_tests::{PATIENCE, seconds},
+        close::tests::{closes_unseen, opened_again},
+        editing_tests::{PATIENCE, Window, seconds},
         save_tests::saves_as,
         voice_recording::VoiceRecording,
     },
     editor::{DocumentOrigin, EditorAction, EditorCommand},
     ending::Stop,
-    model::project::Project,
+    model::{
+        media::{MediaKind, MediaSourceSpec, MediaStreams},
+        project::Project,
+    },
     project_file::{
         AtomicProjectWriter, Grounds, ProjectWriter, WriteError, load_document, save_document,
     },
     session::project::{FileChoice, SafePlaces},
     test_support::TempDir,
-    ui::notices,
+    ui::{confirm::CopyAnswer, left_library::LibraryAction, notices},
 };
 use async_signal::Signal;
 use egui::{Key, Modifiers};
+use egui_kittest::kittest::Queryable as _;
 use futures_util::{StreamExt as _, future, stream};
 use gpu::FrameFate;
 use media_engine::recording::{
-    MicrophoneSign, holder_dies, is_recording_name, is_unfinished_name, offered_to_the_next_start,
+    MicrophoneSign, holder_dies, is_recording_name, is_unfinished_name, leave_unfinished,
+    offered_to_the_next_start, project_of,
     stand::{Then, Trouble},
 };
 use std::{
@@ -189,6 +194,9 @@ fn the_next_start_offers_only_what_the_project_lacks() {
     let asked = stage.window.app().unfinished_voices.shown_files();
     assert_eq!(asked, from_ref(&second));
     stage.window.settle();
+    // Дубль цел, и оборванным его не называют.
+    let title = "A voice recording is not in any saved project.";
+    assert!(stage.window.harness.query_by_label(title).is_some());
     stage.window.click("Restore");
     stage.window.wait_until("ввоза", |window| {
         let mut sources = window.app().document().media_sources().iter();
@@ -252,6 +260,141 @@ fn a_question_goes_away_when_the_next_project_has_the_take() {
         .wait_until("поиска", |window| window.app().asked_works.is_empty());
     stage.window.settle();
     assert!(!stage.window.app().unfinished_voices.is_asked());
+}
+
+/// Записи этой папки, о которых спросило бы соседнее окно, открытое сейчас.
+fn asked_by_a_neighbour(data_folder: &Path) -> Vec<PathBuf> {
+    let mut neighbour = Window::new();
+    neighbour.app().data_folder = Some(data_folder.to_owned());
+    neighbour.harness.step();
+    neighbour.wait_until("поиска", |window| window.app().asked_works.is_empty());
+    neighbour.settle();
+    neighbour.app().unfinished_voices.shown_files()
+}
+
+/// Программа упала, а работа осталась копией, и дубль стоит в ней. Копию открыли: соседнее окно о записи не спрашивает, иначе по слову человека убрало бы её из-под открытого проекта. Сохранили новым
+/// файлом, и программы опять не стало — отметка знает и этот файл.
+#[test]
+fn a_take_of_an_opened_copy_belongs_to_the_window_that_opened_it() {
+    let mut stage = Stage::new("next-start-copy", 0);
+    let aside = TempDir::new("next-start-copies");
+    let places = SafePlaces::within(aside.path());
+    let app = stage.window.app();
+    app.keep_copies_in(places.clone());
+    app.replace_document(Project::new(Default::default()), DocumentOrigin::New);
+    let common = stage.folders().remove(0);
+    let data_folder = common.parent().unwrap().to_owned();
+    stage.records_a_take();
+    stage.window.app().save.copy_is_due();
+    stage.window.wait_until("копии", |window| {
+        !window.app().save.is_writing() && !places.untold(&[]).is_empty()
+    });
+    let own = common.join("Voice 1.wav");
+    holder_dies(&common);
+    let mut stage = stage.dies_and_starts_again();
+    assert_eq!(asked_by_a_neighbour(&data_folder), from_ref(&own));
+    stage.window.app().keep_copies_in(places);
+    stage.window.wait_until("вопроса о копии", |window| {
+        window.app().left_over.is_asked()
+    });
+    stage.window.app().answer_copy_question(CopyAnswer::Open);
+    stage
+        .window
+        .wait_until("копии", |window| voices(window).len() == 1);
+    stage.window.app().controller.home().wait_until_tidy();
+    assert!(asked_by_a_neighbour(&data_folder).is_empty());
+    let film = stage.film.with_file_name("from-copy.fcreator");
+    stage.window.app().save.use_picker(saves_as(film.clone()));
+    stage.is_saved();
+    stage.window.app().controller.home().wait_until_tidy();
+    holder_dies(&common);
+    assert_eq!(project_of(&own).as_deref(), Some(&*film));
+    assert!(asked_by_a_neighbour(&data_folder).is_empty());
+}
+
+/// Программа упала, проект открыли снова, и дубль человек убрал сам. Сохранил, закрыл — и больше о записи не спрашивают: решил он. Так и с тем, который стоял в файле, и с тем, который вернули.
+#[test]
+fn a_take_removed_after_a_crash_is_not_offered_again() {
+    for is_saved_before in [true, false] {
+        let mut stage = Stage::new("next-start-removed", 0);
+        stage.records_a_take();
+        if is_saved_before {
+            stage.is_saved();
+        }
+        let mut stage = stage.dies_and_starts_again();
+        if !is_saved_before {
+            stage.window.wait_until("вопроса", |window| {
+                window.app().unfinished_voices.is_asked()
+            });
+            stage.window.settle();
+            stage.window.click(notices::RESTORE_VOICES);
+        }
+        let source = |window: &mut Window| {
+            let document = window.app().document();
+            document.media_sources().iter().next().map(|own| own.id())
+        };
+        stage.window.wait_until("записи в проекте", |window| {
+            source(window).is_some() && window.app().asked_works.is_empty()
+        });
+        stage.nothing_is_hidden("запись в проекте");
+        // Занятый источник из библиотеки не убрать: сперва клип.
+        for clip in voices(&stage.window) {
+            let app = stage.window.app();
+            app.state.select_clip(clip.id());
+            stage.window.press(Modifiers::NONE, Key::Delete);
+        }
+        let media = source(&mut stage.window).unwrap();
+        let removal = LibraryAction::DeleteSource { media };
+        stage.window.app().apply_library_actions(vec![removal]);
+        assert_eq!(source(&mut stage.window), None);
+        stage.is_saved();
+        stage.closes_for_good();
+        let offered = stage.offered();
+        assert!(
+            offered.is_empty(),
+            "был в файле: {is_saved_before}: {offered:?}"
+        );
+    }
+}
+
+/// Имени дублю не дали, и в сохранённом проекте он стоит под рабочим. Рядом открыли другой проект: о записи молчат, иначе её предлагали бы каждый запуск и по слову человека отняли бы у первого.
+#[test]
+fn a_saved_take_without_a_name_is_not_offered_to_others() {
+    use crate::test_support::DirectEdits as _;
+    let folder = TempDir::new("next-start-unnamed");
+    let usual = folder.file("Voice recordings");
+    let own = leave_unfinished(&usual, 2);
+    let film = folder.file("film.fcreator");
+    let mut document = Project::new(Default::default());
+    let streams = MediaStreams::only(MediaKind::Audio);
+    let source = MediaSourceSpec::new("Voice 1", streams, seconds(2.0));
+    let source = source.with_path(&own.to_string_lossy());
+    document.add_source(source).unwrap();
+    save_document(&document, &film, &AtomicProjectWriter::new()).unwrap();
+    let (mut window, ..) = opened_again(&folder);
+    window.app().controller.home().wait_until_tidy();
+    assert_eq!(voice_sources(&mut window), 1);
+    drop(window);
+    holder_dies(&usual);
+    let another = folder.file("another.fcreator");
+    let empty = Project::new(Default::default());
+    save_document(&empty, &another, &AtomicProjectWriter::new()).unwrap();
+    let mut window = Window::new();
+    let app = window.app();
+    app.replace_document(empty, DocumentOrigin::New);
+    app.save
+        .request_open_file(another.clone(), &mut app.controller, &mut app.save_events);
+    window.wait_until("другого проекта", |window| {
+        let app = window.app();
+        app.save.location() == Some(&*another) && app.asked_works.is_empty()
+    });
+    window.settle();
+    assert!(!window.app().unfinished_voices.is_asked() && own.exists());
+}
+
+fn voice_sources(window: &mut Window) -> usize {
+    let document = window.app().document();
+    document.media_sources().iter().count()
 }
 
 /// Компьютер выключают, диск голоса молчит и отвечает, когда окно уже простилось, а программа ещё жива. Дубль дописан, имя у него есть, а в проекте его нет.
