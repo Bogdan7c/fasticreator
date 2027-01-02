@@ -258,7 +258,11 @@ pub mod watched {
     impl Drop for Watched {
         fn drop(&mut self) {
             let mut all = ALL.write().unwrap_or_else(PoisonError::into_inner);
-            all.retain(|(folder, _)| *folder != self.0);
+            let own = |(folder, _): &mut (PathBuf, _)| *folder == self.0;
+            let gone: Vec<_> = all.extract_if(.., own).collect();
+            // Сторож мог держать и то, что само пойдёт к диску, когда его отпустят: под замком этого не дождаться.
+            drop(all);
+            drop(gone);
         }
     }
 
@@ -325,5 +329,49 @@ pub mod watched {
         let done = act();
         guard.after(&touch, done.as_ref().map(|_| ()))?;
         done
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{watched::*, *};
+    use crate::test_support::TempDir;
+    use std::sync::Arc;
+
+    /// Не пускает к диску, а когда его отпускают, сам туда заглядывает.
+    struct Refuses {
+        looks_at: PathBuf,
+    }
+
+    impl Watches for Refuses {
+        fn before(&self, _: &Touch<'_>) -> io::Result<()> {
+            Err(io::ErrorKind::Other.into())
+        }
+        fn after(&self, _: &Touch<'_>, _: Result<(), &io::Error>) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Drop for Refuses {
+        fn drop(&mut self) {
+            assert!(!exists(&self.looks_at).unwrap());
+        }
+    }
+
+    #[test]
+    fn a_guard_stands_over_its_folder_until_it_is_let_go() {
+        let (folder, other) = (TempDir::new("disk-guard"), TempDir::new("disk-other"));
+        let (inside, beside) = (folder.file("film"), other.file("film"));
+        let refuses = Refuses {
+            looks_at: inside.clone(),
+        };
+        let guard = watch(folder.path(), Arc::new(refuses));
+        let lay = |at: &Path| File::create_new(at).and_then(|mut film| film.write_all(b"film"));
+        assert!(lay(&inside).is_err(), "сторожа обошли");
+        lay(&beside).unwrap();
+        assert!(!unwatched(|| exists(&inside)).unwrap());
+        drop(guard);
+        lay(&inside).unwrap();
+        assert_eq!(read(&inside).unwrap(), b"film");
     }
 }

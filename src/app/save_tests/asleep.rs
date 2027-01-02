@@ -12,7 +12,16 @@ use crate::{
     session::{project::slow_file::SlowFile, works::fake::Gate},
     ui::notices,
 };
-use std::{io::Write as _, path::Path, sync::mpsc};
+use document::disk::{
+    Touch,
+    watched::{Watches, watch},
+};
+use kernel::{Host, ProjectTurn};
+use std::{
+    io::{self, Write as _},
+    path::Path,
+    sync::{Arc, mpsc},
+};
 
 /// Диалог, в котором человек думает, пока проверка не откроет ворота. Файла нет — диалог на этом падает.
 struct Thoughtful {
@@ -176,6 +185,25 @@ fn a_write_that_ended_wakes_the_window_and_what_waited_for_it() {
     assert_eq!(load_document(&own).unwrap().document.markers().len(), 2);
 }
 
+/// Диск под копиями. Проект сменился — и о копии, которую обещали сберечь, он думает, пока проверка не откроет ворота.
+struct ThinksAfterParting {
+    host: Host,
+    former: ProjectTurn,
+    gate: Gate,
+}
+
+impl Watches for ThinksAfterParting {
+    fn before(&self, _: &Touch<'_>) -> io::Result<()> {
+        if self.host.project_turn() != self.former {
+            self.gate.pass();
+        }
+        Ok(())
+    }
+    fn after(&self, _: &Touch<'_>, _: Result<(), &io::Error>) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 /// Ctrl+S над сохранённым проектом сперва заглядывает в файл, и заглядывает не окно. Что там чужое, оно узнаёт само. А выбрали чужую версию — так же само узнаёт, где осталась своя.
 #[test]
 fn a_look_into_the_file_and_a_copy_judged_at_last_wake_the_window() {
@@ -183,6 +211,13 @@ fn a_look_into_the_file_and_a_copy_judged_at_last_wake_the_window() {
     let path = folder.file("film.fcreator");
     let (app, places) = saved(&path, &own);
     std::fs::write(&path, foreign(5)).unwrap();
+    let (host, gate) = (app.controller.host().clone(), Gate::default());
+    let slow = ThinksAfterParting {
+        former: host.project_turn(),
+        host,
+        gate: gate.clone(),
+    };
+    let _slow = watch(own.path(), Arc::new(slow));
     let mut window = Sleeper::with(app);
     window.falls_asleep();
     window.app.apply_file_choice(FileMenuChoice::Save);
@@ -191,11 +226,16 @@ fn a_look_into_the_file_and_a_copy_judged_at_last_wake_the_window() {
     });
     window.falls_asleep();
     window.app.answer_file_question(FileChoice::OpenTheirs);
+    window.wakes_up_to("чужой версии", |window| {
+        window.app.document().markers().len() == 5
+    });
+    gate.wait_for_work();
+    window.falls_asleep();
+    gate.open();
     window.wakes_up_to("слова о своей версии", |window| {
         let told = window.app.state.notice_detail().map(Path::new);
         told.is_some_and(|told| told.starts_with(own.path()))
     });
-    assert_eq!(window.app.document().markers().len(), 5);
     assert_eq!(markers_in(&places.untold(&[path])[0]), 2);
 }
 
