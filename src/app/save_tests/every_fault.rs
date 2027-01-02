@@ -10,7 +10,8 @@
 //! - чужой файл цел, пока человек не велел его заменить, и за свою работу чужое не выдают;
 //! - того, что уже лежит в файле или от чего отказались, не предлагают, а если не узнали — говорят об этом.
 //!
-//! Короткий прогон берёт каждый сбой по разу и ломает все обращения подряд. Один сбой целиком: `FASTICREATOR_FAULT=Silent cargo test every_fault`.
+//! В обычном прогоне отказ и остановка достаются каждому обращению, а подмена, порча и молчание — первому такому же к каждому файлу: они долгие. Целиком идёт в `cargo xtask check`:
+//! `FASTICREATOR_FAULT=Every cargo test every_fault`, один сбой — `FASTICREATOR_FAULT=Silent`.
 mod stage;
 
 use super::*;
@@ -30,9 +31,10 @@ fn survives_every_fault(story: Story) {
     let clean = Stage::lives(story, None);
     assert!(clean.broken.is_none(), "и без сбоев: {:?}", clean.broken);
     let only = std::env::var("FASTICREATOR_FAULT").ok();
-    let is_wanted = |plan: &Plan| {
-        let name = format!("{:?}", plan.fault);
-        only.as_ref().is_none_or(|only| name.starts_with(only))
+    let is_wanted = |plan: &Plan| match only.as_deref() {
+        Some("Every") => true,
+        Some(only) => format!("{:?}", plan.fault).starts_with(only),
+        None => !plan.fault.is_slow() || plan.at.is_first(),
     };
     let plans: Vec<_> = clean.faults.into_iter().filter(is_wanted).collect();
     let (next, missed) = (AtomicUsize::new(0), AtomicUsize::new(0));

@@ -426,7 +426,7 @@ impl KeptCopy {
         })
     }
 
-    /// Копия работы в пустом файле, который для неё только что завели. На диске её ещё нет.
+    /// Копия работы под именем, которое для неё выбрали. На диске её ещё нет.
     pub(super) fn in_a_blank(path: PathBuf, work: &Work) -> Self {
         Self {
             file: Arc::new(OwnFile::at(&path, &work.locks)),
@@ -445,6 +445,11 @@ impl KeptCopy {
         let consent = Consent::Seen(FilePrint::of(&[]));
         let saved = self.file.save(&ready, consent, &AtomicProjectWriter::new());
         saved.map(drop).map_err(not_kept)
+    }
+
+    /// Держит ли это имя другое окно. Не держит никто — дальше держим мы.
+    pub(super) fn is_held_by_others(&self) -> bool {
+        matches!(self.file.hold(), Err(NotStored::OpenElsewhere))
     }
 
     /// Не легла — не остаётся и места, которое для неё завели.

@@ -12,7 +12,8 @@
 //! Окон бывает и два: человек пересаживается из одного в другое, а диск, папки и файлы у них общие.
 //!
 //! Последовательность задаёт номер, поэтому найденная ошибка повторяется. Больше прогонов:
-//! `FASTICREATOR_RANDOM_FILES=2000 cargo test any_life`, один номер — `FASTICREATOR_RANDOM_FILES_FROM=17 FASTICREATOR_RANDOM_FILES=1`.
+//! `FASTICREATOR_RANDOM_FILES=2000 cargo test any_life`, один номер — `FASTICREATOR_RANDOM_FILES_FROM=17 FASTICREATOR_RANDOM_FILES=1`, а с `FASTICREATOR_TELL=1` он рассказывает и о каждой
+//! перемене на диске.
 mod acts;
 mod copies_disk;
 mod days;
@@ -36,6 +37,10 @@ use crate::{
 use acts::{ACTS, WHILE_ASKED, person_edits, system_ends};
 use copies_disk::{CopiesDisk, IN_MEMORY, is_in_memory};
 use days::Clock;
+use document::disk::{
+    Touch,
+    watched::{Watched, Watches, watch},
+};
 use film_disk::{Disk, DiskOfProgram, State};
 use kernel::{Link, ProjectTurn, Session};
 use ledger::{Found, Late, Ledger, Line, Work};
@@ -105,8 +110,33 @@ enum Settled {
     Discarded,
 }
 
+/// Рассказывает о каждой перемене на диске: по одним действиям не всегда видно, кто убрал копию.
+#[derive(Debug)]
+struct Teller;
+
+impl Watches for Teller {
+    fn before(&self, _: &Touch<'_>) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    fn after(&self, touch: &Touch<'_>, done: Result<(), &std::io::Error>) -> std::io::Result<()> {
+        if touch.op.changes_the_disk() {
+            let thread = std::thread::current();
+            let who = thread.name().unwrap_or("?");
+            println!(
+                "    {who}: {:?} {} {done:?}",
+                touch.op,
+                touch.path.display()
+            );
+        }
+        Ok(())
+    }
+}
+
 struct Life {
     dice: Dice,
+    /// Кто рассказывает, если об этом просили.
+    teller: Option<Watched>,
     has_more_places: bool,
     /// Помнит ли редактор недавние проекты. Человек вправе это запретить, и работа от этого пропадать не должна.
     remembers_recent: bool,
@@ -214,6 +244,8 @@ impl Life {
         for inside in ["one", "two", "own", IN_MEMORY, SHARED] {
             fs::create_dir(folder.file(inside)).unwrap();
         }
+        let is_told = std::env::var_os("FASTICREATOR_TELL").is_some();
+        let teller = is_told.then(|| watch(folder.path(), Arc::new(Teller)));
         let mut dice = Dice::of(number + 7_300_000);
         let has_more_places = dice.roll(2) == 0;
         let remembers_recent = dice.roll(2) == 0;
@@ -232,6 +264,7 @@ impl Life {
             late: Vec::new(),
             written: None,
             other: None,
+            teller,
             dice,
             has_more_places,
             remembers_recent,
@@ -568,7 +601,11 @@ impl Life {
 
     /// Окно закрыто: работа, с которой оно ушло, цела или отпущена. Человек запускает редактор снова.
     fn begins_again(&mut self) {
-        if self.other.as_ref().is_some_and(|other| other.line == self.line) {
+        if self
+            .other
+            .as_ref()
+            .is_some_and(|other| other.line == self.line)
+        {
             // Одну и ту же копию открыли в двух окнах, и работа пошла в две стороны. Чья из них последняя, по линии не сказать: спросить вправе о любой.
             self.ledger.may_be_asked_again(self.line);
             self.ledger.may_be_asked_about(&self.open);
@@ -720,6 +757,9 @@ impl Life {
     }
 
     fn step(&mut self) {
+        if self.teller.is_some() {
+            println!("{}", self.told.last().map_or("", String::as_str));
+        }
         let is_asked = self.app.save.question().is_some() || self.app.save.stuck().is_some();
         let act = match is_asked && self.dice.roll(3) > 0 {
             true => self.dice.pick(&WHILE_ASKED),

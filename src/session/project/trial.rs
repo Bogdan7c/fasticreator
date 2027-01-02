@@ -38,6 +38,10 @@ impl Place {
             nth: 1,
         }
     }
+
+    pub const fn is_first(&self) -> bool {
+        self.nth == 1
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +60,13 @@ pub enum Fault {
     Silent,
     /// Перед ним в этом же файле испортился знак в таком по счёту поле.
     Spoilt(usize),
+}
+
+impl Fault {
+    /// Долго ли проживать жизнь с таким сбоем.
+    pub const fn is_slow(self) -> bool {
+        matches!(self, Self::Swapped | Self::Silent | Self::Spoilt(_))
+    }
 }
 
 /// Что испортить и где.

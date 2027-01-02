@@ -129,7 +129,7 @@ impl Place {
         work.prepared()?;
         // Раньше самой копии: убьют программу между ними — искать будут зря, а наоборот её не нашли бы вовсе.
         let noted = (self.kind == Kind::BesideProject).then(|| places.notes_folder(&self.folder));
-        let copy = KeptCopy::in_a_blank(self.free_place(work.name(), work)?, work);
+        let copy = self.takes_a_free_name(work)?;
         if let Err(why) = self.lay(&copy, work) {
             copy.has_not_landed();
             return Err(why);
@@ -155,7 +155,9 @@ impl Place {
     }
 
     /// Занимает свободное имя. Файл заводят сразу: два окна, которые система закрывает в один миг, выбрали бы одно и то же.
-    fn free_place(&self, name: &str, work: &Work) -> Result<PathBuf, NotKept> {
+    ///
+    /// Имя свободно, когда его и никто не держит. Копию стёр уборщик диска, а окно, которое её открыло, с ней сидит по-прежнему: под этим именем новую было бы не записать.
+    fn takes_a_free_name(&self, work: &Work) -> Result<KeptCopy, NotKept> {
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
         // Права у копии на всю жизнь те, с какими завели файл.
@@ -174,13 +176,24 @@ impl Place {
                 number => format!("{marker} {number}.{FILE_EXTENSION}"),
             };
             let room = LONGEST_NAME - BESIDE_ROOM - ending.len();
-            let mut name = fit_name(OsStr::new(visible(name)), room).into_owned();
+            let mut name = fit_name(OsStr::new(visible(work.name())), room).into_owned();
             name.push(ending);
             let place = self.folder.join(name);
-            match door::File::open_as(&options, Op::Create, &place) {
-                Ok(_) => return Ok(place),
-                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-                Err(error) => return Err(error.into()),
+            if door::exists(&place).unwrap_or(false) {
+                continue;
+            }
+            let copy = KeptCopy::in_a_blank(place, work);
+            if copy.is_held_by_others() {
+                continue;
+            }
+            match door::File::open_as(&options, Op::Create, copy.path()) {
+                Ok(_) => return Ok(copy),
+                Err(error) => {
+                    copy.let_go();
+                    if error.kind() != ErrorKind::AlreadyExists {
+                        return Err(error.into());
+                    }
+                }
             }
         }
         Err(NotKept::NoPlace)

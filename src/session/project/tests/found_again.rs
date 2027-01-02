@@ -180,6 +180,24 @@ fn one_damaged_sign_in_an_answer_or_a_copy_is_a_doubt() {
     }
 }
 
+/// Копию стёр уборщик диска, а окно, которое её открыло, сидит с ней по-прежнему и имя её держит. Соседнее окно завело такой же проект без имени: его копия ложится под следующим именем, а
+/// не пропадает из-за занятого.
+#[test]
+fn a_name_held_by_another_window_does_not_cost_the_copy() {
+    let (first, second) = (Desk::of_service(), Desk::of_service());
+    let places = SafePlaces::within(first.folder.path());
+    for desk in [&first, &second] {
+        desk.home.keep_copies_in(places.clone());
+        desk.mark(1.0);
+    }
+    let erased = first.copy_is_due().unwrap();
+    fs::remove_file(&erased).unwrap();
+    let copy = second.copy_is_due().expect("копия не легла");
+    assert_ne!(copy, erased);
+    assert_eq!(markers_in(&copy), second.markers());
+    assert!(!erased.exists(), "на занятом имени остался пустой файл");
+}
+
 /// Последняя копия испорчена посередине: начало цело, и по нему она новее прежней. Прежнюю она не прячет: открыть можно как раз её, а о последней говорят, что она не прочлась.
 #[test]
 fn a_damaged_copy_does_not_hide_the_former_one() {

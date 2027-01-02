@@ -355,7 +355,11 @@ impl Ledger {
             return Err(format!("предложили лишнее {spare:?}, а должны {owed:?}"));
         }
         let first = offered.iter().find_map(owed_as);
-        let is_the_last = |first: &Owed| owed.iter().all(|owed| owed.at <= first.again_at);
+        // О той, что нашлась в файле, не спросили, и новее предложенной она быть вправе.
+        let is_the_last = |first: &Owed| {
+            let mut asked = owed.iter().filter(|owed| offered.contains(&owed.work));
+            asked.all(|owed| owed.at <= first.again_at)
+        };
         // Пустых проектов бывает и два: по содержимому их не различить, и годится любой.
         let is_any_last = |first: &Owed| {
             let mut alike = owed.iter().filter(|owed| owed.work == first.work);
