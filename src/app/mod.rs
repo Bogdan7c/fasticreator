@@ -193,6 +193,7 @@ mod preview;
 mod ripple_tests;
 mod settings_desk;
 mod settings_hand;
+mod several;
 mod shelf_desk;
 mod steadiness;
 mod surface_desk;

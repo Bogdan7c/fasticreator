@@ -168,11 +168,7 @@ impl Project {
         knowledge: &Knowledge,
     ) -> Result<EditOutcome, ClipOpError> {
         let new_id = self.ids.motion();
-        let taken = Edge::BOTH.map(|edge| self.has_cut_at(id, edge));
-        let is_taken = |edge: Edge| match edge {
-            Edge::In => taken[0],
-            Edge::Out => taken[1],
-        };
+        let taken = self.taken_edges(id);
         let mut fresh = Vec::new();
         if let MotionEdit::Replace(kinds) = &edit {
             fresh.extend(kinds.iter().map(|_| self.ids.motion()));
@@ -183,16 +179,7 @@ impl Project {
         };
         let clip = self.editable_clip_mut(id)?;
         let subject = clip.motion_subject().ok_or(ClipOpError::MotionRejected)?;
-        // На склейке с переходом край уже занят: два перехода разом не нарисовать.
-        let ensure_fits = |kind: &MotionKind| {
-            ensure_suits(kind, subject)?;
-            match kind {
-                MotionKind::Join { edge, .. } if is_taken(*edge) => {
-                    Err(ClipOpError::TransitionPlaceTaken)
-                }
-                _ => Ok(()),
-            }
-        };
+        let ensure_fits = |kind: &MotionKind| ensure_fits(kind, subject, taken);
         let length = clip.duration();
         let mut motions = clip.motions.clone();
         match edit {
@@ -233,6 +220,21 @@ impl Project {
         }
         clip.motions = motions;
         Ok(EditOutcome::Changed)
+    }
+
+    /// Примет ли клип движение `kind`. Замок дорожки здесь не спрашивают: о нём знает тот, кто перебирает клипы.
+    pub(super) fn ensure_takes_motion(
+        &self,
+        clip: &Clip,
+        kind: &MotionKind,
+    ) -> Result<(), ClipOpError> {
+        let subject = clip.motion_subject().ok_or(ClipOpError::MotionRejected)?;
+        ensure_fits(kind, subject, self.taken_edges(clip.id()))
+    }
+
+    /// Заняты ли начало и конец клипа переходом на стыке.
+    fn taken_edges(&self, clip: ClipId) -> [bool; 2] {
+        Edge::BOTH.map(|edge| self.has_cut_at(clip, edge))
     }
 
     /// Новое движение прячет край кадра, только если картинка его закрывала: маленькую оно раздуло
@@ -279,6 +281,17 @@ impl Project {
             }
         }
         changed
+    }
+}
+
+/// Подходит ли движение клипу и свободен ли край. На склейке с переходом край уже занят: два перехода разом не нарисовать.
+fn ensure_fits(kind: &MotionKind, subject: Subject, taken: [bool; 2]) -> Result<(), ClipOpError> {
+    ensure_suits(kind, subject)?;
+    match kind {
+        MotionKind::Join { edge, .. } if taken[usize::from(*edge == Edge::Out)] => {
+            Err(ClipOpError::TransitionPlaceTaken)
+        }
+        _ => Ok(()),
     }
 }
 
