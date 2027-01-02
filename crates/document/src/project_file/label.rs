@@ -148,8 +148,7 @@ impl Head {
 
     /// Она же, если сказано в ней об этом самом месте: копия лежит там, где её положили. Спрашивает диск, куда ведёт путь.
     pub fn label_at(&self, path: &Path) -> Option<&CopyLabel> {
-        self.label()
-            .filter(|label| label.is_at(&real_place(path)))
+        self.label().filter(|label| label.is_at(&real_place(path)))
     }
 }
 

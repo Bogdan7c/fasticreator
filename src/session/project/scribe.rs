@@ -18,7 +18,6 @@ use fall::Deed;
 use patience::{Leaves, Watch};
 
 use super::{
-    PLACE_ANSWERS_WITHIN,
     aside::{NotSafe, PutAside},
     checking::StillThere,
     copies::{NotKept, Work},
@@ -432,7 +431,7 @@ impl Desk {
             // Работа вернулась к той, что лежит в файле: копия того, от чего отказались, ни к чему.
             if self.safety.kept.take().is_some() {
                 let home = self.home.clone();
-                within(&|| PLACE_ANSWERS_WITHIN, move || {
+                within(&|| self.home.places_answer_within(), move || {
                     home.is_safe_in_file(reached);
                 });
             }
@@ -442,7 +441,9 @@ impl Desk {
             return;
         }
         let work = Arc::new(Work::of(&self.host, &self.home));
-        let kept = self.home.keep_safe(&work, &|| PLACE_ANSWERS_WITHIN);
+        let kept = self
+            .home
+            .keep_safe(&work, &|| self.home.places_answer_within());
         let was_homeless = self.home.becomes_homeless(work.turn, kept.is_err());
         match kept {
             Ok(_) => {

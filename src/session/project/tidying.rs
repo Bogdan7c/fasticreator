@@ -15,7 +15,7 @@
 //!
 //! Диск при этом бывает и зависшим. Поэтому окно само не убирает ничего: оно просит ([`ProjectHome::chore`]), а делает это другой поток.
 use super::{
-    KeptCopy, Left, Lifetime, Offered, PLACE_ANSWERS_WITHIN, Reached,
+    KeptCopy, Left, Lifetime, Offered, Reached,
     aside::AfterParting,
     copies::TakenAway,
     home::{Place, ProjectHome, whole},
@@ -65,7 +65,7 @@ impl ProjectHome {
     pub(crate) fn chore(&self, work: impl FnOnce(&Self) + Send + 'static) {
         let home = self.clone();
         if !self.chores().are_aside.load(Ordering::Acquire) {
-            within(&|| PLACE_ANSWERS_WITHIN, move || work(&home));
+            within(&|| self.places_answer_within(), move || work(&home));
             return;
         }
         *whole(&self.chores().unfinished) += 1;
@@ -193,7 +193,8 @@ impl ProjectHome {
         let (claim, known) = (claim.clone(), places.clone());
         // Место отвечает когда угодно, и файл сверяют у каждой копии заново.
         let is_spare = move |work: &WorkMarks| claim.holds(work, &known);
-        places.clears(&self.places_visited(), PLACE_ANSWERS_WITHIN, is_spare);
+        let patience = places.answer_within();
+        places.clears(&self.places_visited(), patience, is_spare);
     }
 
     /// С проектом расстались: открыли другой или закрывают окно. Файл отпускают сразу, даже если его ещё допишут: ждать его могут уже сейчас.

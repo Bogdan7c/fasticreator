@@ -343,6 +343,14 @@ impl Default for SafePlaces {
 }
 
 impl SafePlaces {
+    /// Сколько ждать ответа каждого места. Проверкам настоящего срока ждать некогда.
+    pub fn answer_within(&self) -> Duration {
+        #[cfg(test)]
+        return PLACE_ANSWERS_WITHIN.min(self.waits_at_most.now());
+        #[cfg(not(test))]
+        PLACE_ANSWERS_WITHIN
+    }
+
     /// Места нынешнего пользователя.
     pub fn usual() -> Self {
         Self::of(Home::Own.folder(), spare_homes())

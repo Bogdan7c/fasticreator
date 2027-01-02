@@ -118,20 +118,23 @@ impl Trial {
     }
 
     /// Все обращения и чем каждое можно сломать.
+    ///
+    /// Остановка между двумя взглядами ничем не отличается от остановки после последней перемены: на диске лежит то же самое. Поэтому убивают вокруг каждой перемены, а не вокруг каждого
+    /// взгляда, и это всё равно полный перебор.
     pub fn faults(&self) -> Vec<Plan> {
         let state = self.state();
         let mut plans = Vec::new();
-        for at in &state.all {
-            let spoilt = (0..state.fields.get(at).copied().unwrap_or(0)).map(Fault::Spoilt);
-            let usual = [
-                Fault::Refused,
-                Fault::KilledBefore,
-                Fault::KilledAfter,
-                Fault::PowerLost,
-                Fault::Swapped,
-                Fault::Silent,
-            ];
-            plans.extend(usual.into_iter().chain(spoilt).map(|fault| Plan {
+        for (number, at) in state.all.iter().enumerate() {
+            let mut faults = vec![Fault::Refused, Fault::Swapped, Fault::Silent];
+            if number == 0 {
+                faults.push(Fault::KilledBefore);
+            }
+            if at.op.changes_the_disk() {
+                faults.extend([Fault::KilledAfter, Fault::PowerLost]);
+            }
+            let fields = state.fields.get(at).copied().unwrap_or(0);
+            faults.extend((0..fields).map(Fault::Spoilt));
+            plans.extend(faults.into_iter().map(|fault| Plan {
                 at: at.clone(),
                 fault,
             }));

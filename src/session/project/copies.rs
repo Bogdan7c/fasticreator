@@ -19,9 +19,9 @@ use super::{
 };
 use crate::{
     project_file::{
-        AtomicProjectWriter, Consent, CopyLabel, DEFAULT_FILE_NAME, FilePrint, Head, LoadedProject, Locks,
-        NotStored, OwnFile, PreparedCopy, ProjectRecord, Removal, Unread, WorkMark, WorkMarks,
-        WriteError, load_document, real_place,
+        AtomicProjectWriter, Consent, CopyLabel, DEFAULT_FILE_NAME, FilePrint, Head, LoadedProject,
+        Locks, NotStored, OwnFile, PreparedCopy, ProjectRecord, Removal, Unread, WorkMark,
+        WorkMarks, WriteError, load_document, real_place,
     },
     terminal::say,
 };

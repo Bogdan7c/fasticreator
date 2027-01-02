@@ -86,6 +86,38 @@ fn a_copy_of_a_hidden_project_is_found() {
     assert_eq!(places.untold(&[]), [hidden]);
 }
 
+/// Личную папку перенесли вместе с копиями: её переименовали, или дом человека теперь зовётся иначе. В копиях сказано прежнее место, но это всё та же несохранённая работа: её предлагают,
+/// открывают спасённой, а убирать за человеком не берутся.
+#[test]
+fn copies_that_moved_with_their_folder_are_offered() {
+    let desk = Desk::of_service();
+    let [own] = folders(&desk, ["own"]);
+    desk.home.keep_copies_in(SafePlaces::within(&own));
+    desk.mark(1.0);
+    let marks = desk.markers();
+    let copy = desk.copy_is_due().unwrap();
+    desk.home.let_go();
+    let moved = desk.file("moved");
+    fs::rename(&own, &moved).unwrap();
+    let places = SafePlaces::within(&moved);
+    let there = moved.join(copy.strip_prefix(&own).unwrap());
+    for launch in 1..=2 {
+        let offered = places.untold(&[]);
+        assert_eq!(offered, std::slice::from_ref(&there), "запуск {launch}");
+    }
+    let next = Desk::of_service();
+    next.home.keep_copies_in(places.clone());
+    let newest = json!({ "copy": "newest" });
+    next.act_as(next.owner, OPEN, newest).unwrap();
+    assert_eq!(next.markers(), marks);
+    assert_eq!(next.host.file_state(), FileState::Unsaved);
+    assert!(next.home.path().is_none(), "это копия, а не дом проекта");
+    let film = next.file("film.fcreator");
+    next.act(SAVE_AS, json!({ "path": film })).unwrap();
+    next.home.let_go();
+    assert!(places.untold(&[film]).is_empty(), "работа уже в файле");
+}
+
 fn offered(desk: &Desk) -> (Vec<(PathBuf, Doubt)>, usize) {
     let (found, unknown) = desk.home.left_over();
     let copies = found.copies.into_iter();

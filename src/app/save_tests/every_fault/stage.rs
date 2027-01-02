@@ -504,7 +504,47 @@ impl Stage {
                 }
             }
         });
+        self.is_honest_about_its_launch();
         self.follows();
+    }
+
+    /// Запуск, посреди которого и случился сбой. Спросить он вправе и лишнее, и не обо всём, но тогда обязан сказать, что чего-то не узнал.
+    fn is_honest_about_its_launch(&mut self) {
+        let Some(app) = self.app.as_ref().filter(|_| !self.trial.is_over()) else {
+            return;
+        };
+        let offered = app.left_over.to_be_offered();
+        let works: Vec<_> = offered.iter().filter_map(|path| work_at(path)).collect();
+        let is_unsure = says_it_is_unsure(app);
+        let in_file = self.in_own_file().unwrap_or(0);
+        let declined = match self.plan.is_none() || self.is_refusal_noted {
+            true => self.declined,
+            false => 0,
+        };
+        let _ = writeln!(
+            self.told,
+            "  предлагает {works:?}, в файле {in_file}, сомневается {is_unsure}"
+        );
+        let needless = works
+            .iter()
+            .find(|work| **work <= in_file || **work <= declined);
+        let best = self.best_on_disk();
+        let is_silent = best > in_file && best > declined && !works.contains(&best);
+        if let Some(needless) = needless.filter(|_| !is_unsure) {
+            self.breaks(format!(
+                "при запуске предложили лишнее: {needless}, в файле {in_file}, отказались от {declined}"
+            ));
+        } else if is_silent && !is_unsure {
+            self.breaks(format!("при запуске промолчали о работе {best}"));
+        }
+    }
+
+    /// Своя работа в файле проекта. Чужое — не она.
+    fn in_own_file(&self) -> Option<usize> {
+        let inside = fs::read(&self.film).ok()?;
+        (inside != theirs())
+            .then(|| work_at(&self.film))
+            .flatten()
     }
 
     fn opens_the_offered(&mut self) {
@@ -520,8 +560,9 @@ impl Stage {
             }
             is_offered
         });
-        if is_offered == Some(false) {
-            // Не предложили — судить об этом будут в конце.
+        self.follows();
+        if is_offered.is_some() && self.work == 0 {
+            // Не предложили или не открылось. Человек открывает то, что есть в файле, а судить об этом будут в конце.
             self.opens_the_film();
         }
         self.follows();
@@ -636,10 +677,7 @@ impl Stage {
             self.places.wait_until_tidied();
             let offered = app.left_over.to_be_offered();
             let works: Vec<_> = offered.iter().map(|path| work_at(path)).collect();
-            let lies = fs::read(&self.film)
-                .ok()
-                .filter(|inside| *inside != theirs());
-            let in_file = lies.and_then(|_| work_at(&self.film));
+            let in_file = self.in_own_file();
             let _ = writeln!(
                 self.told,
                 "запуск {launch}: в файле {in_file:?}, предлагает {works:?}"
@@ -676,6 +714,12 @@ impl Stage {
             app.controller.home().wait_until_tidy();
         }
     }
+}
+
+/// Сказано ли человеку хоть что-нибудь о том, чего не узнали.
+fn says_it_is_unsure(app: &EditorApp) -> bool {
+    let notice = app.state.last_notice.as_deref().unwrap_or_default();
+    is_doubtful(app) || app.left_over.is_searching() || notice.contains("could not be read")
 }
 
 fn is_doubtful(app: &EditorApp) -> bool {

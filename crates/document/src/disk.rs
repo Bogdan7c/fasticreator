@@ -31,6 +31,21 @@ pub enum Op {
     AskDisk,
 }
 
+impl Op {
+    /// Станет ли на диске после этого не то, что было. Сброс считается: после него написанное переживёт обрыв питания.
+    pub const fn changes_the_disk(self) -> bool {
+        match self {
+            Self::Create
+            | Self::Write
+            | Self::Sync
+            | Self::Rename
+            | Self::Remove
+            | Self::MakeFolder => true,
+            Self::Look | Self::List | Self::Read | Self::AskDisk => false,
+        }
+    }
+}
+
 /// Одно обращение к диску.
 #[derive(Debug, Clone, Copy)]
 pub struct Touch<'a> {

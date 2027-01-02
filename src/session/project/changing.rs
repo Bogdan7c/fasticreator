@@ -2,7 +2,7 @@
 //!
 //! О несохранённом судит тот же [`judge`], что и для человека, а ответ программа даёт сразу, входом действия: спрашивать её по ходу дела некому.
 use super::{
-    Leaving, LeftCopy, NotKept, PLACE_ANSWERS_WITHIN, ProjectActions, Unsaved, Wanted, Work, busy,
+    Leaving, LeftCopy, NotKept, ProjectActions, Unsaved, Wanted, Work, busy,
     described::{NewInput, OpenInput, Source, why_not_kept, why_not_read},
     desk::{Verdict, blank, judge},
     has_nothing_to_lose,
@@ -82,7 +82,7 @@ impl ProjectActions {
         if has_nothing_to_lose(host.file_state()) {
             // Терять нечего, если работа и правда лежит в файле. Нет её там — о ней спросят, как о любой несохранённой.
             self.home
-                .is_in_its_file(&host, asked.project, &|| PLACE_ANSWERS_WITHIN);
+                .is_in_its_file(&host, asked.project, &|| self.home.places_answer_within());
         }
         let look = || {
             let now = host.work_version();
@@ -174,7 +174,7 @@ impl ProjectActions {
             return Ok((opened, None));
         }
         // Копию сверяют ещё раз, когда проект уже другой: пока его меняли, её могли и стереть. Тогда она теперь в другом месте.
-        let told = told.recv_timeout(PLACE_ANSWERS_WITHIN * 2);
+        let told = told.recv_timeout(self.home.places_answer_within() * 2);
         let kept = told.unwrap_or(Err(NotKept::TooSlow)).map_err(|why| {
             let unknown = Refusal::new(RefusalCode::OutcomeUnknown);
             unknown.in_field("unsaved").with("why", why_not_kept(&why))

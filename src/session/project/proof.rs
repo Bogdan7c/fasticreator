@@ -6,7 +6,7 @@
 //!
 //! Порядок у доказательства один, от медленного к быстрому: сколько проживёт диск; дошёл ли до него сам файл; что в файле лежит. Последним тот, кто убирает, смотрит, та ли это копия,
 //! которую он держит. Ответ «не знаю» на любом шаге — это «нет».
-use super::{KeptCopy, PLACE_ANSWERS_WITHIN, SafePlaces, in_time::within};
+use super::{KeptCopy, SafePlaces, in_time::within};
 use crate::project_file::{OwnFile, WorkMarks};
 use kernel::ProjectTurn;
 use std::{path::Path, sync::Arc};
@@ -74,11 +74,11 @@ impl Claim {
     }
 
     fn is_proven(&self, places: &SafePlaces, spare: Option<&Path>) -> bool {
-        let (claim, places) = (self.clone(), places.clone());
+        let (claim, places, patience) = (self.clone(), places.clone(), places.answer_within());
         let spare = spare.map(Path::to_owned);
         let proving =
             move || places.outlives(claim.real(), spare.as_deref()) && claim.is_in_place(&places);
-        within(&|| PLACE_ANSWERS_WITHIN, proving).unwrap_or(false)
+        within(&|| patience, proving).unwrap_or(false)
     }
 
     /// То ли лежит на этом месте, что мы там оставили. Копии мало лежать: прежнюю она заменит, только если и найдут, и предложат потом её.

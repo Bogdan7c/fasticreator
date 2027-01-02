@@ -1,7 +1,6 @@
 //! Работа, которой сейчас не место в своём файле: куда её кладут, когда с ней расстаются, но терять не хотят, и что осталось от прошлых запусков.
 use super::{
-    KeptCopy, LeftOver, Lifetime, NotKept, PLACE_ANSWERS_WITHIN, ProjectHome, Search, Work,
-    copies::Identity, within,
+    KeptCopy, LeftOver, Lifetime, NotKept, ProjectHome, Search, Work, copies::Identity, within,
 };
 use kernel::{MayLose, Parting};
 use std::{
@@ -155,10 +154,15 @@ impl ProjectHome {
         Search::begin(&self.safe_places(), &self.places_visited(), wake)
     }
 
+    /// Сколько ждать каждого места, где могла бы лежать копия.
+    pub(super) fn places_answer_within(&self) -> Duration {
+        self.safe_places().answer_within()
+    }
+
     /// То же по просьбе программы: ей нужен один ответ, и ждут всех, кто ответит вовремя. Второе — чего узнать не удалось: сколько мест, файлов и записок не ответило или не прочлось.
     pub fn left_over(&self) -> (LeftOver, usize) {
         let mut search = self.seek_left_over(|| ());
-        let found = search.waits(PLACE_ANSWERS_WITHIN);
+        let found = search.waits(self.places_answer_within());
         (found, search.unknown())
     }
 
@@ -300,7 +304,7 @@ impl ProjectHome {
     fn put_this_aside(&self, work: Arc<Work>) -> Result<PutAside, NotKept> {
         // С этой версией расстаются насовсем: копия до перезагрузки её не заменит. А зависшее место не держит ни
         // человека, который ждёт чужую версию, ни окно, которое закрывают.
-        let copy = self.put_somewhere(&work, Lifetime::Lasting, &|| PLACE_ANSWERS_WITHIN)?;
+        let copy = self.put_somewhere(&work, Lifetime::Lasting, &|| self.places_answer_within())?;
         work.is_safe_in(&copy);
         Ok(PutAside {
             copy,
@@ -317,7 +321,7 @@ impl ProjectHome {
                 && places.is_unanswered(copy.work())
                 && copy.is_in_place()
         };
-        match within(&|| PLACE_ANSWERS_WITHIN, is_there) {
+        match within(&|| self.places_answer_within(), is_there) {
             Some(true) => Ok(PutAside {
                 seen_at: Instant::now(),
                 ..aside
