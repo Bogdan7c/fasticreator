@@ -120,7 +120,7 @@
 
 Перебор годится, только если на прежнем коде сам находит то, ради чего написан. В обычном прогоне отказ и остановка
 достаются каждому обращению, а долгие сбои — подмена, порча и молчание — первому такому же к каждому файлу. Целиком, около трёх тысяч жизней, он идёт в `cargo xtask check`:
-`FASTICREATOR_FAULT=Every cargo test every_fault`; один сбой — `FASTICREATOR_FAULT=Silent`, рассказ о каждой жизни — `FASTICREATOR_TELL=1`.
+`FASTICREATOR_FAULT=Every cargo test every_fault`; один сбой — `FASTICREATOR_FAULT=Silent`, одно обращение — ещё и `FASTICREATOR_AT` с куском его имени, рассказ о каждой жизни — `FASTICREATOR_TELL=1`.
 
 ## Проверка проверок
 

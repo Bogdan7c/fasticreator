@@ -127,7 +127,7 @@ impl FileQueue {
         lines.given_up.insert(who);
         for line in lines.files.values_mut() {
             let is_it = |holder: &mut Holder| holder.who == who && holder.step == Step::Prepares;
-            drop(line.holder.take_if(is_it));
+            line.holder.take_if(is_it);
         }
         drop(lines);
         self.freed.notify_all();
@@ -186,7 +186,7 @@ impl Drop for Turn<'_> {
         let mut lines = whole(&self.queue.lines);
         if let Some(line) = lines.files.get_mut(&self.path) {
             // От нас могли уже отступиться, и тогда файл занял другой.
-            drop(line.holder.take_if(|holder| holder.who == self.who));
+            line.holder.take_if(|holder| holder.who == self.who);
             if line.latest.is_none() && line.holder.is_none() {
                 lines.files.remove(&self.path);
             }

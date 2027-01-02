@@ -83,7 +83,9 @@ pub(super) fn someone_removes_a_copy(life: &mut Life) {
         return;
     }
     life.told.push(format!("  {}", gone.path.display()));
-    let is_there = |other: &&Found| other.work == gone.work && other.path != gone.path;
+    // Файл проекта копии не заменит: сотрут и его — предложить будет нечего.
+    let is_there =
+        |other: &&Found| other.is_copy && other.work == gone.work && other.path != gone.path;
     if !found.iter().any(|other| is_there(&other)) {
         life.ledger.loses_the_last_copy(&gone.work);
     }

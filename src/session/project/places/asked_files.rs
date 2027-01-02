@@ -66,7 +66,10 @@ pub(super) enum Reads {
 pub(super) fn ask_to_the_end(copy: PathBuf, tell: impl FnOnce(Reads) + Send + 'static) {
     let read = move || match reads_whole(&copy) {
         Ok(()) => Reads::Whole,
-        Err(LoadError::Read { kind, .. }) if kind == ErrorKind::NotFound => Reads::Gone,
+        Err(LoadError::Read {
+            kind: ErrorKind::NotFound,
+            ..
+        }) => Reads::Gone,
         Err(_) => Reads::NotWhole,
     };
     ask_aside(read, Reads::NotWhole, tell);

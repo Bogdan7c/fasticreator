@@ -135,7 +135,7 @@ impl ProjectActions {
         let exists = || not_here(reasons::FILE_EXISTS).in_field("path");
         let to = match input.if_exists {
             // Последнее слово — в миг самой замены: файл мог появиться и после этого взгляда.
-            IfExists::Refuse if !self.home.is_at(path) && disk::exists(&path).unwrap_or(false) => {
+            IfExists::Refuse if !self.home.is_at(path) && disk::exists(path).unwrap_or(false) => {
                 return Err(exists());
             }
             IfExists::Refuse => Destination::free(path),
