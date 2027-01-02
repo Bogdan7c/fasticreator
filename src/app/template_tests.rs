@@ -289,6 +289,17 @@ fn a_sent_file_lands_on_the_shelf() {
     reader.place(0.0);
 }
 
+/// Папку шаблонов заводит хозяин полок своим потоком: под кадром, где нажали кнопку, диска нет.
+#[test]
+fn the_template_folder_is_not_made_in_the_frame_of_the_button() {
+    let mut studio = Studio::new("app-template-folder-aside");
+    studio.app().folder_opener = |_, _| Ok(());
+    let folder = studio.folder.file("data").join("templates");
+    studio.app().open_template_folder();
+    assert!(!folder.exists(), "кнопка сама сходила на диск");
+    studio.wait("папка заведена", |_| folder.is_dir());
+}
+
 /// Папки до первого шаблона нет, а класть в неё файлы человеку уже можно: кнопка её заводит и показывает.
 #[test]
 fn the_template_folder_button_opens_the_folder() {
@@ -304,8 +315,33 @@ fn the_template_folder_button_opens_the_folder() {
     studio.window.settle();
     studio.window.click("Open folder");
     let folder = studio.folder.file("data").join("templates");
+    // Проводника зовут, когда хозяин полок ответил: подставной ничего не заводит.
+    studio.wait("проводник позван", |_| {
+        !OPENED.lock().unwrap().is_empty()
+    });
     assert!(folder.is_dir());
     assert_eq!(*OPENED.lock().unwrap(), [folder]);
+}
+
+/// Папку не завести — человеку об этом говорят, а проводник открывать нечего.
+#[test]
+fn a_template_folder_that_cannot_be_made_is_said_so() {
+    static OPENED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+    let mut studio = Studio::new("app-template-folder-refused");
+    studio.app().folder_opener = |path, _| {
+        OPENED.lock().unwrap().push(path.to_owned());
+        Ok(())
+    };
+    // На месте папки лежит файл.
+    let folder = studio.folder.file("data").join("templates");
+    std::fs::create_dir_all(folder.parent().unwrap()).unwrap();
+    std::fs::write(&folder, b"not a folder").unwrap();
+    studio.app().open_template_folder();
+    studio.wait("об отказе сказано", |app| {
+        let notice = app.state.last_notice.as_deref().unwrap_or_default();
+        notice.starts_with("The templates folder could not be made")
+    });
+    assert!(OPENED.lock().unwrap().is_empty());
 }
 
 #[test]

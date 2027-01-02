@@ -5,6 +5,7 @@ use crate::{
         editing_tests::Window,
         picker::{DrawingChoice, FilePicker},
     },
+    desktop::FolderAnswer,
     shelves::ShelvesHome,
     test_support::TempDir,
 };
@@ -106,8 +107,8 @@ pub(super) fn stand_in(window: &mut Window, files: &Arc<TempDir>) {
     let app = window.app();
     let own = TempDir::new("controls-own");
     app.save.use_picker(Box::new(Obliging { files, own }));
-    app.folder_opener = |_, on_shown| {
-        on_shown();
+    app.folder_opener = |_, on_answer| {
+        on_answer(FolderAnswer::Shown);
         Ok(())
     };
 }
