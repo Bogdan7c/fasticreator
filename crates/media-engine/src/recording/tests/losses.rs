@@ -97,6 +97,26 @@ impl Bench {
         self.says(1);
     }
 
+    /// Ждёт, пока на здоровом диске не окажется всё сказанное. Ещё не взятого у карты движок и не считает, поэтому сперва ждут его. `false` — запись кончилась сама: раньше мог отказать диск.
+    pub(super) fn catches_up(&self) -> bool {
+        let patience = Instant::now() + Duration::from_secs(20);
+        let said = self.model.len() as u64;
+        let stock = &self.recorder.shared.stock;
+        let is_taken = || stock.get().is_some_and(|stock| stock.length() >= said);
+        loop {
+            if is_over(&self.recorder.phase()) {
+                return false;
+            }
+            let is_going = self.recorder.is_microphone_open() && is_taken();
+            if is_going && self.recorder.unsaved() == Some(MediaTime::ZERO) {
+                return true;
+            }
+            let left = self.recorder.unsaved();
+            assert!(Instant::now() < patience, "не записано {left:?}");
+            sleep(Duration::from_millis(1));
+        }
+    }
+
     /// Ждёт, пока поток микрофона всё заберёт.
     pub(super) fn is_heard(&self) {
         sleep(Duration::from_millis(40));
@@ -378,8 +398,7 @@ fn random_recording(seed: u64) {
         if matches!(act, 4..=6 | 24..=26) {
             // Файлы портят только у идущей записи: готовый дубль человек вправе и стереть.
             bench.disk.change(|own| *own = Trouble::default());
-            sleep(Duration::from_millis(20));
-            if is_over(&bench.recorder.phase()) {
+            if !bench.catches_up() {
                 break;
             }
         }

@@ -29,17 +29,6 @@ impl Bench {
             own.hangs_in = Some(usual);
         });
     }
-
-    /// Ждёт, пока на накопителе не окажется всё сказанное. Ещё не взятого у карты движок и не считает, поэтому сперва ждут его.
-    fn is_all_saved(&self) {
-        let patience = Instant::now() + Duration::from_secs(10);
-        let said = self.model.len() as u64;
-        let is_taken = || self.recorder.shared.stock.get().unwrap().length() >= said;
-        while !is_taken() || self.recorder.unsaved() > Some(MediaTime::ZERO) {
-            assert!(Instant::now() < patience, "{:?}", self.recorder.unsaved());
-            sleep(Duration::from_millis(2));
-        }
-    }
 }
 
 /// Диск проекта замолчал посреди речи и больше не ответил. Продолжение лежит в запасной папке, подтверждённое раньше — в прежнем файле, и не пропало ничего. К замолчавшему диску после этого
@@ -48,10 +37,10 @@ impl Bench {
 fn a_disk_that_falls_silent_is_left_for_the_spare_folder() {
     let mut bench = bench("silent");
     bench.says(3000);
-    bench.is_all_saved();
+    assert!(bench.catches_up());
     bench.usual_folder_falls_silent();
     bench.says(2000);
-    bench.is_all_saved();
+    assert!(bench.catches_up());
     bench.says(500);
     let phase = bench.ends();
     let RecordingPhase::Finished(take) = phase else {
@@ -83,7 +72,7 @@ fn a_hurry_reaches_the_one_who_already_waits() {
         },
     );
     bench.says(1000);
-    bench.is_all_saved();
+    assert!(bench.catches_up());
     bench.usual_folder_falls_silent();
     bench.says(500);
     sleep(SOON * 2);
@@ -104,7 +93,7 @@ fn a_hurry_reaches_the_one_who_already_waits() {
 fn what_was_said_waits_for_the_disk_as_long_as_it_takes() {
     let mut bench = bench("all-silent");
     bench.says(1000);
-    bench.is_all_saved();
+    assert!(bench.catches_up());
     bench.disk.change(|own| own.hangs = true);
     bench.says(2000);
     bench.is_heard();

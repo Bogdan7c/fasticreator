@@ -1,7 +1,7 @@
 //! Случайные жизни сказанного. Под окном — настоящий движок записи, подставные только звук и беды: молчит диск, молчит устройство, под именем незаконченной записи ложится чужая, у программы
 //! отбирают право, окно закрывают посреди речи. Верно всегда одно и то же:
 //! 1. каждый отсчёт, сказанный после конца отсчёта, лежит в каком-то файле. Потерять его вправе только человек, который закрыл окно, зная об этом;
-//! 2. ответ «вернуть» возвращает только ту запись, которую показали.
+//! 2. ответ «вернуть» возвращает ту запись, которую показали, и никакую другую.
 //!
 //! О зерне и о том, как укорачивают цепочку, — в соседних [`lives`](super::lives).
 use super::{
@@ -31,6 +31,10 @@ const STEPS: usize = 26;
 /// Сколько просьб программы могут ждать разом: каждая занимает свою связь, а дверь пускает немногих.
 const MOST_ASKING: usize = 3;
 
+/// Запись соседней упавшей программы длится секунду, а чужая, которую подложили под показанное имя, — две: так их и различают.
+const NEIGHBOUR_SECONDS: u32 = 1;
+const FOREIGN_SECONDS: u32 = 2;
+
 /// Столько окну дают на закрытие, прежде чем человек передумает. Диск в этой проверке терпят меньше.
 const CLOSES_WITHIN: Duration = Duration::from_millis(600);
 
@@ -57,6 +61,8 @@ enum Act {
         half_open: bool,
     },
     DeviceAnswers,
+    /// Соседняя программа упала посреди записи, и файл её лежит в той же папке.
+    NeighbourDies,
     /// Окно спросило о незаконченных: вернуть их или отложить. А до ответа под тем же именем могла лечь чужая.
     Restore {
         is_swapped: bool,
@@ -69,7 +75,7 @@ enum Act {
 }
 
 fn next(dice: &mut Dice) -> Act {
-    match dice.roll(38) {
+    match dice.roll(43) {
         0..=3 => Act::Record,
         4 => Act::Escape,
         5..=7 => Act::Ask,
@@ -89,12 +95,17 @@ fn next(dice: &mut Dice) -> Act {
             is_swapped: dice.roll(2) == 0,
         },
         34 => dice.pick(&[Act::Later, Act::Close]),
+        35 | 36 => Act::NeighbourDies,
+        37 | 38 => Act::Restore {
+            is_swapped: dice.roll(2) == 0,
+        },
         _ => Act::Waits(dice.pick(&[2, 10, 60])),
     }
 }
 
 const LOST: &str = "сказанное пропало";
 const FOREIGN: &str = "вернули запись, которой не показывали";
+const NOT_RESTORED: &str = "показанную запись просили вернуть, а она осталась под рабочим именем";
 
 /// Чем жизнь была полна: пустые жизни ничего не проверяют.
 #[derive(Debug, Default, Clone, Copy)]
@@ -104,6 +115,8 @@ struct Lived {
     /// Сколько раз возвращали незаконченное и сколько из них — подменённое.
     restored: usize,
     swapped: usize,
+    /// Сколько недописанных записей оставили соседи.
+    neighbours: usize,
     /// Закрылось ли окно само.
     closed: usize,
 }
@@ -208,17 +221,32 @@ impl Room {
             self.lived.swapped += 1;
             let moved = own.with_file_name(format!("moved {}.wav", self.lived.swapped));
             std::fs::rename(&own, moved).unwrap();
-            let foreign = leave_unfinished(&own.with_file_name("foreign"), 2);
+            let foreign = leave_unfinished(&own.with_file_name("foreign"), FOREIGN_SECONDS);
             std::fs::rename(foreign, &own).unwrap();
         }
     }
 
-    /// Записи проекта, в которых нет ни одного здешнего отсчёта.
+    /// Сколько в проекте подложенных записей.
     fn foreign_in_project(&mut self) -> usize {
         let sources = self.app().document().media_sources().to_vec();
         let files = sources.iter().filter_map(|own| own.asset_path());
         let files = files.map(Path::new).filter(|own| own.exists());
-        files.filter(|own| samples_in(own).is_empty()).count()
+        let is_foreign = |own: &&Path| {
+            let bytes = std::fs::metadata(own).unwrap().len();
+            samples_in(own).is_empty() && bytes >= u64::from(FOREIGN_SECONDS) * 8000 * 4
+        };
+        files.filter(is_foreign).count()
+    }
+
+    fn neighbour_dies(&mut self) {
+        self.lived.neighbours += 1;
+        let folder = self.folders().remove(0);
+        let left = leave_unfinished(&folder.join("neighbour"), NEIGHBOUR_SECONDS);
+        // Номера свои: имени, под которым пишут здесь, сосед не займёт.
+        let name = format!("Voice {} (unfinished).wav", 900 + self.lived.neighbours);
+        let own = folder.join(name);
+        std::fs::rename(left, &own).unwrap();
+        self.app().offer_what_is_left(&[own]);
     }
 
     fn restores(&mut self, is_swapped: bool) {
@@ -227,6 +255,7 @@ impl Room {
             return;
         }
         let known = self.foreign_in_project();
+        let shown = self.app().unfinished_voices.shown_files();
         if is_swapped {
             self.swaps_the_shown();
         }
@@ -244,6 +273,12 @@ impl Room {
                 FOREIGN,
                 format!("чужих в проекте {foreign}, а было {known}"),
             );
+        }
+        // Своя с замолчавшего диска ещё заперта, и вернуть её нельзя, а соседскую не держит никто.
+        let is_neighbour = |own: &&PathBuf| own.to_string_lossy().contains("Voice 9");
+        let stays = shown.iter().filter(is_neighbour).find(|own| own.exists());
+        if let Some(stays) = stays.filter(|_| !is_swapped) {
+            self.report(NOT_RESTORED, stays.display().to_string());
         }
     }
 
@@ -322,6 +357,7 @@ impl Room {
                 self.talker.stand.falls_silent(false);
                 self.talker.stand.hangs_half_open(false);
             }
+            Act::NeighbourDies => self.neighbour_dies(),
             Act::Restore { is_swapped } => self.restores(is_swapped),
             Act::Later => {
                 if self.is_asked_about_unfinished(notices::COPY_LATER) {
@@ -392,7 +428,11 @@ const fn countdown(seed: u64) -> u32 {
 
 fn live(seed: u64) -> Life {
     let mut dice = Dice::of(seed);
-    let acts: Vec<Act> = (0..STEPS).map(|_| next(&mut dice)).collect();
+    let mut acts: Vec<Act> = (0..STEPS).map(|_| next(&mut dice)).collect();
+    // Половина жизней кончается тем, что говорят и закрывают окно, а диск и устройство остаются, какими были.
+    if seed % 4 < 2 {
+        acts.extend([Act::Say(400), Act::Close]);
+    }
     run(countdown(seed), acts)
 }
 
@@ -408,6 +448,7 @@ fn what_was_said_is_always_in_a_file() {
         all.spoken += life.lived.spoken;
         all.restored += life.lived.restored;
         all.swapped += life.lived.swapped;
+        all.neighbours += life.lived.neighbours;
         all.closed += life.lived.closed;
         let Some((kind, words)) = life.finding else {
             continue;
@@ -430,6 +471,7 @@ fn what_was_said_is_always_in_a_file() {
     let told: Vec<String> = told.into_iter().map(|(_, told)| told).collect();
     assert!(told.is_empty(), "{}", told.join("\n"));
     // Зелёный ответ чего-то стоит, только если в жизнях говорили. Одной повторяемой это не должно.
-    assert!(lives < LIVES || all.spoken > 0, "никто ничего не сказал");
+    let is_full = all.spoken > 0 && all.restored > all.swapped && all.swapped > 0;
+    assert!(lives < LIVES || is_full, "проверять было нечего: {all:?}");
     eprintln!("{all:?}");
 }
