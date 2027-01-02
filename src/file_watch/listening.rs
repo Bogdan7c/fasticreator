@@ -9,7 +9,7 @@ use std::{
     io,
     path::PathBuf,
     sync::{Arc, PoisonError},
-    thread::{self, Builder},
+    thread::Builder,
 };
 
 /// О каких файлах система расскажет и что она уже сказала.
@@ -104,7 +104,57 @@ fn listen(shared: &Arc<Shared>) {
         shared.state().listening.subscribed(now.0.clone(), kept);
         shared.moved.notify_all();
         known = now;
-        // Файл, который пишут без остановки, даёт новости сотнями, а проверять подписку чаще, чем смотрят на файлы, незачем.
-        thread::sleep(every);
+        // Файл, который пишут без остановки, даёт новости сотнями, а проверять подписку чаще, чем смотрят на файлы, незачем. О конце узнают сразу: срок
+        // ставит человек, и простой сон держал бы подписку весь этот срок после того, как наблюдателя не стало.
+        let lasts = |state: &mut State| !state.is_over;
+        drop(
+            shared
+                .moved
+                .wait_timeout_while(shared.state(), every, lasts),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Crew, Known};
+    use document::test_support::TempDir;
+    use std::{
+        collections::BTreeSet,
+        fs,
+        sync::Arc,
+        thread,
+        time::{Duration, Instant},
+    };
+
+    /// Смотреть на файлы просили раз в час, а наблюдателя убрали сейчас: его потоки уходят сразу и не держат ни подписки, ни открытых файлов.
+    #[test]
+    fn threads_end_with_the_watcher_however_rare_the_looks() {
+        let folder = TempDir::new("files-news-end");
+        let file = folder.file("cells.csv");
+        fs::write(&file, "1").unwrap();
+        let crew = Crew::start(|| ()).unwrap();
+        crew.keep_as(
+            &BTreeSet::from([file.clone()]),
+            Duration::from_secs(3600),
+            Known::default,
+        );
+        let patience = Instant::now() + Duration::from_secs(10);
+        // Слушатель подписался, а значит, скоро уснёт до следующей проверки.
+        while !crew.0.state().listening.hears_all_of(&[file.clone()]) {
+            assert!(Instant::now() < patience, "подписки нет");
+            thread::sleep(Duration::from_millis(5));
+        }
+        thread::sleep(Duration::from_millis(50));
+        let shared = Arc::downgrade(&crew.0);
+        drop(crew);
+        while shared.strong_count() > 0 {
+            assert!(
+                Instant::now() < patience,
+                "поток остался: {}",
+                shared.strong_count()
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
     }
 }
