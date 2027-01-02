@@ -448,3 +448,22 @@ fn an_accepted_click_is_written_though_the_window_closes_at_once() {
     let program = Program::over(&folder);
     assert!(!program.seen(&helper).connector.is_on);
 }
+
+/// Карточка называет, сколько прав выдано сверх ступени. Считают все, какой бы строкой их ни дали: о незамеченном праве человек не вспомнит.
+#[test]
+fn every_right_beyond_the_step_is_counted() {
+    assert_eq!(Access::usual(Level::Edit).beyond_the_step(), 0);
+    let given = Access {
+        // Чтение и запись файлов.
+        folders: vec!["/films".to_owned()],
+        // Вывод видео без вопроса.
+        export: Decision::Allow,
+        // Видеть и менять настройки.
+        settings: SettingsAccess::Change,
+        // Личные полки и свои эффекты.
+        shelves: Allowed::Yes,
+        own_effects: Allowed::Yes,
+        ..Access::usual(Level::Edit)
+    };
+    assert_eq!(given.beyond_the_step(), 7);
+}

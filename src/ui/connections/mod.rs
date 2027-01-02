@@ -293,12 +293,14 @@ fn standing(view: &ConnectorView) -> String {
     // Роль называют по имени, поэтому строчными пишут только ступень.
     parts.push(match (&view.role, &view.access) {
         (Some(role), _) => format!("role {role}"),
-        (None, Some(access)) if access.extra.is_empty() => access.level.title().to_lowercase(),
-        (None, Some(access)) => format!(
-            "{} and {} more rights",
-            access.level.title().to_lowercase(),
-            access.extra.len()
-        ),
+        (None, Some(access)) => {
+            let level = access.level.title().to_lowercase();
+            match access.beyond_the_step() {
+                0 => level,
+                1 => format!("{level} and 1 more right"),
+                more => format!("{level} and {more} more rights"),
+            }
+        }
         (None, None) => "custom".to_owned(),
     });
     let refusals = view.clients.iter().flat_map(|client| &client.refusals);

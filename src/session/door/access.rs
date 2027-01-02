@@ -158,6 +158,21 @@ impl Access {
         switched || BEYOND_THE_STEPS.contains(&right)
     }
 
+    /// Сколько прав выдано сверх обычного для этой ступени, какой бы строкой карточки их ни дали: переключателем, папкой или по одному.
+    pub fn beyond_the_step(&self) -> usize {
+        let allowed = |access: &Self| -> Vec<Right> {
+            let grants = access.grants().into_iter();
+            let allowed = grants.filter(|grant| grant.decision == Decision::Allow);
+            allowed.map(|grant| grant.right).collect()
+        };
+        let usual = allowed(&Self::usual(self.level));
+        let own = allowed(self);
+        let beyond = Right::ALL.iter();
+        beyond
+            .filter(|right| own.contains(right) && !usual.contains(right))
+            .count()
+    }
+
     /// Выдачи ядру. Не названное не разрешено.
     pub fn grants(&self) -> Vec<Grant> {
         use Decision::{Allow, Ask};
