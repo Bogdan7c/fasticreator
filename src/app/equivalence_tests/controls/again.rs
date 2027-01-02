@@ -1,24 +1,20 @@
 //! Ещё один заход к тому, что обещало имя и само ни до чего не довело. Щелчком из исходного положения доказать можно не всё: выбранное уже выбрано, сбрасывать нечего,
 //! а клип двигают, а не щёлкают. Рука поступает как человек: сначала трогает соседнее управление того же дела, потом тянет, потом щёлкает дважды.
 use super::{
-    found::{Empty, Found, Kind, Place, Rank, listed},
+    found::{Empty, Found, LATER, Place, Rank, listed},
     hand::{
-        Explorer, Step, drag, is_dragged, kind_of, press, reach, reached_by, started, survive,
+        Explorer, Ground, Step, drag, is_dragged, kind_of, press, reach, reached_by, survive,
         type_in, walk,
     },
     listed::Listed,
     proof::Before,
+    rounds,
     screen::{Control, appeared, controls},
     states::State,
 };
-use crate::{app::editing_tests::Window, test_support::TempDir};
+use crate::app::editing_tests::Window;
 use egui::{Modifiers, PointerButton, Vec2, accesskit::Role};
-use operations::demo::Demo;
-use std::{
-    collections::{BTreeMap, VecDeque},
-    iter,
-    sync::{Arc, Mutex},
-};
+use std::{collections::BTreeMap, iter};
 
 /// Столько из открытого пробуют: первым в списке часто стоит уже выбранное.
 const INSIDE: usize = 6;
@@ -55,6 +51,7 @@ enum Way {
 }
 
 /// Управление, которому нужен ещё один заход.
+#[derive(Default)]
 struct Left {
     /// Где на него уже нажали впустую.
     tried: Vec<Empty>,
@@ -71,117 +68,88 @@ impl Left {
     }
 }
 
-/// Обходит всё, что само ещё ничего не доказало, по потоку на руку.
-pub(super) fn try_again(
-    (demo, files): (&Demo, &Arc<TempDir>),
-    states: &[State],
-    hands: usize,
-    found: &Mutex<Found>,
-) {
+/// Обходит всё, что само ещё ничего не доказало.
+pub(super) fn try_again(ground: &Ground, hands: usize, found: &mut Found) {
     let left = unproven(found);
-    // Сначала обычным щелчком там, где его ещё не трогали: чаще всего дело было в состоянии окна. По состояниям, а не по управлениям: окно на каждое состояние открывают одно.
-    let mut by_state: BTreeMap<&str, Vec<&Empty>> = BTreeMap::new();
-    for place in left.iter().flat_map(|own| &own.seen) {
-        by_state.entry(&place.state).or_default().push(place);
-    }
-    let by_state = Mutex::new(VecDeque::from_iter(by_state));
-    each_hand(hands, || {
-        let next = || by_state.lock().unwrap().pop_front();
-        while let Some((name, places)) = next() {
-            let mut explorer = Explorer::new(demo, files, found);
+    // Сначала обычным щелчком там, где его ещё не трогали: чаще всего дело было в состоянии окна. Мест берут каждый раз вдвое больше: большинству хватает первых.
+    let (mut from, mut count) = (0, 1);
+    while from < LATER {
+        let mut by_state: BTreeMap<&str, Vec<&Empty>> = BTreeMap::new();
+        for own in &left {
+            let places = own.seen.iter().skip(from).take(count);
+            for place in places.filter(|own| !found.is_settled(&own.step.place)) {
+                by_state.entry(&place.state).or_default().push(place);
+            }
+        }
+        // По состояниям, а не по управлениям: окно на каждое состояние открывают одно.
+        let tasks: Vec<_> = by_state.into_iter().collect();
+        rounds::learn(hands, &tasks, found, |(name, places), found| {
+            let mut explorer = Explorer::new(ground, found);
             for place in places {
-                if is_proven(found, place) {
+                if found.lock().unwrap().is_settled(&place.step.place) {
                     continue;
                 }
                 let is_whole = survive(found, name, || {
-                    explorer.clicks(state_of(states, place), place);
+                    explorer.clicks(ground.state(name), place);
                 });
                 if !is_whole {
                     explorer.leave();
                 }
             }
-        }
-    });
-    let left = Mutex::new(left);
-    each_hand(hands, || {
-        let next = || left.lock().unwrap().pop_front();
-        while let Some(own) = next() {
-            survive(found, &own.name(), || {
-                let mut explorer = Explorer::new(demo, files, found);
-                let mut tried = own.tried.iter().take(PLACES);
-                let _ = tried.any(|place| {
-                    explorer.leave();
-                    is_proven(found, place) || explorer.insists(state_of(states, place), place)
-                });
+        });
+        (from, count) = (from + count, count * 2);
+    }
+    let stubborn: Vec<&Left> = left
+        .iter()
+        .filter(|own| {
+            own.tried
+                .first()
+                .is_some_and(|own| !found.is_settled(&own.step.place))
+        })
+        .collect();
+    rounds::learn(hands, &stubborn, found, |own, found| {
+        survive(found, &own.name(), || {
+            let mut explorer = Explorer::new(ground, found);
+            let _ = own.tried.iter().take(PLACES).any(|place| {
+                explorer.leave();
+                explorer.insists(ground.state(&place.state), place)
             });
-        }
+        });
     });
-    let keyed = Mutex::new(knobs_without_keys(found));
-    each_hand(hands, || {
-        let next = || keyed.lock().unwrap().pop_front();
-        while let Some(place) = next() {
-            survive(found, &place.state, || {
-                let mut explorer = Explorer::new(demo, files, found);
-                explorer.sets_a_key(state_of(states, &place), &place);
-            });
-        }
+    let keyed = knobs_without_keys(found);
+    rounds::learn(hands, &keyed, found, |place, found| {
+        survive(found, &place.state, || {
+            let mut explorer = Explorer::new(ground, found);
+            explorer.sets_a_key(ground.state(&place.state), place);
+        });
     });
 }
 
-pub(super) fn each_hand(hands: usize, work: impl Fn() + Sync) {
-    std::thread::scope(|scope| {
-        let hands: Vec<_> = (0..hands).map(|_| started(scope, &work)).collect();
-        for hand in hands {
-            hand.join().expect("рука обхода");
-        }
-    });
-}
-
-/// Доказало ли оно уже хоть что-то из обещанного.
-fn is_proven(found: &Mutex<Found>, place: &Empty) -> bool {
-    let place = &place.step.place;
-    found
-        .lock()
-        .unwrap()
-        .record(place)
-        .proves_any_of(&place.kind.1)
-}
-
-fn state_of<'a>(states: &'a [State], place: &Empty) -> &'a State {
-    let mut states = states.iter();
-    let own = states.find(|state| state.name == place.state);
-    own.expect("состояние обхода")
-}
-
-/// Управления, которые не доказали ничего из обещанного. Ради тех, о ком уже сказано почему, заново по всем состояниям не ходят.
-fn unproven(found: &Mutex<Found>) -> VecDeque<Left> {
+/// Управления, которые не доказали ничего из обещанного, и те, на которые так и не нажали. Ради тех, о ком уже сказано почему, заново по всем состояниям не ходят.
+fn unproven(found: &mut Found) -> Vec<Left> {
     let first = Listed::of(include_str!("self_unproven.txt"));
     let second = Listed::of(include_str!("second_unproven.txt"));
-    let mut found = found.lock().unwrap();
-    let mut left: BTreeMap<Kind, Vec<Empty>> = BTreeMap::new();
+    let is_explained = |place: &Place| match place.rank {
+        Rank::First => first.has(&listed(&place.kind)),
+        Rank::Second => second.has(&listed(&place.kind)),
+        Rank::Row => false,
+    };
+    let mut left: BTreeMap<Place, Left> = BTreeMap::new();
     for own in std::mem::take(&mut found.empty) {
-        let place = &own.step.place;
-        let kind = place.kind.clone();
-        let is_explained = match place.rank {
-            Rank::First => first.has(&listed(&kind)),
-            Rank::Second => second.has(&listed(&kind)),
-            Rank::Row => false,
-        };
-        if !is_explained && !found.record(place).proves_any_of(&kind.1) {
-            left.entry(kind).or_default().push(own);
-        }
+        let place = own.step.place.clone();
+        left.entry(place).or_default().tried.push(own);
     }
-    let mut later = std::mem::take(&mut found.later);
-    let left = left.into_iter().map(|(kind, tried)| {
-        let seen = later.remove(&kind).unwrap_or_default();
-        Left { tried, seen }
-    });
-    left.collect()
+    for own in std::mem::take(&mut found.later).into_values().flatten() {
+        let place = own.step.place.clone();
+        left.entry(place).or_default().seen.push(own);
+    }
+    let left = left.into_iter();
+    let left = left.filter(|(place, _)| !is_explained(place) && !found.is_settled(place));
+    left.map(|(_, own)| own).collect()
 }
 
 /// По нескольку ручек из каждого раздела, где ключа ещё никто не поставил.
-fn knobs_without_keys(found: &Mutex<Found>) -> VecDeque<Empty> {
-    let found = found.lock().unwrap();
+fn knobs_without_keys(found: &Found) -> Vec<Empty> {
     let mut chosen: BTreeMap<&Vec<String>, Vec<Empty>> = BTreeMap::new();
     for own in &found.pressed {
         let names = &own.control.deeds;
@@ -307,6 +275,8 @@ impl Explorer<'_> {
         let Some(control) = found else {
             return false;
         };
+        self.count(&place.step.place);
+        let window = self.window();
         let middle = control.middle();
         let proof = match way {
             Way::Click | Way::Into(_) | Way::After(_) => {

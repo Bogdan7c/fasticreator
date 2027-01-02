@@ -169,7 +169,7 @@ pub(super) fn show_card(
         return;
     }
     if physics.on_keys().is_some() {
-        on_keys_rows(ui, config, clip, availability, edits);
+        on_keys_rows(ui, config, selection, availability, edits);
         return;
     }
     let mut chosen = role;
@@ -388,11 +388,11 @@ fn keys_button(
     }
 }
 
-/// Карточка клипа, падение которого уже лежит на ключах.
+/// Карточка клипа, падение которого уже лежит на ключах. Возвращают к физике всех выделенных, у кого оно там лежит.
 fn on_keys_rows(
     ui: &mut Ui,
     config: &AppConfig,
-    clip: &Clip,
+    selection: &InspectorSelection<'_>,
     availability: Availability,
     edits: &mut Edits,
 ) {
@@ -408,10 +408,12 @@ fn on_keys_rows(
     })
     .clicked()
     {
-        edits.commands.push(EditorCommand::EditPhysics {
-            clip: clip.id(),
-            edit: PhysicsEdit::BackToPhysics,
+        let is_on_keys = |clip: &&Clip| clip.physics().is_some_and(|own| own.on_keys().is_some());
+        let commands = selection.clips().filter(is_on_keys).map(|clip| {
+            let (clip, edit) = (clip.id(), PhysicsEdit::BackToPhysics);
+            EditorCommand::EditPhysics { clip, edit }
         });
+        edits.commands.extend(pack_commands(commands.collect()));
     }
     ui.add_space(6.0);
 }

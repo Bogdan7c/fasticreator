@@ -45,9 +45,11 @@ pub(super) struct Empty {
 pub(super) type Kind = (String, Vec<String>);
 
 /// Сколько раз на такое нажали и что оно этим доказало.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct Record {
     pub(super) times: usize,
+    /// Сколько из них было ещё до этого круга.
+    before: usize,
     /// Имена, до которых довело оно само или то, что оно открыло: список — своими строками, кнопка — окошком.
     pub(super) proven: BTreeSet<String>,
 }
@@ -73,23 +75,14 @@ pub(super) enum Unpressed {
     Covered,
 }
 
-/// Как до увиденного дошли.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Seen {
-    /// Видно в самом состоянии окна. Это всегда одно и то же.
-    AtOnce,
-    /// Открылось от нажатия, а на что нажмут первым, решает порядок рук.
-    Opened,
-}
-
 /// Куда записывать нажатие.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Place {
     pub(super) kind: Kind,
     pub(super) rank: Rank,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Rank {
     First,
     /// На экране есть такое же выше, но о другом: о первой дорожке, первом эффекте.
@@ -98,10 +91,14 @@ pub(super) enum Rank {
     Row,
 }
 
+/// В скольких состояниях пробуют управление, пока его обещание никем не доказано.
+const TRIES: usize = 8;
+/// То же, когда до имени уже довело другое управление, а само оно ещё нет.
+const OWN_TRIES: usize = 2;
 /// Столько других состояний помнят об одном управлении.
-const LATER: usize = 40;
+pub(super) const LATER: usize = 40;
 
-/// Что узнали все руки вместе.
+/// Что узнал обход.
 #[derive(Debug, Default)]
 pub(super) struct Found {
     /// Что доказало каждое управление само.
@@ -117,7 +114,7 @@ pub(super) struct Found {
     /// Нажатия, которые обещали имя и ни до чего не довели.
     pub(super) empty: Vec<Empty>,
     /// Где ещё видели управление, на которое больше не жмут: там оно, может быть, и сработает. Копить все места незачем.
-    pub(super) later: BTreeMap<Kind, Vec<Empty>>,
+    pub(super) later: BTreeMap<Place, Vec<Empty>>,
     /// Имена, которые видели на управлениях. Нажимают не на все: строки одного длинного списка ведут к одному.
     pub(super) seen: BTreeSet<String>,
     /// Всё увиденное, с числами в подписи и без них: строка списка об управлении, которого больше нет, лишняя.
@@ -126,8 +123,6 @@ pub(super) struct Found {
     stands: BTreeMap<Kind, BTreeSet<String>>,
     /// Что лежит в меню и окошках, которые открывает нажатие. Открывают такое меню в одном-двух местах, а стоит оно и в остальных.
     inside: BTreeMap<Kind, BTreeSet<Kind>>,
-    /// Имена управлений, которые видны сразу, без единого нажатия.
-    pub(super) at_once: BTreeSet<String>,
     pub(super) pressed: Vec<Pressed>,
     /// Что видели, но ни в одном состоянии не достали, и где.
     pub(super) out_of_reach: BTreeMap<Kind, (Unpressed, String)>,
@@ -153,6 +148,103 @@ impl Found {
         }
     }
 
+    /// То, с чего начинает одна рука в новом круге: всё, от чего зависит, нажимать ли.
+    pub(super) fn apart(&self) -> Self {
+        let known = |records: &BTreeMap<Kind, Record>| {
+            let known = records.iter().map(|(kind, own)| {
+                let own = Record {
+                    before: own.times,
+                    ..own.clone()
+                };
+                (kind.clone(), own)
+            });
+            known.collect()
+        };
+        Self {
+            known: known(&self.known),
+            second: known(&self.second),
+            rows: known(&self.rows),
+            reached: self.reached.clone(),
+            elsewhere: self.elsewhere.clone(),
+            without_menu: self.without_menu.clone(),
+            ..Self::default()
+        }
+    }
+
+    /// Прибавляет узнанное рукой, которая начинала с [`Found::apart`].
+    pub(super) fn join(&mut self, own: Self) {
+        let add = |records: &mut BTreeMap<Kind, Record>, learned: BTreeMap<Kind, Record>| {
+            for (kind, learned) in learned {
+                let record = records.entry(kind).or_default();
+                record.times += learned.times - learned.before;
+                record.proven.extend(learned.proven);
+            }
+        };
+        add(&mut self.known, own.known);
+        add(&mut self.second, own.second);
+        add(&mut self.rows, own.rows);
+        self.reached.extend(own.reached);
+        self.empty.extend(own.empty);
+        for place in own.later.into_values().flatten() {
+            self.keep_for_later(place);
+        }
+        self.seen.extend(own.seen);
+        self.met.extend(own.met);
+        for (kind, panels) in own.stands {
+            self.stands.entry(kind).or_default().extend(panels);
+        }
+        for (kind, inside) in own.inside {
+            self.inside.entry(kind).or_default().extend(inside);
+        }
+        self.pressed.extend(own.pressed);
+        for (kind, met) in own.out_of_reach {
+            self.out_of_reach.entry(kind).or_insert(met);
+        }
+        for (kind, met) in own.twins {
+            self.twins.entry(kind).or_insert(met);
+        }
+        self.without_menu.extend(own.without_menu);
+        self.fallen.extend(own.fallen);
+        for (list, skipped) in own.skipped_rows {
+            let most = self.skipped_rows.entry(list).or_default();
+            *most = skipped.max(*most);
+        }
+        self.too_deep.extend(own.too_deep);
+    }
+
+    /// Стоит ли нажать: такого ещё не было, или само оно обещанного пока не доказало, а в другом состоянии может и доказать.
+    pub(super) fn wants(&self, place: &Place) -> bool {
+        let Some(record) = self.recorded(place) else {
+            return true;
+        };
+        let names = &place.kind.1;
+        let is_whole = names.iter().all(|name| record.proven.contains(name));
+        // Запасное имя доказало такое же управление — своего довольно одного.
+        let is_proven = is_whole || record.proves_any_of(names) && self.knows_spare_names(names);
+        let is_reached = names.iter().all(|name| self.reached.contains(name));
+        let tries = if is_reached { OWN_TRIES } else { TRIES };
+        record.times == 0 || !is_proven && record.times < tries
+    }
+
+    /// Больше на это нажимать незачем: оно доказало обещанное, а не обещало ничего — на него уже нажали.
+    pub(super) fn is_settled(&self, place: &Place) -> bool {
+        let names = &place.kind.1;
+        let record = self.recorded(place);
+        record.is_some_and(|own| match names.is_empty() {
+            true => own.times > 0,
+            false => own.proves_any_of(names),
+        })
+    }
+
+    fn recorded(&self, place: &Place) -> Option<&Record> {
+        let records = match place.rank {
+            Rank::First => &self.known,
+            Rank::Second => &self.second,
+            Rank::Row => &self.rows,
+        };
+        records.get(&place.kind)
+    }
+
     pub(super) fn record(&mut self, place: &Place) -> &mut Record {
         let records = match place.rank {
             Rank::First => &mut self.known,
@@ -162,10 +254,9 @@ impl Found {
         records.entry(place.kind.clone()).or_default()
     }
 
-    /// Попытки кончились, а оно ничего не доказало: запоминает, где его видели.
+    /// Здесь на него не нажали, а ничего ещё не доказано: запоминает, где его видели.
     pub(super) fn keep_for_later(&mut self, place: Empty) {
-        let kind = place.step.place.kind.clone();
-        let kept = self.later.entry(kind).or_default();
+        let kept = self.later.entry(place.step.place.clone()).or_default();
         if kept.len() < LATER && kept.iter().all(|own| own.state != place.state) {
             kept.push(place);
         }
@@ -177,12 +268,9 @@ impl Found {
         met.or_insert_with(|| (why, state.to_owned()));
     }
 
-    pub(super) fn see(&mut self, shown: &[Control], how: Seen) {
+    pub(super) fn see(&mut self, shown: &[Control]) {
         for own in shown {
             self.seen.extend(own.deeds.iter().cloned());
-            if how == Seen::AtOnce {
-                self.at_once.extend(own.deeds.iter().cloned());
-            }
             for told in [own.told(), own.plain()] {
                 self.met.insert((told, own.deeds.clone()));
             }

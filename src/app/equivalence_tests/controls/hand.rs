@@ -1,8 +1,9 @@
 //! Рука, которая нажимает на каждое управление и смотрит, до чего оно довело.
 use super::{
     again, around,
-    found::{Empty, Found, Kind, Place, Pressed, Rank, Seen, Unpressed},
+    found::{Empty, Found, Kind, Place, Pressed, Rank, Unpressed},
     proof::{Before, Proof},
+    rounds,
     screen::{Control, Key as ControlKey, appeared, bring, controls},
     states::{self, State, replace},
 };
@@ -16,7 +17,7 @@ use crate::{
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Vec2, accesskit::Role};
 use operations::demo::Demo;
 use std::{
-    collections::{BTreeSet, HashSet, VecDeque},
+    collections::{BTreeSet, HashSet},
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{Arc, Mutex},
     thread::{Builder, Scope, ScopedJoinHandle},
@@ -28,10 +29,6 @@ const DEEPEST: usize = 3;
 const MENU: usize = 120;
 /// Дальше по списку не идут: строки там такие же.
 const ROWS: usize = 12;
-/// В скольких состояниях пробуют управление, пока его обещание никем не доказано.
-const TRIES: usize = 8;
-/// То же, когда до имени уже довело другое управление, а само оно ещё нет.
-const OWN_TRIES: usize = 2;
 
 /// Поиск предмета, вокруг которого рука рисует рамку, и размер этой рамки.
 const OUTLINED: &str = "tracking.object.search";
@@ -68,7 +65,24 @@ enum Outcome {
     Nothing,
     Changed,
     /// Открылось то, на что ещё не нажимали.
-    Opened(Box<Step>, Vec<Control>),
+    Opened(Opened),
+}
+
+/// Меню, список или окошко, которое открыло нажатие.
+struct Opened {
+    by: Step,
+    new: Vec<Control>,
+    places: Vec<Place>,
+}
+
+/// Что предстоит обойти: состояние окна или открытое в нём.
+struct Job<'a> {
+    state: &'a State,
+    way: Vec<Step>,
+    /// Нажимают только на это. `None` — на всё, что видно.
+    new: Option<Vec<Control>>,
+    /// Каким запишут то, что здесь видно: по этому делят работу.
+    places: Vec<Place>,
 }
 
 /// Окно в начале пути и то, по чему видно, что оно снова там.
@@ -83,62 +97,149 @@ struct Ready {
     settings: Arc<WorkspaceSettings>,
 }
 
-/// Обходит состояния, по потоку на руку, и нажимает в них на всё.
+/// Образец, его файлы и все состояния окна, в которых его обходят.
+pub(super) struct Ground {
+    demo: Demo,
+    files: Arc<TempDir>,
+    states: Vec<State>,
+}
+
+impl<'a> Job<'a> {
+    /// Состояние целиком, пока в нём ни на что не нажали.
+    const fn of(state: &'a State, places: Vec<Place>) -> Self {
+        Self {
+            state,
+            way: Vec::new(),
+            new: None,
+            places,
+        }
+    }
+}
+
+impl Ground {
+    pub(super) fn state(&self, name: &str) -> &State {
+        let own = self.states.iter().find(|state| state.name == name);
+        own.expect("состояние обхода")
+    }
+
+    pub(super) fn states(&self) -> &[State] {
+        &self.states
+    }
+
+    pub(super) fn new() -> Self {
+        let (demo, files) = (Demo::new(), around::files());
+        let states = states::all(&demo, &files);
+        Self {
+            demo,
+            files,
+            states,
+        }
+    }
+}
+
+/// Что видно в каждом состоянии, пока ни на что не нажали: по этому делят работу.
+#[derive(Debug)]
+pub(super) struct Looked {
+    places: Vec<Vec<Place>>,
+    /// Состояния, которые не открылись или в которых не на что нажать.
+    pub(super) broken: BTreeSet<String>,
+}
+
+/// Открывает каждое состояние по разу и смотрит, что в нём есть.
+pub(super) fn look(ground: &Ground, hands: usize) -> Looked {
+    let seen = rounds::in_turn(hands, &ground.states, |state| {
+        let fallen = Mutex::new(Found::default());
+        let mut places = Vec::new();
+        let is_whole = survive(&fallen, &state.name, || {
+            let mut explorer = Explorer::new(ground, &fallen);
+            let here = controls(explorer.stand(state, &[]));
+            places.extend((0..here.len()).filter_map(|last| place_of(state, &[], &here[..=last])));
+            if state.returns() {
+                // Второй раз входят в него после каждой правки.
+                state.enter(explorer.window());
+            }
+        });
+        (places, is_whole)
+    });
+    let named = ground.states.iter().zip(&seen);
+    let broken = named.filter(|(_, (places, is_whole))| places.is_empty() || !is_whole);
+    Looked {
+        broken: broken.map(|(state, _)| state.name.clone()).collect(),
+        places: seen.into_iter().map(|(places, _)| places).collect(),
+    }
+}
+
+/// Обходит состояния и нажимает в них на всё.
 ///
 /// `proven` — имена, которые уже довели до ядра нажатиями с начала до конца: ради них на одно и то же по многу раз не жмут.
-pub(super) fn press_everything(demo: &Demo, hands: usize, proven: BTreeSet<String>) -> Found {
-    let files = around::files();
-    let states = states::all(demo, &files);
-    let started_at = std::time::Instant::now();
-    let found = Mutex::new(Found::knowing(proven));
-    let left = Mutex::new(VecDeque::from_iter(&states));
-    std::thread::scope(|scope| {
-        let work = || {
-            // Замок отпускают до обхода: иначе работала бы одна рука.
-            let next = || left.lock().unwrap().pop_front();
-            while let Some(state) = next() {
-                survive(&found, &state.name, || {
-                    Explorer::new(demo, &files, &found).level(state, &[], None);
-                });
-            }
-        };
-        let hands: Vec<_> = (0..hands).map(|_| started(scope, work)).collect();
-        for hand in hands {
-            hand.join().expect("рука обхода");
-        }
+pub(super) fn press_everything(
+    ground: &Ground,
+    looked: &Looked,
+    hands: usize,
+    proven: BTreeSet<String>,
+) -> Found {
+    let mut found = Found::knowing(proven);
+    let jobs = ground.states.iter().zip(&looked.places);
+    let jobs = jobs.map(|(state, places)| {
+        let places = places.clone();
+        vec![Job::of(state, places)]
     });
-    eprintln!(
-        "COUNTED first {} seconds {:?}",
-        found.lock().unwrap().pressed.len(),
-        started_at.elapsed()
-    );
-    again::try_again((demo, &files), &states, hands, &found);
-    let mut found = found.into_inner().unwrap();
-    eprintln!(
-        "COUNTED presses {} seconds {:?}",
-        found.pressed.len(),
-        started_at.elapsed()
-    );
+    press_all(ground, hands, None, jobs.collect(), &mut found);
+    again::try_again(ground, hands, &mut found);
     found.forget_what_was_reached();
     found
 }
 
+/// Обходит слой за слоем. В каждой группе — одно состояние: окно на него открывают одно.
+fn press_all<'a>(
+    ground: &'a Ground,
+    hands: usize,
+    label: Option<&str>,
+    mut groups: Vec<Vec<Job<'a>>>,
+    found: &mut Found,
+) {
+    while !groups.is_empty() {
+        let mut deeper = Vec::new();
+        for round in groups.chunks(rounds::ROUND) {
+            let seen: Vec<&Vec<Place>> = round.iter().flatten().map(|job| &job.places).collect();
+            let mut others = rounds::share(&seen, found).into_iter();
+            let tasks: Vec<Vec<_>> = round
+                .iter()
+                .map(|group| {
+                    group
+                        .iter()
+                        .zip(others.by_ref().take(group.len()))
+                        .collect()
+                })
+                .collect();
+            let opened = rounds::learn(hands, &tasks, found, |group, found| {
+                let mut explorer = Explorer::new(ground, found);
+                explorer.label = label;
+                let mut opened = Vec::new();
+                for (job, others) in group {
+                    let is_whole = survive(found, &job.state.name, || {
+                        explorer.job(job, others, &mut opened);
+                    });
+                    if !is_whole {
+                        explorer.leave();
+                    }
+                }
+                opened
+            });
+            deeper.extend(opened.into_iter().filter(|own| !own.is_empty()));
+        }
+        groups = deeper;
+    }
+}
+
 /// Тот же обход, но одного состояния и одного управления: что на нём ловят правила, видно за секунды.
-pub(super) fn press_one(demo: &Demo, state: &str, label: &str) -> Found {
-    let files = around::files();
-    let states = states::all(demo, &files);
-    let state = states.iter().find(|own| own.name.contains(state));
+pub(super) fn press_one(ground: &Ground, state: &str, label: &str) -> Found {
+    let state = ground.states.iter().find(|own| own.name.contains(state));
     let state = state.expect("состояние обхода");
-    let found = Mutex::new(Found::default());
-    std::thread::scope(|scope| {
-        let hand = started(scope, || {
-            let mut explorer = Explorer::new(demo, &files, &found);
-            explorer.label = Some(label);
-            explorer.level(state, &[], None);
-        });
-        hand.join().expect("рука обхода");
-    });
-    found.into_inner().unwrap()
+    let mut found = Found::default();
+    let jobs = vec![vec![Job::of(state, Vec::new())]];
+    press_all(ground, 1, Some(label), jobs, &mut found);
+    found
 }
 
 /// Поток с запасом стека: окно неоптимизированной сборки рисуется глубоко, а обход ещё и заходит в меню внутри меню.
@@ -181,8 +282,7 @@ impl Spot {
 }
 
 pub(super) struct Explorer<'a> {
-    demo: &'a Project,
-    files: &'a Arc<TempDir>,
+    ground: &'a Ground,
     found: &'a Mutex<Found>,
     ready: Option<Ready>,
     /// Где окно стоит сейчас, если с тех пор в нём ничего не изменилось: вести его туда же второй раз незачем.
@@ -193,29 +293,10 @@ pub(super) struct Explorer<'a> {
     deeds: usize,
 }
 
-/// Открывает каждое состояние по разу: сломанное видно за секунды, а не посреди обхода.
-pub(super) fn open_everything(demo: &Demo) {
-    let files = around::files();
-    for state in states::all(demo, &files) {
-        let mut window = state.open(&demo.project, &files);
-        state.enter(&mut window);
-        if state.returns() {
-            // Второй раз входят в него после каждой правки.
-            state.enter(&mut window);
-        }
-        assert!(!controls(&window).is_empty(), "{}", state.name);
-    }
-}
-
 impl<'a> Explorer<'a> {
-    pub(super) const fn new(
-        demo: &'a Demo,
-        files: &'a Arc<TempDir>,
-        found: &'a Mutex<Found>,
-    ) -> Self {
+    pub(super) const fn new(ground: &'a Ground, found: &'a Mutex<Found>) -> Self {
         Self {
-            demo: &demo.project,
-            files,
+            ground,
             found,
             ready: None,
             stands: None,
@@ -224,19 +305,40 @@ impl<'a> Explorer<'a> {
         }
     }
 
-    /// Нажимает на всё, до чего доходит рука, и заходит в то, что при этом открылось. `only` — в открывшемся нажимают лишь на новое.
-    fn level(&mut self, state: &State, way: &[Step], only: Option<&HashSet<ControlKey>>) {
+    /// Обходит одно место. Что при этом открылось, складывает в `deeper`.
+    fn job<'job>(
+        &mut self,
+        job: &Job<'job>,
+        others: &BTreeSet<Place>,
+        deeper: &mut Vec<Job<'job>>,
+    ) {
+        let spot = (job.state, job.way.as_slice());
+        match &job.new {
+            None => self.level(spot, None, others, deeper),
+            Some(rows) if job.way.last().is_some_and(Step::is_list) => {
+                self.list(spot, rows, others, deeper);
+            }
+            Some(new) => {
+                let keys: HashSet<_> = new.iter().map(Control::key).collect();
+                self.level(spot, Some(&keys), others, deeper);
+            }
+        }
+    }
+
+    /// Нажимает на всё, до чего доходит рука. `only` — в открывшемся нажимают лишь на новое, `others` — на что в этом круге нажмут другие.
+    fn level<'job>(
+        &mut self,
+        (state, way): (&'job State, &[Step]),
+        only: Option<&HashSet<ControlKey>>,
+        others: &BTreeSet<Place>,
+        deeper: &mut Vec<Job<'job>>,
+    ) {
         let here = controls(self.stand(state, way));
         {
             let mut found = self.found.lock().unwrap();
-            let how = match way {
-                [] => Seen::AtOnce,
-                _ => Seen::Opened,
-            };
-            found.see(&here, how);
+            found.see(&here);
             found.compare(&state.name, &here);
         }
-        let mut deeper = Vec::new();
         for (index, control) in here.iter().enumerate() {
             if only.is_some_and(|only| !only.contains(&control.key())) {
                 continue;
@@ -252,7 +354,7 @@ impl<'a> Explorer<'a> {
                 button,
                 place: place.clone(),
             };
-            let place = match self.news(state, way, &here[..=index]) {
+            let place = match self.news((state, way), &here[..=index], others) {
                 News::Press(place) => place,
                 News::Later(place) => {
                     let step = step_on(&place, PointerButton::Primary);
@@ -282,25 +384,26 @@ impl<'a> Explorer<'a> {
             self.stand(state, way);
             let opened = self.press(state, way, step(PointerButton::Primary));
             for outcome in [menu, opened] {
-                if let Outcome::Opened(step, new) = outcome {
-                    deeper.push((*step, new));
+                if let Outcome::Opened(opened) = outcome {
+                    deeper.push(Job {
+                        state,
+                        way: way.iter().cloned().chain([opened.by]).collect(),
+                        new: Some(opened.new),
+                        places: opened.places,
+                    });
                 }
-            }
-        }
-        for (step, new) in deeper {
-            let is_list = step.is_list();
-            let way: Vec<Step> = way.iter().cloned().chain([step]).collect();
-            if is_list {
-                self.list(state, &way, &new);
-            } else {
-                let keys: HashSet<_> = new.iter().map(Control::key).collect();
-                self.level(state, &way, Some(&keys));
             }
         }
     }
 
     /// Строки списка доводят до одного и того же, поэтому берут их, пока каждое обещанное имя не сбудется: первой стоит выбранная, и от неё ничего не меняется.
-    fn list(&mut self, state: &State, way: &[Step], rows: &[Control]) {
+    fn list<'job>(
+        &mut self,
+        (state, way): (&'job State, &[Step]),
+        rows: &[Control],
+        others: &BTreeSet<Place>,
+        deeper: &mut Vec<Job<'job>>,
+    ) {
         if let Some(skipped) = rows.len().checked_sub(ROWS).filter(|count| *count > 0) {
             let list = way.last().expect("список открыт").control.plain();
             let mut found = self.found.lock().unwrap();
@@ -313,7 +416,8 @@ impl<'a> Explorer<'a> {
                 continue;
             }
             let before = self.ended_in_a_deed();
-            self.level(state, way, Some(&HashSet::from([row.key()])));
+            let only = HashSet::from([row.key()]);
+            self.level((state, way), Some(&only), others, deeper);
             if self.ended_in_a_deed() > before {
                 kept.insert(&row.deeds);
             }
@@ -325,48 +429,32 @@ impl<'a> Explorer<'a> {
         self.deeds
     }
 
-    /// Стоит ли нажать на последнее из `shown`, и каким его записать. Такого ещё не было, или само оно обещанного пока не доказало: в другом состоянии может и доказать.
-    fn news(&self, state: &State, way: &[Step], shown: &[Control]) -> News {
-        let Some((control, before)) = shown.split_last() else {
+    /// Стоит ли нажать на последнее из `shown`, и каким его записать.
+    fn news(
+        &self,
+        (state, way): (&State, &[Step]),
+        shown: &[Control],
+        others: &BTreeSet<Place>,
+    ) -> News {
+        let Some(place) = place_of(state, way, shown) else {
+            let disabled = shown
+                .last()
+                .filter(|own| !own.is_enabled && !own.is_waiting);
+            if let Some(control) = disabled {
+                let mut found = self.found.lock().unwrap();
+                let kind = kind_of(state, way, control);
+                found.miss(kind, Unpressed::Disabled, &state.name);
+            }
             return News::Nothing;
         };
-        let kind = kind_of(state, way, control);
         let mut found = self.found.lock().unwrap();
-        if control.is_waiting {
-            // Сначала ответят на вопрос, а под ним всё то же окно: его обходят без вопроса.
-            return News::Nothing;
+        if found.wants(&place) && !others.contains(&place) {
+            found.record(&place).times += 1;
+            return News::Press(place);
         }
-        if !control.is_enabled {
-            found.miss(kind, Unpressed::Disabled, &state.name);
-            return News::Nothing;
-        }
-        let is_other = |own: &Control| own.is_like(control) && own.about != control.about;
-        let is_second = !control.deeds.is_empty() && before.iter().any(is_other);
-        let is_reached = control
-            .deeds
-            .iter()
-            .all(|name| found.reached.contains(name));
-        let tries = if is_reached { OWN_TRIES } else { TRIES };
-        let is_row = way.last().is_some_and(Step::is_list);
-        let rank = match (is_row, is_second) {
-            (true, _) => Rank::Row,
-            (false, true) => Rank::Second,
-            (false, false) => Rank::First,
-        };
-        let place = Place { kind, rank };
-        let is_spare_known = found.knows_spare_names(&control.deeds);
-        let record = found.record(&place);
-        let mut names = control.deeds.iter();
-        let is_whole = names.all(|name| record.proven.contains(name));
-        // Запасное имя доказало такое же управление — своего довольно одного.
-        let is_proven = is_whole || is_spare_known && record.proves_any_of(&control.deeds);
-        let is_wanted = record.times == 0 || !is_proven && record.times < tries;
-        record.times += usize::from(is_wanted);
-        let is_silent = !record.proves_any_of(&control.deeds) && !control.deeds.is_empty();
-        match is_wanted {
-            true => News::Press(place),
-            false if is_silent => News::Later(place),
-            false => News::Nothing,
+        match found.is_settled(&place) {
+            true => News::Nothing,
+            false => News::Later(place),
         }
     }
 
@@ -376,9 +464,10 @@ impl<'a> Explorer<'a> {
         let window = &mut self.ready.as_mut().expect("окно в конце пути").window;
         let Some(control) = reached_by(window, &step) else {
             let mut found = self.found.lock().unwrap();
-            // Не дотянулись — и попыткой это не считают: достанут в другом состоянии.
-            let record = found.record(&step.place);
-            record.times = record.times.saturating_sub(1);
+            // Не дотянулись — и попыткой это не считают: достанут в другом состоянии. Правая кнопка попытки и не тратила.
+            if step.button == PointerButton::Primary {
+                found.record(&step.place).times -= 1;
+            }
             found.miss(step.place.kind, Unpressed::Covered, &state.name);
             return Outcome::Nothing;
         };
@@ -388,7 +477,7 @@ impl<'a> Explorer<'a> {
         self.deeds += usize::from(!proof.is_empty());
         let after = controls(window);
         let has_changed = after != before;
-        let new = appeared(&before, after);
+        let new = appeared(&before, after.clone());
         // Нажатие выделило клип. Что при этом открывается, обходят состояния самих клипов: там и курсор стоит где надо.
         let is_choice = step.button == PointerButton::Primary && chosen_clips(window) != chosen;
         let is_place = is_choice || new.len() > MENU;
@@ -396,7 +485,7 @@ impl<'a> Explorer<'a> {
         let is_open = has_opened && way.len() < DEEPEST;
         {
             let mut found = self.found.lock().unwrap();
-            found.see(&new, Seen::Opened);
+            found.see(&new);
             if has_opened {
                 found.open(&control, &new);
             }
@@ -405,7 +494,15 @@ impl<'a> Explorer<'a> {
             }
         }
         let outcome = if is_open {
-            Outcome::Opened(Box::new(step.clone()), new)
+            let keys: HashSet<_> = new.iter().map(Control::key).collect();
+            let inside: Vec<Step> = way.iter().chain([&step]).cloned().collect();
+            let places = (0..after.len()).filter(|index| keys.contains(&after[*index].key()));
+            let places = places.filter_map(|last| place_of(state, &inside, &after[..=last]));
+            Outcome::Opened(Opened {
+                places: places.collect(),
+                by: step.clone(),
+                new,
+            })
         } else if has_changed || !proof.is_empty() {
             Outcome::Changed
         } else {
@@ -421,6 +518,11 @@ impl<'a> Explorer<'a> {
             self.note((state, way), step, (control, is_dragged), proof);
         }
         outcome
+    }
+
+    /// На это нажали ещё раз.
+    pub(super) fn count(&self, place: &Place) {
+        self.found.lock().unwrap().record(place).times += 1;
     }
 
     /// Записывает, что вышло из нажатия, и ему самому, и всему, чем его открыли.
@@ -480,7 +582,7 @@ impl<'a> Explorer<'a> {
         if self.stands.as_ref() == Some(&spot) {
             return &mut self.ready.as_mut().expect("окно в конце пути").window;
         }
-        let (demo, files) = (self.demo, self.files);
+        let (demo, files) = (&self.ground.demo.project, &self.ground.files);
         let kept = self.ready.take().and_then(|own| own.back(state));
         let ready = kept.unwrap_or_else(|| {
             let mut window = state.open(demo, files);
@@ -598,6 +700,27 @@ fn unfold(window: &mut Window) {
             window.click_at(at, PointerButton::Primary, Modifiers::NONE);
         }
     }
+}
+
+/// Каким записать последнее из `shown`. `None` — на него сейчас не нажать: оно выключено или закрыто вопросом.
+fn place_of(state: &State, way: &[Step], shown: &[Control]) -> Option<Place> {
+    let (control, before) = shown.split_last()?;
+    // Сначала ответят на вопрос, а под ним всё то же окно: его обходят без вопроса.
+    if control.is_waiting || !control.is_enabled {
+        return None;
+    }
+    let is_other = |own: &Control| own.is_like(control) && own.about != control.about;
+    let is_second = !control.deeds.is_empty() && before.iter().any(is_other);
+    let is_row = way.last().is_some_and(Step::is_list);
+    let rank = match (is_row, is_second) {
+        (true, _) => Rank::Row,
+        (false, true) => Rank::Second,
+        (false, false) => Rank::First,
+    };
+    Some(Place {
+        kind: kind_of(state, way, control),
+        rank,
+    })
 }
 
 /// По чему управление узнают в разных состояниях окна.

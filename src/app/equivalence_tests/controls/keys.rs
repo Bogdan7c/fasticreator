@@ -1,15 +1,13 @@
 //! Клавиши: каждое сочетание нажимают в разных состояниях окна, пока оно не исполнит того, что обещает его действие.
 use super::{
-    again::each_hand,
-    around,
     found::Found,
-    hand::{Explorer, survive},
+    hand::{Explorer, Ground, survive},
     proof::{Before, Proof},
-    states::{self, State},
+    rounds,
+    states::State,
 };
 use crate::ui::editor_request::{SHORTCUTS, Shortcut};
 use egui::{Key, Modifiers};
-use operations::demo::Demo;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Mutex,
@@ -42,41 +40,40 @@ pub(super) fn chords() -> impl Iterator<Item = (&'static Shortcut, Modifiers, Ke
     })
 }
 
-/// Нажимает каждое сочетание в каждом состоянии, пока не исполнится обещанное.
-pub(super) fn press_every_chord(demo: &Demo, hands: usize) -> BTreeMap<String, Pressed> {
-    let files = around::files();
-    let found = Mutex::new(Found::default());
-    let pressed: Mutex<BTreeMap<String, Pressed>> = Mutex::default();
-    let states = states::all(demo, &files);
-    let left = Mutex::new(states.iter().enumerate());
-    each_hand(hands, || {
-        // Замок отпускают до нажатий: иначе работала бы одна рука.
-        let next = || left.lock().unwrap().next();
-        while let Some((number, state)) = next() {
-            survive(&found, &state.name, || {
-                let mut explorer = Explorer::new(demo, &files, &found);
+/// Нажимает каждое сочетание в каждом состоянии, пока не исполнится обещанное. Кругами: что исполнилось в прошлом круге, в следующем уже не нажимают.
+pub(super) fn press_every_chord(ground: &Ground, hands: usize) -> BTreeMap<String, Pressed> {
+    let mut pressed: BTreeMap<String, Pressed> = BTreeMap::new();
+    let states: Vec<_> = ground.states().iter().enumerate().collect();
+    for round in states.chunks(rounds::ROUND) {
+        let known = &pressed;
+        let done = rounds::in_turn(hands, round, |(number, state)| {
+            let fallen = Mutex::new(Found::default());
+            let mut done = Vec::new();
+            let is_whole = survive(&fallen, &state.name, || {
+                let mut explorer = Explorer::new(ground, &fallen);
                 for chord in chords() {
-                    let is_enough = {
-                        let mut pressed = pressed.lock().unwrap();
-                        let own = pressed.entry(told(&chord)).or_default();
-                        match chord.0.action.leads_to() {
-                            [] => number >= QUIET_STATES,
-                            _ => !own.proven.is_empty(),
-                        }
+                    let own = known.get(&told(&chord));
+                    let is_enough = match chord.0.action.leads_to() {
+                        [] => *number >= QUIET_STATES,
+                        _ => own.is_some_and(|own| !own.proven.is_empty()),
                     };
                     if !is_enough {
                         let proof = press(&mut explorer, state, &chord);
-                        let mut pressed = pressed.lock().unwrap();
-                        let own = pressed.entry(told(&chord)).or_default();
-                        own.take(&proof, chord.0.action.leads_to(), &state.name);
+                        done.push((chord, proof));
                     }
                 }
             });
+            assert!(is_whole, "обход упал: {}", state.name);
+            (&state.name, done)
+        });
+        for (state, done) in done {
+            for (chord, proof) in done {
+                let own = pressed.entry(told(&chord)).or_default();
+                own.take(&proof, chord.0.action.leads_to(), state);
+            }
         }
-    });
-    let found = found.into_inner().unwrap();
-    assert!(found.fallen.is_empty(), "{:?}", found.fallen);
-    pressed.into_inner().unwrap()
+    }
+    pressed
 }
 
 fn press(

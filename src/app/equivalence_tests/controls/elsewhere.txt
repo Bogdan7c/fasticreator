@@ -1,6 +1,7 @@
 cache.clear	app::settings_desk::tests::the_storage_page_shows_and_clears_what_is_on_disk
 cache.prepare	app::frames_desk::tests::by_hand_renders_the_range_that_was_asked_for
 chart.set	app::chart_tests::the_inspector_changes_the_chart
+clip.hold_in_place	app::title_actions::tests::a_left_aligned_title_grows_to_the_right
 clip.insert	app::library_drop_tests::a_drop_above_the_top_track_makes_a_new_one
 clip.move	app::track_drag_tests::dragging_between_tracks_keeps_following_the_pointer_and_one_undo
 clip.move_to_new_track	app::beside_tests::a_plate_dragged_below_the_titles_gets_its_own_track
@@ -38,7 +39,9 @@ particles.use_clip	app::particle_meeting_tests::a_particle_takes_the_picture_of_
 particles.use_media	app::particle_meeting_tests::a_particle_takes_the_picture_of_a_clip_or_a_file
 path.mark	app::path_tests::a_double_click_adds_a_point_and_changes_nothing
 path.pull	app::path_tests::whiskers_bend_the_line_and_part_with_alt
+path.set_point	app::path_tests::dragging_the_clip_at_new_moments_draws_a_path
 path.shift	app::path_tests::the_line_carries_the_whole_path
+physics.grip	app::shape_tests::rope::the_end_led_over_a_thing_holds_on_to_it
 physics.move	app::physics_desk::tests::what_stayed_behind_is_brought_by_a_button
 physics.set_matter_object	app::matter_tests::a_vessel_is_taken_at_once_and_a_crumbled_object_is_hidden
 physics.toggle_name	app::particle_meeting_tests::neighbours_are_picked_by_a_click_on_the_picture

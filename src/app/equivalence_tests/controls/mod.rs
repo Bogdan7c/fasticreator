@@ -11,6 +11,7 @@ mod hand;
 mod keys;
 mod listed;
 mod proof;
+mod rounds;
 mod rules;
 mod screen;
 mod states;
@@ -18,18 +19,22 @@ mod states;
 use super::{coverage::doing_names, intents};
 use crate::{app::reached, test_support::TempDir, ui::editor_request::SHORTCUTS};
 use found::Found;
+use hand::{Ground, Looked};
 use listed::Listed;
-use operations::demo::Demo;
 use serde_json::Value;
 use std::{collections::BTreeSet, process::Command, sync::LazyLock};
 
 /// Сколько окон ведут сразу. Это не настройка: проверка, которая нажимает на всё подряд, в одни руки шла бы четверть часа.
 const HANDS: usize = 6;
 
+static GROUND: LazyLock<Ground> = LazyLock::new(Ground::new);
+
+static LOOKED: LazyLock<Looked> = LazyLock::new(|| hand::look(&GROUND, HANDS));
+
 /// Обход один на все проверки.
 static FOUND: LazyLock<Found> = LazyLock::new(|| {
     let proven = by_intents().into_iter().chain(by_other_checks());
-    hand::press_everything(&Demo::new(), HANDS, proven.collect())
+    hand::press_everything(&GROUND, &LOOKED, HANDS, proven.collect())
 });
 
 /// Все имена, которые умеет назвать программа: те, что исполняет и ядро без окна, и те, что есть только с ним.
@@ -82,7 +87,7 @@ fn promised() -> BTreeSet<String> {
 
 #[test]
 fn every_state_of_the_window_opens() {
-    hand::open_everything(&Demo::new());
+    assert!(LOOKED.broken.is_empty(), "{:?}", LOOKED.broken);
 }
 
 #[test]

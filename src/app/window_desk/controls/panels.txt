@@ -36,7 +36,7 @@ clip.set_steadiness	inspector/video inspector/audio
 clip.set_voice_care	inspector/video inspector/audio
 clip.split	timeline
 clip.stand_beside	inspector/video
-clip.trim	timeline
+clip.trim	timeline inspector/video
 clip.trim_to	timeline
 clip.unlink	timeline
 color.match	viewer
@@ -59,9 +59,9 @@ effect.move	inspector/color
 effect.remove	inspector/color inspector/audio timeline
 effect.remove_shared	inspector/color
 effect.rename	inspector/color inspector/audio
-effect.replace	inspector/video inspector/color library/color library/effects inspector
+effect.replace	inspector/video inspector/color inspector/audio library/color library/effects inspector
 effect.set	inspector/color inspector/audio viewer
-effect.set_code	inspector/video inspector/color library/color library/effects inspector
+effect.set_code	inspector/video inspector/color inspector/audio library/color library/effects inspector
 effect.set_enabled	inspector/color inspector/audio
 effect.set_lut_input	inspector/color
 effect.share	inspector/color inspector/audio
@@ -108,7 +108,7 @@ key.move	timeline
 key.repeat	inspector/video timeline viewer
 key.set	inspector/video inspector/color inspector/audio timeline viewer
 key.set_easing	inspector/video timeline viewer
-knob.bake	inspector/video
+knob.bake	inspector/video inspector/color
 knob.lead	inspector/video inspector/color inspector/audio
 knob.record	inspector/video inspector/audio
 knob.stop	inspector/video inspector/audio timeline viewer
@@ -137,7 +137,7 @@ media.import	library/audio library/graphics library/media
 media.remove	library/media library/audio timeline
 media.set_color	inspector/color library/media
 media.source.relink	library/media
-models.fetch	inspector/video inspector/color library/captions settings/tracking
+models.fetch	inspector/video library/captions settings/tracking
 motion.add	inspector/video library/effects
 motion.change	inspector/video
 motion.remove	inspector/video inspector/audio
@@ -204,7 +204,7 @@ shape.become	inspector/video
 shape.reset	inspector/video
 shape.set	inspector/video timeline viewer
 shape.set_frame	viewer
-shelf.export	inspector/video inspector/color library/color library/effects inspector
+shelf.export	inspector/video inspector/color inspector/audio library/color library/effects inspector
 shelf.import	inspector/video
 shelf.put	inspector/video inspector/color inspector/audio library/color library/effects timeline viewer inspector
 shelf.remove	inspector/video library/graphics

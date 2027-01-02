@@ -1,4 +1,6 @@
 //! Фигуры глазами человека: рисование мышью, ручки в кадре, направляющие и инспектор.
+mod rope;
+
 use super::editing_tests::{PRIMARY, Window};
 use super::effect_list_tests::double_click;
 use super::mask_tests::drag;

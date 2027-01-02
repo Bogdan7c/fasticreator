@@ -4,11 +4,11 @@
 use super::{
     FOUND, HANDS, by_intents, by_other_checks, doing_names,
     found::{Kind, Pressed, Record, Unpressed, listed},
-    hand, keys,
+    hand::{self, Ground},
+    keys,
     listed::Listed,
 };
 use crate::app::window_desk;
-use operations::demo::Demo;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Сверяет найденное со списком исключений. `found` — что не так и где встретилось, `all` — всё, о ком этот список вообще говорит.
@@ -126,7 +126,7 @@ fn a_press_is_about_what_the_control_stands_on() {
 /// Тот же обход одной кнопки у двух дорожек: за секунды видно, что чужой адрес он ловит. Поломку сюда вносит `cargo xtask selftest`: целый обход ради неё шёл бы полчаса.
 #[test]
 fn the_same_button_of_another_track_takes_its_own() {
-    let found = hand::press_one(&Demo::new(), "клип «Лид»", "Lock / unlock track");
+    let found = hand::press_one(&Ground::new(), "клип «Лид»", "Lock / unlock track");
     let locks = found.pressed.iter();
     let locks = locks.filter(|own| own.control.deeds == ["track.set_locked"]);
     let locks: Vec<&Pressed> = locks.collect();
@@ -187,7 +187,7 @@ fn the_walk_falls_nowhere() {
 /// Каждое сочетание клавиш исполняет то, что обещает его действие, и ничего сверх.
 #[test]
 fn a_chord_does_what_its_action_names() {
-    let pressed = keys::press_every_chord(&Demo::new(), HANDS);
+    let pressed = keys::press_every_chord(&Ground::new(), HANDS);
     let excused = Listed::of(include_str!("keys.txt"));
     let (mut wrong, mut undeclared) = (BTreeMap::new(), Vec::new());
     for chord in keys::chords() {
@@ -206,8 +206,7 @@ fn a_chord_does_what_its_action_names() {
 }
 
 /// Таблица «в какой панели бывает управление» отвечает человеку и программе, где искать. Каждую строку подтверждает окно: новая панель без строки роняет проверку, и новое имя без
-/// строки — тоже. Не увидел обход только тех управлений, до которых рука доходит в других проверках, и тех, что открываются нажатием: зайдёт он в меню одной панели или другой,
-/// решает порядок рук.
+/// строки — тоже. Не увидел обход только тех управлений, до которых рука доходит в других проверках.
 #[test]
 fn the_panels_of_every_deed_are_known() {
     let told: BTreeMap<String, BTreeSet<String>> = window_desk::PANELS_OF_DEEDS
@@ -231,7 +230,8 @@ fn the_panels_of_every_deed_are_known() {
         let new: Vec<String> = new.map(|(panel, who)| format!("{panel} ({who})")).collect();
         let gone: Vec<&String> = told.iter().filter(|own| !seen.contains_key(*own)).collect();
         let is_right = match (told.is_empty(), seen.is_empty()) {
-            (false, false) => new.is_empty() && (gone.is_empty() || !FOUND.at_once.contains(&name)),
+            // Что появляется, пока идёт работа, обход видит не всегда.
+            (false, false) => new.is_empty() && (gone.is_empty() || elsewhere.contains(&name)),
             (false, true) => elsewhere.contains(&name),
             (true, false) => false,
             (true, true) => absent.has(&name),
