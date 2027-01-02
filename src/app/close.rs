@@ -79,13 +79,12 @@ impl EditorApp {
         }
     }
 
-    /// Через сколько заглянуть в [`Self::follow_closing`] снова. Вопрос решается и без ответа: доделалась работа, проект записала другая программа.
+    /// Через сколько заглянуть в [`Self::follow_closing`], даже если никто не позовёт. Срок здесь один: сколько ещё молчать о затянувшемся деле. Обо всём остальном цикл
+    /// событий будят: доделали работу, записали проект, за человека решила другая программа.
     pub(crate) fn looks_at_closing_in(&self, closing: Closing) -> Option<Duration> {
-        let pace = &self.config.background;
         match closing {
-            Closing::NotAsked | Closing::Done => None,
-            Closing::Underway => Some(pace.poll_interval),
-            Closing::PersonDecides => Some(pace.question_check_interval),
+            Closing::Underway => self.stays_silent_for(),
+            Closing::NotAsked | Closing::PersonDecides | Closing::Done => None,
         }
     }
 

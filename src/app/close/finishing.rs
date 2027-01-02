@@ -64,8 +64,15 @@ impl EditorApp {
 
     /// Спрашивают ли о них уже. До этого окно молча ждёт.
     pub(super) fn asks_about_works(&self) -> bool {
-        let appears_after = self.config.layout.works.appears_after;
-        matches!(&self.close, CloseState::FinishesWorks(own) if own.stays_silent_for(appears_after).is_none())
+        matches!(self.close, CloseState::FinishesWorks(_)) && self.stays_silent_for().is_none()
+    }
+
+    /// Сколько ещё молчать о том, чего ждут. `None` — говорить пора или не о чем.
+    pub(super) fn stays_silent_for(&self) -> Option<Duration> {
+        let CloseState::FinishesWorks(own) = &self.close else {
+            return None;
+        };
+        own.stays_silent_for(self.config.layout.works.appears_after)
     }
 
     /// Кончилось ли всё, чего ждали. Тогда с проектом расстаются как обычно: о правке, которую внесла работа, спросят или запишут её сами.
@@ -101,11 +108,10 @@ impl EditorApp {
     }
 
     pub(in crate::app) fn show_works_close_question(&mut self, ui: &mut egui::Ui) {
-        let CloseState::FinishesWorks(finishing) = &self.close else {
+        if !matches!(self.close, CloseState::FinishesWorks(_)) {
             return;
-        };
-        let appears_after = self.config.layout.works.appears_after;
-        if let Some(left) = finishing.stays_silent_for(appears_after) {
+        }
+        if let Some(left) = self.stays_silent_for() {
             confirm::hold_input(ui);
             ui.ctx().request_repaint_after(left);
             return;

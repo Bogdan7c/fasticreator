@@ -38,6 +38,7 @@ use std::{
 
 mod certain;
 mod copies;
+mod free;
 mod late;
 mod lines;
 mod meanwhile;

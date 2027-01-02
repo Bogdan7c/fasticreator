@@ -445,13 +445,10 @@ impl Default for UiCopy {
     }
 }
 
-/// До общего producer wake (S27) незавершённая фоновая работа получает
-/// bounded следующий кадр. Интервал не является таймером playback или timeout.
+/// Сроки того, что делают рядом с окном. Срока, через который окно смотрело бы, не кончилось ли дело, здесь нет и быть не должно: о конце ему говорит тот, кто
+/// делал.
 #[derive(Debug, Clone)]
 pub struct BackgroundProgressConfig {
-    pub poll_interval: std::time::Duration,
-    /// Как часто смотреть, не решился ли сам собой вопрос, с которым закрывают окно. Ответ человека виден сразу, а этот срок — для свёрнутого окна.
-    pub question_check_interval: std::time::Duration,
     /// Как часто обновлять открытую страницу «Diagnostics».
     pub diagnostics_interval: std::time::Duration,
     /// Сколько плеер должен простоять на кадре, прежде чем на нём ищут поверхности.
@@ -478,8 +475,6 @@ pub struct BackgroundProgressConfig {
 impl Default for BackgroundProgressConfig {
     fn default() -> Self {
         Self {
-            poll_interval: std::time::Duration::from_millis(16),
-            question_check_interval: std::time::Duration::from_millis(250),
             diagnostics_interval: std::time::Duration::from_millis(500),
             surface_settle: std::time::Duration::from_millis(250),
             quiet_check_interval: std::time::Duration::from_secs(10),

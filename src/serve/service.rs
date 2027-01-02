@@ -505,7 +505,8 @@ fn tell(told: Told) {
         | Told::PutAside { .. }
         | Told::AllInFile(_)
         | Told::NotNext(_)
-        | Told::StillWriting => return,
+        | Told::StillWriting
+        | Told::IsFree => return,
     };
     say(format_args!("The project was not saved: {}", words(&why)));
 }
