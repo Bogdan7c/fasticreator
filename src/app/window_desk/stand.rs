@@ -53,7 +53,9 @@ impl EditorApp {
             let above = egui::Area::new("stand_above".into()).order(egui::Order::Foreground);
             above.fixed_pos(drawn.plate.min).show(context, |ui| {
                 let (_, place) = ui.allocate_space(drawn.plate.size());
-                ui.painter().rect_filled(place, 0.0, egui::Color32::BLACK);
+                // Цвет любой, лишь бы сплошной: заливкой панелей из палитры имя закрыто целиком.
+                let solid = ui.visuals().panel_fill;
+                ui.painter().rect_filled(place, 0.0, solid);
             });
         }
         let sign = self.unseen_sign(context);
