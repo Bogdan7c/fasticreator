@@ -152,8 +152,8 @@ fn every_visible_card_gets_its_turn_without_a_hand() {
     }
     let mut app = EditorApp::for_tests_with_project(AppConfig::default(), project);
     app.media = MediaService::new(Box::new(NoThumbnails));
+    // Первый же кадр: следующие могли бы прийти и сами, и очередь до карточек дошла бы случайно.
     let mut window = Sleeper::with(app);
-    window.falls_asleep();
     let app = &window.app;
     let cards: Vec<_> = app.visible_library_media.iter().collect();
     assert!(
@@ -164,4 +164,5 @@ fn every_visible_card_gets_its_turn_without_a_hand() {
     for card in cards {
         assert!(app.library_media.is_unavailable(*card), "{card:?} ждёт");
     }
+    window.falls_asleep();
 }
