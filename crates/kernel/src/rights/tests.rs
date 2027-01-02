@@ -327,7 +327,8 @@ fn folders_of(lines: &[(Decision, &str)]) -> Rights {
         right: Right::WriteFiles,
         decision: *decision,
         scope: Scope {
-            folders: vec![(*folder).to_owned()],
+            // Несколько папок одной строки пишут через запятую.
+            folders: folder.split(',').map(ToOwned::to_owned).collect(),
             ..Scope::default()
         },
     });
@@ -381,18 +382,23 @@ fn a_folder_is_open_when_some_file_in_it_is() {
     use Decision::{Allow, Ask, Deny};
     let folders = ["/a", "/a/x", "/b", "/c"];
     let files = ["/a/f", "/a/x/f", "/a/y/f", "/b/f", "/c/f"];
-    let lists: [&[(Decision, &str)]; 9] = [
-        &[],
-        &[(Allow, "/a/x")],
-        &[(Ask, "/b")],
-        &[(Deny, "/a"), (Allow, "/b")],
-        &[(Deny, "/a/x"), (Allow, "/a")],
-        &[(Deny, "/a"), (Allow, "/a/x")],
-        &[(Ask, "/a"), (Allow, "/c")],
-        &[(Ask, "/locked"), (Allow, "/b")],
-        &[(Deny, "/locked"), (Allow, "/b")],
-    ];
-    for lines in lists {
+    // Все списки из одной и из двух строк, в том числе с двумя папками в строке: запрет может закрыть половину строки ниже.
+    let places = ["/a", "/a/x", "/b", "/locked"];
+    let mut folder_sets: Vec<String> = places.iter().map(ToString::to_string).collect();
+    for (at, one) in places.iter().enumerate() {
+        let rest = places.iter().skip(at + 1);
+        folder_sets.extend(rest.map(|other| format!("{one},{other}")));
+    }
+    let lines: Vec<(Decision, &str)> = [Allow, Ask, Deny]
+        .into_iter()
+        .flat_map(|decision| folder_sets.iter().map(move |set| (decision, set.as_str())))
+        .collect();
+    let mut lists: Vec<Vec<(Decision, &str)>> = vec![Vec::new()];
+    for first in &lines {
+        lists.push(vec![*first]);
+        lists.extend(lines.iter().map(|second| vec![*first, *second]));
+    }
+    for lines in &lists {
         let rights = folders_of(lines);
         let personal = Personal::default();
         let effective = Effective {

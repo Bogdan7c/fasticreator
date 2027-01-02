@@ -3,7 +3,7 @@
 //! Здесь только то, что записывает владелец. Что из этого выходит программе, складывает ядро ([`Charter`]): второй раз это
 //! нигде не считают.
 use super::connectors::Connector;
-use kernel::{Charter, DiskFiles, RealPath};
+use kernel::{Charter, DiskFiles, RealPath, Rights};
 use protocol::{Decision, Grant, Right, Scope};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, path::Path};
@@ -59,6 +59,28 @@ pub fn charter(connector: &Connector, roles: &[Role]) -> Charter {
         until: connector.until,
         folders: Some(connector.folders.clone()),
     }
+}
+
+/// Читает права по записанному: папки смотрят на диске здесь, до замка ядра. Записанное не меняют — ядру отдают то из него,
+/// что действует ([`acting`]).
+pub fn read_rights(charter: Charter) -> Rights {
+    Rights::read_charter(&DiskFiles, acting(charter))
+}
+
+/// У своего разрешения и вопроса о файлах действуют только папки, видные в списке программы. Непрочитанная папка вне списка
+/// (строка «спрашивать» помнит и убранную) не должна закрывать остальное. Не осталось у права ни одной действующей строки —
+/// ядро получает «нет», и роль за неё не заговорит. Пустой список ядро понимает само: открывать негде.
+fn acting(mut charter: Charter) -> Charter {
+    let Some(shown) = charter.folders.clone().filter(|shown| !shown.is_empty()) else {
+        return charter;
+    };
+    let gone = keep_seen(&mut charter.own, &shown, Kept::AllPlaced);
+    for right in gone {
+        if !charter.own.iter().any(|own| own.right == right) {
+            charter.own.push(off(right));
+        }
+    }
+    charter
 }
 
 /// Свои выдачи коннектора в его сроке, без роли: по ним узнают ступень и папки, которые выбрал человек.
@@ -120,12 +142,12 @@ fn allowing(grants: &[Grant]) -> impl Iterator<Item = &Grant> {
         .filter(|grant| grant.decision != Decision::Deny)
 }
 
-/// Меняет папки программы: добавленную получают все свои разрешения на файлы, убранную теряют все, а разные списки у чтения и
-/// записи так и остаются разными. Разрешения, которому больше негде действовать, не остаётся: пустой список открыл бы весь диск.
+/// Меняет папки программы. Правка называет только добавленные и убранные, и строки меняются лишь о них: добавленную дописывают
+/// в свои разрешения и вопросы, называющие папки, а разные списки у чтения и записи так и остаются разными.
 ///
-/// Сужение никогда не расширяет. У программы с ролью за исчезнувшим своим разрешением встало бы слово роли — в папках, где сама
-/// программа этого права не имела. Поэтому на его месте остаётся запрет. Такие строки запоминают: новая папка возвращает их, и
-/// только в неё.
+/// Убранную вычёркивают из разрешений без вопроса: оставшись в строке, она ожила бы молча, когда список расширят другой дорогой.
+/// Вопрос и запрет её помнят — они только сужают; вне списка они не действуют ([`acting`]). Разрешение, которому больше негде
+/// действовать, не остаётся: пустой список открыл бы весь диск.
 pub fn move_to(connector: &mut Connector, folders: Vec<String>) {
     let added: Vec<String> = folders
         .iter()
@@ -137,8 +159,10 @@ pub fn move_to(connector: &mut Connector, folders: Vec<String>) {
         if !is_placed(grant) {
             return true;
         }
+        if grant.decision == Decision::Allow {
+            grant.scope.folders = seen_part(&grant.scope.folders, &folders);
+        }
         let own = &mut grant.scope.folders;
-        own.retain(|folder| folders.contains(folder));
         for folder in &added {
             if !own.contains(folder) {
                 own.push(folder.clone());
@@ -146,40 +170,78 @@ pub fn move_to(connector: &mut Connector, folders: Vec<String>) {
         }
         let is_left = !own.is_empty();
         if !is_left {
-            emptied.push(grant.clone());
+            emptied.push(grant.right);
         }
         is_left
     });
-    remember_lost(connector, emptied);
-    give_back(connector, &added);
+    switch_off_gone(connector, emptied);
     connector.folders = folders;
 }
 
-/// Разрешение на файлы, называющее свои папки.
+/// Разрешение или вопрос о файлах, называющие свои папки.
 fn is_placed(grant: &Grant) -> bool {
     grant.decision != Decision::Deny
         && needs_folders(grant.right)
         && !grant.scope.folders.is_empty()
 }
 
-/// Прочитанное из файла: своё разрешение на файлы действует только внутри папок программы, а папки вне их человек на карточке не видит. Их убирают при чтении: иначе следующая правка прав
-/// списала бы список папок с выдач и открыла их. Что после этого осталось без единой папки, выключают насовсем: это не уборка папки человеком, и возвращать с новой папкой нечего.
-pub fn drop_unseen_folders(connector: &mut Connector) {
-    let shown = &connector.folders;
-    let mut emptied = Vec::new();
-    connector.grants.retain_mut(|grant| {
-        if !is_placed(grant) {
+/// У каких строк оставляют только видное в списке.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kept {
+    /// У разрешений и вопросов: так их видит ядро.
+    AllPlaced,
+    /// Только у разрешений без вопроса: так их хранит запись.
+    Allowed,
+}
+
+/// Оставляет у строк только то, что видно в списке, и убирает те, где не осталось ничего. Отвечает, о каких правах они были.
+fn keep_seen(grants: &mut Vec<Grant>, shown: &[String], kept: Kept) -> Vec<Right> {
+    let mut gone = Vec::new();
+    grants.retain_mut(|grant| {
+        let is_kept_whole = kept == Kept::Allowed && grant.decision != Decision::Allow;
+        if !is_placed(grant) || is_kept_whole {
             return true;
         }
         let seen = seen_part(&grant.scope.folders, shown);
         if seen.is_empty() {
-            emptied.push(grant.clone());
+            gone.push(grant.right);
             return false;
         }
         grant.scope.folders = seen;
         true
     });
-    switch_off_gone(connector, &emptied);
+    gone
+}
+
+/// Прочитанное из файла: своё разрешение без вопроса действует только внутри папок программы, а папки вне их человек на карточке
+/// не видит. Их убирают из строки при чтении: иначе расширенный потом список открыл бы их.
+pub fn drop_unseen_folders(connector: &mut Connector) {
+    let shown = connector.folders.clone();
+    let gone = keep_seen(&mut connector.grants, &shown, Kept::Allowed);
+    switch_off_gone(connector, gone);
+}
+
+/// Прежняя память о выключенном уборкой папки ([`Connector::lost_with_folder`]). Возвращают в строки только вопросы — они сужают;
+/// разрешения забывают. Вопрос с папкой из списка не возвращают: он открыл бы то, что сейчас закрыто.
+pub fn remember_in_rows(connector: &mut Connector) {
+    let lost = std::mem::take(&mut connector.lost_with_folder);
+    let is_silent = |right| {
+        let mut own = connector.grants.iter().filter(|own| own.right == right);
+        own.all(|own| *own == off(right))
+    };
+    let back: Vec<Grant> = lost
+        .into_iter()
+        .filter(|grant| {
+            grant.decision == Decision::Ask
+                && is_placed(grant)
+                && seen_part(&grant.scope.folders, &connector.folders).is_empty()
+                && is_silent(grant.right)
+        })
+        .collect();
+    connector
+        .grants
+        .retain(|own| !back.iter().any(|grant| grant.right == own.right));
+    connector.grants.extend(back);
 }
 
 /// Общее у двух списков папок, как его складывает ядро: из вложенных одна в другую остаётся внутренняя.
@@ -221,49 +283,14 @@ fn off(right: Right) -> Grant {
     }
 }
 
-/// Запоминает ответы о правах, от которых после удаления папки не осталось ни одной строки. Осталась другая своя строка об
-/// этом праве — право решает она, и возвращать нечего.
-fn remember_lost(connector: &mut Connector, emptied: Vec<Grant>) {
-    let gone = switch_off_gone(connector, &emptied);
-    connector
-        .lost_with_folder
-        .retain(|lost| !gone.contains(&lost.right));
-    let lost = emptied.into_iter();
-    connector
-        .lost_with_folder
-        .extend(lost.filter(|grant| gone.contains(&grant.right)));
-}
-
 /// Права, о которых своих строк не осталось. У программы с ролью на их место встаёт запрет: иначе заговорила бы роль — там, где у самой программы права не было.
-fn switch_off_gone(connector: &mut Connector, emptied: &[Grant]) -> BTreeSet<Right> {
+fn switch_off_gone(connector: &mut Connector, emptied: Vec<Right>) {
     let gone: BTreeSet<Right> = emptied
-        .iter()
-        .map(|grant| grant.right)
+        .into_iter()
         .filter(|right| !connector.grants.iter().any(|own| own.right == *right))
         .collect();
     if connector.role.is_some() {
-        connector.grants.extend(gone.iter().copied().map(off));
-    }
-    gone
-}
-
-/// Человек добавил папку: то, что выключило удаление последней, возвращается с прежним ответом и пределами, но только в
-/// добавленное. Сказанное о праве после удаления сильнее памяти: где стоит уже не тот запрет, ничего не возвращают.
-fn give_back(connector: &mut Connector, added: &[String]) {
-    if added.is_empty() {
-        return;
-    }
-    let mut lost = std::mem::take(&mut connector.lost_with_folder);
-    lost.retain(|lost| {
-        let mut own = connector.grants.iter();
-        own.all(|own| own.right != lost.right || *own == off(lost.right))
-    });
-    connector
-        .grants
-        .retain(|own| !lost.iter().any(|back| back.right == own.right));
-    for mut grant in lost {
-        grant.scope.folders = added.to_vec();
-        connector.grants.push(grant);
+        connector.grants.extend(gone.into_iter().map(off));
     }
 }
 
@@ -295,6 +322,21 @@ pub fn choose(
         if grants.iter().any(allows) {
             for grant in grants.iter_mut().filter(|grant| allows(grant)) {
                 grant.decision = decision;
+                // «Да» не достаётся убранной папке, которую строка помнила вопросом.
+                if decision == Decision::Allow
+                    && let Places::Folders(shown) = places
+                    && is_placed(grant)
+                {
+                    let seen = seen_part(&grant.scope.folders, shown);
+                    grant.scope.folders = match seen.is_empty() {
+                        true => shown.to_vec(),
+                        false => seen,
+                    };
+                    // Пустой список открыл бы весь диск: список правки тогда не записывают.
+                    if grant.scope.folders.is_empty() {
+                        return false;
+                    }
+                }
             }
             return true;
         }

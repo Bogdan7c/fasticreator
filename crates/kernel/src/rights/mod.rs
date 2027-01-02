@@ -132,6 +132,24 @@ impl Rights {
         Right::ALL.iter().map(of_right).collect()
     }
 
+    /// Что ядро ответило бы о праве в этом месте: без решений об отдельных подключениях и без счёта отданного.
+    pub fn decision_at(
+        &self,
+        right: Right,
+        path: Option<&RealPath>,
+        unix_seconds: u64,
+    ) -> Decision {
+        let need = match path {
+            Some(path) => Need::new(right).at(path.clone()),
+            None => Need::new(right),
+        };
+        let personal = Personal::default();
+        let verdict = self
+            .plain(&personal)
+            .judge(&need, unix_seconds, &Spending::default());
+        verdict.decision
+    }
+
     fn plain<'a>(&'a self, personal: &'a Personal) -> Effective<'a> {
         Effective {
             rights: self,

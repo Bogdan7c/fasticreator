@@ -11,6 +11,9 @@
 //! `metadata`), в `src/app` и в `src/ui`. А поход через чужой крейт виден по типу, у которого каждый вопрос — это диск ([`DISK_TYPES`]): таких у столов
 //! окна нет вовсе, им достаётся память о том же, например `KnownModels`.
 //!
+//! Кадр ходит и не только по `src/app` и `src/ui`: снимки, которые окно строит, пока открыта страница, собирают в `session` ([`FRAME_VIEWS`]). Там диска нет так же: пути читают
+//! вместе с правами, а снимок берёт готовое. Чужих функций, которые читают диск внутри себя, это правило не видит.
+//!
 //! А сама служба ходит на диск только через `Tools`: у `Craft::make` они есть, у `Craft::order` — нет, и заказчик не ждёт того, что должен делать
 //! поток работ. Поэтому `fs`, `File` и `canonicalize` не пишут ни в службах, ни в образце. Файлы, где живут сами инструменты, названы здесь.
 //!
@@ -67,7 +70,15 @@ const LOOKS: &[&str] = &[
     "try_exists",
 ];
 /// Типы, у которых любой вопрос — поход на диск. В окне им места нет: диском занята служба, а окно спрашивает то, что она запомнила.
-const DISK_TYPES: &[&str] = &["ModelLibrary", "ModelShelf", "StoredModels", "FileStamp"];
+const DISK_TYPES: &[&str] = &[
+    "DiskFiles",
+    "ModelLibrary",
+    "ModelShelf",
+    "StoredModels",
+    "FileStamp",
+];
+/// Что вне окна строит снимки для его кадра.
+const FRAME_VIEWS: &[&str] = &["src/session/door/view.rs"];
 /// Где окну собирают его исполнителей и отдают их службам.
 const ASSEMBLY: &[&str] = &["src/app/services.rs", "src/app/mod.rs"];
 /// Инструменты служб: здесь диску и место.
@@ -133,7 +144,7 @@ pub fn check(code: &[SourceFile], document: &[SourceFile], findings: &mut Vec<Fi
             if !ASSEMBLY.contains(&file.path.as_str()) {
                 scan_for_names(&file.trees, &[DISK_TYPES], &mut found);
             }
-        } else if file.path.starts_with(PANELS) {
+        } else if file.path.starts_with(PANELS) || FRAME_VIEWS.contains(&file.path.as_str()) {
             scan_for_names(&file.trees, &[LOOKS, DISK_TYPES], &mut found);
         } else if WORKS.iter().any(|own| file.path.starts_with(own)) {
             if !TOOLS.contains(&file.path.as_str()) {
