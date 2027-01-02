@@ -220,11 +220,15 @@ impl WindowController {
 
     /// Останавливает работу. Кончилась сама — останавливать нечего.
     pub fn stop_work(&self, work: &Ticket) {
+        #[cfg(test)]
+        self.note_stop();
         work.give_up(&self.session, self.link);
     }
 
     /// То же для работы, которую заказало не окно или заказало давно: её знают по номеру. Кончилась раньше — останавливать нечего.
     pub fn cancel_job(&self, job: JobId) {
+        #[cfg(test)]
+        self.note_stop();
         let Err(refusal) = self.session.cancel_job(self.link, job) else {
             return;
         };
@@ -324,6 +328,18 @@ impl WindowController {
     #[cfg(test)]
     pub fn asked_after(&self, times: u64) -> Vec<String> {
         self.wanted.asked_after(times)
+    }
+
+    /// Окно попросило что-то остановить, помимо [`Self::stop_work`] и [`Self::cancel_job`].
+    #[cfg(test)]
+    pub fn note_stop(&self) {
+        self.stops.set(self.stops.get() + 1);
+    }
+
+    /// Сколько раз окно просило что-нибудь остановить.
+    #[cfg(test)]
+    pub fn stops_asked(&self) -> u64 {
+        self.stops.get()
     }
 
     /// Сколько раз окно о чём-нибудь просило.

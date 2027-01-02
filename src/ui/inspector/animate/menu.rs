@@ -4,7 +4,6 @@ use super::{MotionRows, audition, physics, tile_art};
 use crate::widgets::deed::{self, LeadsTo as _};
 use crate::{
     config::AppConfig,
-    editor::EditorCommand,
     library::DEFAULT_TRANSITION_DURATION,
     model::{
         creative::EffectKind,
@@ -15,12 +14,15 @@ use crate::{
             MovePreset, Subject, TextUnit, TravelPreset,
         },
         physics::{LinkKind, PhysicsRole},
-        project::{Clip, MotionEdit},
+        project::Clip,
         time::{TICKS_PER_SECOND, Time},
     },
     state::effect_tile::TileKey,
     theme::shape::CONTROL_RADIUS,
-    ui::{inspector::live_preview::LivePreview, left_library::paint_effect},
+    ui::{
+        inspector::{SpreadRequest, live_preview::LivePreview},
+        left_library::paint_effect,
+    },
     widgets::segmented::segmented,
 };
 use effect_catalog::Effect;
@@ -362,6 +364,18 @@ fn tile(ui: &mut Ui, rows: &mut MotionRows<'_, '_>, subject: Subject, offer: &Of
     }
 }
 
+/// Что на какой из выделенных клипов кладёт плитка.
+fn wanted(
+    rows: &MotionRows<'_, '_>,
+    offer: &Offer,
+    usual: Option<Time>,
+) -> Vec<(ClipId, MotionKind)> {
+    let clips = rows.selection.clips();
+    clips
+        .filter_map(|clip| Some((clip.id(), offer.kind(clip.motion_subject()?, usual))))
+        .collect()
+}
+
 /// Сколько секунд мышь стоит на этой плитке.
 fn watched_for(ui: &Ui, tile: Id) -> f64 {
     let id = Id::new("animate-watched-tile");
@@ -375,15 +389,7 @@ fn watched_for(ui: &Ui, tile: Id) -> f64 {
 
 /// Ставит движение на каждый клип и открывает его ручки.
 fn add(ui: &Ui, rows: &mut MotionRows<'_, '_>, offer: &Offer, usual: Option<Time>) {
-    let commands = rows.selection.clips().filter_map(|clip| {
-        let kind = offer.kind(clip.motion_subject()?, usual);
-        Some(EditorCommand::EditClipMotion {
-            clip: clip.id(),
-            edit: MotionEdit::Add(kind),
-        })
-    });
-    let commands = commands.collect();
-    rows.edits.commands.push(EditorCommand::Group(commands));
+    rows.edits.spread = Some(SpreadRequest::Motion(wanted(rows, offer, usual)));
     let known = rows.common().map(|motions| {
         let all = motions.as_slice().iter();
         // Новый переход встаёт на место прежнего у того же края, и список не растёт.
@@ -410,7 +416,16 @@ fn preview(
     usual: Option<Time>,
     seconds: f64,
 ) -> LivePreview {
+    // Показывают то, что случится: на клипах, которым движение не достанется, его нет и под мышью.
+    let wanted = wanted(rows, offer, usual);
+    let clips: Vec<_> = wanted.iter().map(|(clip, _)| *clip).collect();
+    let document = rows.selection.document();
+    let receivers = document.motion_receivers(&clips, &wanted, &[]);
+    let is_several = receivers.is_several();
     let part = |clip: &Clip| -> Option<(ClipId, MotionKind, Time)> {
+        if is_several && !receivers.clips.contains(&clip.id()) {
+            return None;
+        }
         let kind = offer.kind(clip.motion_subject()?, usual);
         let moment = audition::moment(&kind, seconds, clip.duration());
         let now = clip.local_time(rows.selection.playhead());

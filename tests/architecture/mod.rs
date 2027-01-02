@@ -12,19 +12,24 @@
 //! - `crate` — направление зависимостей крейтов по `cargo metadata` ([`crates`]);
 //! - `window` — у каждого состояния окна из инвентаря есть просьба чужой программы или причина, почему её нет ([`window`]);
 //! - `frame` — каждый шаг кадра окна назван в `docs/core/pump.md` вместе с причиной ([`frame`]);
+//! - `channel` — конец канала не сходит за тишину ([`channels`]);
+//! - `irreversible` — каждое место, где файл заменяют или удаляют, названо вместе с проверкой, которая его стережёт ([`irreversible`]);
 //! - `homes` — программа, которую проверка запускает отдельно, живёт в папках проверки ([`homes`]);
 //! - `ignored` — список выключенных тестов совпадает с `tests/ignored.txt` ([`ignored`]);
 //! - `leftover` — в коде не осталось временных строк отладки ([`leftovers`]);
 //! - `mandatory` — обязательные шаги проверки, задания CI и тесты-сторожа на месте ([`mandatory`]).
 //!
 //! Первые пять правил работают храповиком: нынешние нарушения лежат в `exceptions.txt`, и список
-//! может только уменьшаться.
+//! может только уменьшаться. У `channel` и `irreversible` свой список, `lawful.txt`: это не долги, а хозяева таких мест, и новый
+//! виден сразу.
 
 pub mod bypass;
+mod channels;
 pub mod crates;
 pub mod frame;
 mod homes;
 pub mod ignored;
+mod irreversible;
 pub mod layers;
 mod leftovers;
 pub mod lexer;
@@ -85,6 +90,10 @@ pub fn check(root: &Path, lockfile: Lockfile) -> Result<Report> {
     // Владельцы записи живут и в документе, и в программе, а обойти их может и движок: методы и обходы ищутся везде.
     let everything = [program, engine, document].concat();
     bypass::check(&everything, &mut findings, &mut problems);
+    // Упавший поток и потерянный файл бывают в любом крейте.
+    let everything = [everything, source::load_the_rest(&workspace)?].concat();
+    channels::check(&everything, &mut findings);
+    irreversible::check(&everything, &mut findings);
     workspace.check(&mut findings, &mut problems);
     window::check(root, &mut problems)?;
     ratchet::compare(root, &findings, &mut problems)?;

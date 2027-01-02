@@ -56,7 +56,7 @@ fn waits_unseen(app: &mut EditorApp, wanted: Closing) {
 }
 
 fn sound_in(folder: &TempDir) -> PathBuf {
-    restore(&leave_unfinished(&folder.file("sounds"), 1)).unwrap()
+    restore(&leave_unfinished(&folder.file("sounds"), 1), &|_| false).unwrap()
 }
 
 fn sounds(document: &Project) -> usize {

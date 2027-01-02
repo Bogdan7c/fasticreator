@@ -90,6 +90,7 @@ fn show_changes(app: &mut EditorApp, ui: &mut Ui, place: Rect) {
 /// Документ и окно меняются только здесь: сам инспектор их лишь читает.
 fn follow(app: &mut EditorApp, outcome: InspectorOutcome, context: &egui::Context) {
     if !outcome.actions.is_empty()
+        || outcome.spread.is_some()
         || outcome.mask.is_some()
         || outcome.title.is_some()
         || outcome.pins.is_some()
@@ -104,6 +105,9 @@ fn follow(app: &mut EditorApp, outcome: InspectorOutcome, context: &egui::Contex
         app.state.recording.take_knob();
     }
     app.apply_actions(outcome.actions);
+    if let Some(request) = outcome.spread {
+        app.follow_spread(request);
+    }
     if let Some(notice) = outcome.notice {
         app.state.notify(notice);
     }

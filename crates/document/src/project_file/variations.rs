@@ -27,6 +27,10 @@ use std::{
     sync::Arc,
 };
 
+/// Чем два документа отличаются.
+mod changed;
+pub use changed::{Changed, How, changed};
+
 /// Документ, записанный как в файл проекта. Читают его каждый раз заново: копии одного документа делят счётчики, и правка первой меняла бы номера у второй.
 #[derive(Debug, Clone)]
 pub struct Variation {
@@ -77,9 +81,7 @@ pub struct Variations {
 
 /// Ошибка — документ, который не записать или не прочесть.
 pub fn variations(document: &Project) -> Result<Variations, String> {
-    let record = encode(ProjectRecord::excerpt(document));
-    let record = record.map_err(|error| format!("{error:?}"))?;
-    let record = serde_json::from_slice::<Value>(&record).map_err(|error| error.to_string())?;
+    let record = encoded(document)?;
     let before = read(&record)?;
     let paths = before.media_sources().iter();
     let paths = paths.filter_map(|own| Some((own.id(), own.asset_path()?.to_owned())));
@@ -151,6 +153,34 @@ pub fn variations(document: &Project) -> Result<Variations, String> {
         // Нет у одного клипа, но есть у другого — значит, есть.
         absent: &absent - &present,
     })
+}
+
+/// Запись документа, какой она ляжет в файл.
+fn encoded(document: &Project) -> Result<Value, String> {
+    let record = encode(ProjectRecord::excerpt(document));
+    let record = record.map_err(|error| format!("{error:?}"))?;
+    serde_json::from_slice(&record).map_err(|error| error.to_string())
+}
+
+/// Тот же документ, а его файлы лежат в других местах: слева прежний путь, справа новый. Так проверка меняет и убирает файлы, не трогая общих.
+pub fn relocated(document: &Project, moved: &BTreeMap<String, String>) -> Result<Project, String> {
+    let mut record = encoded(document)?;
+    relocate(&mut record, moved);
+    read(&record)
+}
+
+/// То же в любой записи: во входе просьбы пути лежат так же, строками.
+pub fn relocate(record: &mut Value, moved: &BTreeMap<String, String>) {
+    match record {
+        Value::String(text) => {
+            if let Some(there) = moved.get(text) {
+                text.clone_from(there);
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(|item| relocate(item, moved)),
+        Value::Object(fields) => fields.values_mut().for_each(|item| relocate(item, moved)),
+        _ => {}
+    }
 }
 
 /// Имя поля без номеров: `/project/tracks/0/clips/2/masks` — это `tracks/clips/masks`.

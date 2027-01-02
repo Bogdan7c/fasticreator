@@ -441,6 +441,12 @@ impl Host {
             .within(|inside, _| inside.hub.rulings(connector, rights))
     }
 
+    /// Открыта ли каждая из папок коннектора хоть для чтения или записи. Пути уже прочитаны: под замком ядра диск не трогают.
+    pub fn open_folders(&self, rights: Rights, folders: &[RealPath]) -> Vec<bool> {
+        self.0
+            .within(|inside, _| inside.hub.open_folders(rights, folders))
+    }
+
     /// Права коннектора с этого мига. То, что держалось на отобранном, обрывается сразу.
     pub fn set_rights(&self, connector: &ConnectorId, rights: Rights) {
         self.0.within(|inside, now| {

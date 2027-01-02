@@ -76,7 +76,7 @@ impl SeenFile {
                 self.stamp = Some(stamp);
                 self.was_away = false;
             }
-            Standing::Gone | Standing::NotAFile => self.was_away = true,
+            Standing::Gone | Standing::NotAFile | Standing::Unanswered => self.was_away = true,
         }
     }
 }

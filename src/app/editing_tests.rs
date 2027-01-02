@@ -49,6 +49,8 @@ pub(super) struct Window {
     waits: Waits,
     /// Стережёт кадры после нажатия, пока окно сворачивают.
     after_press: AfterPress,
+    /// После нажатия свёрнутому окну кадров не давали: следующее действие человека сперва их нарисует.
+    owes_frames: bool,
 }
 
 /// Сколько всё должно простоять, чтобы считать это концом: служба берётся за своё не в тот же миг, когда её позвали.
@@ -61,6 +63,7 @@ impl Window {
             harness,
             waits,
             after_press,
+            owes_frames: false,
         }
     }
 
@@ -199,8 +202,38 @@ impl Window {
     }
 
     pub(super) fn settle(&mut self) {
+        self.owes_frames = false;
         for _ in 0..3 {
             self.harness.step();
+        }
+    }
+
+    /// Отдаёт окну сложенные в очередь щелчок или клавишу. У окна, которое сворачивают, это один шаг: кадр с отпусканием последний.
+    pub(super) fn deliver(&mut self) {
+        if matches!(self.waits, Waits::Minimized(_)) {
+            self.harness.step();
+        }
+        self.after_press();
+    }
+
+    /// Кадры вслед за нажатием. У окна, которое сворачивают, их нет: нажатие могло быть последним. Нарисуют их, только когда человеку понадобится увидеть, что открылось, — перед следующим действием
+    /// ([`Self::catch_up`]).
+    fn after_press(&mut self) {
+        self.after_release(Self::settle);
+    }
+
+    /// То же для помощника, которому после нажатия нужно больше кадров, чем обычно: сколько, говорит `draw`.
+    pub(super) fn after_release(&mut self, draw: fn(&mut Self)) {
+        match self.waits {
+            Waits::Drawing => draw(self),
+            Waits::Minimized(_) => self.owes_frames = true,
+        }
+    }
+
+    /// Человек продолжает: значит, окно не свернули, и то, что открылось прошлым нажатием, нарисовано.
+    pub(super) fn catch_up(&mut self) {
+        if self.owes_frames {
+            self.settle();
         }
     }
 
@@ -251,6 +284,7 @@ impl Window {
 
     /// Клавиша в самом ближайшем кадре: [`press`](Self::press) сперва рисует ещё один.
     pub(super) fn press_at_once(&mut self, key: Key) {
+        self.catch_up();
         // Неотпущенную клавишу egui в другой раз принял бы за автоповтор.
         let events = [true, false].map(|pressed| egui::Event::Key {
             key,
@@ -260,29 +294,33 @@ impl Window {
             modifiers: Modifiers::NONE,
         });
         self.harness.input_mut().events.extend(events);
-        self.settle();
+        self.deliver();
     }
 
     pub(super) fn press(&mut self, modifiers: Modifiers, key: Key) {
+        self.catch_up();
         self.harness.key_press_modifiers(modifiers, key);
-        self.settle();
+        self.deliver();
     }
 
     /// Щелчок, сразу после которого окно сворачивают: последний его кадр — тот, где отпустили кнопку.
     pub(super) fn click_and_minimize(&mut self, label: &str) {
+        self.catch_up();
         self.harness.get_by_label(label).click();
         // Один шаг раздаёт щелчок по кадрам и ни одного не добавляет.
         self.harness.step();
     }
 
     pub(super) fn click(&mut self, label: &str) {
+        self.catch_up();
         self.harness.get_by_label(label).click();
-        self.settle();
+        self.deliver();
     }
 
     /// Открывает вкладку инспектора: такие же подписи бывают и в библиотеке, но она слева.
     /// Нажимает первую кнопку с такой подписью. Подпись строки рядом с ней не в счёт.
     pub(super) fn click_control(&mut self, label: &str) {
+        self.catch_up();
         {
             let nodes = self.harness.get_all_by_label(label);
             let is_words =
@@ -290,15 +328,16 @@ impl Window {
             let mut controls = nodes.filter(|node| !is_words(node));
             controls.next().unwrap().click();
         }
-        self.settle();
+        self.deliver();
     }
 
     pub(super) fn open_inspector_tab(&mut self, label: &str) {
+        self.catch_up();
         let role = egui::accesskit::Role::Button;
         let tabs = self.harness.get_all_by_role_and_label(role, label);
         let tab = tabs.max_by(|a, b| a.rect().left().total_cmp(&b.rect().left()));
         tab.expect("вкладка инспектора").click();
-        self.settle();
+        self.deliver();
     }
 
     pub(super) fn seek(&mut self, at: f64) {
@@ -355,6 +394,7 @@ impl Window {
     }
 
     pub(super) fn click_at(&mut self, at: Pos2, button: egui::PointerButton, modifiers: Modifiers) {
+        self.catch_up();
         self.harness.event(egui::Event::ModifiersChanged(modifiers));
         self.harness.event(egui::Event::PointerMoved(at));
         self.harness.step();
@@ -369,7 +409,7 @@ impl Window {
         }
         self.harness
             .event(egui::Event::ModifiersChanged(Modifiers::NONE));
-        self.settle();
+        self.after_press();
     }
 }
 

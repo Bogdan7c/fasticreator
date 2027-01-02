@@ -23,7 +23,7 @@ use crate::{
     state::aim::Target,
     workspace::{DropPlace, TrackingSettings},
 };
-use egui::{Event, Modifiers, Pos2, Vec2};
+use egui::{Event, Key, Modifiers, Pos2, Vec2};
 use egui_kittest::kittest::Queryable as _;
 use model_store::Presence;
 use projection::Quad;
@@ -77,6 +77,7 @@ pub(in crate::app) fn carry(
     at: [f32; 2],
     keys: Modifiers,
 ) -> Pos2 {
+    window.catch_up();
     let tile = window.harness.get_all_by_label(tile);
     let tile = tile.min_by(|a, b| a.rect().left().total_cmp(&b.rect().left()));
     let from = tile.expect("плитка в библиотеке").rect().center();
@@ -202,6 +203,23 @@ fn a_title_dropped_on_a_face_stands_above_it_and_follows_it_in_one_undo() {
     assert!(objects(&window).is_empty(), "титр и путь отменились вместе");
     window.app().apply_actions(vec![EditorAction::Redo]);
     assert_eq!(window.harness.state().document(), &after);
+}
+
+/// Добавление брошенного титра отменили и тут же свернули окно: поиск пути для него остановлен тем же кадром.
+#[test]
+fn a_drop_undone_by_the_last_frame_stops_its_search() {
+    let mut window = stage();
+    drop_tile(&mut window, "Title", ON_FACE, Modifiers::NONE);
+    assert!(
+        !window.app().controller.unfinished_works().is_empty(),
+        "путь ещё ищут"
+    );
+    window.minimizes_to_wait();
+    window.press(Modifiers::CTRL, Key::Z);
+    assert!(dropped(&window).is_none());
+    window.wait_while_minimized("поиск остановлен", |app| {
+        app.controller.unfinished_works().is_empty()
+    });
 }
 
 /// Тот же миг монтажа показывает кадр ролика на полсекунды позже.

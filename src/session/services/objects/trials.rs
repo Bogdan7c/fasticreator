@@ -15,15 +15,16 @@ use crate::{
         object_tracking::Sought,
     },
     model::{
+        clip_style::StyleEdit,
         creative::{EffectKind, EffectPlacement},
         effect_name::EffectName,
         effects::BuiltInEffect,
         ids::MaskId,
-        keyframe::KeyframeParameter,
+        keyframe::{KeyframeParameter, StyleParameter},
         knowledge::Knowledge,
         mask::{
             ClueSide, FixAction, FixFigure, FixStroke, MaskObject, MaskOwner, MaskShape,
-            MaskTemplate, ObjectClue, ObjectEdge, ObjectFix, SeenCells,
+            MaskTemplate, MaskVector, ObjectClue, ObjectEdge, ObjectFix, SeenCells,
         },
         media::FileContent,
         project::{
@@ -35,7 +36,7 @@ use crate::{
         steadiness::{Steadiness, SteadyMode},
         time::{Time, TimeSpan},
         tracking::{
-            FitEdit, Follow,
+            FitEdit, Follow, MotionPath,
             scene::{HIDDEN, OUTLINE, Scene, path, pose, seconds},
         },
     },
@@ -49,7 +50,7 @@ use crate::{
 use color::Profile;
 use document::editor::Rehearsal;
 use operations::wire::ids::Numbered as _;
-use property::{Id, KnobValue};
+use property::{Curve, Id, KnobValue};
 use protocol::{Value, VariantId};
 use serde_json::json;
 
@@ -206,7 +207,54 @@ pub(super) fn search() -> Trial {
         when_hidden: Default::default(),
         completes: Some(dropped),
     }));
-    stage(film, json!(input))
+    stage(film, json!(input)).by_hand([held_by_hand(&scene), stood_by_hand(&scene)])
+}
+
+/// Титр привязали к другому предмету: путь его займёт только один.
+fn held_by_hand(scene: &Scene) -> (Place, EditorCommand) {
+    let home = pose(0.0);
+    let follow = Follow::beside(scene.object, home, OUTLINE.corners_at(&home));
+    let edit = TrackingEdit::Follow {
+        clip: scene.title,
+        follow: Some(follow),
+        seen_at: Time::ZERO,
+    };
+    (Place::MAIN, EditorCommand::EditTracking(edit))
+}
+
+/// Титр переставили и уменьшили.
+fn stood_by_hand(scene: &Scene) -> (Place, EditorCommand) {
+    let edits = [
+        (StyleParameter::PositionX, 123.0),
+        (StyleParameter::PositionY, -77.0),
+        (StyleParameter::Scale, 61.0),
+    ];
+    let edits = edits.map(|(own, value)| StyleEdit::Number(own, value));
+    let edit = EditorCommand::EditClipStyle {
+        clip: scene.title,
+        edits: edits.into(),
+    };
+    (Place::MAIN, edit)
+}
+
+/// Тот же путь, а на этом кадре рамка стоит в стороне.
+fn path_moved_at(at: f64) -> MotionPath {
+    let mut points = path().points().to_vec();
+    let moved = points.iter_mut().find(|own| own.from >= seconds(at));
+    let moved = moved.unwrap();
+    moved.pose.place = MaskVector::new(0.4, 0.4);
+    moved.surface = OUTLINE.corners_at(&moved.pose);
+    MotionPath::new(points).unwrap()
+}
+
+/// Предмету поправили рамку на одном кадре.
+fn mended_by_hand(scene: &Scene) -> (Place, EditorCommand) {
+    let edit = TrackingEdit::Mend {
+        object: scene.object,
+        path: path_moved_at(HIDDEN.start + 0.5),
+        checked: Some(seconds(HIDDEN.start + 0.5)),
+    };
+    (Place::MAIN, EditorCommand::EditTracking(edit))
 }
 
 /// Чинят кусок, где предмета не видно: рамку поставили сами.
@@ -218,14 +266,15 @@ pub(super) fn repair() -> Trial {
         watched: TimeSpan::new(Time::ZERO, seconds(10.0)),
         moved: Some(pose(HIDDEN.start + 0.5)),
     };
-    stage(film, json!(RepairInput::of(VariantId::MAIN, &spot)))
+    stage(film, json!(RepairInput::of(VariantId::MAIN, &spot))).by_hand([mended_by_hand(&scene)])
 }
 
 /// Весь путь ищут заново.
 pub(super) fn track_again() -> Trial {
     let (scene, film) = film();
     let input = TrackAgainInput::of(VariantId::MAIN, scene.object);
-    stage(film, json!(input))
+    let trial = stage(film, json!(input)).by_hand([mended_by_hand(&scene)]);
+    trial.beyond_hand("made_from", "по какому содержимому файла искали путь")
 }
 
 /// Монтаж, где на замедленном клипе вырезан предмет, поправленный на одном кадре, а титр лежит на поверхности и уходит за проходящих перед ней.
@@ -415,7 +464,7 @@ pub(super) fn attach() -> Trial {
         let means = ObjectMeans::default().seen_by(sight.means());
         stage.tools.objects = Objects::new(means, &CacheGates::default());
     }
-    trial
+    trial.by_hand([stood_by_hand(&scene)])
 }
 
 /// Клип, на который показали в середине кадра. О силуэте и других масках служба не спрашивает, а сам ролик, его замедление и формат ей нужны: где в файле эта точка, зависит от них.
@@ -442,7 +491,7 @@ pub(super) fn pick() -> Trial {
         stage.tools.objects = Objects::new(means, &CacheGates::default());
         stage.tools.models = fake::models_for_masks();
     }
-    trial
+    trial.only_adds("маска новая: поправляют прежнюю, только когда её назовут")
 }
 
 /// Под соседний план того же монтажа. Прежняя подгонка на клипе уже есть: читают и её, вместе с ключами на ручке и маской, которой её ограничили.
@@ -520,5 +569,16 @@ pub(super) fn matching() -> Trial {
         let means = ObjectMeans::default().measured_by(fake::shots(&fake::prompt_shots()));
         stage.tools.objects = Objects::new(means, &CacheGates::default());
     }
-    trial
+    // Ту же подгонку человек покрутил сам.
+    let curve = Curve::new(vec![[0.0, 0.1], [1.0, 0.9]]).unwrap();
+    let by_hand = ["red", "green", "blue"].map(|channel| {
+        let knob = Id::new(channel).unwrap();
+        let edit = EditorCommand::SetClipEffectKnobs {
+            clip,
+            effect,
+            values: [(knob, KnobValue::Curve(curve.clone()))].into(),
+        };
+        (Place::MAIN, edit)
+    });
+    trial.by_hand(by_hand)
 }

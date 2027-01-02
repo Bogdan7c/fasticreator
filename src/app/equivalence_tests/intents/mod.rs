@@ -98,6 +98,7 @@ const TIMELINE_TOP: f32 = 440.0;
 
 /// Щёлкает по клипу с этой подписью на таймлайне.
 pub(super) fn click_chip(window: &mut Window, label: &str) {
+    window.catch_up();
     let chip: Pos2 = {
         let nodes = window.harness.get_all_by_label_contains(label);
         let mut chips = nodes
@@ -117,6 +118,7 @@ pub(super) fn playhead_at_second(window: &mut Window, second: u32) {
 
 /// Печатает в то, что сейчас держит клавиатуру, вместо прежнего.
 pub(super) fn retype(window: &mut Window, text: &str) {
+    window.catch_up();
     window.press(Modifiers::CTRL | Modifiers::COMMAND, Key::A);
     window.harness.event(Event::Text(text.to_owned()));
     window.settle();
@@ -124,6 +126,7 @@ pub(super) fn retype(window: &mut Window, text: &str) {
 
 /// Выбирает строку списка, который стоит в одном ряду с этой подписью: у самих списков имени нет, а показывают одно и то же и соседние.
 pub(super) fn choose_beside(window: &mut Window, label: &str, row: &str) {
+    window.catch_up();
     {
         let words = window.harness.get_by_label(label);
         words.scroll_to_me();
@@ -142,6 +145,7 @@ pub(super) fn choose_beside(window: &mut Window, label: &str, row: &str) {
 
 /// Прокручивает панель к виджету с этой подписью и нажимает на него: ниже края окна щелчок не доходит.
 pub(super) fn click_shown(window: &mut Window, label: &str) {
+    window.catch_up();
     window.harness.get_by_label(label).scroll_to_me();
     window.settle();
     window.click(label);
@@ -149,6 +153,7 @@ pub(super) fn click_shown(window: &mut Window, label: &str) {
 
 /// Вписывает число в поле инспектора с этим именем: щелчок по числу, новое значение, Enter. Подпись поля — имя и значение.
 pub(super) fn type_number(window: &mut Window, field: &str, number: &str) {
+    window.catch_up();
     let start = format!("{field}: ");
     let is_it = |node: &egui_kittest::Node<'_>| {
         let label = node.accesskit_node().label();
@@ -170,6 +175,7 @@ pub(super) fn type_number(window: &mut Window, field: &str, number: &str) {
 
 /// Нажимает самую левую кнопку с этой подписью: у вкладок библиотеки есть тёзки в инспекторе.
 pub(super) fn click_leftmost(window: &mut Window, label: &str) {
+    window.catch_up();
     {
         let nodes = window
             .harness
@@ -177,7 +183,7 @@ pub(super) fn click_leftmost(window: &mut Window, label: &str) {
         let leftmost = nodes.min_by(|a, b| a.rect().left().total_cmp(&b.rect().left()));
         leftmost.expect("такой кнопки нет").click();
     }
-    window.settle();
+    window.deliver();
 }
 
 /// Шагает окном, пока не станет так: ответы ядра и свои потоки окно разбирает по кадрам.

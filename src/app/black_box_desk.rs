@@ -9,6 +9,7 @@ use crate::{
     workspace::{BlackBoxSettings, WorkspaceStore, usual_diagnostics_folder},
 };
 use std::{
+    io,
     path::{Path, PathBuf},
     time::SystemTime,
 };
@@ -149,9 +150,8 @@ impl EditorApp {
             DiagnosticsAction::DropReport => self.report = ReportDesk::Empty,
             DiagnosticsAction::ChooseFolder => self.ask_for_file(FilePurpose::DiagnosticsFolder),
             DiagnosticsAction::ShowFolder(folder) => {
-                if let Err(error) = (self.folder_opener)(&folder, Box::new(|| {})) {
-                    self.state.notify(words::folder_not_opened(&error));
-                }
+                let refusal = |_: &Path, error: &io::Error| words::folder_not_opened(error);
+                self.show_folder_telling(&folder, refusal, Box::new(|| {}));
             }
         }
     }

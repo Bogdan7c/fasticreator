@@ -67,12 +67,12 @@ mod compound;
 // Буфер копирования клипов: модель сохраняет и вставляет фрагменты без участия UI.
 mod captions;
 mod clipboard;
+mod receivers;
 mod tables;
 // Подмодуль типизированных текстовых свойств, effect stack и переходов.
 mod close_up;
 mod creative;
 mod difference;
-mod effect_receivers;
 // Подмодуль работы с источниками: кто их использует и как они уходят из проекта.
 mod source_color;
 mod source_edits;
@@ -187,7 +187,6 @@ pub use compound::{
     LostOnUnfold, MontageView, SequenceId, Stage, Surrounded, TemplateMark,
 };
 pub use difference::compared_fields;
-pub use effect_receivers::{EffectReceivers, EffectSkip};
 pub use ends::{ClipEnds, EndLengths, EndMarks};
 pub use fine_trim::{FineTrim, FineTrimKind, Part as FineTrimPart};
 pub use former::FormerWork;
@@ -215,6 +214,7 @@ pub use playing::{
     PerformanceEdit, PlacedInstrument, Placing, PlayedKey, PlayedNote,
 };
 pub use presence::ClipFades;
+pub use receivers::{Receivers, SkipReason};
 pub use recording::{HandCare, KnobTake};
 pub use retime::ClipPace;
 pub use rules::{Breach, Crowded, Rule};

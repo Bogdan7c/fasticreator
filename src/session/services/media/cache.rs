@@ -338,7 +338,7 @@ impl Craft for Clear {
 
     #[cfg(test)]
     fn trial(&self) -> crate::session::works::proof::Trial {
-        crate::session::works::proof::Trial::Beside
+        super::fake::trial_of_cache(json!(ClearInput::of(CacheKind::Frames)))
     }
 }
 
@@ -448,7 +448,7 @@ impl Craft for Tidy {
 
     #[cfg(test)]
     fn trial(&self) -> crate::session::works::proof::Trial {
-        crate::session::works::proof::Trial::Beside
+        super::fake::trial_of_cache(json!({}))
     }
 }
 

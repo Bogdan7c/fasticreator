@@ -41,6 +41,8 @@ pub(super) enum Awaited {
     Template(Option<CompoundId>),
     ImportedTemplate,
     RenamedTemplate,
+    /// Показать папку шаблонов проводником.
+    TemplatesFolder,
     /// Надеть добавленный шрифт на титры, ради которых его искали.
     Font {
         target: FontTarget,
@@ -267,6 +269,7 @@ impl EditorApp {
                 let text = match awaited {
                     Awaited::Template(_) => notices::template_not_saved(&why),
                     Awaited::RenamedTemplate => notices::template_not_changed(&why),
+                    Awaited::TemplatesFolder => notices::folder_not_made(&why),
                     _ => not_done(&why),
                 };
                 return self.state.notify(text);
@@ -312,6 +315,7 @@ impl EditorApp {
                     app.follow_dropped(effect, dropped);
                 }
             }),
+            (Awaited::TemplatesFolder, Also::Place(folder)) => self.show_folder(&folder),
             (Awaited::Copy { subject, code }, Also::Place(folder)) => {
                 self.wear_copy(subject, code);
                 self.show_folder(&folder);

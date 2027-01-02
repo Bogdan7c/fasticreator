@@ -877,7 +877,8 @@ fn file_label(request: &ExportRequest) -> String {
 #[cfg(any(test, feature = "test-support"))]
 #[expect(clippy::unwrap_used, reason = "это часть тестов")]
 pub mod fake {
-    use super::*;
+    use super::{super::protocol::ExportTask, *};
+    use crate::helper_channel::to_line;
     use std::{
         collections::VecDeque,
         sync::{Arc, Mutex, MutexGuard},
@@ -915,6 +916,14 @@ pub mod fake {
         pub fn send(&self, event: RunEvent) {
             self.script().events.push_back(event);
         }
+    }
+
+    /// Задание, с которым редактор запускает помощника, — для проверок, где помощника запускают сами.
+    pub fn told_to_helper(
+        snapshot: &ExportSnapshot,
+        word_wait: Duration,
+    ) -> Result<String, String> {
+        to_line(&ExportTask::new(snapshot, word_wait)?)
     }
 
     /// Роняет поток, если проверка велела. Сценарий к этому мигу уже отпущен: он нужен ей и дальше.

@@ -114,6 +114,25 @@ fn drag_and_minimize(window: &mut Window, from: Pos2, to: Pos2, modifiers: Modif
     window.harness.step();
 }
 
+/// Ширину кисти поменяли колесом и тут же свернули окно: она уже в настройках.
+#[test]
+fn a_brush_width_turned_by_the_last_frame_is_kept() {
+    let (mut window, _) = cut_out();
+    take(&mut window, "Remove");
+    let at = middle(&window);
+    hover(&mut window, at);
+    let brush = |window: &mut Window| window.app().workspace.home().now().object_masks.brush();
+    let before = brush(&mut window);
+    window.harness.event(Event::MouseWheel {
+        unit: MouseWheelUnit::Line,
+        delta: Vec2::new(0.0, 1.0),
+        phase: TouchPhase::Move,
+        modifiers: Modifiers::NONE,
+    });
+    window.harness.step();
+    assert!(brush(&mut window) > before);
+}
+
 /// Мазок отпустили и тут же свернули окно: правка маски уже в документе.
 #[test]
 fn a_stroke_ended_by_the_last_frame_is_kept() {

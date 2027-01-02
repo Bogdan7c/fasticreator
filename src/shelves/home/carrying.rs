@@ -81,6 +81,7 @@ impl ShelvesHome {
                 self.export(what, &into)
             }
             Deed::ReadTable { file } => self.table_from(&file),
+            Deed::PrepareTemplatesFolder => self.prepare_templates_folder(),
             #[cfg(test)]
             Deed::Panic => panic!("проверка роняет исполнение"),
         }

@@ -31,6 +31,8 @@ mod compare_tests;
 mod controls;
 mod coverage;
 mod eye;
+#[cfg(unix)]
+mod films;
 mod intents;
 mod minimized;
 mod numbers;
