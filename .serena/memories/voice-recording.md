@@ -37,6 +37,8 @@ The microphone of a program opens only after a frame PROVED that the person coul
 
 - The start of a take is the EARLIEST estimate over the first second of card callbacks (`Gauge::refine_start`): a callback can only be late.
 
+- Nobody polls: the recorder itself wakes the window (light off, file finished, device given up). Tests with the real engine under the window take the bell from `asleep::Calls::bell` (`StandMicrophone::calls`), so a lost wake is red.
+
 ## Checks
 The law "what was said is in a file" under random troubles with the real engine: `src/app/window_tests/voice/said_lives.rs` (`FASTICREATOR_SAID_FROM`/`_LIVES`), by hand `src/app/voice_recording/tests/said.rs`, in the engine `recording/tests/{said,silence}.rs`, and `recording/tests/every_call.rs`: every disk call in turn refuses, hangs, lies, and the program dies before every one.
 `src/app/voice_recording/tests.rs`, `crates/document/src/model/project/voice_takes_tests.rs`, `src/app/voice_recording/tests/troubles.rs`, `media-engine recording` (`tests/losses.rs`: random troubles against a simple model, `VOICE_SEED=n` repeats one; `tests/killed.rs`: a real killed process), pictures `voice-countdown`, `voice-recording`. Real sync: `bash docs/voice-loop.sh` (isolated PipeWire, no real microphone; `ATTEMPTS=8` repeats it; measured error < 1 ms).
