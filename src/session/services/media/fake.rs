@@ -1,23 +1,30 @@
 //! Подставное для служб о файлах и звуке: окно и ряд проверяются с ними без настоящих записей.
 use super::{
+    cache::CacheShelf,
     captions::CaptionsInput,
     clean_voices::{Cleaner, NotCleaned},
     hear::{Ears, HearInput, path_of},
     import::MediaImportInput,
     speech::Speech,
+    unfinished::{FindInput, FoundVoice, RestoredFile, UnwantedVoice, VoiceFile},
     voice::VoiceInput,
 };
 use crate::{
     drawings::{ReadDrawing, fonts_with},
-    editor::{CompoundEdit, EditorCommand},
-    engine::{models::fake::FakeModels, speech::fake::FakeSpeech},
+    editor::{CompoundEdit, EditorCommand, ParticlesEdit},
+    engine::{
+        cache_care::{CacheCare, CacheKind},
+        models::fake::FakeModels,
+        speech::fake::FakeSpeech,
+    },
     media::simulated_waveform,
     model::{
         ear::SoundSpectrum,
         knowledge::Knowledge,
-        media::MediaSource,
-        project::{Place, Project, TableEdit},
+        media::{MediaKind, MediaSource, MediaSourceSpec, MediaStreams},
+        project::{CellEdit, Place, Project, SequenceId, TableEdit},
         settings::ProjectSettings,
+        shape::{ShapeEdit, ShapeKnob},
         sound_care::VoiceCare,
         table::{TableFile, TableSpec},
         time::{TICKS_PER_SECOND, Time, TimeRange},
@@ -25,15 +32,20 @@ use crate::{
     session::works::{
         DraftBook, ModelShelf,
         fake::{ENDLESS, spoken_film},
-        proof::{Stage, Trial},
+        proof::{Stage, Trial, midst::Files},
         proof_kinds as kinds,
     },
     test_support::{DirectEdits as _, TempDir, performed},
 };
 use document::editor::Rehearsal;
-use media_engine::{error::EngineError, transcript::SpeechProgress};
+use media_engine::{
+    error::EngineError,
+    recording::{leave_unfinished, look_for_unfinished, restore},
+    transcript::SpeechProgress,
+};
 use model_store::Presence;
 use operations::wire::ids::Numbered as _;
+use property::KnobValue;
 use protocol::{Value, VariantId};
 use serde_json::json;
 use std::{
@@ -154,7 +166,8 @@ pub fn trial_of_hearing() -> Trial {
         "patterns/parts/notes/expression",
     ];
     let lacks = lacks(&["tracks/clips/motions"], &more);
-    Stage::of(film, json!(HearInput::of_clip(drum)), [&*lacks])
+    let trial = Stage::of(film, json!(HearInput::of_clip(drum)), [&*lacks]);
+    trial.reading(Files::OfTheFilm)
 }
 
 /// Монтаж с рисунком и таблицей из этих файлов, и больше в нём ничего.
@@ -248,8 +261,7 @@ fn trial_of_pages(input: impl FnOnce(&Project, &Path) -> Value) -> Trial {
         // Дальше смотреть незачем: приметы известны, и служба знает, чего просить.
         pages.look_now();
     }
-    keep(&mut trial, folder);
-    trial
+    trial.within(folder)
 }
 
 /// Ввезти файл из этой папки.
@@ -261,36 +273,114 @@ fn trial_of_import(file: &str) -> Trial {
 }
 
 pub fn trial_of_drawing_import() -> Trial {
-    trial_of_import("sun.svg")
+    trial_of_import("sun.svg").only_adds("графика всегда новая")
 }
 
 pub fn trial_of_table_import() -> Trial {
-    trial_of_import("cities.csv")
+    trial_of_import("cities.csv").only_adds("таблица всегда новая")
 }
 
+/// Цвет в файле сменили, и человек тем временем перекрасил ту же фигуру.
 pub fn trial_of_drawing_refresh() -> Trial {
-    trial_of_pages(|film, _| {
-        let graphic = film.drawings().next().unwrap().0.id();
-        json!({ "graphic": graphic.name() })
-    })
+    let mut by_hand = None;
+    let trial = trial_of_pages(|film, _| {
+        let (graphic, _) = film.drawings().next().unwrap();
+        let place = Place::of(SequenceId::Compound(graphic.id()));
+        let inside = film.opened_at(place.sequence).unwrap();
+        let shape = inside.tracks()[0].clips()[0].id();
+        let green = KnobValue::Color([0.0, 1.0, 0.0, 1.0]);
+        let edit = ShapeEdit::Values([(ShapeKnob::FillColor.id(), green)].into());
+        by_hand = Some((place, EditorCommand::EditClipShape { clip: shape, edit }));
+        json!({ "graphic": graphic.id().name() })
+    });
+    let trial = trial.by_hand(by_hand);
+    let trial = trial.beyond_hand("drawing/print", "примета файла, каким его прочли");
+    trial.beyond_hand(
+        "origin/values/fill_color/color",
+        "каким цвет пришёл из файла: по нему и узнают перекрашенное рукой",
+    )
 }
 
+/// Таблица идёт за файлом, и ячейки её рукой не правят, пока не велят больше за ним не следить.
 pub fn trial_of_table_refresh() -> Trial {
-    trial_of_pages(|film, _| {
-        let table = film.tables().iter().next().unwrap().id();
+    let mut by_hand = None;
+    let trial = trial_of_pages(|film, _| {
+        let own = film.tables().iter().next().unwrap();
+        let table = own.id();
+        let mut file = own.file().unwrap().clone();
+        file.is_followed = false;
+        let write = CellEdit::Write {
+            row: 0,
+            column: 0,
+            text: "Poltava".to_owned(),
+        };
+        let edits = [
+            TableEdit::SetFile {
+                table,
+                file: Some(file),
+            },
+            TableEdit::Cells { table, edit: write },
+        ];
+        let edits = edits.map(EditorCommand::EditTable).into();
+        by_hand = Some((Place::MAIN, EditorCommand::Group(edits)));
         json!({ "table": table.name() })
-    })
+    });
+    trial.by_hand(by_hand)
 }
 
-/// Папка нужна, пока живы инструменты: у них её и держат.
-fn keep(trial: &mut Trial, folder: TempDir) {
-    if let Trial::On(stage) = trial {
-        let examine = Arc::clone(&stage.tools.examine);
-        stage.tools.examine = Arc::new(move |path, steps| {
-            let _kept = &folder;
-            examine(path, steps)
-        });
-    }
+/// Папка, где лежит незаконченная запись, и просьба о ней.
+fn trial_of_cut_off(input: impl FnOnce(&Path, &FoundVoice) -> Value) -> Trial {
+    let folder = TempDir::new("cut-off-trial");
+    let recordings = folder.file("Voice recordings");
+    let file = leave_unfinished(&recordings, 1);
+    let found = look_for_unfinished(&recordings).unwrap().found;
+    let input = input(&recordings, &FoundVoice::of(&found[0]));
+    Stage::beside(input, |_| ())
+        .reading(Files::These(vec![file]))
+        .within(folder)
+}
+
+pub fn trial_of_find() -> Trial {
+    trial_of_cut_off(|folder, _| json!(FindInput::of(vec![folder.to_string_lossy().into_owned()])))
+}
+
+pub fn trial_of_restore() -> Trial {
+    trial_of_cut_off(|_, found| json!(VoiceFile::of(found.file.clone())))
+}
+
+pub fn trial_of_discard() -> Trial {
+    trial_of_cut_off(|_, found| json!(UnwantedVoice::of(found.clone())))
+}
+
+/// Запись вернули, а в проект её так и не взяли.
+pub fn trial_of_set_aside() -> Trial {
+    let folder = TempDir::new("set-aside-trial");
+    let file = leave_unfinished(&folder.file("Voice recordings"), 1);
+    let file = restore(&file, &|_| false).unwrap();
+    let input = RestoredFile::of(file.to_string_lossy().into_owned());
+    Stage::beside(json!(input), |_| ())
+        .reading(Files::These(vec![file]))
+        .within(folder)
+}
+
+/// Кеш в своей папке, и в нём одна плёнка.
+pub fn trial_of_cache(input: Value) -> Trial {
+    let folder = TempDir::new("cache-trial");
+    let frames = folder.file(CacheKind::Frames.folder());
+    std::fs::create_dir_all(&frames).unwrap();
+    std::fs::write(frames.join("00000000000000aa"), [0_u8; 64]).unwrap();
+    let trial = Stage::beside(input, |stage| {
+        let care = CacheCare::of(folder.path().to_owned());
+        let media = &mut stage.tools.media;
+        media.memory.cache = CacheShelf::new(&care, stage.tools.afresh.clone());
+        media.cache = care;
+    });
+    trial
+        .reading(Files::None(
+            "в кеше только то, что посчитала сама программа",
+        ))
+        .may_stop_halfway("всё стёртое посчитают снова, когда оно понадобится")
+        .within(folder)
 }
 
 /// Монтаж, где под голосом стоят два субтитра.
@@ -318,13 +408,20 @@ pub fn trial_of_captions() -> Trial {
     if let Trial::On(stage) = &mut trial {
         stage.tools.drafts = DraftBook::at(folder.file("book"));
     }
-    keep(&mut trial, folder);
     trial
+        .reading(Files::None("в файл уходит текст самих титров"))
+        .within(folder)
 }
 
 /// Ввозят картинку сразу для частиц: клип их — вход, а остального монтажа ввоз не читает.
 pub fn trial_of_media_import() -> Trial {
-    let (film, _, _) = spoken_film();
+    let (mut film, _, _) = spoken_film();
+    let length = Time::from_ticks(TICKS_PER_SECOND);
+    let petal = MediaSourceSpec::new("petal.mp4", MediaStreams::only(MediaKind::Video), length);
+    let petal = petal.with_video_frame_size(film.settings().frame_size());
+    let petal = film
+        .add_source(petal.with_path("/pictures/petal.mp4"))
+        .unwrap();
     let cloud = json!([{"op": "clip.connect", "input": {"new": {
         "name": "Снег", "content": {"particles": {"preset": "snow"}},
         "timeline": {"start": "0s", "end": "4s"}}}}]);
@@ -334,8 +431,11 @@ pub fn trial_of_media_import() -> Trial {
     drop(clips);
     let path = "/pictures/leaf.mp4".to_owned();
     let input = MediaImportInput::of(vec![path], Some(cloud), VariantId::MAIN);
-    let lacks = lacks(&[], kinds::NOTES);
-    Stage::of(film, json!(input), [&*lacks])
+    let lacks = lacks(&["sources/frame_size"], kinds::NOTES);
+    // Картинку выбрали и рукой: другой файл той же библиотеки.
+    let edit = ParticlesEdit::Media(petal);
+    let by_hand = EditorCommand::EditParticles { clip: cloud, edit };
+    Stage::of(film, json!(input), [&*lacks]).by_hand([(Place::MAIN, by_hand)])
 }
 
 /// Чем кончится чистка голоса.
@@ -456,10 +556,11 @@ pub fn trial_of_speech() -> Trial {
     let texts = "/nonexistent/transcripts".into();
     let afresh = stage.tools.afresh.clone();
     stage.tools.media.memory.speech = Speech::new(Arc::new(ear), texts, afresh);
-    Trial::On(stage)
+    Trial::On(stage).reading(Files::OfTheFilm)
 }
 
 /// Перестать слушать можно в любом монтаже.
 pub fn trial_of_stop() -> Trial {
-    Stage::of(spoken_film().0, json!({}), [&*lacks(&[], kinds::NOTES)])
+    let trial = Stage::of(spoken_film().0, json!({}), [&*lacks(&[], kinds::NOTES)]);
+    trial.reading(Files::None("только снимает просьбу расслышать"))
 }

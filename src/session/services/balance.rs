@@ -214,8 +214,40 @@ impl Craft for Balance {
 
     #[cfg(test)]
     fn trial(&self) -> crate::session::works::proof::Trial {
-        use crate::session::works::{proof, proof_kinds as kinds};
+        use crate::{
+            editor::EditorCommand,
+            model::{
+                project::TrackState,
+                settings::SettingsEdit,
+                sound_care::{Ducking, VoiceCare},
+                sound_mix::Volume,
+            },
+            session::works::{
+                proof::{self, midst::Files},
+                proof_kinds as kinds,
+            },
+        };
         let film = crate::session::works::fake::spoken_film_with_music();
+        let [voice, music] = [0, 1].map(|number| film.tracks()[number].id());
+        let spoken = film.tracks()[0].clips()[0].id();
+        let sets = |track, state| EditorCommand::SetTrackState { track, state };
+        // Всё, что баланс ставит сам, человек ставит и рукой.
+        let by_hand = [
+            EditorCommand::EditProjectSettings {
+                edits: vec![SettingsEdit::Master(Volume::from_db(-3.0))],
+            },
+            EditorCommand::EditProjectSettings {
+                edits: vec![SettingsEdit::Ceiling(Volume::from_db(-3.0))],
+            },
+            sets(voice, TrackState::Volume(Volume::from_db(-5.0))),
+            sets(music, TrackState::Volume(Volume::from_db(-7.0))),
+            sets(music, TrackState::Ducking(Ducking::from_db(4.0))),
+            EditorCommand::SetClipVoiceCare {
+                clip: spoken,
+                care: VoiceCare::default().with_evenness(35.0),
+            },
+        ];
+        let by_hand = by_hand.map(|edit| (Place::MAIN, edit));
         let input = json!(BalanceInput::of(-16.0, VariantId::MAIN));
         // Весь монтаж сводят в один отпечаток звука: им и названо всё, что слышно.
         let lacks = [
@@ -228,6 +260,8 @@ impl Craft for Balance {
             &[kinds::ANSWERS],
         ];
         proof::Stage::of(film, input, lacks)
+            .by_hand(by_hand)
+            .reading(Files::OfTheFilm)
     }
 }
 

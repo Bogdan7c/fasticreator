@@ -51,6 +51,9 @@ use std::{
 };
 use trace::{JobId, Limits, Recorder, Window};
 
+/// Почему отчёта не будет, если поток, который их пишет, упал.
+const LOST_DESK: &str = "the recorder has stopped. Restart the editor to get it back";
+
 /// Что вышло из просьб об отчёте.
 #[derive(Debug)]
 pub enum ReportNews {
@@ -84,10 +87,6 @@ pub struct BlackBox {
     /// Что лежало перед программой в миг каждой беды.
     papers: Papers,
 }
-
-/// Почему отчёта не будет, если собирать его стало некому.
-const GONE: &str =
-    "the part of the editor that makes reports has stopped. Restart the editor and try again.";
 
 struct Live {
     flight: Arc<FlightRecorder>,
@@ -357,8 +356,8 @@ impl BlackBox {
 
     fn ask(&mut self, job: Job) {
         if let Some(live) = &mut self.live {
+            // Поток мог и упасть. Просьба всё равно принята, и отказ на неё принесёт `poll`: сам поток о себе уже не скажет.
             live.is_busy = true;
-            // Не взяли — отказом ответит [`poll`](Self::poll), как и тому, чью просьбу взяли, но не доделали.
             if !live.desk.ask(job) {
                 live.desk.tells_it_is_gone();
             }
@@ -384,14 +383,12 @@ impl BlackBox {
         loop {
             let answer = match live.desk.answers.try_recv() {
                 Ok(answer) => answer,
-                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Empty) => return news,
+                // Потока больше нет, и ответа не будет: того, кто ждёт отчёта, нельзя оставить ждать.
                 Err(TryRecvError::Disconnected) => {
-                    // Потока больше нет, и отчёта, которого ждут, тоже не будет.
-                    if std::mem::take(&mut live.is_busy) {
-                        let why = ReportRefusal::Failed(GONE.to_owned());
-                        news = Some(ReportNews::Refused(why, None));
-                    }
-                    break;
+                    let is_awaited = std::mem::take(&mut live.is_busy);
+                    let fell = || ReportRefusal::Failed(LOST_DESK.into());
+                    return news.or_else(|| is_awaited.then(|| ReportNews::Refused(fell(), None)));
                 }
             };
             let about_report = match answer {
@@ -414,7 +411,6 @@ impl BlackBox {
             live.is_busy = false;
             news = Some(about_report);
         }
-        news
     }
 
     /// Экспорт идёт в своём процессе со своим журналом: в общий список его провал заносит редактор.

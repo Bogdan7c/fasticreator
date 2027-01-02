@@ -17,8 +17,8 @@ use kernel::reasons;
 use media_engine::{
     error::EngineError,
     recording::{
-        Discarded, RecordingSign, Unfinished, discard, is_same_file, is_unfinished_name,
-        look_for_unfinished, restore, restore_in_place, set_aside,
+        self, Discarded, RecordingSign, Unfinished, discard, is_same_file, is_unfinished_name,
+        look_for_unfinished, restore, set_aside,
     },
 };
 use operations::reasons::MEDIA_IN_USE;
@@ -56,7 +56,7 @@ pub struct FoundVoice {
 }
 
 impl FoundVoice {
-    fn of(own: &Unfinished) -> Self {
+    pub(super) fn of(own: &Unfinished) -> Self {
         let written_at = own.written_at.duration_since(UNIX_EPOCH);
         Self {
             file: own.path.to_string_lossy().into_owned(),
@@ -85,25 +85,23 @@ pub fn restored_in(told: Option<&Value>) -> Option<String> {
     Some(told?.get(FILE)?.as_str()?.to_owned())
 }
 
-/// Записи, которые держит открытый проект, во всех его ветках.
+/// Файлы, которые держит открытый проект, во всех его ветках.
 struct InUse(BTreeSet<PathBuf>);
 
 impl InUse {
-    /// Незаконченные: с обычными файлами сличать их незачем.
-    fn by(asking: &Asking<'_>) -> Self {
-        let Self(files) = Self::any(asking);
-        Self(
-            files
-                .into_iter()
-                .filter(|file| is_unfinished_name(file))
-                .collect(),
-        )
+    /// Незаконченные, которые он держит в этот самый миг: с обычными файлами сличать их незачем. Снимок из просьбы не годится: пока она ждала, запись могли положить на монтаж.
+    fn unfinished_now(underway: &Underway<'_>) -> Self {
+        let Self(files) = Self::any_now(underway);
+        let files = files.into_iter().filter(|file| is_unfinished_name(file));
+        Self(files.collect())
     }
 
-    /// Любые.
-    fn any(asking: &Asking<'_>) -> Self {
-        let documents = asking.everywhere().iter().map(|own| &own.document);
-        let sources = documents.flat_map(|document| document.media_sources());
+    /// То же о любых.
+    fn any_now(underway: &Underway<'_>) -> Self {
+        let documents = underway.open_documents();
+        let sources = documents
+            .iter()
+            .flat_map(|own| own.document.media_sources());
         let files = sources.filter_map(|source| source.asset_path().map(PathBuf::from));
         Self(files.collect())
     }
@@ -137,7 +135,6 @@ pub(super) struct FindUnfinished;
 
 pub(super) struct FindErrand {
     folders: Vec<String>,
-    in_use: InUse,
 }
 
 impl Craft for FindUnfinished {
@@ -163,13 +160,12 @@ impl Craft for FindUnfinished {
         }
     }
 
-    fn order(&self, input: FindInput, asking: &Asking<'_>) -> Result<Ordered<FindErrand>, Refusal> {
+    fn order(&self, input: FindInput, _: &Asking<'_>) -> Result<Ordered<FindErrand>, Refusal> {
         if input.folders.is_empty() {
             return Err(Refusal::new(RefusalCode::Malformed).in_field(FOLDERS));
         }
         Ok(beside(FindErrand {
             folders: input.folders,
-            in_use: InUse::by(asking),
         }))
     }
 
@@ -188,10 +184,12 @@ impl Craft for FindUnfinished {
             let real = underway.enter(Right::ReadFiles, folder)?;
             let own = look_for_unfinished(real.as_path()).map_err(|error| refused(&error))?;
             look_again_in = look_again_in.max(own.look_again_in);
-            let own = own.found.iter();
-            let own = own.filter(|own| !errand.in_use.holds(&own.path));
-            found.extend(own.map(FoundVoice::of));
+            found.extend(own.found);
         }
+        // О проекте спрашивают последним: поиск по диску долгий.
+        let in_use = InUse::unfinished_now(underway);
+        let found = found.iter().filter(|own| !in_use.holds(&own.path));
+        let mut found: Vec<_> = found.map(FoundVoice::of).collect();
         found.sort_by_key(|own| std::cmp::Reverse(own.written_at));
         let mut told = Map::from_iter([(FOUND.to_owned(), json!(found))]);
         let wait = look_again_in.map(|wait| (LOOK_AGAIN_IN.to_owned(), json!(wait.as_secs_f64())));
@@ -201,7 +199,7 @@ impl Craft for FindUnfinished {
 
     #[cfg(test)]
     fn trial(&self) -> crate::session::works::proof::Trial {
-        crate::session::works::proof::Trial::Beside
+        super::fake::trial_of_find()
     }
 }
 
@@ -216,26 +214,13 @@ impl VoiceFile {
     pub const fn of(file: String) -> Self {
         Self { file }
     }
-
-    fn errand(self, asking: &Asking<'_>) -> FileErrand {
-        FileErrand {
-            file: self.file,
-            in_use: InUse::by(asking),
-        }
-    }
-}
-
-/// Одна запись и то, что из таких держит проект.
-pub(super) struct FileErrand {
-    file: String,
-    in_use: InUse,
 }
 
 pub(super) struct Restore;
 
 impl Craft for Restore {
     type Input = VoiceFile;
-    type Errand = FileErrand;
+    type Errand = VoiceFile;
 
     fn described(&self) -> Described {
         Described {
@@ -254,33 +239,30 @@ impl Craft for Restore {
         }
     }
 
-    fn order(&self, input: VoiceFile, asking: &Asking<'_>) -> Result<Ordered<FileErrand>, Refusal> {
-        Ok(beside(input.errand(asking)))
+    fn order(&self, input: VoiceFile, _: &Asking<'_>) -> Result<Ordered<VoiceFile>, Refusal> {
+        Ok(beside(input))
     }
 
     /// Сама она ни за что не берётся.
     fn will_not_retry(&self, _: &str, _: &Memory, _: &Refusal) {}
 
-    fn inputs(&self, _: &FileErrand, _: &Project, _: &Knowledge) -> Inputs {
+    fn inputs(&self, _: &VoiceFile, _: &Project, _: &Knowledge) -> Inputs {
         Inputs::none("запись лежит на диске, и до проекта ей дела нет")
     }
 
-    fn make(&self, errand: &FileErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
+    fn make(&self, errand: &VoiceFile, underway: &Underway<'_>) -> Result<Made, Refusal> {
         underway.step();
         let real = underway.enter(Right::WriteFiles, &errand.file)?;
-        let path = real.as_path();
-        let restored = if errand.in_use.holds(path) {
-            restore_in_place(path).map(|()| path.to_owned())
-        } else {
-            restore(path)
-        };
+        underway.begin_for_good()?;
+        let is_held = |own: &Path| InUse::unfinished_now(underway).holds(own);
+        let restored = restore(real.as_path(), &is_held);
         let told = json!(restored.map_err(|error| refused(&error))?.to_string_lossy());
         Ok(Made::told(Map::from_iter([(FILE.to_owned(), told)])))
     }
 
     #[cfg(test)]
     fn trial(&self) -> crate::session::works::proof::Trial {
-        crate::session::works::proof::Trial::Beside
+        super::fake::trial_of_restore()
     }
 }
 
@@ -303,16 +285,11 @@ impl UnwantedVoice {
     }
 }
 
-pub(super) struct DiscardErrand {
-    file: FileErrand,
-    shown: RecordingSign,
-}
-
 pub(super) struct Discard;
 
 impl Craft for Discard {
     type Input = UnwantedVoice;
-    type Errand = DiscardErrand;
+    type Errand = UnwantedVoice;
 
     fn described(&self) -> Described {
         Described {
@@ -339,33 +316,28 @@ impl Craft for Discard {
     fn order(
         &self,
         input: UnwantedVoice,
-        asking: &Asking<'_>,
-    ) -> Result<Ordered<DiscardErrand>, Refusal> {
-        Ok(beside(DiscardErrand {
-            file: VoiceFile::of(input.file).errand(asking),
-            shown: input.sign,
-        }))
+        _: &Asking<'_>,
+    ) -> Result<Ordered<UnwantedVoice>, Refusal> {
+        Ok(beside(input))
     }
 
     /// Сама она ни за что не берётся.
     fn will_not_retry(&self, _: &str, _: &Memory, _: &Refusal) {}
 
-    fn inputs(&self, _: &DiscardErrand, _: &Project, _: &Knowledge) -> Inputs {
+    fn inputs(&self, _: &UnwantedVoice, _: &Project, _: &Knowledge) -> Inputs {
         Inputs::none("запись лежит на диске, и до проекта ей дела нет")
     }
 
-    fn make(&self, errand: &DiscardErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
+    fn make(&self, errand: &UnwantedVoice, underway: &Underway<'_>) -> Result<Made, Refusal> {
         underway.step();
-        let DiscardErrand { file, shown } = errand;
-        let real = underway.enter(Right::WriteFiles, &file.file)?;
-        if file.in_use.holds(real.as_path()) {
-            let refusal = Refusal::new(RefusalCode::NotAllowedHere);
-            return Err(refusal.because(MEDIA_IN_USE).in_field(FILE));
-        }
+        let real = underway.enter(Right::WriteFiles, &errand.file)?;
+        underway.begin_for_good()?;
         let bin = &underway.tools().media.bin;
-        let discarded = discard(real.as_path(), shown, |path| bin(path));
+        let is_held = |own: &Path| InUse::unfinished_now(underway).holds(own);
+        let discarded = discard(real.as_path(), &errand.sign, &is_held, |path| bin(path));
         match discarded.map_err(|error| refused(&error))? {
             Discarded::Away => Ok(Made::told(Map::new())),
+            Discarded::InUse => Err(in_use()),
             Discarded::AnotherIsThere => {
                 let refusal = Refusal::new(RefusalCode::Conflict);
                 let refusal = refusal.because(reasons::VOICE_ANOTHER_RECORDING);
@@ -376,7 +348,7 @@ impl Craft for Discard {
 
     #[cfg(test)]
     fn trial(&self) -> crate::session::works::proof::Trial {
-        crate::session::works::proof::Trial::Beside
+        super::fake::trial_of_discard()
     }
 }
 
@@ -397,7 +369,7 @@ pub(super) struct SetAside;
 
 impl Craft for SetAside {
     type Input = RestoredFile;
-    type Errand = FileErrand;
+    type Errand = RestoredFile;
 
     fn described(&self) -> Described {
         Described {
@@ -420,40 +392,40 @@ impl Craft for SetAside {
         }
     }
 
-    fn order(
-        &self,
-        input: RestoredFile,
-        asking: &Asking<'_>,
-    ) -> Result<Ordered<FileErrand>, Refusal> {
-        Ok(beside(FileErrand {
-            file: input.file,
-            in_use: InUse::any(asking),
-        }))
+    fn order(&self, input: RestoredFile, _: &Asking<'_>) -> Result<Ordered<RestoredFile>, Refusal> {
+        Ok(beside(input))
     }
 
     /// Сама она ни за что не берётся.
     fn will_not_retry(&self, _: &str, _: &Memory, _: &Refusal) {}
 
-    fn inputs(&self, _: &FileErrand, _: &Project, _: &Knowledge) -> Inputs {
+    fn inputs(&self, _: &RestoredFile, _: &Project, _: &Knowledge) -> Inputs {
         Inputs::none("запись лежит на диске, и до проекта ей дела нет")
     }
 
-    fn make(&self, errand: &FileErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
+    fn make(&self, errand: &RestoredFile, underway: &Underway<'_>) -> Result<Made, Refusal> {
         underway.step();
         let real = underway.enter(Right::WriteFiles, &errand.file)?;
-        if errand.in_use.holds(real.as_path()) {
-            let refusal = Refusal::new(RefusalCode::NotAllowedHere);
-            return Err(refusal.because(MEDIA_IN_USE).in_field(FILE));
-        }
-        let aside = set_aside(real.as_path()).map_err(|error| refused(&error))?;
+        underway.begin_for_good()?;
+        let is_held = |own: &Path| InUse::any_now(underway).holds(own);
+        let aside = set_aside(real.as_path(), &is_held).map_err(|error| refused(&error))?;
+        let recording::SetAside::At(aside) = aside else {
+            return Err(in_use());
+        };
         let told = json!(aside.to_string_lossy());
         Ok(Made::told(Map::from_iter([(FILE.to_owned(), told)])))
     }
 
     #[cfg(test)]
     fn trial(&self) -> crate::session::works::proof::Trial {
-        crate::session::works::proof::Trial::Beside
+        super::fake::trial_of_set_aside()
     }
+}
+
+/// Запись держит открытый проект.
+fn in_use() -> Refusal {
+    let refusal = Refusal::new(RefusalCode::NotAllowedHere);
+    refusal.because(MEDIA_IN_USE).in_field(FILE)
 }
 
 /// Просьба, которой нет дела до проекта.

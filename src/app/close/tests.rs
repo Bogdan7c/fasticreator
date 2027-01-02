@@ -42,7 +42,7 @@ fn closes_unseen(app: &mut EditorApp, calls: &Calls) {
 }
 
 fn sound_in(folder: &TempDir) -> PathBuf {
-    restore(&leave_unfinished(&folder.file("sounds"), 1)).unwrap()
+    restore(&leave_unfinished(&folder.file("sounds"), 1), &|_| false).unwrap()
 }
 
 fn sounds(document: &Project) -> usize {

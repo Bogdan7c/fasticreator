@@ -389,7 +389,7 @@ impl Craft for Forget {
 
     #[cfg(test)]
     fn trial(&self) -> crate::session::works::proof::Trial {
-        crate::session::works::proof::Trial::Beside
+        super::trials::postponed_forget()
     }
 }
 

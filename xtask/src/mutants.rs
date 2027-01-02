@@ -2,8 +2,8 @@
 //! правка, которая при той же схеме делает другое. Все вносятся в копию разом, а ловит каждую своя названная проверка.
 //!
 //! Сперва те же проверки гоняют на целой копии: красное после поломки доказывает что-то, только если до неё было зелёное.
-//! Часть поломок видна только собранному приложению (его описанию и проверкам портов): оно есть только под Linux, на других
-//! системах они названы непроверенными.
+//! Часть поломок видна только собранному приложению (его описанию, проверкам портов и служб): ему нужны Linux и FFmpeg, и там, где их нет, такие поломки
+//! названы непроверенными.
 
 use crate::{
     check::cargo_program,
@@ -37,7 +37,7 @@ enum Caught {
 enum Needs {
     /// Только переносимые крейты.
     Portable,
-    /// Приложение или движок: они собираются только под Linux.
+    /// Приложение или движок: им нужны Linux и FFmpeg.
     App,
 }
 
@@ -305,7 +305,99 @@ const MUTANTS: &[Mutant] = &[
             name: "ports::tests::diagnostics::records_need_a_deeper_right_than_numbers",
         },
     },
+    Mutant {
+        title: "готовый файл встаёт и на занятое место",
+        needs: Needs::Portable,
+        changes: &[Change::Rename(
+            "crates/free-place/src/lib.rs",
+            "RenameFlags::NOREPLACE)",
+            "RenameFlags::empty())",
+        )],
+        caught: Caught::Test {
+            package: "free-place",
+            target: &["--lib"],
+            name: "tests::what_came_at_the_last_moment_stays",
+        },
+    },
+    Mutant {
+        title: "файл, который положили на занятое имя, не сверяют перед заменой",
+        needs: Needs::Portable,
+        changes: &[Change::Rename(
+            "crates/document/src/atomic_file.rs",
+            "match is_still_claimed(path, &ours) {",
+            "match is_still_claimed(path, &ours) || true {",
+        )],
+        caught: Caught::Test {
+            package: "document",
+            target: &["--lib"],
+            name: "atomic_file::claim_tests::a_file_that_appeared_before_the_move_is_not_replaced",
+        },
+    },
+    Mutant {
+        title: "служба не сказала проверке, чем рука решает то же самое",
+        needs: Needs::App,
+        changes: &[Change::Rename(
+            "src/session/services/relink.rs",
+            ".by_hand([(Place::MAIN, other)])",
+            "",
+        )],
+        caught: of_the_app(
+            "session::works::tests::meddling::every_service_says_how_a_hand_decides_the_same",
+        ),
+    },
+    Mutant {
+        title: "итог службы ложится поверх решённого рукой",
+        needs: Needs::App,
+        changes: &[Change::Rename(
+            "src/session/services/objects/matching.rs",
+            "Replaced::of(\"correction\", &own)",
+            "Replaced::of(\"correction\", &own.is_some())",
+        )],
+        caught: of_the_app("session::works::tests::meddling::a_newer_edit_of_the_same_thing_wins"),
+    },
+    Mutant {
+        title: "решение руки цело, а остальное молча не сделано",
+        needs: Needs::App,
+        changes: &[Change::Rename(
+            "src/session/services/objects/search.rs",
+            "let change = batch.take(EditorCommand::EditTracking(edit))?;",
+            "if still.is_some() && to_lay.is_none() { return Ok(()); }\n\
+             let change = batch.take(EditorCommand::EditTracking(edit))?;",
+        )],
+        caught: of_the_app("session::works::tests::reads::every_service_names_all_it_reads"),
+    },
+    Mutant {
+        title: "в корзину уходит запись, которой не показывали",
+        needs: Needs::App,
+        changes: &[Change::Rename(
+            "crates/media-engine/src/recording/unfinished.rs",
+            "if !is_shown {",
+            "if !is_shown && false {",
+        )],
+        caught: of_the_app("session::works::tests::meddling::a_swapped_file_stays_as_it_was_put"),
+    },
+    Mutant {
+        title: "запись уводят из-под проекта, который взял её тем временем",
+        needs: Needs::App,
+        changes: &[Change::Rename(
+            "crates/media-engine/src/recording/unfinished.rs",
+            "if is_held(path) {",
+            "if is_held(path) && false {",
+        )],
+        caught: of_the_app(
+            "session::works::tests::meddling::a_file_the_project_has_taken_is_not_touched",
+        ),
+    },
 ];
+
+/// Проверка собранного приложения.
+const fn of_the_app(name: &'static str) -> Caught {
+    Caught::Test {
+        package: "fasticreator",
+        target: &["--bin", "fasticreator"],
+        name,
+    }
+}
 
 /// Где собирать копию: рядом с обычной сборкой, чтобы зависимости не компилировались каждый раз заново.
 struct Workplace {
@@ -373,14 +465,22 @@ enum Verdict {
     Broken(String),
 }
 
+/// Собирается ли здесь приложение: нужны Linux и FFmpeg. В задании `fast` у GitHub его нет, и эти поломки проверяет задание `linux`.
+fn can_build_the_app() -> bool {
+    let asked = Command::new("pkg-config")
+        .args(["--exists", "libavcodec"])
+        .status();
+    cfg!(target_os = "linux") && asked.is_ok_and(|status| status.success())
+}
+
 fn try_mutants(workplace: &Workplace) -> Result<()> {
-    let has_app = cfg!(target_os = "linux");
+    let has_app = can_build_the_app();
     let (mutants, unchecked): (Vec<&Mutant>, Vec<&Mutant>) = MUTANTS
         .iter()
         .partition(|mutant| has_app || mutant.needs == Needs::Portable);
     for mutant in &unchecked {
         println!(
-            "НЕ ПРОВЕРЕНО (приложение только под Linux): {}",
+            "НЕ ПРОВЕРЕНО (приложению нужны Linux и FFmpeg): {}",
             mutant.title
         );
     }

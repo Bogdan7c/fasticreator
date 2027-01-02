@@ -87,7 +87,7 @@ pub enum About {
     Project,
     /// Проект ни при чём: модель одна на все. Просить о таком можно, какой бы ни был открыт.
     Beside,
-    /// Работа не о проекте и его смену переживёт, но задеть открытый не вправе: чьи файлы он держит, ей показывают в миг просьбы ([`Asking::everywhere`]).
+    /// Работа не о проекте и его смену переживёт, но задеть открытый не вправе: чьи файлы он держит, она спрашивает вплотную к делу ([`Underway::open_documents`]).
     BesideOpen,
 }
 
@@ -455,6 +455,12 @@ impl Inputs {
     #[cfg(test)]
     pub(super) fn are_none(&self) -> bool {
         self.are_none && self.versions.is_empty()
+    }
+
+    /// Назван ли среди входов хоть один файл библиотеки.
+    #[cfg(test)]
+    pub(super) fn names_files(&self) -> bool {
+        !self.files.is_empty()
     }
 
     pub(super) fn into_parts(self) -> (InputVersions, SourceFiles) {

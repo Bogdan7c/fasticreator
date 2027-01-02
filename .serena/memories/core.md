@@ -8,6 +8,7 @@ Owner decisions (binding):
 - Hardware zero-copy everywhere: frames never go to CPU memory, neither playback nor UI (thumbnails included).
 - Export runs in a separate helper process (`mem:export-background-tasks`). Tests that encode can hang the GPU video block: never run them without asking the owner.
 - `main` is the base branch. Risky or large work goes to its own branch, committed locally. Steps of an approved stage are merged and pushed right after the live check (AGENTS.md, Stage workflow); anything else only on request.
+- **The process learns from every finding** (02.01.2027, AGENTS.md): a finding is fixed and teaches a general check; code that cannot be undone (saving, rights, devices) is read by a fresh Opus agent before the merge. Kinds of mistakes, reader's questions, journal: `docs/core/review-loop.md`.
 - The whole project draws through raw Vulkan (`ash`, `crates/gpu`), no wgpu: the owner wants full control for future features.
 
 ## Map

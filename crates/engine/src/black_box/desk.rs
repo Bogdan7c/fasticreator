@@ -120,6 +120,18 @@ impl Desk {
         })
     }
 
+    /// Стол, чей поток уже упал.
+    #[cfg(test)]
+    pub fn fallen() -> Self {
+        Self {
+            listener: Listener::default(),
+            jobs: Some(mpsc::channel().0),
+            answers: mpsc::channel().1,
+            finished: mpsc::channel().1,
+            cancel: Cancel::new(),
+        }
+    }
+
     /// Кого будить, когда пришёл ответ.
     pub fn wakes(&self, wake: Wake) {
         self.listener.is(wake);

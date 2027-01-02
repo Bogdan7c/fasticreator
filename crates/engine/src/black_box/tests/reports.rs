@@ -346,3 +346,20 @@ fn an_answer_about_a_report_wakes_the_one_who_waits() {
         assert!(!black_box.is_busy_with_report());
     }
 }
+
+/// Поток, который пишет отчёты, упал: до просьбы или уже взявшись за неё. Тот, кто ждёт, узнаёт об этом один раз, а не ждёт вечно.
+#[test]
+fn a_report_nobody_will_write_is_refused() {
+    let mut desk = desk();
+    let live = desk.black_box.live.as_mut().unwrap();
+    live.desk = crate::black_box::desk::Desk::fallen();
+    assert!(desk.black_box.poll().is_none(), "ещё не просили");
+    let target = desk.folder.path().join("report");
+    desk.black_box.prepare_report(FragmentId(1), String::new());
+    assert!(desk.black_box.is_busy_with_report());
+    let Some(ReportNews::Refused(ReportRefusal::Failed(_), None)) = desk.black_box.poll() else {
+        panic!("просьба повисла");
+    };
+    assert!(!desk.black_box.is_busy_with_report() && !target.exists());
+    assert!(desk.black_box.poll().is_none(), "сказали дважды");
+}

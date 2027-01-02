@@ -69,7 +69,9 @@ mod steadiness;
 #[cfg(any(test, feature = "test-support"))]
 mod variations;
 #[cfg(any(test, feature = "test-support"))]
-pub use variations::{Variation, Variations, variations};
+pub use variations::{
+    Changed, How, Variation, Variations, changed, relocate, relocated, variations,
+};
 mod tables;
 pub(crate) mod text;
 mod tracking;

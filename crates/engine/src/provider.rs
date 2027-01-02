@@ -135,14 +135,12 @@ impl MediaProvider for EngineMediaProvider {
         out.append(&mut self.immediate);
         loop {
             match self.results.try_recv() {
+                // Ответ отменённого запроса опоздал: об отмене уже сообщено.
                 Ok(event) => {
-                    // Ответ отменённого запроса опоздал: об отмене уже сообщено.
-                    if self.active.remove(&event.request()).is_some() {
-                        out.push(event);
-                    }
+                    out.extend((self.active.remove(&event.request()).is_some()).then_some(event))
                 }
                 Err(mpsc::TryRecvError::Empty) => return,
-                // Потока больше нет. Всё, за что он взялся, ждало бы вечно.
+                // Поток упал посреди работы: тех, кто ещё ждёт, не дождётся никто. Слова паники уже в журнале.
                 Err(mpsc::TryRecvError::Disconnected) => {
                     let left = self.active.drain();
                     out.extend(left.map(|(request, _)| unavailable(request)));

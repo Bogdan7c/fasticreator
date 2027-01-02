@@ -28,7 +28,11 @@ Read the section of the same name in `AGENTS.md` and go through the change point
 - an error, a closed channel, an unknown or unfinished state that ends up in the same branch as success, silence or "unchanged"; a wait without an end;
 - one fact kept in two places, or a screen that shows something other than what the core acts on;
 - a test that would stay green if the action did the wrong thing, to the wrong object, twice or not at all; a long job that is never interrupted in its tests; a stand that is kinder than the real program;
-- an accepted click whose order, stop or confirmation waits for the next frame.
+- an accepted click whose order, stop or confirmation waits for the next frame;
+- a path, number or name taken for the thing itself after a wait;
+- a change of one part of a combined state that resets or widens another part.
+
+For code that saves or deletes work, changes rights or opens a device, also go through the ten questions in `docs/core/review-loop.md`, each to the end.
 
 ## Other house rules worth a finding
 
