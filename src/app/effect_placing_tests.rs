@@ -27,7 +27,7 @@ use egui_kittest::kittest::Queryable as _;
 const BLUR: &str = "Gaussian blur";
 
 /// Три клипа картинки друг над другом, все под курсором: `[нижняя, средняя, верхняя]`.
-fn three_clips(change: impl Fn(&mut Project, [TrackId; 3])) -> (Window, [ClipId; 3]) {
+pub(crate) fn three_clips(change: impl Fn(&mut Project, [TrackId; 3])) -> (Window, [ClipId; 3]) {
     let mut window = Window::new();
     window.harness.set_size(vec2(1360.0, 1100.0));
     let mut project = Project::new(Default::default());
@@ -52,12 +52,12 @@ fn three_clips(change: impl Fn(&mut Project, [TrackId; 3])) -> (Window, [ClipId;
     (window, clips)
 }
 
-fn select(window: &mut Window, clips: &[ClipId]) {
+pub(crate) fn select(window: &mut Window, clips: &[ClipId]) {
     window.app().state.set_selection(clips, false);
     window.settle();
 }
 
-fn selected(window: &Window) -> Vec<ClipId> {
+pub(crate) fn selected(window: &Window) -> Vec<ClipId> {
     window.harness.state().state.selection().clips().to_vec()
 }
 
@@ -70,7 +70,7 @@ fn effects(window: &Window, clip: ClipId) -> Vec<String> {
         .collect()
 }
 
-fn notice(window: &Window) -> Option<&str> {
+pub(crate) fn notice(window: &Window) -> Option<&str> {
     window.harness.state().state.last_notice.as_deref()
 }
 
@@ -402,4 +402,55 @@ fn a_table_read_late_looks_at_the_clips_as_they_are_by_then() {
         notice(&window),
         Some("Added to 1 clip. 1 is on a locked track.")
     );
+}
+
+/// Двух клипов с замком хватало, чтобы ручки эффекта на свободном клипе были серыми: о замке спрашивали всё выделение.
+#[test]
+fn the_narrowed_clip_is_locked_by_its_own_track_only() {
+    let (mut window, [a, b, c]) = three_clips(|project, [first, second, _]| {
+        for track in [first, second] {
+            project
+                .set_track_state(track, TrackState::Lock(true))
+                .unwrap();
+        }
+    });
+    select(&mut window, &[a, b, c]);
+    click_tile(&mut window, BLUR);
+    assert_eq!(effects(&window, c), [BLUR]);
+    let locked = "Unlock every selected track before editing.";
+    assert!(window.harness.query_by_label(locked).is_none());
+
+    let usual = radius(&window, c);
+    turn_radius(&mut window, 0.2);
+    let turned = radius(&window, c);
+    assert!((turned - usual).abs() > 0.5, "ручка живая");
+    for other in [a, b] {
+        assert_eq!(effects(&window, other), [""; 0]);
+    }
+
+    let mut tracks = window.app().document().tracks().iter();
+    let track = tracks.find(|track| track.clips().iter().any(|clip| clip.id() == c));
+    let lock = EditorCommand::SetTrackState {
+        track: track.unwrap().id(),
+        state: TrackState::Lock(true),
+    };
+    window
+        .app()
+        .apply_actions(vec![EditorAction::Command(lock)]);
+    window.settle();
+    assert!(window.harness.query_by_label(locked).is_some());
+    turn_radius(&mut window, -0.2);
+    assert!((radius(&window, c) - turned).abs() < f32::EPSILON);
+
+    window.click("All 3 selected");
+    assert!(window.harness.query_by_label(locked).is_some());
+}
+
+/// Щелчок по дорожке ползунка радиуса: `shift` — доля его ширины от середины.
+fn turn_radius(window: &mut Window, shift: f32) {
+    let slider = window.harness.get_by_role_and_label(Role::Slider, "Radius");
+    let slider = slider.rect();
+    let at = slider.center() + vec2(slider.width() * shift, 0.0);
+    window.click_at(at, PRIMARY, Modifiers::NONE);
+    window.settle();
 }

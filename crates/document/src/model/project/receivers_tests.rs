@@ -1,6 +1,8 @@
 use super::*;
 use crate::model::{
     media::{MediaKind, MediaSourceSpec, MediaStreams},
+    motion::{Edge, MovePreset, Subject},
+    physics::LinkKind,
     project::{ClipSpec, Speed, TrackKind, TrackState},
     settings::ProjectSettings,
     time::{Time, TimeRange},
@@ -61,7 +63,7 @@ impl Scene {
             .unwrap();
     }
 
-    fn receivers(&self, selected: &[ClipId], target: EffectTarget) -> EffectReceivers {
+    fn receivers(&self, selected: &[ClipId], target: EffectTarget) -> Receivers {
         self.project.effect_receivers(selected, target, &[])
     }
 }
@@ -93,7 +95,7 @@ fn a_clip_without_what_the_effect_changes_is_named_as_skipped() {
     let [a, _] = scene.pictures;
     let receivers = scene.receivers(&[a, scene.music], EffectTarget::Picture);
     assert_eq!(receivers.clips, [a]);
-    assert_eq!(receivers.skipped, [EffectSkip::NoTarget]);
+    assert_eq!(receivers.skipped, [SkipReason::NoPicture]);
     assert!(receivers.is_several());
 }
 
@@ -104,12 +106,56 @@ fn locked_tracks_and_lost_files_are_skipped_with_their_reasons() {
     scene.lock_track_of(a);
     let receivers = scene.receivers(&[a, b], EffectTarget::Picture);
     assert_eq!(receivers.clips, [b]);
-    assert_eq!(receivers.skipped, [EffectSkip::LockedTrack]);
+    assert_eq!(receivers.skipped, [SkipReason::LockedTrack]);
     let lost = [scene.media[1]];
     let receivers = scene
         .project
         .effect_receivers(&[a, b], EffectTarget::Picture, &lost);
     assert!(receivers.clips.is_empty());
-    let reasons = [EffectSkip::LockedTrack, EffectSkip::MissingFile];
+    let reasons = [SkipReason::LockedTrack, SkipReason::MissingFile];
     assert_eq!(receivers.skipped, reasons);
+}
+
+#[test]
+fn pasted_attributes_count_a_pair_once_and_name_what_is_left_out() {
+    let mut scene = Scene::new();
+    let ([a, b], [sound_a, _]) = (scene.pictures, scene.sounds);
+    let fragment = scene.project.copy_clip_fragment(&[a, sound_a]).unwrap();
+    let picture_only = scene.project.copy_clip_fragment(&[a]).unwrap();
+    let lone = [b, scene.music];
+    let receivers = scene
+        .project
+        .pasted_attribute_receivers(&picture_only, &lone, &[]);
+    assert_eq!((receivers.clips.clone(), receivers.got), (vec![b], 1));
+    assert_eq!(receivers.skipped, [SkipReason::NotAlike]);
+
+    // Заперта одна половина пары: вторая получает, а человеку всё равно есть о чём сказать.
+    scene.lock_track_of(sound_a);
+    let pair = [a, sound_a];
+    let receivers = scene
+        .project
+        .pasted_attribute_receivers(&fragment, &pair, &[]);
+    assert_eq!((receivers.clips.clone(), receivers.got), (vec![a], 1));
+    assert_eq!(receivers.skipped, [SkipReason::LockedTrack]);
+    assert!(receivers.is_several());
+}
+
+#[test]
+fn physics_and_movement_pass_over_what_cannot_take_them() {
+    let scene = Scene::new();
+    let ([a, b], [sound_a, _]) = (scene.pictures, scene.sounds);
+    let rope = PhysicsRole::Link(LinkKind::Rope);
+    let receivers = scene.project.body_receivers(&[a, sound_a, b], rope, &[]);
+    assert!(receivers.clips.is_empty());
+    assert_eq!(receivers.skipped, [SkipReason::Unfit, SkipReason::Unfit]);
+
+    let fade = MotionKind::Move {
+        edge: Edge::In,
+        movement: MovePreset::Fade.movement(Subject::Picture),
+    };
+    let wanted = [(a, fade.clone()), (b, fade)];
+    let chosen = [a, sound_a, b, scene.music];
+    let receivers = scene.project.motion_receivers(&chosen, &wanted, &[]);
+    assert_eq!((receivers.clips.clone(), receivers.got), (vec![a, b], 2));
+    assert_eq!(receivers.skipped, [SkipReason::NoPicture]);
 }

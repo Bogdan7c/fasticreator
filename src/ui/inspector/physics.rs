@@ -2,6 +2,7 @@
 //!
 //! Физика — ещё одно движение клипа, поэтому стоит в том же списке. На первом уровне только вес, отскок и сцепление;
 //! остальное лежит в свёрнутой группе.
+use super::SpreadRequest;
 use super::{
     creative::small_button,
     grips,
@@ -88,17 +89,17 @@ pub(super) fn fits(selection: &InspectorSelection<'_>) -> bool {
 /// Включает физику всем, кому она подходит.
 pub(super) fn turn_on(selection: &InspectorSelection<'_>, role: PhysicsRole, edits: &mut Edits) {
     let clips = selection.clips().filter(|clip| clip.suits(role));
-    let commands = clips.map(|clip| {
+    let wanted = clips.map(|clip| {
         let edit = match clip.physics() {
             Some(_) => PhysicsEdit::Values(role_values(role)),
             None => PhysicsEdit::Add(Box::new(Physics::new(role))),
         };
-        EditorCommand::EditPhysics {
-            clip: clip.id(),
-            edit,
-        }
+        (clip.id(), edit)
     });
-    edits.commands.extend(pack_commands(commands.collect()));
+    edits.spread = Some(SpreadRequest::Physics {
+        role,
+        edits: wanted.collect(),
+    });
     // Снятому клипу сразу предлагают показать предмет: сам по себе он — прямоугольник во весь кадр. Ткани и тому, что
     // бьётся, хватает и прямоугольника: чаще всего разбить хотят саму картинку.
     if !matches!(

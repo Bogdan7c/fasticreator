@@ -50,6 +50,17 @@ pub(crate) struct Copied<'a> {
 }
 
 impl ClipClipboard {
+    /// У кого из скопированных клип `target` перенимает атрибуты: картинка у картинки, звук у звука.
+    pub(super) fn sample_for(&self, target: &Clip) -> Option<&Clip> {
+        let parts = [EffectTarget::Picture, EffectTarget::Sound];
+        let mut samples = self.clips.iter().map(|copied| &copied.clip);
+        samples.find(|sample| {
+            parts
+                .iter()
+                .all(|part| sample.accepts_effects_on(*part) == target.accepts_effects_on(*part))
+        })
+    }
+
     /// Собирает кусок из записи. Каждый клип проходит те же проверки, что и при открытии проекта, а место ему ищет
     /// уже вставка.
     pub fn restored(parts: FragmentRestore) -> Result<Self, RestoreError> {
@@ -192,18 +203,7 @@ impl Project {
                 .track_of_clip(*clip_id)
                 .ok_or(ClipOpError::ClipNotFound)?;
             let target = track.clip(*clip_id).ok_or(ClipOpError::ClipNotFound)?;
-            let Some(sample) = fragment
-                .clips
-                .iter()
-                .map(|copied| &copied.clip)
-                .find(|sample| {
-                    [EffectTarget::Picture, EffectTarget::Sound]
-                        .iter()
-                        .all(|part| {
-                            sample.accepts_effects_on(*part) == target.accepts_effects_on(*part)
-                        })
-                })
-            else {
+            let Some(sample) = fragment.sample_for(target) else {
                 continue;
             };
             if track.locked() {
