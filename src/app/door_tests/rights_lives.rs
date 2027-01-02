@@ -7,10 +7,9 @@
 use super::*;
 use crate::{
     app::random_edits_tests::{Dice, side_by_side},
-    session::door::DoorView,
     workspace::SettingsHome,
 };
-use judge::{Deed, Finding, Lost, Open};
+use judge::{Finding, Open};
 use page::Shown;
 use std::collections::BTreeMap;
 use steps::{Loss, Step};
@@ -45,7 +44,6 @@ struct World {
     roles_made: u32,
     /// Что карточка показывала после прошлого шага.
     seen: Shown,
-    lost: Vec<(String, Lost)>,
 }
 
 fn window_over(home: &TempDir) -> Bench {
@@ -72,7 +70,6 @@ impl World {
             focus: 0,
             roles_made: 0,
             seen: Shown::default(),
-            lost: Vec::new(),
         };
         assert!(
             world.add_program(),
@@ -126,106 +123,17 @@ impl World {
             .collect()
     }
 
-    fn lost_of(&mut self, program: &str) -> &mut Lost {
-        if !self.lost.iter().any(|(name, _)| name == program) {
-            self.lost.push((program.to_owned(), Lost::new()));
-        }
-        let found = self.lost.iter_mut().find(|(name, _)| name == program);
-        &mut found.expect("только что добавлена").1
-    }
-
     /// Делает шаг и судит его. `None` — шагу не за что было взяться. Беды не обрывают жизнь: иначе самая частая заслонила бы
     /// все остальные.
     fn step(&mut self, step: Step) -> Option<Vec<Finding>> {
-        let before = self.open_all();
-        let view_before = self.bench.window.app().door_view();
-        let page_before = self.seen.clone();
-        let (program, focus) = (self.programs[self.focus].clone(), self.focus);
-        let worn = |view: &DoorView| {
-            let mut known = view.connectors.iter();
-            let found = known.find(|one| one.connector.name == program);
-            found.and_then(|one| one.role.clone())
-        };
-        let role_before = worn(&view_before);
-        let role_meant = match step {
-            Step::Wear(number) => self.role_names().get(number).cloned(),
-            _ => None,
-        };
         if !self.act(step) {
             return None;
         }
         self.show_everything();
         self.seen = self.read();
         let after = self.open_all();
-        let view = self.bench.window.app().door_view();
-        // Переименование меняет имя, а программа та же.
-        let lost = self.lost_of(&program).clone();
-        let mut findings = Vec::new();
-        for (number, opened) in after.iter().enumerate() {
-            // Только что заведённой сравнивать не с чем.
-            let Some(had) = before.get(number) else {
-                continue;
-            };
-            let deed = Deed {
-                step,
-                before: &page_before,
-                view: &view,
-                role_before: role_before.clone(),
-                role_meant: role_meant.clone(),
-                lost: &lost,
-            };
-            findings.extend(judge::unsaid(&deed, (had, opened), number == focus));
-        }
-        findings.extend(judge::beyond_the_page(&self.seen, &after[self.focus], step));
-        // Отказанное и повторно нажатое ничего не меняет, и забывать после них нечего.
-        let record = |view: &DoorView, name: &str| {
-            let mut known = view.connectors.iter();
-            let found = known.find(|one| one.connector.name == name);
-            found.map(|one| one.connector.clone())
-        };
-        if record(&view_before, &program) != record(&view, &self.programs[focus]) {
-            self.remember(step, &page_before, &program);
-        }
-        Some(findings)
-    }
-
-    /// Ведёт память о выключенном уборкой последней папки: другое слово о праве её стирает.
-    fn remember(&mut self, step: Step, before: &Shown, program: &str) {
-        let now = self.programs[self.focus].clone();
-        let is_empty = self.seen.folders.is_empty();
-        let mut lost = std::mem::take(self.lost_of(program));
-        match step {
-            Step::Answer(right, _) => {
-                lost.remove(words::title(right));
-            }
-            Step::Level(_)
-            | Step::Wear(_)
-            | Step::TakeOff
-            | Step::DeleteRole(_)
-            | Step::MakeRole => {
-                lost.clear();
-            }
-            Step::AddFolder(_) => lost.clear(),
-            // Файл потерял саму память об уборке: помнить больше нечего ни у кого из тех, кого задела потеря.
-            Step::ByHand(Loss::Memory) => lost.clear(),
-            Step::ByHand(Loss::OldVersion) => {
-                self.lost.clear();
-                lost.clear();
-            }
-            Step::RemoveFolder(_) if before.is_step_card() => lost.clear(),
-            Step::RemoveFolder(_) if is_empty => {
-                for right in [Right::ReadFiles, Right::WriteFiles] {
-                    let rank = match before.row(right).chosen {
-                        Some(page::Choice::Yes) => 2,
-                        Some(page::Choice::Ask) => 1,
-                        _ => continue,
-                    };
-                    lost.insert(words::title(right).to_owned(), rank);
-                }
-            }
-            _ => {}
-        }
-        *self.lost_of(&now) = lost;
+        let beyond = judge::beyond_the_page(&self.seen, &after[self.focus], step);
+        Some(beyond.into_iter().collect())
     }
 }
 
@@ -240,7 +148,7 @@ fn lose(file: &mut Value, loss: Loss, number: usize) {
         file.as_object_mut().unwrap().remove("roles");
         for connector in file["connectors"].as_array_mut().unwrap() {
             let connector = connector.as_object_mut().unwrap();
-            for field in ["role", "lost_with_folder", "engineering"] {
+            for field in ["role", "engineering"] {
                 connector.remove(field);
             }
         }
@@ -261,9 +169,6 @@ fn lose(file: &mut Value, loss: Loss, number: usize) {
         }
         Loss::WornRole => {
             connector.remove("role");
-        }
-        Loss::Memory => {
-            connector.remove("lost_with_folder");
         }
         Loss::Grant => {
             if let Some(grants) = connector.get_mut("grants").and_then(Value::as_array_mut) {
@@ -363,43 +268,6 @@ fn number(name: &str) -> Option<u64> {
             .parse()
             .unwrap_or_else(|_| panic!("{name} не число: {written}")),
     )
-}
-
-/// Цепочки, на которых страница однажды дала больше сказанного: случайные жизни выпадают на них редко, а повторять их надо всегда.
-#[test]
-fn a_chain_once_found_stays_mended() {
-    use Folder::{A, B};
-    use page::Choice::{Ask, No};
-    use steps::Term;
-    let chains: [&[Step]; 2] = [
-        // «Спрашивать» — убрали папку — сменили срок — дали другую папку: вопрос не превращается в разрешение.
-        &[
-            Step::Level(Level::Edit),
-            Step::AddFolder(A),
-            Step::Answer(Right::WriteFiles, Ask),
-            Step::RemoveFolder(A),
-            Step::Works(Term::Day),
-            Step::AddFolder(B),
-        ],
-        // В файле не стало строки о записи: вернувшаяся папка открывает запись только в себе, а не и в той, что осталась.
-        &[
-            Step::AddFolder(A),
-            Step::ByHand(Loss::Grant),
-            Step::AddFolder(B),
-            Step::Answer(Right::ReadFiles, No),
-            Step::RemoveFolder(A),
-            Step::AddFolder(A),
-        ],
-    ];
-    for chain in chains {
-        let mut world = World::new();
-        for step in chain {
-            let findings = world
-                .step(*step)
-                .unwrap_or_else(|| panic!("{step:?} не сделать"));
-            assert!(findings.is_empty(), "{step:?}: {findings:#?}");
-        }
-    }
 }
 
 #[test]

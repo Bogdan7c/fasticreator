@@ -101,11 +101,6 @@ impl Shown {
     pub(super) fn row(&self, right: Right) -> Row {
         self.rows.get(&key(right)).cloned().unwrap_or_default()
     }
-
-    /// Ступень с подробностями на виду: у «No access» и роли переключателей нет.
-    pub(super) fn is_step_card(&self) -> bool {
-        !self.is_worn && self.level.is_some_and(|level| level > Level::NoAccess)
-    }
 }
 
 /// `Right` без порядка: для словаря берут его место в списке всех прав.
