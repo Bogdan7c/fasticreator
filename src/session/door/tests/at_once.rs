@@ -1,0 +1,127 @@
+//! Отнятое действует сразу, и ядро получает новое, какой бы ни была причина перемены.
+use super::*;
+use crate::session::door::RightChoice;
+use std::{
+    io::{BufRead as _, BufReader, Write as _},
+    net::TcpStream,
+    path::Path,
+};
+
+/// Впускает ли веб-канал страницу с этого адреса: рукопожатие руками, как его начинает браузер.
+fn lets_page(program: &Program, page: &str) -> bool {
+    let GateView::Open(address) = program.desk.view().web else {
+        panic!("веб-канал закрыт");
+    };
+    let at = address.trim_start_matches("ws://").trim_end_matches('/');
+    let mut socket = TcpStream::connect(at).unwrap();
+    socket.set_read_timeout(Some(PATIENCE)).unwrap();
+    let request = format!(
+        "GET / HTTP/1.1\r\nHost: {at}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
+         Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nOrigin: {page}\r\n\r\n"
+    );
+    socket.write_all(request.as_bytes()).unwrap();
+    let mut first = String::new();
+    BufReader::new(socket).read_line(&mut first).unwrap();
+    first.starts_with("HTTP/1.1 101")
+}
+
+/// Адрес убрали, а записать не вышло: страницу с него не пускают всё равно, соседнюю — пускают.
+#[cfg(unix)]
+#[test]
+fn a_removed_page_is_refused_though_the_file_is_not_written() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let folder = TempDir::new("door-page-at-once");
+    let mut program = Program::over(&folder);
+    let (id, _) = program.add("Page", Level::Edit);
+    program.open(&folder);
+    let pages = ["http://one.example", "http://two.example"];
+    for page in pages {
+        let (connector, page) = (id.clone(), page.to_owned());
+        let added = program
+            .desk
+            .carry_out(DoorAction::AddPage { connector, page });
+        assert_eq!(added, Ok(DoorAnswer::Done));
+    }
+    wait("страницу пускают", || {
+        lets_page(&program, pages[0])
+    });
+    let settings = settings_in(&folder);
+    let mode = |mode| {
+        let permissions = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(&settings, permissions).unwrap();
+    };
+    mode(0o500);
+    let removed = program.desk.carry_out(DoorAction::RemovePage {
+        connector: id.clone(),
+        page: pages[0].to_owned(),
+    });
+    mode(0o700);
+    assert!(removed.is_err(), "{removed:?}");
+    assert!(!lets_page(&program, pages[0]), "убранный адрес ещё пускают");
+    assert!(
+        lets_page(&program, pages[1]),
+        "соседний адрес перестали пускать"
+    );
+}
+
+/// Принимает ли ядро от программы файл по этому пути.
+fn takes_file(client: &Client, path: &Path) -> bool {
+    let revision = client.situation().unwrap().revision;
+    let edit = client.edit(Place::root(VariantId(1)), revision);
+    let file = json!({ "name": "a.mp4", "path": path, "has_video": true, "duration": "1s" });
+    edit.command("media.add", json!({ "file": file }))
+        .send()
+        .is_ok()
+}
+
+/// Под незаписанным сужением папка стала вести в другое место: ядро обязано это узнать, хотя запись о программе прежняя.
+#[cfg(unix)]
+#[test]
+fn new_real_paths_reach_the_core_under_an_unwritten_narrowing() {
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+    let folder = TempDir::new("door-new-paths");
+    let [one, two, link] = ["one", "two", "link"].map(|name| folder.file(name));
+    for real in [&one, &two] {
+        std::fs::create_dir(real).unwrap();
+        std::fs::write(real.join("a.mp4"), "x").unwrap();
+    }
+    symlink(&one, &link).unwrap();
+    let mut program = Program::over(&folder);
+    program.open(&folder);
+    let [held, other] = ["Held", "Other"].map(|name| {
+        let added = program.add(name, Level::Edit);
+        let access = Access {
+            folders: vec![link.display().to_string()],
+            ..Access::usual(Level::Edit)
+        };
+        program.let_do(&added.0, access);
+        added
+    });
+    let client = program.connect(&held).unwrap();
+    let file = link.join("a.mp4");
+    wait("права по папке", || takes_file(&client, &file));
+    let settings = settings_in(&folder);
+    let mode = |mode| {
+        let permissions = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(&settings, permissions).unwrap();
+    };
+    mode(0o500);
+    let narrowing = program.desk.carry_out(DoorAction::SetRight {
+        connector: held.0.clone(),
+        right: Right::Export,
+        choice: RightChoice::Deny,
+    });
+    mode(0o700);
+    assert!(narrowing.is_err(), "{narrowing:?}");
+    std::fs::remove_file(&link).unwrap();
+    symlink(&two, &link).unwrap();
+    // Перемена у соседней программы с той же папкой: диск о ней спрашивают заново.
+    let (connector, until) = (other.0, Some(u64::from(u32::MAX)));
+    let done = program
+        .desk
+        .carry_out(DoorAction::SetUntil { connector, until });
+    assert_eq!(done, Ok(DoorAnswer::Done));
+    wait("ядро узнало новый путь", || {
+        takes_file(&client, &file)
+    });
+}

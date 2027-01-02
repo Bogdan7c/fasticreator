@@ -3,6 +3,7 @@
 use super::*;
 use crate::session::door::{RightChoice, connectors::FILE_NAME, private_file};
 use kernel::{DiskFiles, Files};
+use protocol::Scope;
 use std::{
     io,
     path::Path,
@@ -342,4 +343,81 @@ fn a_narrowing_that_was_not_written_still_holds() {
         program.connect(&granted.helper).is_ok()
     });
     assert!(!program.may_read_files(&id));
+}
+
+/// Молчащая папка закрывает всё и тогда, когда поверх лежит незаписанное сужение: прежним ответам диска о ней не верят.
+#[cfg(unix)]
+#[test]
+fn a_silent_folder_closes_everything_under_an_unwritten_narrowing() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let granted = Granted::new("door-late-narrow");
+    let id = granted.helper.0.clone();
+    let program = granted.start();
+    wait("права по папке", || program.may_read_files(&id));
+    let folder = settings_in(&granted.folder);
+    let mode = |mode| {
+        let permissions = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(&folder, permissions).unwrap();
+    };
+    mode(0o500);
+    let narrowing = program.desk.carry_out(DoorAction::SetRight {
+        connector: id.clone(),
+        right: Right::Export,
+        choice: RightChoice::Deny,
+    });
+    mode(0o700);
+    assert!(narrowing.is_err(), "{narrowing:?}");
+    granted.disk.falls_silent(&granted.shared);
+    // Любая записавшаяся перемена прав заставляет спросить диск заново.
+    let (connector, until) = (id.clone(), Some(u64::from(u32::MAX)));
+    program.does(DoorAction::SetUntil { connector, until });
+    wait("папка не отвечает", || {
+        !program.folders_shown(&id).is_empty()
+    });
+    assert!(
+        program.rights_in_the_core(&id).is_empty(),
+        "пока папка молчит, нельзя ничего"
+    );
+    granted.disk.answers_again();
+}
+
+/// Убранную папку помнит только строка «спрашивать»: замолчав, она никого не держит.
+#[test]
+fn a_removed_folder_that_fell_silent_holds_nobody() {
+    let granted = Granted::new("door-gone-silent");
+    let id = granted.helper.0.clone();
+    let gone = granted.folder.file("gone");
+    std::fs::create_dir(&gone).unwrap();
+    let gone = gone.canonicalize().unwrap();
+    let [shared, removed] = [&granted.shared, &gone].map(|own| own.display().to_string());
+    let program = granted.start();
+    let grant = |right, decision, folders: &[&String]| Grant {
+        right,
+        decision,
+        scope: Scope {
+            folders: folders.iter().map(|own| (*own).clone()).collect(),
+            ..Scope::default()
+        },
+    };
+    let grants = vec![
+        grant(Right::ReadFiles, Decision::Allow, &[&shared]),
+        grant(Right::WriteFiles, Decision::Ask, &[&shared, &removed]),
+    ];
+    let connector = id.clone();
+    program.does(DoorAction::SetGrants { connector, grants });
+    let (connector, folder) = (id.clone(), removed.clone());
+    program.does(DoorAction::RemoveFolder { connector, folder });
+    let mut written = program.seen(&id).connector.grants.into_iter();
+    assert!(
+        written.any(|grant| grant.scope.folders.contains(&removed)),
+        "без строки, помнящей убранную папку, проверка ничего не проверяет"
+    );
+    drop(program);
+    granted.disk.falls_silent(&gone);
+    let program = granted.start();
+    wait("права по оставшейся папке", || {
+        program.may_read_files(&id)
+    });
+    assert_eq!(program.folders_shown(&id), Vec::<String>::new());
+    granted.disk.answers_again();
 }
