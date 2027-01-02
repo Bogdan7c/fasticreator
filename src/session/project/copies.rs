@@ -19,9 +19,9 @@ use super::{
 };
 use crate::{
     project_file::{
-        AtomicProjectWriter, Consent, DEFAULT_FILE_NAME, FilePrint, Head, LoadedProject, Locks,
+        AtomicProjectWriter, Consent, CopyLabel, DEFAULT_FILE_NAME, FilePrint, Head, LoadedProject, Locks,
         NotStored, OwnFile, PreparedCopy, ProjectRecord, Removal, Unread, WorkMark, WorkMarks,
-        WriteError, load_document,
+        WriteError, load_document, real_place,
     },
     terminal::say,
 };
@@ -269,6 +269,8 @@ pub(super) enum FormerAnswer {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Contents {
     Copy(Identity),
+    /// Копия, но сказано в ней о другом месте: папку переименовали или перенесли вместе с нею, переложили руками, или знак в ней испортился. Прятать такую нельзя, а убирать за человеком — тоже.
+    Moved(Identity),
     /// Ничего, или обычный проект: место человека, и убирать здесь нечего.
     NotACopy,
     /// Файл есть, а что в нём, не узнать: он закрыт, испорчен или не читается записка о нём. Копий здесь нет — так об этом не говорят.
@@ -284,7 +286,8 @@ impl Contents {
             Err(Unread::Gone | Unread::Blank) => return Self::NotACopy,
             Err(Unread::Refused(_) | Unread::Damaged) => return Self::Unknown,
         };
-        if let Some(label) = head.label_at(path) {
+        if let Some(label) = head.label() {
+            let is_here = label.is_at(&real_place(path));
             let former = label.clone().into_former();
             let work = match head.marks.own() {
                 Some(_) => head.marks,
@@ -294,11 +297,15 @@ impl Contents {
                     None => return Self::Unknown,
                 },
             };
-            return Self::Copy(Identity {
+            let known = Identity {
                 former,
                 work,
                 former_answer: None,
-            });
+            };
+            return match is_here {
+                true => Self::Copy(known),
+                false => Self::Moved(known),
+            };
         }
         match OldNote::beside_of(path) {
             Ok(Some(note)) => Self::Copy(note.into()),
@@ -324,7 +331,7 @@ impl Identity {
     pub fn of(path: &Path) -> Option<Self> {
         match Contents::at(path) {
             Contents::Copy(known) => Some(known),
-            Contents::NotACopy | Contents::Unknown => None,
+            Contents::Moved(_) | Contents::NotACopy | Contents::Unknown => None,
         }
     }
 }
@@ -385,10 +392,16 @@ enum Whose {
 }
 
 impl KeptCopy {
-    /// `None` — по этому пути лежит обычный проект. `file` и `loaded` — то, что там только что прочли.
-    pub(super) fn opened(path: &Path, file: &Arc<OwnFile>, loaded: &LoadedProject) -> Option<Self> {
+    /// `None` — по этому пути лежит обычный проект. `file` и `loaded` — то, что там только что прочли. `offered` — работа, которую редактор здесь предложил: тогда это копия, даже если сказано в ней
+    /// о другом месте. Сам человек открыл такую из своей папки — это его проект.
+    pub(super) fn opened(
+        path: &Path,
+        (file, loaded): (&Arc<OwnFile>, &LoadedProject),
+        offered: Option<WorkMark>,
+    ) -> Option<Self> {
         let label = loaded.copy.clone();
-        let (former, work) = match label.filter(|label| label.is_at(file.real())) {
+        let is_ours = |label: &CopyLabel| offered.is_some() || label.is_at(file.real());
+        let (former, work) = match label.filter(is_ours) {
             // Отметки не разобрались — место работы называет её содержимое, как и при поиске.
             Some(label) => match loaded.marks.own() {
                 Some(_) => (label.into_former(), loaded.marks.clone()),

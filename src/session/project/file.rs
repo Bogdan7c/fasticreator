@@ -66,7 +66,7 @@ impl ProjectFile {
             error => error,
         })?;
         let place = Arc::new(place);
-        let copy = KeptCopy::opened(&path, &place, &loaded);
+        let copy = KeptCopy::opened(&path, (&place, &loaded), seen);
         let found = copy.as_ref().and_then(|copy| copy.work().own());
         if seen.is_some() && seen != found {
             return Err(LoadError::NotTheChosen { path });

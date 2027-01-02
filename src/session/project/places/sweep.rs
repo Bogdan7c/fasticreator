@@ -166,7 +166,7 @@ impl Place {
         let mut left = Vec::new();
         for copy in self.copies_among(&names) {
             match Contents::at(&copy) {
-                Contents::Copy(known) => left.push(known.work),
+                Contents::Copy(known) | Contents::Moved(known) => left.push(known.work),
                 Contents::NotACopy => {}
                 // Копия это или нет, скажет тот запуск, который её прочтёт.
                 Contents::Unknown => return None,

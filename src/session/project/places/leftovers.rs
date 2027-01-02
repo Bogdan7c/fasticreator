@@ -476,7 +476,13 @@ impl Place {
                         tells.tell(News::Copy(found));
                     }
                 }
-                Contents::NotACopy => {}
+                // В личной папке чужого не бывает. А в своей человек распоряжается копией сам.
+                Contents::Moved(known) if self.kind != Kind::BesideProject => {
+                    if let Some(found) = self.untold(copy, known) {
+                        tells.tell(News::Copy(found));
+                    }
+                }
+                Contents::Moved(_) | Contents::NotACopy => {}
                 Contents::Unknown => unread(&copy),
             }
         }

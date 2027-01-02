@@ -141,10 +141,15 @@ impl Head {
         Self::read(path).unwrap_or_default()
     }
 
-    /// Пометка, если она об этом самом месте: копия лежит там, где её положили. Спрашивает диск, куда ведёт путь.
+    /// Пометка «это копия», где бы она ни лежала.
+    pub const fn label(&self) -> Option<&CopyLabel> {
+        self.copy.as_ref()
+    }
+
+    /// Она же, если сказано в ней об этом самом месте: копия лежит там, где её положили. Спрашивает диск, куда ведёт путь.
     pub fn label_at(&self, path: &Path) -> Option<&CopyLabel> {
-        let label = self.copy.as_ref()?;
-        label.is_at(&real_place(path)).then_some(label)
+        self.label()
+            .filter(|label| label.is_at(&real_place(path)))
     }
 }
 
@@ -198,7 +203,7 @@ pub fn file_says(path: &Path, mark: &WorkMark) -> FileSays {
         Err(Unread::Refused(_)) => return FileSays::Unread,
         Err(Unread::Gone | Unread::Blank | Unread::Damaged) => return FileSays::DoesNot,
     };
-    if !head.marks.cover(mark) || head.label_at(path).is_some() {
+    if !head.marks.cover(mark) || head.label().is_some() {
         return FileSays::DoesNot;
     }
     match read_record(path) {

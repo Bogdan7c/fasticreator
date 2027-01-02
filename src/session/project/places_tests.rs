@@ -39,7 +39,7 @@ fn names(copies: &[PathBuf]) -> Vec<&str> {
 
 fn opened(copy: &Path) -> KeptCopy {
     let (loaded, file) = OwnFile::read(copy, &Locks::default()).unwrap();
-    KeptCopy::opened(copy, &Arc::new(file), &loaded).unwrap()
+    KeptCopy::opened(copy, (&Arc::new(file), &loaded), None).unwrap()
 }
 
 #[test]

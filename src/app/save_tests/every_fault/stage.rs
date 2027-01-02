@@ -69,6 +69,8 @@ pub struct Stage {
     declined: usize,
     told: String,
     broken: Option<String>,
+    /// Лёг ли на диск отказ сохранять. Не успел или не дали — спросить ещё раз не потеря.
+    is_refusal_noted: bool,
     /// Тронула ли файлы чужая рука раньше, чем окно стали закрывать.
     was_met_before_closing: bool,
 }
@@ -133,6 +135,7 @@ impl Stage {
             declined: 0,
             told: String::new(),
             broken: None,
+            is_refusal_noted: false,
             was_met_before_closing: false,
         };
         stage.app = Some(stage.window());
@@ -150,6 +153,10 @@ impl Stage {
     }
 
     fn plays(&mut self, story: Story) {
+        if self.work < self.promised {
+            // Файл так и не открылся, и править в нём нечего: сломали то, с чего всё началось.
+            return self.leaves();
+        }
         match story {
             Story::Saves => {
                 self.edits();
@@ -394,6 +401,7 @@ impl Stage {
         if let Some(app) = &self.app {
             app.controller.home().finish_chores(ANSWERS_WITHIN);
         }
+        self.is_refusal_noted = self.has_an_answer();
     }
 
     /// Отвечает на то, что на экране. `false` — окно остаётся.
@@ -615,8 +623,7 @@ impl Stage {
             true => self.best_on_disk().max(self.best_left_by_others()),
             false => self.promised.max(self.best_on_disk()),
         };
-        if self.plan.is_some() && !self.has_an_answer() {
-            // Отказ записать не успели или не дали: спросить ещё раз — не потеря, а промолчать нельзя.
+        if self.plan.is_some() && !self.is_refusal_noted && !self.has_an_answer() {
             self.declined = 0;
         }
         for launch in 1..=2 {

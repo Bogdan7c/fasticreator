@@ -115,6 +115,17 @@ const CASES: &[Case] = &[
         expected: &["новое нарушение: bypass | src/session/door/view.rs | EditorController"],
     },
     Case {
+        title: "копии читают мимо двери к диску, и перебор сбоев этого не увидит",
+        changes: &[Change::Append(
+            "src/session/project/places/notes.rs",
+            "\nfn probe(note: &Path) -> bool { note.exists() && std::fs::read(note).is_ok() }\n",
+        )],
+        expected: &[
+            "«fs::read(» идёт к диску мимо двери",
+            "«.exists()» идёт к диску мимо двери",
+        ],
+    },
+    Case {
         title: "из полной проверки выпал шаг",
         changes: &[Change::Rename(
             "xtask/src/check.rs",
