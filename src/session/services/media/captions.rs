@@ -11,6 +11,7 @@ use crate::{
     session::works::{
         craft::{About, Asking, Craft, Described, Inputs, Made, Occupation, Ordered, SignsOfLife},
         drafts::{self, FileSeen, not_written},
+        tools::Memory,
         underway::Underway,
     },
 };
@@ -117,6 +118,9 @@ impl Craft for ExportCaptions {
         };
         Ok(Ordered::about(frozen, errand))
     }
+
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &Memory, _: &Refusal) {}
 
     /// Сами слова и их время. Как субтитры выглядят, файл не знает.
     fn inputs(&self, errand: &CaptionsErrand, document: &Project, known: &Knowledge) -> Inputs {

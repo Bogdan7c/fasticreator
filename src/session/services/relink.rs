@@ -8,6 +8,7 @@ use crate::session::works::{
         SignsOfLife,
     },
     tools::Examined,
+    tools::Memory,
     underway::Underway,
 };
 use crate::{
@@ -134,6 +135,9 @@ impl Craft for Relink {
         }
         Ok(Ordered::about(frozen, RelinkErrand { media, path }))
     }
+
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &Memory, _: &Refusal) {}
 
     /// Источник убрали или ему уже нашли другой файл — эта замена опоздала.
     fn inputs(&self, errand: &RelinkErrand, document: &Project, _: &Knowledge) -> Inputs {

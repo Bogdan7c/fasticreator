@@ -214,6 +214,23 @@ impl KnownEffects {
         self.tell();
     }
 
+    /// Пробуют ли его прямо сейчас.
+    pub fn is_underway(&self, effect: &Effect) -> bool {
+        self.seen().underway.contains(&effect.fingerprint())
+    }
+
+    /// Пробовать его сами больше не будут. Что о нём уже знают или узнают прямо сейчас, остаётся: это говорит больше.
+    pub fn is_given_up(&self, effect: &Arc<Effect>, why: Refusal) {
+        let print = effect.fingerprint();
+        let is_known = {
+            let seen = self.seen();
+            seen.underway.contains(&print) || seen.settled.contains_key(&print)
+        };
+        if !is_known {
+            self.settle(effect, Outcome::Refused(why));
+        }
+    }
+
     /// Сколько итогов уже было: дальше спрашивают, что пришло после них.
     pub fn edition(&self) -> u64 {
         self.seen().edition

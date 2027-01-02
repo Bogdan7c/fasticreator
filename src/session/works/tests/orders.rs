@@ -375,6 +375,9 @@ impl craft::Craft for Choosing {
         ))
     }
 
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &tools::Memory, _: &Refusal) {}
+
     fn inputs(&self, _: &Duration, _: &Project, _: &Knowledge) -> craft::Inputs {
         craft::Inputs::none("ей нечего читать")
     }

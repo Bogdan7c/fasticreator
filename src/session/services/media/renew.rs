@@ -25,6 +25,7 @@ use crate::{
                 SignsOfLife, Wanted,
             },
             standing::Situation,
+            tools::Memory,
             tools::{Examined, FileLook},
             underway::Underway,
         },
@@ -328,6 +329,9 @@ impl Craft for Renew {
         });
         wanted.collect()
     }
+
+    /// О ходе такой работы не спрашивают: источник описан по-прежнему, пока файл не сменится снова.
+    fn will_not_retry(&self, _: &str, _: &Memory, _: &Refusal) {}
 
     /// Источник убрали, нашли ему другой файл или уже перечитали этот — работа опоздала.
     fn inputs(&self, errand: &RenewErrand, document: &Project, _: &Knowledge) -> Inputs {

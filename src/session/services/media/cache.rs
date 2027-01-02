@@ -15,6 +15,7 @@ use crate::{
         },
         standing::Situation,
         tools::Afresh,
+        tools::Memory,
         underway::{Underway, left},
     },
 };
@@ -310,6 +311,9 @@ impl Craft for Clear {
         })
     }
 
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &Memory, _: &Refusal) {}
+
     fn inputs(&self, _: &ClearInput, _: &Project, _: &Knowledge) -> Inputs {
         Inputs::none("кеш один на все проекты")
     }
@@ -420,6 +424,9 @@ impl Craft for Tidy {
             priority: Priority::Background,
         })]
     }
+
+    /// Кеш остался как был, и об уборке никто не спрашивает: следующую начнёт новая запись или другой предел.
+    fn will_not_retry(&self, _: &str, _: &Memory, _: &Refusal) {}
 
     fn inputs(&self, _: &TidyErrand, _: &Project, _: &Knowledge) -> Inputs {
         Inputs::none("кеш один на все проекты")

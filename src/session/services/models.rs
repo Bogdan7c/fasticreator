@@ -144,6 +144,9 @@ impl Craft for Fetch {
         })
     }
 
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &Memory, _: &Refusal) {}
+
     fn inputs(&self, _: &FetchErrand, _: &Project, _: &Knowledge) -> Inputs {
         Inputs::none("модели одни на все проекты")
     }

@@ -125,6 +125,9 @@ impl craft::Craft for Replacing {
         Ok(craft::Ordered::about(asking.frozen()?, input))
     }
 
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &tools::Memory, _: &Refusal) {}
+
     fn inputs(&self, _: &ReplacingInput, _: &Project, _: &Knowledge) -> craft::Inputs {
         self.1.lock().unwrap().iter().for_each(|happens| happens());
         craft::Inputs::none("ей нечего читать")

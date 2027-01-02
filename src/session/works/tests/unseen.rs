@@ -9,7 +9,11 @@ use crate::{
     cache_making::CacheTask,
     engine::ahead::frames::WhichFrames,
     model::project::ClipEdge,
-    session::services::ahead::{prepare::PREPARE, turns::Obstacles},
+    session::services::ahead::{
+        prepare::PREPARE,
+        told::{CLIPS, PROGRESS},
+        turns::Obstacles,
+    },
 };
 use kernel::Learned;
 
@@ -50,6 +54,26 @@ impl Lab {
             edge: ClipEdge::End,
             at: seconds(end),
         });
+    }
+
+    /// Ветка от главной, и открыта теперь она.
+    fn opens_a_branch(&self) -> VariantId {
+        let (bench, owner) = (&self.bench, self.bench.owner);
+        let input = json!({ "name": "Aside", "parent": 1 });
+        let made = bench.acts(owner, "variant.make", input).unwrap();
+        let branch = made["id"].as_u64().unwrap();
+        let chosen = json!({ "variant": branch });
+        bench.acts(owner, "variant.choose", chosen).unwrap();
+        VariantId(branch)
+    }
+
+    /// Сколько чистого готово, скольких кусков нет и о каком это монтаже.
+    fn clean_ones(&self) -> (Value, Value, Value) {
+        let rows = self.reads(PROGRESS);
+        let mut rows = rows.iter();
+        let row = rows.find(|row| row["what"] == "clean-footage").unwrap();
+        let named = |name: &str| row[name].clone();
+        (named("ready"), named("missing"), named("montage"))
     }
 
     fn length_planned(&self) -> Time {
@@ -107,6 +131,91 @@ fn the_window_that_came_back_has_the_last_word() {
     silence_is_over();
     assert_eq!(lab.length_planned(), seconds(38.0));
     assert_eq!(lab.assemblies.times(), 1);
+}
+
+/// Пока собирали ветку вместо окна, оно вернулось и показало другую. Позднее готовое поверх неё не ложится: ветки не новее и не старее друг друга, и открыта сейчас вторая.
+#[test]
+fn a_late_montage_of_another_branch_does_not_cover_the_open_one() {
+    let lab = Lab::trusting(TRUST).with_noise_on_screen();
+    lab.puts_clean(1);
+    let gate = Gate::default();
+    *lab.assemblies.gate.lock().unwrap() = Some(gate.clone());
+    lab.lengthens(10.0);
+    gate.wait_for_work();
+    let branch = lab.opens_a_branch();
+    lab.shows();
+    gate.open();
+    silence_is_over();
+    let (shown, _) = lab.known().frames.last_shown().unwrap();
+    assert_eq!(shown.variant, branch);
+    assert_eq!(lab.assemblies.times(), 1, "открытую показало само окно");
+}
+
+/// Две секунды готовы, клип удлинили до тридцати восьми, а собрать новый монтаж не вышло. Прежнее «всё готово» за нынешнее не выдают: ответ называет, о какой он правке, и почему
+/// нынешней нет. Поправили так, что собрать можно, — ответ снова о нынешнем.
+#[test]
+fn readiness_says_which_montage_it_is_about() {
+    let lab = Lab::trusting(TRUST).with_noise_on_screen();
+    lab.puts_clean(1);
+    let of_now = |lab: &Lab| json!(lab.opened().revision.0);
+    let (ready, missing, montage) = lab.clean_ones();
+    assert_eq!((ready, missing), (json!(1), json!(0)));
+    assert_eq!(montage["is_current"], json!(true), "{montage}");
+    assert_eq!(montage["revision"], of_now(&lab));
+    let before = of_now(&lab);
+
+    lab.assemblies.fails.store(true, Ordering::Release);
+    lab.lengthens(38.0);
+    let (.., montage) = lab.clean_ones();
+    assert_eq!(montage["is_current"], json!(false), "сразу после правки");
+    until("причины", || {
+        !lab.clean_ones().2["not_assembled"].is_null()
+    });
+    let (ready, missing, montage) = lab.clean_ones();
+    assert_eq!((ready, missing), (json!(1), json!(0)), "числа о прежнем");
+    assert_eq!(montage["is_current"], json!(false));
+    assert_eq!(montage["revision"], before);
+    assert_eq!(montage["not_assembled"]["code"], json!("failed"));
+    let clips = lab.reads(CLIPS);
+    assert!(!clips.is_empty());
+    assert!(
+        clips.iter().all(|row| row["montage"] == montage),
+        "{clips:?}"
+    );
+
+    lab.assemblies.fails.store(false, Ordering::Release);
+    lab.lengthens(30.0);
+    until("нынешнего монтажа", || {
+        lab.clean_ones().2["is_current"] == json!(true)
+    });
+    let (_, missing, montage) = lab.clean_ones();
+    assert_ne!(missing, json!(0), "нового ещё не чистили");
+    assert_eq!(montage["revision"], of_now(&lab));
+    assert_eq!(montage["not_assembled"], Value::Null);
+}
+
+/// Окна не было вовсе. Ответ называет монтаж, о котором просили, а поправили его — говорит, что он прежний.
+#[test]
+fn readiness_without_a_window_names_the_montage_that_was_asked_about() {
+    let lab = Lab::new();
+    lab.opens_footage(Asks::CleanOnly, 2.0);
+    lab.bench.chosen.lock().unwrap().proxies.in_use = false;
+    let (.., montage) = lab.clean_ones();
+    assert_eq!(montage["variant"], Value::Null, "готовить ещё не просили");
+    assert_eq!(montage["is_current"], json!(false));
+    let branch = lab.opens_a_branch();
+    let input = json!({ "variant": branch.0 });
+    let job = lab.bench.orders(lab.bench.owner, PREPARE, input);
+    lab.puts_clean(1);
+    assert!(matches!(lab.bench.ended(job), JobState::Done { .. }));
+    let (ready, missing, montage) = lab.clean_ones();
+    assert_eq!((ready, missing), (json!(1), json!(0)));
+    assert_eq!(montage["variant"], json!(branch.0));
+    assert_eq!(montage["is_current"], json!(true), "{montage}");
+    lab.lengthens(38.0);
+    until("новости о правке", || {
+        lab.clean_ones().2["is_current"] == json!(false)
+    });
 }
 
 /// Монтаж прежний, а ответ службы новый: пришёл звук, под который клип движется. Картинка с ним другая.

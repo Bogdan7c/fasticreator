@@ -238,6 +238,26 @@ fn a_failure_is_not_repeated_until_somebody_asks() {
     assert_eq!(studio.status()["state"], "ready");
 }
 
+/// Просьбу исполнили, правку догоняют сами, и слух на ней упал, ничего не сказав. Отвечают «не вышло», а не «слушаю», и попросить можно снова.
+#[test]
+fn listening_that_crashed_is_not_said_to_go_on() {
+    let studio = Studio::new();
+    let job = studio.transcribes();
+    studio.until("начали", |own| own.asked() == (1, 1));
+    studio.has_heard(&[]);
+    assert!(matches!(studio.bench.ended(job), JobState::Done { .. }));
+    studio.ear.state().crashes = true;
+    studio.adds_a_clip();
+    studio.until("неудачи", |own| own.status()["state"] == "failed");
+    assert_eq!(studio.status()["refusal"]["reason"], reasons::CRASHED);
+    studio.ear.state().crashes = false;
+    let job = studio.transcribes();
+    studio.until("снова", |own| own.ear.state().sat_down == 3);
+    studio.has_heard(&[]);
+    assert!(matches!(studio.bench.ended(job), JobState::Done { .. }));
+    assert_eq!(studio.status()["state"], "ready");
+}
+
 /// Остановить можно и самой просьбой, и отдельным действием: чужая работа тогда говорит, что её перестали ждать. Другая модель и другой проект выключают её тоже.
 #[test]
 fn listening_ends_in_every_way_a_person_expects() {

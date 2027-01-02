@@ -116,7 +116,7 @@ fn what_is_not_understood_stays() {
     let empty = Project::new(Default::default());
     assert_eq!(yard.unneeded(&[&empty]), Vec::<PathBuf>::new());
     // Но испорченный файл под этим именем монтажу мешает, и о нём знают.
-    assert_eq!(yard.shelf().spoiled_for(&before), [own]);
+    assert_eq!(yard.shelf().spoiled_for(&before).unwrap(), [own]);
     assert!(MontagePhysics::of_document(&empty).is_none());
 }
 
@@ -168,7 +168,7 @@ fn removing_tells_own_files_from_shared_ones() {
     assert_eq!(sorted.shared, shared(&own, 1));
     // Испорченный файл под этим же именем: у соседа со своим целым его не спросят, а у того, кто играет то же самое, — спросят.
     fs::write(&own, "spoiled").unwrap();
-    let spoiled = || shelf.spoiled_for(&montage);
+    let spoiled = || shelf.spoiled_for(&montage).unwrap();
     assert_eq!(spoiled(), std::slice::from_ref(&own));
     let sorted = shelf.sorted_for((&montage, &here), [&branch], spoiled());
     assert!(sorted.unwrap().free.contains(&own));

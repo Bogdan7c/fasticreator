@@ -13,7 +13,7 @@ use super::{
 use crate::{
     engine::solids::{
         Aside, CountedOn, DocumentPrint, KeptFile, KeptShelf, KeptTrouble, MontagePhysics,
-        NotRemoved, is_spoiling,
+        NotRemoved, TRIES, is_replaced, is_spoiling,
     },
     model::{knowledge::Knowledge, project::Project},
     session::{
@@ -36,6 +36,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, json};
 use std::{
+    io,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -54,6 +55,7 @@ const fn trouble_name(trouble: KeptTrouble) -> &'static str {
         KeptTrouble::Damaged(CountedOn::ThisComputer) => "damaged",
         KeptTrouble::Damaged(CountedOn::AnotherComputer) => "damaged_from_elsewhere",
         KeptTrouble::Unreadable => "unreadable",
+        KeptTrouble::FolderUnreadable => "folder_unreadable",
     }
 }
 
@@ -150,6 +152,9 @@ impl Craft for Keep {
         Ok(Ordered::about(frozen, errand))
     }
 
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &Memory, _: &Refusal) {}
+
     /// Вход — отпечаток самого падения. Правят то, что в нём не участвует, — запись идёт дальше. Пути камеры, которых не было в миг просьбы, работа ждёт сама, и их приход её не роняет.
     fn inputs(&self, errand: &KeepErrand, document: &Project, knowledge: &Knowledge) -> Inputs {
         let knowledge = &known_since(&errand.knowledge, document, knowledge);
@@ -203,9 +208,10 @@ impl Craft for Keep {
                                             перепишет его, ничего не считая."
                         },
                         "trouble": {
-                            "enum": [null, "damaged", "damaged_from_elsewhere", "unreadable"],
+                            "enum": [null, "damaged", "damaged_from_elsewhere", "unreadable", "folder_unreadable"],
                             "description": "Почему файла с этим падением всё равно что нет. damaged — он испорчен; damaged_from_elsewhere — испорчен, а считали его на другом компьютере, и новый расчёт \
-                                            выйдет немного иначе; unreadable — диск его сейчас не отдаёт."
+                                            выйдет немного иначе; unreadable — диск его сейчас не отдаёт; folder_unreadable — не прочиталась сама папка рядом с проектом, и есть ли в \
+                                            ней что-нибудь, неизвестно."
                         },
                         "is_outdated": {
                             "type": "boolean",
@@ -470,14 +476,21 @@ fn whole_on(
     shelf: &KeptShelf,
     underway: &Underway<'_>,
 ) -> Result<Option<KeptFile>, Refusal> {
+    let unread = |error: &io::Error| {
+        let folder = shelf.beside_project.as_deref().unwrap_or(Path::new(""));
+        not_written(folder, error)
+    };
+    let mut replaced = 0;
     // Испорченный выбывает, и следом могут предложить другой.
-    while let Some(kept) = bodies.kept_on(shelf) {
+    while let Some(kept) = bodies.kept_on(shelf).map_err(|error| unread(&error))? {
         match kept.is_whole(&|| underway.should_stop()) {
             Ok(true) => return Ok(Some(kept)),
             Ok(false) => return Err(left()),
             Err(error) if is_spoiling(&error) => {
                 eprintln!("{} испорчен: {error}", kept.path().display());
             }
+            // Пока читали, положили другой: он, возможно, и есть нужный.
+            Err(error) if is_replaced(&error) && replaced + 1 < TRIES => replaced += 1,
             // Диск не отдал файла, а сам он, возможно, цел. Писать рядом такой же незачем: место под этим именем занято.
             Err(error) => return Err(not_written(kept.path(), &error)),
         }

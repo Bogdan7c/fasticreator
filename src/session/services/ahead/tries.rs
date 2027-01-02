@@ -18,6 +18,7 @@ use crate::{
     model::{knowledge::Knowledge, project::Project},
     session::works::{
         craft::{About, Asking, Craft, Described, Inputs, Made, Ordered, SignsOfLife},
+        tools::Memory,
         underway::Underway,
     },
 };
@@ -77,6 +78,9 @@ impl Craft for Try {
         };
         Ok(beside_projects(errand, Priority::Interactive))
     }
+
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &Memory, _: &Refusal) {}
 
     fn inputs(&self, _: &TryErrand, _: &Project, _: &Knowledge) -> Inputs {
         Inputs::none("итог зависит от кодера и видеокарты, а не от проекта")

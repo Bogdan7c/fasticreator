@@ -29,6 +29,9 @@ pub const WAITING: &str = "cache.waiting";
 /// Сколько просьб помнить. Не настройка: это предел памяти, до него доходит только программа, которая просит, не читая ответов.
 const KEPT_AT_MOST: usize = 64;
 
+/// Так начинаются ключи дел, за которые берутся по этим просьбам.
+const KEY: &str = "range:";
+
 /// Чего не хватило.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lack {
@@ -246,6 +249,13 @@ impl Postponed {
         requests.all.len() < before
     }
 
+    /// Дело с этим ключом не вышло, и сама служба за него больше не возьмётся: работа могла упасть и ничего о просьбе не сказать. Который это был раз, неважно. Ответ — было ли это делом просьбы.
+    pub(super) fn is_lost(&self, key: &str) -> bool {
+        let number = key.strip_prefix(KEY).and_then(|own| own.split_once(':'));
+        let number = number.and_then(|(number, _)| number.parse().ok());
+        number.is_some_and(|number| self.is_over(number))
+    }
+
     pub(super) fn forget(&self) {
         self.requests().all.clear();
     }
@@ -261,7 +271,7 @@ impl Postponed {
         due.map(|own| Due {
             number: own.number,
             variant: own.request.variant,
-            key: format!("range:{}:{}", own.number, own.tries),
+            key: format!("{KEY}{}:{}", own.number, own.tries),
             on_behalf: Asker::on_behalf(own.askers.iter()),
         })
         .collect()
@@ -320,6 +330,9 @@ impl Craft for Forget {
             priority: Priority::Interactive,
         })
     }
+
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &Memory, _: &Refusal) {}
 
     fn inputs(
         &self,

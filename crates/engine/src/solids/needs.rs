@@ -85,7 +85,7 @@ impl Beside {
         };
         let played = tapes.iter().filter(|own| own.is_solved_as_here());
         let played = played.filter(|own| !replaced.contains(own.path()));
-        let exact = played.filter_map(|own| own.document().copied());
+        let exact = played.map(|own| *own.document());
         Ok(Self {
             exact: exact.collect(),
             tapes,
@@ -105,7 +105,7 @@ impl Beside {
 impl Fall {
     /// Посчитан ли файл для него самого.
     fn owns(&self, tape: &KeptTape) -> bool {
-        tape.document() == Some(&self.key)
+        tape.document() == &self.key
     }
 }
 
@@ -154,12 +154,13 @@ impl KeptShelf {
         let beside = Beside::of(self, &HashSet::new())?;
         let mut tapes = beside.tapes.iter();
         let own = tapes.find(|own| own.path() == file);
-        let Some(fall) = own.and_then(|own| own.document()) else {
+        let Some(fall) = own.map(|own| own.document()) else {
             return Ok(Vec::new());
         };
-        let others = beside.tapes.iter().filter(|own| {
-            own.path() != file && own.document() == Some(fall) && own.is_solved_as_here()
-        });
+        let others = beside
+            .tapes
+            .iter()
+            .filter(|own| own.path() != file && own.document() == fall && own.is_solved_as_here());
         Ok(others.map(|own| own.path().to_owned()).collect())
     }
 
@@ -242,9 +243,9 @@ impl KeptShelf {
     }
 
     /// Испорченные файлы, имя которых обещает физику этого монтажа. Монтаж здесь такой, каким его играют: вместе с ответами служб.
-    pub fn spoiled_for(&self, montage: &MontagePhysics) -> Vec<PathBuf> {
+    pub fn spoiled_for(&self, montage: &MontagePhysics) -> io::Result<Vec<PathBuf>> {
         let mine =
             |path: &PathBuf| Self::is_named_for(path, montage.key()) && self.is_spoiled(path);
-        self.files().into_iter().filter(mine).collect()
+        Ok(self.files()?.into_iter().filter(mine).collect())
     }
 }

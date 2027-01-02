@@ -25,6 +25,7 @@ use crate::{
                 SignsOfLife, Wanted,
             },
             standing::Situation,
+            tools::Memory,
             underway::Underway,
         },
     },
@@ -142,6 +143,9 @@ impl Craft for Check {
         });
         wanted.collect()
     }
+
+    /// Файл, до которого не дошли, так и остаётся несверенным, и никто его готовым не называет.
+    fn will_not_retry(&self, _: &str, _: &Memory, _: &Refusal) {}
 
     /// Какой-нибудь источник убрали или прочли заново — остальные сверят без него.
     fn inputs(&self, errand: &CheckErrand, document: &Project, _: &Knowledge) -> Inputs {

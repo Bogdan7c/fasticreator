@@ -9,7 +9,7 @@ use crate::{
         ahead::frames::WhichFrames, format_trials::Verdict, steady_making::fake::SteadyProgress,
     },
     model::{per_row::Whereabouts, steadiness::Steadiness},
-    session::services::ahead::{prepare::PREPARE, told::PROGRESS, turns::Obstacles},
+    session::services::ahead::{prepare::PREPARE, turns::Obstacles},
 };
 use media_engine::{
     films::{FilmFormat, FilmStyle},
@@ -79,7 +79,7 @@ impl Lab {
     }
 
     fn told_of_edges(&self) -> Value {
-        let told = self.reads(PROGRESS).into_iter();
+        let told = self.counts_of_now().into_iter();
         let mut edges = told.filter(|line| line["what"] == "edges");
         edges.next().unwrap()
     }
