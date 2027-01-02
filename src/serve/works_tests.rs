@@ -9,7 +9,9 @@ use crate::{
         settings::FrameSize,
     },
     session::services::media::fake::{SUN, film_with_captions},
-    session::works::fake::{cut_film, short_voice, spoken_film, titled_film, voice},
+    session::works::fake::{
+        cut_film, film_without_frames, short_voice, spoken_film, titled_film, voice,
+    },
     test_support::sample_effect,
 };
 use client::{
@@ -310,8 +312,9 @@ fn a_program_finds_an_object_without_a_window() {
     let length = crate::model::time::Time::try_from_secs_f64(4.0).unwrap();
     let spec = MediaSourceSpec::new("street.mp4", MediaStreams::only(MediaKind::Video), length);
     let spec = spec.with_video_frame_size(FrameSize::new(1920, 1080).unwrap());
+    let file = film_without_frames();
     let video = film
-        .add_source(spec.with_path("/media/street.mp4"))
+        .add_source(spec.with_path(file.to_str().unwrap()))
         .unwrap();
     let bench = Bench::with(film);
     let client = bench.connect();

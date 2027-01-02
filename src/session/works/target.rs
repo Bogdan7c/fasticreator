@@ -28,7 +28,7 @@ pub struct Replaced {
 
 impl Replaced {
     /// Под каким именем и с каким отпечатком он лежит среди входов.
-    pub(super) fn as_input(self) -> (String, u64) {
+    pub(super) fn into_input(self) -> (String, u64) {
         let kind = if self.is_spared { SPARED } else { REPLACED };
         (format!("{kind}{}", self.name), self.print)
     }

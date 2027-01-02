@@ -430,7 +430,7 @@ impl Inputs {
     /// Добавляет к входам то, что работа заменит: [`Craft::replaces`].
     pub(super) fn replacing(mut self, replaced: Vec<Replaced>) -> Self {
         self.versions
-            .extend(replaced.into_iter().map(Replaced::as_input));
+            .extend(replaced.into_iter().map(Replaced::into_input));
         self
     }
 

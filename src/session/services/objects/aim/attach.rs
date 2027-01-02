@@ -5,6 +5,7 @@
 //!
 //! Что под точкой, заказчик мог уже знать: окно подсвечивает это под рукой, и человек выбирает из нескольких. Тогда он называет найденное сам ([`AttachInput::seen`]), и на кадр
 //! больше не смотрят.
+pub use super::seen_on::SeenOn;
 use super::{
     super::{
         firsts::{First, Firsts, Stood, Tied},
@@ -38,7 +39,6 @@ use crate::{
         underway::{Underway, left},
     },
 };
-use document::file_stamp::ContentMark;
 use kernel::{WhileInHand, reasons};
 use media_engine::cutouts::{Clue, Hint, Side};
 use model_store::Model;
@@ -60,10 +60,7 @@ use protocol::{ActsOn, HistoryEffect, OperationId, Refusal, RefusalCode, Right, 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, json};
-use std::{
-    path::Path,
-    sync::{Arc, Mutex, PoisonError},
-};
+use std::sync::{Arc, Mutex, PoisonError};
 
 pub const ATTACH: &str = "tracking.attach";
 
@@ -239,33 +236,6 @@ impl AttachInput {
             completes: aimed.completes,
             repeats: None,
         }
-    }
-}
-
-/// Картинка, на которой увидели цель.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SeenOn {
-    source: MediaId,
-    /// Кадр файла.
-    moment: Time,
-    /// Содержимое файла.
-    content: ContentMark,
-}
-
-impl SeenOn {
-    /// Та, что под точкой в этом документе. `None` — каким файл был, ещё не узнали: сказать потом, тот ли он, будет нельзя.
-    pub fn under(document: &Project, spot: &PictureSpot) -> Option<Self> {
-        let source = document.media_source(spot.source)?;
-        Some(Self {
-            source: spot.source,
-            moment: spot.moment,
-            content: source.content_mark()?,
-        })
-    }
-
-    /// Лежит ли в файле то самое содержимое. Проект подмены на диске не замечает. Диск молчит — это не «да»: посмотрят заново, и почему файл не открылся, скажет тот, кто его откроет. Ходит на диск.
-    fn is_in(&self, file: &Path) -> bool {
-        self.content.is_in(file) == Some(true)
     }
 }
 
@@ -464,7 +434,10 @@ impl Craft for AttachDropped {
         // Место, выбранное рукой после броска, важнее найденного.
         let keeps_place = document.clip(clip).is_some_and(|own| first.is_moved(own));
         self.0.remember(asking, &first);
-        let tied = first.tied_of(Follower::Clip(clip));
+        let tied = match effect_of(dropped) {
+            None => first.tied_or_now(&frozen.document, Follower::Clip(clip)),
+            Some(_) => None,
+        };
         let choices = &asking.settings.objects;
         let catalogue = asking.models;
         let errand = AttachErrand {

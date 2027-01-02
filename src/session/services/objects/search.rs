@@ -391,11 +391,7 @@ impl Craft for Search {
             first.check_uncut(&frozen.document)?;
         }
         self.0.remember(asking, &first);
-        // Первая просьба могла быть и о другом: тогда отсчёт отсюда.
-        let tied = followed.and_then(|own| {
-            let first = first.tied_of(own.who);
-            first.or_else(|| Tied::of(&frozen.document, own.who))
-        });
+        let tied = followed.and_then(|own| first.tied_or_now(&frozen.document, own.who));
         let completes = followed.and_then(|own| own.completes);
         let errand = SearchErrand {
             sought: Sought {

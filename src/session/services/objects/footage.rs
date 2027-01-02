@@ -158,10 +158,9 @@ impl Film {
 
     /// О файле ничего не узнать: его нет или он не читается. «Неизвестно» — не «прежний».
     fn unknown(&self) -> Refusal {
-        let reason = if self.file.exists() {
-            reasons::MEDIA_FILE_UNREADABLE
-        } else {
-            reasons::MEDIA_FILE_MISSING
+        let reason = match FileStamp::at(&self.file) {
+            Some(_) => reasons::MEDIA_FILE_UNREADABLE,
+            None => reasons::MEDIA_FILE_MISSING,
         };
         let refusal = Refusal::new(RefusalCode::NotAllowedHere).because(reason);
         refusal.with("media", self.media.name())

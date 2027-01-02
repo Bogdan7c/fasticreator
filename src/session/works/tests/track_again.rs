@@ -39,6 +39,17 @@ impl Street {
         });
     }
 
+    /// Первый ролик переехал в файл под этим номером, и проект об этом знает.
+    fn moves(&self, number: u64) {
+        let file = self.first_file();
+        let moved = file.with_file_name(format!("street-{number}.mp4"));
+        std::fs::copy(&file, &moved).unwrap();
+        self.bench.person(EditorCommand::RelinkMediaSource {
+            media: self.video,
+            path: moved.to_str().unwrap().to_owned(),
+        });
+    }
+
     fn made_from(&self) -> MadeFrom {
         let document = self.bench.document();
         let object = document.tracked_objects().iter().next().unwrap();
@@ -202,6 +213,7 @@ fn an_outdated_search_lets_its_object_go_at_once() {
         street.is_replaced(number, 8.0);
         assert_eq!(street.bench.ended(running), JobState::Outdated);
     }
+    street.moves(11);
     for number in 12..22 {
         // Сети заняты поиском нового предмета, и этот ждёт.
         let new = street.searches(street.input());
@@ -211,7 +223,8 @@ fn an_outdated_search_lets_its_object_go_at_once() {
             street.bench.job(waiting).state,
             JobState::Queued { .. }
         ));
-        street.is_replaced(number, 8.0);
+        // Ролик тот же, но лежит уже в другом месте: новый предмет ищут в нём и дальше.
+        street.moves(number);
         assert_eq!(street.bench.ended(waiting), JobState::Outdated);
         let next = asks(again());
         assert_eq!(street.bench.ended(new), JobState::Outdated);

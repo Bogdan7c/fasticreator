@@ -125,9 +125,10 @@ impl First {
         *self.tied() = tied;
     }
 
-    /// За чем он ехал, когда просили впервые. `None` — тогда речь шла не о нём.
-    pub fn tied_of(&self, who: Follower) -> Option<Tied> {
-        self.tied().filter(|own| own.who == who)
+    /// За чем он ехал, когда просили впервые. Тогда речь шла не о нём — отсчёт отсюда, от этого документа. `None` — и здесь его нет.
+    pub fn tied_or_now(&self, document: &Project, who: Follower) -> Option<Tied> {
+        let first = self.tied().filter(|own| own.who == who);
+        first.or_else(|| Tied::of(document, who))
     }
 
     fn tied(&self) -> MutexGuard<'_, Option<Tied>> {

@@ -784,7 +784,8 @@ fn the_disk_is_looked_at_on_every_try() {
         let clip = first_clip(&desk.document());
         let looks = std::cell::Cell::new(0);
         let (session, link) = (ann.session.clone(), ann.link);
-        cut.before_entry(3, move || {
+        // Сначала сессия смотрит на работу, а второй вход — выпуск: к нему правка уже готова.
+        cut.before_entry(2, move || {
             let beside = EditorCommand::AddMarker { at: Time::ZERO };
             session.apply(link, Address::MAIN, beside).unwrap();
         });

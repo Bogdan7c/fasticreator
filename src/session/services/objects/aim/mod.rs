@@ -4,6 +4,7 @@
 //! | --- | --- |
 //! | [`attach`] | `tracking.attach`: ставит клип рядом с лицом или предметом, а эффект ограничивает ими |
 //! | [`eye`] | Кто смотрит на кадр |
+//! | [`seen_on`] | На той ли ещё картинке увидели цель |
 //! | [`target`] | Что под точкой: лицо, предмет или поверхность |
 //! | [`beside`] | Как встать возле цели |
 //!
@@ -14,7 +15,8 @@ pub mod beside;
 pub mod eye;
 #[cfg(test)]
 pub mod fake;
-pub(super) mod still;
+pub(super) mod seen_on;
+mod still;
 pub mod target;
 
 use crate::model::tracking::WhenHidden;
