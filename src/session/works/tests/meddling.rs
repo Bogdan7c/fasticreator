@@ -105,7 +105,7 @@ impl Subject {
     fn calm(&self) -> Calm {
         *self.calm.get_or_init(|| {
             let world = World::of(self, Moment::Nowhere, Asker::Program, Company::Alone);
-            world.is_left_in_peace()
+            world.runs_in_peace()
         })
     }
 

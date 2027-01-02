@@ -112,7 +112,7 @@ impl Halt {
         self.0.is_broken.store(true, Ordering::SeqCst);
     }
 
-    /// Сколько раз служба обращалась к своей работе.
+    /// Сколько раз служба обращалась к первой своей работе.
     pub fn steps(&self) -> usize {
         self.0.steps.load(Ordering::SeqCst)
     }
@@ -141,9 +141,11 @@ impl Halt {
         assert!(!self.0.is_broken.load(Ordering::SeqCst), "{FALL}");
     }
 
-    fn sees(&self, passing: Passing) {
+    /// Обращения считают только у первой работы. Без просьбы служба берётся за дела подряд, и место с тем же номером нашлось бы у соседнего, а смотрят здесь за этим.
+    fn sees(&self, passing: Passing, job: JobId) {
         let counted = |count: &AtomicUsize| count.fetch_add(1, Ordering::SeqCst) + 1;
         self.stands(match passing {
+            Passing::Step if self.made().first() != Some(&job) => return,
             Passing::Step => Moment::Step(counted(&self.0.steps)),
             Passing::LastWord => Moment::LastWord(counted(&self.0.last_words)),
             Passing::HandIn => {
@@ -229,8 +231,8 @@ impl<Own: Craft> Craft for Halted<Own> {
         }
     }
 
-    fn passes(&self, passing: Passing) {
-        self.halt.sees(passing);
+    fn passes(&self, passing: Passing, job: JobId) {
+        self.halt.sees(passing, job);
     }
 
     fn will_not_retry(&self, key: &str, memory: &Memory, why: &Refusal) {

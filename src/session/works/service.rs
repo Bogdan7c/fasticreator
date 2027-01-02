@@ -426,7 +426,7 @@ impl<Own: Craft> Service for Of<Own> {
         };
         let last_word = || {
             #[cfg(test)]
-            self.0.passes(Passing::LastWord);
+            self.0.passes(Passing::LastWord, run.id());
             match run.should_stop() {
                 true => Err(NotPublished::Stopped),
                 false => Ok(()),
@@ -436,7 +436,7 @@ impl<Own: Craft> Service for Of<Own> {
             let order = (parcel.about, parcel.order_of(&run));
             let underway = Underway::new((host, &run), desk, order, &inputs, &last_word);
             #[cfg(test)]
-            let step = || self.0.passes(Passing::Step);
+            let step = || self.0.passes(Passing::Step, run.id());
             #[cfg(test)]
             let underway = underway.watched_by(&step);
             let making = AssertUnwindSafe(|| self.0.make(&parcel.errand, &underway));
@@ -527,7 +527,7 @@ impl<Own: Craft> Service for Of<Own> {
             }
         };
         #[cfg(test)]
-        self.0.passes(Passing::HandIn);
+        self.0.passes(Passing::HandIn, run.id());
         if placed.is_empty() && !is_for_good && run.should_stop() {
             // Всё посчитанное — в ответе, и отменённому он ни к чему. А о сделанном навсегда говорят как есть.
             finish_as(host, run, Outcome::Stopped);
@@ -590,7 +590,7 @@ impl<Own: Craft> Of<Own> {
             inputs_of(&self.0, &parcel.errand, (document, knowledge)).versions()
         };
         #[cfg(test)]
-        self.0.passes(Passing::HandIn);
+        self.0.passes(Passing::HandIn, run.id());
         host.finish_job_editing(
             run,
             &JobEdit {

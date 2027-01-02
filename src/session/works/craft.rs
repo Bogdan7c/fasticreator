@@ -608,7 +608,7 @@ pub trait Craft: Send + Sync + 'static {
 
     /// Исполнитель дошёл вот до этого места. Слушают это только ворота проверок ([`halted`](super::proof::halted)), а службе сказать здесь нечего.
     #[cfg(test)]
-    fn passes(&self, _: super::proof::halted::Passing) {}
+    fn passes(&self, _: super::proof::halted::Passing, _: protocol::JobId) {}
 
     /// На чём проверить, что [`inputs`](Self::inputs) назвали всё прочитанное. Проверку зовут сами, у каждой службы из `services::all`, а без этого
     /// метода служба не соберётся: забытый вход молча кладёт на монтаж посчитанное по прежнему.

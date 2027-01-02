@@ -124,7 +124,7 @@ impl<'a> World<'a> {
     }
 
     /// Ведёт работу, которой никто не мешает. Своих файлов служба при этом не тронет, не спросив последнего слова: без него просьбу, снятую под самый конец, не услышал бы никто.
-    pub fn is_left_in_peace(self) -> Calm {
+    pub fn runs_in_peace(self) -> Calm {
         let before = self.files();
         let (_, awaited) = self.asks();
         let state = self.end(&awaited);

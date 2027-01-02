@@ -481,8 +481,8 @@ pub fn target_directory(root: &Path) -> Result<PathBuf> {
 /// Что сказала проверка о копии.
 enum Verdict {
     Green,
-    /// Упала так, как и ждали от поломки.
-    Red,
+    /// Упала так, как и ждали от поломки. Слова — её собственные: у целой копии, где падать не ждали, без них не понять, в чём дело.
+    Red(String),
     /// Упала иначе или не дошла до дела: это не доказательство.
     Broken(String),
 }
@@ -509,7 +509,12 @@ fn try_mutants(workplace: &Workplace) -> Result<()> {
     for mutant in &mutants {
         match examine(workplace, &mutant.caught)? {
             Verdict::Green => {}
-            Verdict::Red => bail!("целая копия уже красная: {}", name_of(&mutant.caught)),
+            Verdict::Red(why) => {
+                bail!(
+                    "целая копия уже красная: {}\n{why}",
+                    name_of(&mutant.caught)
+                )
+            }
             Verdict::Broken(why) => bail!("целая копия: {}: {why}", name_of(&mutant.caught)),
         }
     }
@@ -522,7 +527,7 @@ fn try_mutants(workplace: &Workplace) -> Result<()> {
     for mutant in &mutants {
         let check = name_of(&mutant.caught);
         match examine(workplace, &mutant.caught)? {
-            Verdict::Red => println!("поймано как надо: {} — {check}", mutant.title),
+            Verdict::Red(_) => println!("поймано как надо: {} — {check}", mutant.title),
             Verdict::Green => {
                 failed += 1;
                 println!("НЕ ПОЙМАНО: {} — {check} зелёная", mutant.title);
@@ -578,7 +583,7 @@ fn compare_language(workplace: &Workplace, file: &str, name: &str) -> Result<Ver
     }
     let count = |text: &str| text.matches(name).count();
     Ok(if count(&assembled) < count(&known) {
-        Verdict::Red
+        Verdict::Red(format!("в собранном описании нет {name}"))
     } else {
         Verdict::Broken(format!("описание разошлось, но {name} на месте"))
     })
@@ -598,7 +603,9 @@ fn run_test(workplace: &Workplace, package: &str, target: &[&str], name: &str) -
     Ok(if done.status.success() && has("ok") {
         Verdict::Green
     } else if has("FAILED") {
-        Verdict::Red
+        // Ниже этой строки — то, что напечатала сама проверка, пока шла.
+        let (_, failures) = said.split_once("failures:").unwrap_or_default();
+        Verdict::Red(failures.trim().to_owned())
     } else {
         let why = String::from_utf8_lossy(&done.stderr);
         let mut tail: Vec<_> = why.lines().rev().take(20).collect();

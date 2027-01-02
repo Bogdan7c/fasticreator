@@ -116,10 +116,12 @@ pub fn leave_unfinished(folder: &Path, seconds: u32) -> PathBuf {
 #[cfg(any(test, feature = "test-support"))]
 pub fn leave_restored(folder: &Path, seconds: u32) -> PathBuf {
     let restored = restore(&leave_unfinished(folder, seconds), &|_| LastWord::Go);
-    match restored {
-        Ok(Renamed::At(place)) => place,
-        other => panic!("запись не вернули: {other:?}"),
-    }
+    let place = match &restored {
+        Ok(Renamed::At(place)) => Some(place.clone()),
+        _ => None,
+    };
+    assert!(place.is_some(), "запись не вернули: {restored:?}");
+    place.unwrap_or_default()
 }
 
 /// Чем кончился поиск.
