@@ -12,6 +12,9 @@ use protocol::{ClientRule, Decision};
 
 /// Что карточка говорит о ступени, правах по-своему, сроке и папках.
 mod card;
+/// Закон щелчков: показанное, действующее и выданное за вычетом отнятого совпадают после каждого.
+#[cfg(unix)]
+mod clicks;
 
 const ALL_RIGHTS: &str = words::ALL_RIGHTS;
 
