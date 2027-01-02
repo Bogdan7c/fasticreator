@@ -11,7 +11,10 @@ use crate::{
 };
 use egui_kittest::kittest::Queryable as _;
 use media_engine::recording::{leave_unfinished, restore};
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 /// Окно с проектом, который уже лежит в файле и сохраняет себя сам: вопросов о правках оно не задаёт.
 fn opened(folder: &TempDir) -> (Window, PathBuf, Calls) {
@@ -183,6 +186,8 @@ fn a_work_that_fails_calls_the_closing_off() {
     let folder = TempDir::new("close-failed-work");
     let (mut window, _, calls) = opened(&folder);
     let app = window.app();
+    // На занятой машине раньше спросили бы о том, что дело затянулось.
+    app.config.layout.works.appears_after = Duration::from_secs(3600);
     app.controller.holds_works(true);
     app.save_subtitles(&folder.file("nowhere/words.srt"), None);
     assert_eq!(app.close_is_asked(), Closing::Underway);

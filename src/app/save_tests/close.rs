@@ -119,7 +119,8 @@ fn failed_close_save_returns_the_question_and_retry_writes_before_shutdown() {
     let output = answer_button(&context, &mut app, "Save", 0.3);
     assert!(!viewport_commands(&output).contains(&ViewportCommand::Close));
     let mut frames = OnDemand::of(&context, &mut app, 0.4);
-    while app.controller.save_state() != SaveState::SaveFailed {
+    // Ядро узнаёт об отказе раньше, чем о нём расскажет писарь, и ждут здесь рассказа.
+    while app.save.question().is_none() {
         let output = frames.next(&mut app, "отказа записи");
         assert!(!viewport_commands(&output).contains(&ViewportCommand::Close));
     }
@@ -243,9 +244,12 @@ fn close_with_autosave_writes_the_work_and_does_not_ask() {
     app.apply_file_choice(FileMenuChoice::ToggleAutosave);
     assert_eq!(app.controller.save_state(), SaveState::Dirty);
     let context = Context::default();
-    close_from_system(&context, &mut app, 0.1);
+    let output = close_from_system(&context, &mut app, 0.1);
     assert_eq!(app.save.question(), None);
-    wait_for_close(&context, &mut app, 0.2);
+    // Быстрый диск успевает и за тот самый кадр, который принял просьбу.
+    if !viewport_commands(&output).contains(&ViewportCommand::Close) {
+        wait_for_close(&context, &mut app, 0.2);
+    }
     let written = load_document(&path).unwrap().document;
     assert_eq!(written.markers().len(), 2);
 }

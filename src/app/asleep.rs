@@ -56,7 +56,7 @@ impl OnDemand {
     /// Следующий кадр. Не попросили о нём — окно проспало то, чего от него ждут.
     pub fn next(&mut self, app: &mut EditorApp, what: &str) -> FullOutput {
         let Some(frame) = self.within(app, PATIENCE) else {
-            panic!("окно проспало: {what}");
+            panic!("окно проспало: {what}. {}", stands_still(app));
         };
         frame
     }
@@ -107,6 +107,21 @@ impl OnDemand {
         self.paint_by(Instant::now().checked_add(again));
         output
     }
+}
+
+/// На чём всё остановилось: чего ждут и у кого.
+fn stands_still(app: &EditorApp) -> String {
+    let save = &app.save;
+    format!(
+        "Закрытие: {:?}, спрашивают: {:?}, пишут: {}, ждут: {}, открыт диалог: {}, проект: {:?}, сказано: {:?}",
+        app.close,
+        save.question(),
+        save.is_writing(),
+        save.is_waiting(),
+        save.dialog_open(),
+        app.controller.save_state(),
+        app.state.last_notice,
+    )
 }
 
 pub(super) struct Sleeper {
