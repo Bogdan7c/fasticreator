@@ -678,6 +678,14 @@ pub const WORKS_CLOSE_STOP: &str = "Stop and Close";
 /// Просьба к личной полке — не работа службы, и своего слова у неё нет.
 pub const WRITING_TO_SHELVES: &str = "Saving to your library";
 
+/// Диск не отвечает, и сказанное пока живёт только в памяти: столько секунд.
+pub fn voice_only_in_memory(seconds: f64) -> String {
+    format!(
+        "Saving your voice recording: {:.0} s of it are not on the disk yet",
+        seconds.ceil()
+    )
+}
+
 /// `doing` — чем заняты работы, которых ждут.
 pub fn works_close_question(doing: &[&str]) -> String {
     format!(

@@ -310,6 +310,33 @@ fn a_recording_that_was_never_shown_is_not_removed() {
         .wait_until("корзины", |_| thrown(&path).exists());
 }
 
+/// То же при возвращении: в проект не попадает голос, которого человек не видел, а сам чужой файл остаётся нетронутым.
+#[test]
+fn a_recording_that_was_never_shown_is_not_restored() {
+    let mut booth = Booth::new();
+    let home = TempDir::new("voice-another-restored");
+    let folder = home.path().join("Voice recordings");
+    let path = leave_unfinished(&folder, 65);
+    booth.window.app().data_folder = Some(home.path().to_owned());
+    let is_asked = |window: &mut Window| window.app().unfinished_voices.is_asked();
+    booth.window.wait_until("вопроса", is_asked);
+    booth.window.settle();
+    std::fs::remove_file(&path).unwrap();
+    leave_unfinished(&folder, 7);
+    let untouched = std::fs::read(&path).unwrap();
+    booth.window.click("Restore");
+    booth.window.wait_until("нового вопроса", is_asked);
+    booth.window.settle();
+    assert_eq!(std::fs::read(&path).unwrap(), untouched);
+    booth.window.harness.get_by_label_contains("0:07");
+    // А эту он видел.
+    booth.window.click("Restore");
+    let restored = folder.join("Voice 1.wav");
+    booth
+        .window
+        .wait_until("возвращения", |_| restored.exists());
+}
+
 /// Человек закрывает проект, а диск молчит. Окно ждёт не дольше, чем ему осталось, а дубль, который дописался уже при другом проекте, остаётся файлом.
 #[test]
 fn a_take_of_a_closed_project_is_kept_aside() {

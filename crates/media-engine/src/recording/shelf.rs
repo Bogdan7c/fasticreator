@@ -20,6 +20,9 @@ const UNFINISHED: &str = "(unfinished)";
 /// Столько соседних имён пробуют, прежде чем признать, что с папкой что-то не так. Не настройка: человеку такого не выбирать.
 const NAMES_TRIED: u32 = 1000;
 
+/// Чем называют молчание диска.
+pub(super) const SILENT: &str = "the disk does not answer";
+
 /// Куда писать.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TakeFolders {
@@ -67,29 +70,50 @@ pub(super) struct Shelf {
     folders: TakeFolders,
     disk: Arc<dyn Disk>,
     begun: Begun,
+    /// Папки, чей диск замолчал. Эта запись к ним больше не обращается: каждая просьба стоила бы ещё одного срока.
+    silent: Mutex<Vec<PathBuf>>,
 }
 
 /// Все рабочие файлы этой записи. Копия — та же самая память: о них спрашивают и тогда, когда поток записи упал.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Begun(Arc<Mutex<Vec<BegunFile>>>);
 
-/// Имя и сам файл: под тем же именем потом может лежать уже другой.
-type BegunFile = (PathBuf, Option<FileIdentity>);
+#[derive(Debug)]
+struct BegunFile {
+    path: PathBuf,
+    /// Сам файл: под тем же именем потом может лежать уже другой.
+    identity: Option<FileIdentity>,
+    /// Его диск замолчал, и посмотреть на файл нельзя. Сказанное, которое в нём есть, нигде больше не записано.
+    is_out_of_reach: bool,
+}
 
 impl Begun {
     fn note(&self, draft: &Draft) {
         // Под замком только список: упавший сосед его не портит.
         let mut begun = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        begun.push((draft.path().to_owned(), draft.identity()));
+        begun.push(BegunFile {
+            path: draft.path().to_owned(),
+            identity: draft.identity(),
+            is_out_of_reach: false,
+        });
+    }
+
+    fn is_out_of_reach(&self, path: &Path) {
+        let mut begun = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let own = begun.iter_mut().filter(|own| own.path == path);
+        own.for_each(|own| own.is_out_of_reach = true);
     }
 
     /// Что из них так и лежит под рабочим именем со звуком внутри. Ходит на диск.
     pub(super) fn left(&self) -> Vec<PathBuf> {
         let begun = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let left = begun.iter().filter(|(path, identity)| {
-            identity.is_some() && FileIdentity::at(path) == *identity && has_sound(path)
+        let left = begun.iter().filter(|own| {
+            own.is_out_of_reach
+                || (own.identity.is_some()
+                    && FileIdentity::at(&own.path) == own.identity
+                    && has_sound(&own.path))
         });
-        left.map(|(path, _)| path.clone()).collect()
+        left.map(|own| own.path.clone()).collect()
     }
 }
 
@@ -107,6 +131,7 @@ impl Shelf {
             folders,
             disk,
             begun: Begun::default(),
+            silent: Mutex::default(),
         }
     }
 
@@ -120,13 +145,56 @@ impl Shelf {
         usual.chain(self.folders.rescued.clone()).collect()
     }
 
+    /// Диск этого файла замолчал. Файл остаётся под рабочим именем: вернуть его предложат, когда диск ответит.
+    pub(super) fn loses_reach_of(&self, draft: &Draft) {
+        if draft.written() > 0 {
+            self.begun.is_out_of_reach(draft.path());
+        }
+        self.falls_silent(draft.folder());
+    }
+
+    fn falls_silent(&self, folder: &Path) {
+        let mut silent = self.silent.lock().unwrap_or_else(PoisonError::into_inner);
+        if !silent.iter().any(|own| own == folder) {
+            silent.push(folder.to_owned());
+        }
+    }
+
+    /// Какой-то диск не отказал, а промолчал.
+    pub(super) fn has_silent(&self) -> bool {
+        let silent = self.silent.lock().unwrap_or_else(PoisonError::into_inner);
+        !silent.is_empty()
+    }
+
+    /// Молчавшие папки снова можно спрашивать. Ответ — чем их молчание назвать, `None` — таких нет.
+    pub(super) fn hears_the_silent_out(&self) -> Option<EngineError> {
+        let mut silent = self.silent.lock().unwrap_or_else(PoisonError::into_inner);
+        let path = silent.drain(..).next()?;
+        Some(EngineError::Output {
+            path,
+            reason: SILENT.to_owned(),
+        })
+    }
+
     /// Рабочий файл в этой папке. Папку заводят. Занял имя кто-то другой в этот самый миг — берут следующее.
     pub(super) fn begin_in(&self, folder: &Path) -> Result<Draft> {
-        let refused = |error: io::Error| EngineError::Output {
-            path: folder.to_owned(),
-            reason: error.to_string(),
+        let silent = self.silent.lock().unwrap_or_else(PoisonError::into_inner);
+        let is_silent = silent.iter().any(|own| own == folder);
+        drop(silent);
+        let refused = |error: io::Error| {
+            if error.kind() == io::ErrorKind::TimedOut {
+                self.falls_silent(folder);
+            }
+            EngineError::Output {
+                path: folder.to_owned(),
+                reason: error.to_string(),
+            }
         };
-        let first = first_free_number(folder).map_err(refused)?;
+        if is_silent {
+            return Err(refused(io::Error::new(io::ErrorKind::TimedOut, SILENT)));
+        }
+        let latest = self.disk.latest_number(folder).map_err(refused)?;
+        let first = latest.saturating_add(1);
         for number in first..first.saturating_add(NAMES_TRIED) {
             match Draft::create(&self.disk, folder.join(working_name(number))) {
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
@@ -144,6 +212,10 @@ impl Shelf {
     /// файл остаётся под рабочим именем, если он всё ещё под ним, а нет — остаётся то, что успели переписать.
     pub(super) fn settle(&self, mut draft: Draft) -> Settled {
         let own = draft.path().to_owned();
+        if draft.is_silent() {
+            let why = draft.failure(SILENT);
+            return Settled::nowhere(why, vec![draft]);
+        }
         if draft.is_whole()
             && draft.is_at(&own)
             && let Ok(path) = give_name(&own)
@@ -263,13 +335,13 @@ fn number_of(path: &Path) -> Option<u32> {
 }
 
 /// «Voice 1», «Voice 2» и так далее. Номера удалённых записей не повторяются, пока жива хотя бы одна более новая.
-fn first_free_number(folder: &Path) -> io::Result<u32> {
+pub(super) fn latest_number(folder: &Path) -> io::Result<u32> {
     std::fs::create_dir_all(folder)?;
     let mut latest = 0;
     for entry in std::fs::read_dir(folder)? {
         latest = latest.max(number_of(Path::new(&entry?.file_name())).unwrap_or(0));
     }
-    Ok(latest.saturating_add(1))
+    Ok(latest)
 }
 
 #[cfg(test)]

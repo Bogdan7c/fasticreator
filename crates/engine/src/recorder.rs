@@ -6,8 +6,13 @@ pub use folder::{folders_for, is_take};
 use media_engine::{
     playback::Wake,
     recording::{Cutoff, LostSound, Recorder, RecordingPhase, RecordingRules, TakeFolders},
+    time::MediaTime,
 };
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 /// Идущая запись. Отпустили её — микрофон закроется, а файл допишется и останется на диске.
 pub trait VoiceRun {
@@ -16,6 +21,14 @@ pub trait VoiceRun {
     fn is_microphone_open(&self) -> bool;
     /// Тот же признак для чужого потока: спрашивать можно и без записи, и без кадра окна.
     fn light(&self) -> Arc<dyn Fn() -> bool + Send + Sync>;
+    /// Есть ли в записи сказанное: звук после отсчёта. Знает это сама запись, по своему звуку, а не по кадрам окна. Есть — её заканчивают и хранят, а не отменяют.
+    fn has_speech(&self) -> bool;
+    /// То же для чужого потока.
+    fn speech(&self) -> Arc<dyn Fn() -> bool + Send + Sync>;
+    /// Когда кончился отсчёт, по часам микрофона. `None` — он ещё ничего не передал.
+    fn speech_since(&self) -> Option<Instant>;
+    /// Сколько записанного есть только в памяти.
+    fn unsaved(&self) -> MediaTime;
     /// Сколько сказанного уже пропало.
     fn lost(&self) -> LostSound;
     /// Файлы со сказанным, из которых дубля не вышло: они целы и ждут под рабочими именами. Известно, когда запись кончилась.
@@ -24,8 +37,11 @@ pub trait VoiceRun {
     fn peaks_after(&self, known: usize) -> Vec<f32>;
     /// Просит закончить; готовый дубль появится в `phase`.
     fn finish(&self);
-    /// Человек отменил запись: она уходит вместе с файлом, и ждать этого никого не просят. Микрофон при этом ещё может быть открыт: пока он не закрылся, запись держат.
+    /// Человек отменил запись: она уходит вместе с файлом, и ждать этого никого не просят. Сказанного отмена не трогает: дубль появится в `phase`, как после [`Self::finish`]. Поэтому запись
+    /// держат, пока она не кончилась и не закрылся микрофон.
     fn abandon(&self);
+    /// Времени осталось мало: молчащий диск ждут теперь не дольше этого.
+    fn hurries(&self, disk_answers_within: Duration);
 }
 
 /// Куда и как писать.
@@ -70,6 +86,22 @@ impl VoiceRun for Recorder {
         Arc::new(Recorder::light(self))
     }
 
+    fn has_speech(&self) -> bool {
+        Recorder::has_speech(self)
+    }
+
+    fn speech(&self) -> Arc<dyn Fn() -> bool + Send + Sync> {
+        Arc::new(Recorder::speech(self))
+    }
+
+    fn speech_since(&self) -> Option<Instant> {
+        Recorder::speech_since(self)
+    }
+
+    fn unsaved(&self) -> MediaTime {
+        Recorder::unsaved(self)
+    }
+
     fn lost(&self) -> LostSound {
         Recorder::lost(self)
     }
@@ -89,6 +121,10 @@ impl VoiceRun for Recorder {
     fn abandon(&self) {
         Recorder::abandon(self);
     }
+
+    fn hurries(&self, disk_answers_within: Duration) {
+        Recorder::hurries(self, disk_answers_within);
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -96,7 +132,7 @@ impl VoiceRun for Recorder {
 pub mod fake {
     //! Микрофон, которым управляет тест.
     use super::*;
-    use media_engine::error::EngineError;
+    use media_engine::{error::EngineError, recording::stand::StandMicrophone};
     use std::{
         collections::HashMap,
         sync::{Mutex, MutexGuard},
@@ -112,6 +148,10 @@ pub mod fake {
         /// Как просили писать последнюю.
         pub order: Option<VoiceOrder>,
         pub lost: LostSound,
+        /// Когда по часам микрофона кончился отсчёт: звук после этого — уже сказанное. `None` — он ещё ничего не передал.
+        pub speech_since: Option<Instant>,
+        /// Сколько записанного ещё не на диске.
+        pub unsaved: MediaTime,
         /// Что осталось под рабочими именами.
         pub left: Vec<PathBuf>,
         /// Устройство не отпускает: закрыть его велели, а оно ещё слушает.
@@ -143,6 +183,8 @@ pub mod fake {
                 started: Vec::new(),
                 order: None,
                 lost: LostSound::default(),
+                speech_since: None,
+                unsaved: MediaTime::ZERO,
                 left: Vec::new(),
                 holds_on: false,
                 is_disk_stuck: false,
@@ -177,6 +219,12 @@ pub mod fake {
             state.was_opened
         }
 
+        fn has_speech(&self) -> bool {
+            let state = self.state();
+            let since = state.speech_since.filter(|_| state.was_opened);
+            since.is_some_and(|since| Instant::now() > since)
+        }
+
         pub fn is_microphone_open(&self) -> bool {
             if !self.reaches_the_device() {
                 return self.state().holds_on;
@@ -199,6 +247,8 @@ pub mod fake {
             state.cutoff = cutoff;
             state.peaks.clear();
             state.lost = LostSound::default();
+            state.speech_since = None;
+            state.unsaved = MediaTime::ZERO;
             state.left.clear();
             state.is_asked_to_close = false;
             state.was_opened = false;
@@ -223,6 +273,15 @@ pub mod fake {
                 number: state.runs,
                 file: path,
             })
+        }
+    }
+
+    /// Настоящий движок записи: подставные в нём только звук и беды диска.
+    impl VoiceInput for StandMicrophone {
+        fn start(&mut self, order: VoiceOrder, cutoff: Cutoff) -> Box<dyn VoiceRun> {
+            let VoiceOrder { folders, rules } = order;
+            let wake: Wake = Arc::new(|| {});
+            Box::new(Self::start(self, folders, rules, cutoff, wake))
         }
     }
 
@@ -261,6 +320,24 @@ pub mod fake {
             Arc::new(move || microphone.state().runs == number && microphone.is_microphone_open())
         }
 
+        fn has_speech(&self) -> bool {
+            self.state().runs == self.number && self.microphone.has_speech()
+        }
+
+        fn speech(&self) -> Arc<dyn Fn() -> bool + Send + Sync> {
+            let (microphone, number) = (self.microphone.clone(), self.number);
+            Arc::new(move || microphone.state().runs == number && microphone.has_speech())
+        }
+
+        fn speech_since(&self) -> Option<Instant> {
+            let state = self.state();
+            state.speech_since.filter(|_| state.runs == self.number)
+        }
+
+        fn unsaved(&self) -> MediaTime {
+            self.state().unsaved
+        }
+
         fn lost(&self) -> LostSound {
             self.state().lost
         }
@@ -283,9 +360,24 @@ pub mod fake {
         }
 
         fn abandon(&self) {
+            if self.has_speech() {
+                // Сказанное не отменяют: дубль будет, как после «стоп».
+                return self.finish();
+            }
             let mut state = self.state();
             state.is_asked_to_close = true;
+            let is_going = matches!(
+                state.phase,
+                RecordingPhase::Opening | RecordingPhase::Recording
+            );
+            if is_going && state.runs == self.number {
+                let error = EngineError::Microphone("запись отменена".to_owned());
+                state.phase = RecordingPhase::Failed(error);
+            }
+            drop(state);
             std::fs::remove_file(&self.file).unwrap();
         }
+
+        fn hurries(&self, _: Duration) {}
     }
 }

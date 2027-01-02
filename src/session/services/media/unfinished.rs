@@ -16,7 +16,7 @@ use kernel::reasons;
 use media_engine::{
     error::EngineError,
     recording::{
-        Discarded, RecordingSign, Unfinished, discard, is_same_file, is_unfinished_name,
+        OfShown, RecordingSign, Unfinished, discard, is_same_file, is_unfinished_name,
         look_for_unfinished, restore, restore_in_place, set_aside,
     },
 };
@@ -46,7 +46,7 @@ const LOOK_AGAIN_IN: &str = "look_again_in";
 pub struct FoundVoice {
     /// Полный путь.
     pub file: String,
-    /// Примета: её возвращают, когда запись просят убрать.
+    /// Примета: её возвращают, когда запись просят вернуть или убрать.
     pub sign: RecordingSign,
     /// Сколько в ней звука, в секундах.
     pub seconds: f64,
@@ -203,41 +203,62 @@ impl Craft for FindUnfinished {
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct VoiceFile {
+pub struct ShownVoice {
     /// Полный путь незаконченной записи, как его назвал `voice.find_unfinished`.
     file: String,
+    /// Её примета оттуда же: под тем же именем могла лечь уже другая запись.
+    #[schemars(with = "String")]
+    sign: RecordingSign,
 }
 
-impl VoiceFile {
-    pub const fn of(file: String) -> Self {
-        Self { file }
+impl ShownVoice {
+    pub fn of(own: FoundVoice) -> Self {
+        Self {
+            file: own.file,
+            sign: own.sign,
+        }
     }
 
-    fn errand(self, asking: &Asking<'_>) -> FileErrand {
-        FileErrand {
+    fn errand(self, asking: &Asking<'_>) -> ShownErrand {
+        ShownErrand {
             file: self.file,
+            sign: self.sign,
             in_use: InUse::by(asking),
         }
     }
 }
 
-/// Одна запись и то, что из таких держит проект.
-pub(super) struct FileErrand {
+/// Показанная запись и то, что из таких держит проект.
+pub(super) struct ShownErrand {
     file: String,
+    sign: RecordingSign,
     in_use: InUse,
+}
+
+/// Вышло, или под этим именем лежит уже не та запись, которую показывали.
+fn of_shown<T>(done: Result<OfShown<T>, EngineError>) -> Result<T, Refusal> {
+    match done.map_err(|error| refused(&error))? {
+        OfShown::Done(done) => Ok(done),
+        OfShown::AnotherIsThere => {
+            let refusal = Refusal::new(RefusalCode::Conflict);
+            let refusal = refusal.because(reasons::VOICE_ANOTHER_RECORDING);
+            Err(refusal.in_field(FILE))
+        }
+    }
 }
 
 pub(super) struct Restore;
 
 impl Craft for Restore {
-    type Input = VoiceFile;
-    type Errand = FileErrand;
+    type Input = ShownVoice;
+    type Errand = ShownErrand;
 
     fn described(&self) -> Described {
         Described {
             id: RESTORE,
             summary: "Делает незаконченную запись голоса обычным файлом: чинит заголовок по тому звуку, который в ней есть, и даёт постоянное имя. Чужого файла не заменяет, а записи, которая уже \
-                      стоит в открытом проекте, имени не меняет. Итог — `file`, путь, по которому она теперь лежит; в проект его кладёт `media.import`.",
+                      стоит в открытом проекте, имени не меняет. `sign` — примета, с которой её нашли: лежит под этим именем уже другая запись — отказ `voice.another_recording`, и спросить \
+                      надо заново. Итог — `file`, путь, по которому она теперь лежит; в проект его кладёт `media.import`.",
             doing: "Restoring a recording",
             occupation: Occupation::Files,
             signs: SignsOfLife::Given,
@@ -246,28 +267,37 @@ impl Craft for Restore {
             acts_on: ActsOn::Whole,
             history: HistoryEffect::None,
             answer: Map::new(),
-            refusals: &[reasons::ENGINE_FAILED, reasons::MEDIA_FILE_MISSING],
+            refusals: &[
+                reasons::ENGINE_FAILED,
+                reasons::MEDIA_FILE_MISSING,
+                reasons::VOICE_ANOTHER_RECORDING,
+            ],
         }
     }
 
-    fn order(&self, input: VoiceFile, asking: &Asking<'_>) -> Result<Ordered<FileErrand>, Refusal> {
+    fn order(
+        &self,
+        input: ShownVoice,
+        asking: &Asking<'_>,
+    ) -> Result<Ordered<ShownErrand>, Refusal> {
         Ok(beside(input.errand(asking)))
     }
 
-    fn inputs(&self, _: &FileErrand, _: &Project, _: &Knowledge) -> Inputs {
+    fn inputs(&self, _: &ShownErrand, _: &Project, _: &Knowledge) -> Inputs {
         Inputs::none("запись лежит на диске, и до проекта ей дела нет")
     }
 
-    fn make(&self, errand: &FileErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
+    fn make(&self, errand: &ShownErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
         underway.step();
         let real = underway.enter(Right::WriteFiles, &errand.file)?;
         let path = real.as_path();
         let restored = if errand.in_use.holds(path) {
-            restore_in_place(path).map(|()| path.to_owned())
+            of_shown(restore_in_place(path, &errand.sign))?;
+            path.to_owned()
         } else {
-            restore(path)
+            of_shown(restore(path, &errand.sign))?
         };
-        let told = json!(restored.map_err(|error| refused(&error))?.to_string_lossy());
+        let told = json!(restored.to_string_lossy());
         Ok(Made::told(Map::from_iter([(FILE.to_owned(), told)])))
     }
 
@@ -277,35 +307,11 @@ impl Craft for Restore {
     }
 }
 
-#[derive(Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct UnwantedVoice {
-    /// Полный путь незаконченной записи, как его назвал `voice.find_unfinished`.
-    file: String,
-    /// Её примета оттуда же: под тем же именем могла лечь уже другая запись.
-    #[schemars(with = "String")]
-    sign: RecordingSign,
-}
-
-impl UnwantedVoice {
-    pub fn of(own: FoundVoice) -> Self {
-        Self {
-            file: own.file,
-            sign: own.sign,
-        }
-    }
-}
-
-pub(super) struct DiscardErrand {
-    file: FileErrand,
-    shown: RecordingSign,
-}
-
 pub(super) struct Discard;
 
 impl Craft for Discard {
-    type Input = UnwantedVoice;
-    type Errand = DiscardErrand;
+    type Input = ShownVoice;
+    type Errand = ShownErrand;
 
     fn described(&self) -> Described {
         Described {
@@ -331,37 +337,26 @@ impl Craft for Discard {
 
     fn order(
         &self,
-        input: UnwantedVoice,
+        input: ShownVoice,
         asking: &Asking<'_>,
-    ) -> Result<Ordered<DiscardErrand>, Refusal> {
-        Ok(beside(DiscardErrand {
-            file: VoiceFile::of(input.file).errand(asking),
-            shown: input.sign,
-        }))
+    ) -> Result<Ordered<ShownErrand>, Refusal> {
+        Ok(beside(input.errand(asking)))
     }
 
-    fn inputs(&self, _: &DiscardErrand, _: &Project, _: &Knowledge) -> Inputs {
+    fn inputs(&self, _: &ShownErrand, _: &Project, _: &Knowledge) -> Inputs {
         Inputs::none("запись лежит на диске, и до проекта ей дела нет")
     }
 
-    fn make(&self, errand: &DiscardErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
+    fn make(&self, errand: &ShownErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
         underway.step();
-        let DiscardErrand { file, shown } = errand;
-        let real = underway.enter(Right::WriteFiles, &file.file)?;
-        if file.in_use.holds(real.as_path()) {
+        let real = underway.enter(Right::WriteFiles, &errand.file)?;
+        if errand.in_use.holds(real.as_path()) {
             let refusal = Refusal::new(RefusalCode::NotAllowedHere);
             return Err(refusal.because(MEDIA_IN_USE).in_field(FILE));
         }
         let bin = &underway.tools().media.bin;
-        let discarded = discard(real.as_path(), shown, |path| bin(path));
-        match discarded.map_err(|error| refused(&error))? {
-            Discarded::Away => Ok(Made::told(Map::new())),
-            Discarded::AnotherIsThere => {
-                let refusal = Refusal::new(RefusalCode::Conflict);
-                let refusal = refusal.because(reasons::VOICE_ANOTHER_RECORDING);
-                Err(refusal.in_field(FILE))
-            }
-        }
+        of_shown(discard(real.as_path(), &errand.sign, |path| bin(path)))?;
+        Ok(Made::told(Map::new()))
     }
 
     #[cfg(test)]

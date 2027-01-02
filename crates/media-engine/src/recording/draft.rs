@@ -1,5 +1,6 @@
 //! Рабочий файл записи. Звук в него только дописывают в конец, а размеры в заголовке меняют отдельно и только по тому, что диск уже подтвердил: чем бы запись ни кончилась, обещанное
 //! заголовком в файле есть.
+use super::shelf;
 use super::wav::{
     HEADER_BYTES, LARGEST_SAMPLES, SAMPLE_BYTES, after_mark, begins_as_ours, header, mark,
 };
@@ -17,6 +18,10 @@ const COPY_SAMPLES: u64 = 1 << 18;
 
 /// Диск глазами записи. Отдельно затем, чтобы проверка могла его испортить на любом байте.
 pub(super) trait Disk: Send + Sync {
+    /// Самый большой номер записи в этой папке, ноль — записей нет. Папку заводят.
+    fn latest_number(&self, folder: &Path) -> io::Result<u32> {
+        shelf::latest_number(folder)
+    }
     /// Новый файл. Занятое имя — отказ [`io::ErrorKind::AlreadyExists`].
     fn create(&self, path: &Path) -> io::Result<Box<dyn DiskFile>>;
 }
@@ -35,6 +40,10 @@ pub(super) trait DiskFile: Send {
     fn clear(&mut self) -> io::Result<()>;
     /// Который это файл. `None` — система о нём не говорит.
     fn identity(&self) -> Option<FileIdentity>;
+    /// Диск так и не ответил на прошлую просьбу. Спросить его о чём угодно значит повиснуть вместе с ним.
+    fn is_silent(&self) -> bool {
+        false
+    }
 }
 
 /// Настоящий диск.
@@ -271,12 +280,25 @@ impl Draft {
 
     /// Верно ли, что под этим именем лежит он сам: за час записи папку могли переименовать, а файл убрать, подменить или переписать.
     pub(super) fn is_at(&self, path: &Path) -> bool {
+        if self.is_silent() {
+            return false;
+        }
         let own = self.file.identity();
         self.is_ours && own.is_some() && FileIdentity::at(path) == own
     }
 
     pub(super) fn identity(&self) -> Option<FileIdentity> {
         self.file.identity()
+    }
+
+    /// Диск с этим файлом молчит, и трогать нельзя ни его, ни его папку.
+    pub(super) fn is_silent(&self) -> bool {
+        self.file.is_silent()
+    }
+
+    /// Папка, в которой он лежит.
+    pub(super) fn folder(&self) -> &Path {
+        self.path.parent().unwrap_or(Path::new(""))
     }
 
     pub(super) fn has_room_for(&self, samples: usize) -> bool {

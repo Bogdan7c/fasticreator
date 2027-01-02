@@ -17,8 +17,8 @@ fn told(state: JobState) -> Option<Value> {
     }
 }
 
-/// Просьба убрать то, что нашли.
-fn unwanted(found: &FoundVoice) -> Value {
+/// Просьба вернуть или убрать то, что нашли.
+fn shown(found: &FoundVoice) -> Value {
     json!({ "file": found.file, "sign": found.sign })
 }
 
@@ -41,7 +41,7 @@ fn a_program_finds_and_restores_a_recording_that_was_cut_off() {
     };
     assert_eq!((own.file.clone(), own.seconds), (named(&path), 3.0));
     let restores = |file: String| {
-        let input = json!({ "file": file });
+        let input = json!({ "file": file, "sign": own.sign });
         bench.ended(bench.orders(bench.owner, RESTORE, input))
     };
     let restored = restored_in(told(restores(own.file.clone())).as_ref()).unwrap();
@@ -90,10 +90,9 @@ fn a_recording_the_project_holds_keeps_its_name_and_place() {
             spec: spec.with_path(&known_as),
         });
         assert!(finds().is_empty(), "{known_as}");
-        let restored =
-            restored_in(told(asks(RESTORE, json!({ "file": named(&path) }))).as_ref()).unwrap();
+        let restored = restored_in(told(asks(RESTORE, shown(&found[0]))).as_ref()).unwrap();
         assert_eq!(restored, named(&path));
-        let JobState::Failed { refusal } = asks(DISCARD, unwanted(&found[0])) else {
+        let JobState::Failed { refusal } = asks(DISCARD, shown(&found[0])) else {
             panic!("убрали файл из-под проекта");
         };
         assert_eq!(refusal.reason.as_deref(), Some("media.in_use"));
@@ -105,15 +104,19 @@ fn a_recording_the_project_holds_keeps_its_name_and_place() {
     // Под тем же именем лежит уже другая запись: её не показывали, и она остаётся.
     std::fs::remove_file(&path).unwrap();
     leave_unfinished(&folder, 2);
-    let discards = || bench.ended(bench.orders(bench.owner, DISCARD, unwanted(&found[0])));
-    let JobState::Failed { refusal } = discards() else {
-        panic!("убрали запись, которой не показывали");
-    };
-    assert_eq!(refusal.reason.as_deref(), Some("voice.another_recording"));
-    assert!(path.exists() && !thrown(&path).exists());
+    let untouched = std::fs::read(&path).unwrap();
+    for action in [RESTORE, DISCARD] {
+        let asked = bench.orders(bench.owner, action, shown(&found[0]));
+        let JobState::Failed { refusal } = bench.ended(asked) else {
+            panic!("{action}: взялись за запись, которой не показывали");
+        };
+        assert_eq!(refusal.reason.as_deref(), Some("voice.another_recording"));
+        assert!(path.exists() && !thrown(&path).exists(), "{action}");
+        assert_eq!(std::fs::read(&path).unwrap(), untouched, "{action}");
+    }
     let folders = json!({ "folders": [named(&folder)] });
     let found = found_in(told(bench.ended(bench.orders(bench.owner, FIND, folders))).as_ref());
-    told(bench.ended(bench.orders(bench.owner, DISCARD, unwanted(&found[0]))));
+    told(bench.ended(bench.orders(bench.owner, DISCARD, shown(&found[0]))));
     assert!(!path.exists() && thrown(&path).exists());
 }
 
@@ -131,7 +134,7 @@ fn a_restored_recording_nobody_took_is_offered_again() {
         let folders = json!({ "folders": [named(&folder)] });
         found_in(told(asks(FIND, folders)).as_ref())
     };
-    let restored = of(asks(RESTORE, json!({ "file": named(&path) })));
+    let restored = of(asks(RESTORE, shown(&finds()[0])));
     assert!(finds().is_empty());
     assert_eq!(
         of(asks(SET_ASIDE, json!({ "file": restored }))),
@@ -139,7 +142,7 @@ fn a_restored_recording_nobody_took_is_offered_again() {
     );
     assert_eq!(finds()[0].file, named(&path));
 
-    let restored = of(asks(RESTORE, json!({ "file": named(&path) })));
+    let restored = of(asks(RESTORE, shown(&finds()[0])));
     let streams = MediaStreams::only(MediaKind::Audio);
     let length = crate::model::time::Time::from_ticks(1);
     let spec = MediaSourceSpec::new("Voice 1", streams, length);

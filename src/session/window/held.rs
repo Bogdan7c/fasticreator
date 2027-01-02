@@ -15,8 +15,17 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Открыт ли микрофон на самом деле.
-pub type MicrophoneLight = Arc<dyn Fn() -> bool + Send + Sync>;
+/// Ответ самого устройства. Спрашивать можно из любого потока.
+pub type DeviceSign = Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// Что говорит о записи её устройство, какой бы кадр окно ни нарисовало последним.
+#[derive(Clone)]
+pub struct DeviceSigns {
+    /// Открыт ли микрофон на самом деле.
+    pub light: DeviceSign,
+    /// Сказано ли что-нибудь после отсчёта.
+    pub speech: DeviceSign,
+}
 
 /// Как часто смотреть, закрылось ли устройство.
 const LOOKS_EVERY: Duration = Duration::from_millis(5);
@@ -42,7 +51,7 @@ enum Device {
     Untouched,
     /// Поток микрофона уже запускают, а индикатора у окна ещё нет: открыто ли устройство, сказать нечем.
     Starting,
-    Lit(MicrophoneLight),
+    Lit(DeviceSign),
 }
 
 /// Запись одной программы. Держит её окно, вместе с самой записью: отпустило — останавливать больше нечего.
@@ -92,8 +101,8 @@ impl HeldVoice {
         self.device_is(Device::Starting);
     }
 
-    pub fn listens(&self, light: MicrophoneLight) {
-        self.device_is(Device::Lit(light));
+    pub fn listens(&self, signs: DeviceSigns) {
+        self.device_is(Device::Lit(signs.light));
     }
 
     fn device_is(&self, device: Device) {
@@ -137,8 +146,8 @@ pub(super) enum Stopped {
 #[derive(Default)]
 pub(super) struct VoiceBoard {
     held: Mutex<Weak<HeldVoice>>,
-    /// Индикатор последней записи, чьей бы она ни была.
-    light: Mutex<Option<MicrophoneLight>>,
+    /// Устройство последней записи, чьей бы она ни была.
+    signs: Mutex<Option<DeviceSigns>>,
 }
 
 impl VoiceBoard {
@@ -146,8 +155,8 @@ impl VoiceBoard {
         *self.held.lock().unwrap_or_else(PoisonError::into_inner) = Arc::downgrade(held);
     }
 
-    pub fn listens(&self, light: MicrophoneLight) {
-        *self.light.lock().unwrap_or_else(PoisonError::into_inner) = Some(light);
+    pub fn listens(&self, signs: DeviceSigns) {
+        *self.signs.lock().unwrap_or_else(PoisonError::into_inner) = Some(signs);
     }
 
     fn held(&self) -> Option<Arc<HeldVoice>> {
@@ -189,10 +198,12 @@ impl VoiceBoard {
 
     /// Рассказ окна стареет вместе с его кадром. Что известно точнее, берут у самого устройства.
     pub fn correct(&self, told: &mut VoiceRecordingState) {
-        let light = self.light.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(is_on) = light.clone() {
-            drop(light);
-            told.is_microphone_open = is_on();
+        let signs = self.signs.lock().unwrap_or_else(PoisonError::into_inner);
+        let signs = signs.clone();
+        let mut has_speech = false;
+        if let Some(signs) = signs {
+            told.is_microphone_open = (signs.light)();
+            has_speech = (signs.speech)();
         }
         if self.is_over_unseen() {
             *told = VoiceRecordingState {
@@ -201,6 +212,15 @@ impl VoiceBoard {
                 ..VoiceRecordingState::default()
             };
             return;
+        }
+        let is_early = matches!(
+            told.stage,
+            VoiceRecordingStage::Preparing | VoiceRecordingStage::Counting
+        );
+        if is_early && has_speech {
+            // Отсчёт кончился и без кадра.
+            told.stage = VoiceRecordingStage::Recording;
+            told.starts_in = None;
         }
         if !self.held().is_some_and(|held| held.is_stopped()) {
             return;
@@ -233,9 +253,12 @@ mod tests {
         OperationId::new(name).unwrap()
     }
 
-    fn lit(is_on: &Arc<AtomicBool>) -> MicrophoneLight {
+    fn lit(is_on: &Arc<AtomicBool>) -> DeviceSigns {
         let is_on = Arc::clone(is_on);
-        Arc::new(move || is_on.load(Ordering::SeqCst))
+        DeviceSigns {
+            light: Arc::new(move || is_on.load(Ordering::SeqCst)),
+            speech: Arc::new(|| false),
+        }
     }
 
     /// Остановить можно своё и только пока оно живо. Ответ «остановлено» значит, что устройство и правда закрыто.
@@ -304,5 +327,17 @@ mod tests {
         let mut idle = VoiceRecordingState::default();
         board.correct(&mut idle);
         assert_eq!(idle, VoiceRecordingState::default());
+        // После отсчёта уже говорили, а кадра с его концом не было: такую запись не отменяют, а сохраняют.
+        board.listens(DeviceSigns {
+            speech: Arc::new(|| true),
+            ..lit(&is_on)
+        });
+        let mut unseen = VoiceRecordingState {
+            stage: VoiceRecordingStage::Preparing,
+            ..story
+        };
+        board.correct(&mut unseen);
+        assert_eq!(unseen.stage, VoiceRecordingStage::Saving);
+        assert_eq!(unseen.last, None);
     }
 }

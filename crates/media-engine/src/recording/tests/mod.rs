@@ -2,6 +2,8 @@
 mod killed;
 mod left;
 pub(super) mod losses;
+mod said;
+mod silence;
 
 use super::{
     draft::{DiskFile, Draft},
@@ -33,7 +35,14 @@ pub(super) fn folders(home: &Path) -> TakeFolders {
 const RULES: RecordingRules = RecordingRules {
     stock: Duration::from_secs(60),
     confirm_every: Duration::from_millis(100),
+    // Всё, что подают эти проверки, звучит на отсчёте: сказанного среди него нет. Речи посвящён модуль `said`.
+    lead_in: LONG,
+    disk_answers_within: LONG,
+    device_answers_within: LONG,
 };
+
+/// Дольше любой здешней проверки.
+const LONG: Duration = Duration::from_secs(60);
 
 fn started<Source>(
     home: &Path,
@@ -251,7 +260,7 @@ fn the_light_is_on_until_the_card_lets_go() {
         }
         sleep(Duration::from_millis(5));
     };
-    assert!(!shared.is_microphone_open.load(Ordering::Acquire));
+    assert!(!shared.device.is_lit());
     assert_eq!(take.length, test_support::seconds(1.0));
     assert!(take.parts[0].path.exists());
     std::fs::remove_dir_all(home).unwrap();

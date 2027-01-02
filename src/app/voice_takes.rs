@@ -80,10 +80,11 @@ enum KeptAside {
 }
 
 impl EditorApp {
-    /// Запись не нужна. Слушать устройство перестаёт не сразу, и до тех пор она уходит той же дорогой, что и остановленная: индикатор горит, а второй рядом не начать.
+    /// Запись не нужна. Слушать устройство перестаёт не сразу, и до тех пор она уходит той же дорогой, что и остановленная: индикатор горит, а второй рядом не начать. Сказали что-нибудь в
+    /// самый последний миг — дубль из неё всё-таки будет.
     pub(super) fn let_voice_go(&mut self, mut voice: VoiceRecording) {
         voice.abandon();
-        if voice.is_microphone_open() {
+        if !voice.is_gone() {
             self.leaving_voices.push(voice);
         }
     }
@@ -94,15 +95,35 @@ impl EditorApp {
             return;
         }
         context.request_repaint_after(ASKED_EVERY);
+        self.settle_leaving_voices();
+    }
+
+    /// Сколько сказанного ещё не на диске: закройся программа сейчас, его не станет. `None` — записано всё, или человек решил не ждать.
+    pub(super) fn unsaved_voice(&self) -> Option<MediaTime> {
+        let runs = self.voice.iter().chain(&self.leaving_voices);
+        let unsaved = runs.filter_map(VoiceRecording::unsaved);
+        unsaved.reduce(MediaTime::saturating_add)
+    }
+
+    /// Человек закрывает окно, зная, что сказанное ещё не записано.
+    pub(super) fn give_unsaved_voice_up(&mut self) {
+        let runs = self.voice.iter_mut().chain(&mut self.leaving_voices);
+        runs.for_each(VoiceRecording::is_given_up);
+    }
+
+    /// Кадра для этого не нужно: закрытие окна зовёт её и само.
+    pub(super) fn settle_leaving_voices(&mut self) {
         // Отменённой место не нужно: её держат ради микрофона, и жест ей не помеха.
-        let is_gone = |voice: &VoiceRecording| voice.is_cancelled() && !voice.is_microphone_open();
-        self.leaving_voices.retain(|voice| !is_gone(voice));
+        self.leaving_voices.retain(|voice| !voice.is_gone());
         if self.controller.gesture_active() {
             return;
         }
         for voice in std::mem::take(&mut self.leaving_voices) {
             match voice.phase() {
-                _ if voice.is_cancelled() => self.leaving_voices.push(voice),
+                // Пустой дубль отменённой записи уберёт она сама.
+                _ if voice.is_cancelled() && !voice.has_speech() => {
+                    self.leaving_voices.push(voice);
+                }
                 RecordingPhase::Finished(take) => self.place_voice_take(&take, voice),
                 RecordingPhase::Failed(error) => self.report_voice_failure(&error, &voice),
                 RecordingPhase::Opening | RecordingPhase::Recording => {

@@ -53,10 +53,10 @@ impl RecordingSign {
     }
 }
 
-/// Чем кончилась просьба убрать запись.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Discarded {
-    Away,
+/// Чем кончилась просьба о показанной записи.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OfShown<T> {
+    Done(T),
     /// Под этим именем лежит уже другая запись. Её не тронули.
     AnotherIsThere,
 }
@@ -65,7 +65,7 @@ pub enum Discarded {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unfinished {
     pub path: PathBuf,
-    /// По ней узнают, эту ли запись показывали, когда просят её убрать.
+    /// По ней узнают, эту ли запись показывали, когда просят её вернуть или убрать.
     pub sign: RecordingSign,
     pub length: MediaTime,
     /// Когда в неё писали последний раз.
@@ -82,6 +82,13 @@ pub fn leave_unfinished(folder: &Path, seconds: u32) -> PathBuf {
         .and_then(|()| std::fs::write(&path, [header(RATE, 0), sound].concat()));
     assert!(written.is_ok(), "{written:?}");
     path
+}
+
+/// Примета того, что лежит под этим именем прямо сейчас.
+#[cfg(any(test, feature = "test-support"))]
+pub fn sign_of(path: &Path) -> RecordingSign {
+    let sign = File::open(path).and_then(|mut file| RecordingSign::of(&mut file));
+    sign.unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
 /// Чем кончился поиск.
@@ -231,17 +238,17 @@ pub(super) fn life_of(file: &File, locks: Locks) -> io::Result<Life> {
     })
 }
 
-/// Делает незаконченную запись обычной: размеры в заголовке — по настоящей длине, имя — постоянное. Отдаёт новое место.
-pub fn restore(path: &Path) -> Result<PathBuf> {
-    with_dead_recording(path, |file| {
+/// Делает незаконченную запись обычной: размеры в заголовке — по настоящей длине, имя — постоянное. Отдаёт новое место. Берётся только за ту, которую показывали.
+pub fn restore(path: &Path, shown: &RecordingSign) -> Result<OfShown<PathBuf>> {
+    with_shown(path, shown, |file| {
         mend(file)?;
         give_name(path)
     })
 }
 
 /// То же, но имя остаётся прежним: файл уже стоит в проекте, и под новым проект его не нашёл бы.
-pub fn restore_in_place(path: &Path) -> Result<()> {
-    with_dead_recording(path, mend)
+pub fn restore_in_place(path: &Path, shown: &RecordingSign) -> Result<OfShown<()>> {
+    with_shown(path, shown, mend)
 }
 
 /// Снова считает возвращённую запись незаконченной: ни один проект её так и не взял. Меняется одно имя, по нему её и найдут: [`look_for_unfinished`]. Звук и так целый. Чужого файла не трогает.
@@ -272,20 +279,30 @@ pub fn discard(
     path: &Path,
     shown: &RecordingSign,
     away: impl FnOnce(&Path) -> io::Result<()>,
-) -> Result<Discarded> {
+) -> Result<OfShown<()>> {
+    with_shown(path, shown, |_| away(path))
+}
+
+/// Берётся за запись, только если под этим именем всё ещё та, которую показывали: пока человек думал, лечь туда могла и другая.
+fn with_shown<T>(
+    path: &Path,
+    shown: &RecordingSign,
+    deed: impl FnOnce(&mut File) -> io::Result<T>,
+) -> Result<OfShown<T>> {
     with_dead_recording(path, |file| {
         let mut found = Vec::new();
         file.take(u64::from(HEADER_BYTES)).read_to_end(&mut found)?;
         if !is_marked(&found) {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "not ours"));
         }
-        // Убирают по имени, а сверяли открытый файл: под именем он и должен лежать.
+        // Дальше к нему обращаются по имени, а сверяли открытый файл: под именем он и должен лежать.
         let is_shown =
             RecordingSign::of(file)? == *shown && FileIdentity::at(path) == FileIdentity::of(file);
         if !is_shown {
-            return Ok(Discarded::AnotherIsThere);
+            return Ok(OfShown::AnotherIsThere);
         }
-        away(path).map(|()| Discarded::Away)
+        file.seek(SeekFrom::Start(0))?;
+        deed(file).map(OfShown::Done)
     })
 }
 

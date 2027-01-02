@@ -4,7 +4,7 @@
 //! раньше нуля. Здесь живёт одна идущая запись; документ и проигрыватель меняет приложение.
 mod placement;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 pub(super) use crate::engine::recorder::is_take;
 pub(super) use placement::Heard;
@@ -22,6 +22,7 @@ use kernel::{Host, ProjectTurn, Warrant};
 use media_engine::{
     error::EngineError,
     recording::{Cutoff, LostSound, RecordingPhase, Take, TakePart},
+    time::MediaTime,
 };
 use std::{
     path::PathBuf,
@@ -35,6 +36,8 @@ const SETTLING: Duration = Duration::from_secs(1);
 const DEAD_SILENCE: f32 = 0.000_3;
 /// Сколько секунд такой тишины считать неисправностью.
 const DEAD_SILENCE_SECONDS: usize = 2;
+/// Кадр, который пришёл позже конца отсчёта на столько, уже не догоняют: монтаж под сказанное не пустить. Не настройка: чаще этого окно рисует и на занятой машине, а реже — только свёрнутое.
+const FRAME_IS_LATE: Duration = Duration::from_millis(500);
 /// На столько секунд звук монтажа может разойтись с привязкой, пока это незаметно на слух.
 const STUTTER_SECONDS: f64 = 0.06;
 
@@ -164,6 +167,8 @@ pub(super) struct VoiceRecording {
     /// Когда пришёл последний столбик волны, по времени окна.
     fresh_at: f64,
     is_cancelled: bool,
+    /// Дописанного файла больше не ждут: так решил человек.
+    is_given_up: bool,
 }
 
 impl VoiceRecording {
@@ -183,6 +188,7 @@ impl VoiceRecording {
             has_stuttered: false,
             fresh_at: 0.0,
             is_cancelled: false,
+            is_given_up: false,
         }
     }
 
@@ -227,9 +233,63 @@ impl VoiceRecording {
         &self.started_by
     }
 
-    /// Говорят ли уже: до этого запись можно только отменить.
-    pub(super) fn is_rolling(&self) -> bool {
+    fn is_rolling(&self) -> bool {
         matches!(self.stage, Stage::Rolling { .. })
+    }
+
+    /// Говорят ли уже: до этого запись можно только отменить. Отсчёт окно показывает кадрами, а кончается он и без них, по часам микрофона: свёрнутое окно этого мига не увидит.
+    pub(super) fn is_speaking(&self) -> bool {
+        self.is_rolling() || (!self.is_finishing() && self.run.has_speech())
+    }
+
+    /// Есть ли что беречь.
+    pub(super) fn has_speech(&self) -> bool {
+        self.run.has_speech()
+    }
+
+    /// То же для чужих потоков.
+    pub(super) fn speech(&self) -> Arc<dyn Fn() -> bool + Send + Sync> {
+        self.run.speech()
+    }
+
+    /// Сказанное, которого ещё нет на диске: кончится программа — не станет и его. `None` — всё записано, беречь нечего или человек решил не ждать.
+    pub(super) fn unsaved(&self) -> Option<MediaTime> {
+        let is_written = !matches!(
+            self.run.phase(),
+            RecordingPhase::Opening | RecordingPhase::Recording
+        );
+        let is_awaited = !is_written && !self.is_given_up && self.run.has_speech();
+        is_awaited.then(|| self.run.unsaved())
+    }
+
+    /// Человек закрывает окно, зная, что сказанное ещё не записано.
+    pub(super) const fn is_given_up(&mut self) {
+        self.is_given_up = true;
+    }
+
+    /// Ждать от неё больше нечего: отменена, сказанного в ней нет, и устройство отпустило.
+    pub(super) fn is_gone(&self) -> bool {
+        let is_going = matches!(
+            self.run.phase(),
+            RecordingPhase::Opening | RecordingPhase::Recording
+        );
+        self.is_cancelled && !is_going && !self.run.has_speech() && !self.run.is_microphone_open()
+    }
+
+    pub(super) fn hurries(&self, disk_answers_within: Duration) {
+        self.run.hurries(disk_answers_within);
+    }
+
+    /// На сколько кадр опоздал к концу отсчёта. `None` — не настолько, чтобы это что-то значило.
+    fn lateness(&self) -> Option<Duration> {
+        let since = self.run.speech_since()?;
+        let late = Instant::now().checked_duration_since(since)?;
+        (late > FRAME_IS_LATE).then_some(late)
+    }
+
+    /// Человек давно говорит, а кадра окну не давали. Монтаж под это уже не пускают: сказанное осталось бы за краем клипа.
+    pub(super) fn is_late(&self) -> bool {
+        self.lateness().is_some()
     }
 
     pub(super) fn is_finishing(&self) -> bool {
@@ -249,14 +309,28 @@ impl VoiceRecording {
 
     /// Отсчёт кончился, монтаж пущен либо играть нечего.
     pub(super) fn roll(&mut self, accompaniment: Accompaniment, now: f64) {
+        let late = self.lateness().unwrap_or_default();
         self.stage = Stage::Rolling {
-            since: now,
+            since: now - late.as_secs_f64(),
             accompaniment,
         };
         // Пока монтаж не слышен, дубль привязан к концу отсчёта: сказанное не потеряется, даже
         // если звуковая карта так и не заиграла.
-        let (position, at) = (self.start, Instant::now());
-        self.heard = Some(Heard { position, at });
+        let now = Instant::now();
+        let at = now.checked_sub(late).unwrap_or(now);
+        self.heard = Some(Heard {
+            position: self.start,
+            at,
+        });
+    }
+
+    /// Сколько ещё отсчитывать. Счёт ведёт микрофон, от своего первого звука; пока он молчит — окно.
+    fn left_to_count(&self, ends_at: f64, now: f64) -> f64 {
+        self.run.speech_since().map_or(ends_at - now, |since| {
+            since
+                .saturating_duration_since(Instant::now())
+                .as_secs_f64()
+        })
     }
 
     /// Проигрыватель сообщает, какое место монтажа слышно.
@@ -289,7 +363,7 @@ impl VoiceRecording {
         self.asked
     }
 
-    /// Человек отменил запись: она уходит вместе с файлом. Держать её после этого надо, пока открыт микрофон.
+    /// Человек отменил запись: она уходит вместе с файлом, если сказать ничего не успели. Держать её после этого надо, пока она не [кончится](Self::is_gone).
     pub(super) fn abandon(&mut self) {
         self.is_cancelled = true;
         self.run.abandon();
@@ -325,7 +399,7 @@ impl VoiceRecording {
         view.peaks.extend(fresh);
         view.lost = self.run.lost();
         // Запись могла кончиться и сама. Дубль порой ждёт, пока рука отпустит ползунок, но «идёт запись» при закрытом микрофоне было бы неправдой.
-        if !self.run.is_microphone_open() && (self.is_rolling() || self.is_finishing()) {
+        if !self.run.is_microphone_open() && (self.is_speaking() || self.is_finishing()) {
             view.stage = VoiceStage::Saving;
         }
         match self.run.phase() {
@@ -342,13 +416,15 @@ impl VoiceRecording {
         let mut step = None;
         view.stage = match self.stage {
             Stage::Opening => VoiceStage::Preparing,
-            Stage::Counting { ends_at } if now >= ends_at => {
-                view.hidden_peaks = view.peaks.len();
+            Stage::Counting { ends_at } if self.left_to_count(ends_at, now) <= 0.0 => {
+                let spoken = self.lateness().unwrap_or_default().as_secs_f64();
+                let spoken = (spoken * f64::from(PEAKS_PER_SECOND)) as usize;
+                view.hidden_peaks = view.peaks.len().saturating_sub(spoken);
                 step = Some(VoiceStep::Go);
                 VoiceStage::Recording(MicrophoneSound::Heard)
             }
             Stage::Counting { ends_at } => {
-                let left = (ends_at - now).min(self.countdown);
+                let left = self.left_to_count(ends_at, now).min(self.countdown);
                 VoiceStage::Counting(left.ceil() as u32)
             }
             Stage::Rolling { since, .. } => {
@@ -367,9 +443,15 @@ impl VoiceRecording {
 
     /// Места файлов дубля, по порядку. Пусто — после начала ничего не сказано.
     pub(super) fn places(&self, take: &Take, rate: FrameRate) -> Vec<(TakePart, TakePlace)> {
-        self.heard.map_or_else(Vec::new, |heard| {
-            placement::places(self.start, heard, take, rate)
-        })
+        // Кадра с концом отсчёта могло и не быть, или он пришёл уже после всего сказанного. Тогда дубль начинается там, где кончился отсчёт по часам микрофона.
+        let by_microphone = self.run.speech_since().map(|at| Heard {
+            position: self.start,
+            at,
+        });
+        let anchors = self.heard.into_iter().chain(by_microphone);
+        let places = anchors.map(|heard| placement::places(self.start, heard, take, rate));
+        let mut found = places.filter(|places| !places.is_empty());
+        found.next().unwrap_or_default()
     }
 
     /// Останавливает запись и ждёт её файл до срока. Нужно там, где следующего кадра уже не будет.

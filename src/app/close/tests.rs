@@ -14,14 +14,14 @@ use crate::{
     ui::notices,
 };
 use egui_kittest::kittest::Queryable as _;
-use media_engine::recording::{leave_unfinished, restore};
+use media_engine::recording::{OfShown, leave_unfinished, restore, sign_of};
 use std::{
     path::{Path, PathBuf},
     time::Instant,
 };
 
 /// Окно с проектом, который уже лежит в файле и сохраняет себя сам: вопросов о правках оно не задаёт.
-fn opened(folder: &TempDir) -> (Window, PathBuf) {
+pub(in crate::app) fn opened(folder: &TempDir) -> (Window, PathBuf) {
     let film = folder.file("film.fcreator");
     let empty = Project::new(Default::default());
     save_document(&empty, &film, &AtomicProjectWriter::new()).unwrap();
@@ -42,12 +42,12 @@ fn opened(folder: &TempDir) -> (Window, PathBuf) {
 }
 
 /// Ведёт закрытие, как цикл событий, которому система не даёт кадров.
-fn closes_unseen(app: &mut EditorApp) {
+pub(in crate::app) fn closes_unseen(app: &mut EditorApp) {
     waits_unseen(app, Closing::Done);
     assert!(app.close_is_confirmed());
 }
 
-fn waits_unseen(app: &mut EditorApp, wanted: Closing) {
+pub(in crate::app) fn waits_unseen(app: &mut EditorApp, wanted: Closing) {
     let deadline = Instant::now() + PATIENCE;
     while app.follow_closing() != wanted {
         assert!(Instant::now() < deadline, "так и нет: {wanted:?}");
@@ -56,7 +56,11 @@ fn waits_unseen(app: &mut EditorApp, wanted: Closing) {
 }
 
 fn sound_in(folder: &TempDir) -> PathBuf {
-    restore(&leave_unfinished(&folder.file("sounds"), 1)).unwrap()
+    let cut_off = leave_unfinished(&folder.file("sounds"), 1);
+    match restore(&cut_off, &sign_of(&cut_off)).unwrap() {
+        OfShown::Done(restored) => restored,
+        OfShown::AnotherIsThere => unreachable!("её и показывали"),
+    }
 }
 
 fn sounds(document: &Project) -> usize {
