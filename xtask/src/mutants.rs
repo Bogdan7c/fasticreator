@@ -398,6 +398,18 @@ const MUTANTS: &[Mutant] = &[
         )],
         caught: of_the_app("session::works::tests::meddling::a_stopped_work_leaves_nothing"),
     },
+    Mutant {
+        title: "исполнитель упал, а чтение отвечает «идёт»",
+        needs: Needs::App,
+        changes: &[Change::Rename(
+            "src/session/services/ahead/prepare.rs",
+            "if !memory.ahead.postponed.is_lost(key) {",
+            "if true || !memory.ahead.postponed.is_lost(key) {",
+        )],
+        caught: of_the_app(
+            "session::works::tests::meddling::fallen::a_worker_fallen_over_its_own_work_is_forgotten_too",
+        ),
+    },
 ];
 
 /// Проверка собранного приложения.
