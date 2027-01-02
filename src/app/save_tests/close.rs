@@ -160,7 +160,7 @@ fn failed_close_save_returns_the_question_and_retry_writes_before_shutdown() {
 
 pub(super) struct GatedWriter {
     pub(super) started: Sender<()>,
-    pub(super) proceed: Receiver<()>,
+    pub(super) proceed: Mutex<Receiver<()>>,
 }
 impl ProjectWriter for GatedWriter {
     fn write(
@@ -172,12 +172,13 @@ impl ProjectWriter for GatedWriter {
         // Кому-то важно лишь, что запись стоит, а не когда она началась.
         let _ = self.started.send(());
         // Panic/disconnected test не зависает, когда писарь уходит.
-        self.proceed
-            .recv_timeout(Duration::from_secs(5))
-            .map_err(|_| crate::project_file::WriteError::Write {
+        let proceed = self.proceed.lock().unwrap();
+        proceed.recv_timeout(Duration::from_secs(5)).map_err(|_| {
+            crate::project_file::WriteError::Write {
                 path: path.to_owned(),
                 kind: std::io::ErrorKind::TimedOut,
-            })?;
+            }
+        })?;
         AtomicProjectWriter::new().write(path, bytes, over)
     }
 }
@@ -193,7 +194,7 @@ fn close_save_waits_for_the_latest_document_not_the_first_written_snapshot() {
         Some(path.clone()),
         Box::new(GatedWriter {
             started,
-            proceed: permission,
+            proceed: permission.into(),
         }),
     );
     let context = Context::default();
@@ -301,7 +302,7 @@ fn close_right_after_saving_asks_only_about_what_came_later() {
         let (proceed, permission) = mpsc::channel();
         let writer = GatedWriter {
             started,
-            proceed: permission,
+            proceed: permission.into(),
         };
         proceed.send(()).unwrap();
         let mut app = saved_and_edited(&path, Box::new(writer));

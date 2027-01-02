@@ -47,7 +47,10 @@ impl InFlight {
 
 impl ProjectHome {
     #[cfg(not(test))]
-    #[expect(clippy::unused_self, reason = "в проверках срок у каждого проекта свой")]
+    #[expect(
+        clippy::unused_self,
+        reason = "в проверках срок у каждого проекта свой"
+    )]
     pub(super) const fn writes_end_within(&self) -> Duration {
         WRITES_END_WITHIN
     }

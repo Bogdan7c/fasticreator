@@ -348,7 +348,7 @@ fn a_closed_folder_does_not_ask_the_same_again() {
     for is_discarded in [false, true] {
         let closed = ClosedFolder::with_a_copy();
         if is_discarded {
-            closed.desk.home.part_with_copies();
+            closed.desk.home.is_closed(None, Left::Declined);
             assert!(offered(&closed.desk.home).is_empty());
         } else {
             closed.is_told();

@@ -74,7 +74,7 @@ impl Life {
         self.app = window(
             &self.folder,
             (&self.copies, &hurried),
-            &self.disk,
+            (&self.disk, recent(self.remembers_recent)),
             &self.hand,
         );
         self.copies.sleeps(false);

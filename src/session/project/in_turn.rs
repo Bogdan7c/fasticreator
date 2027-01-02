@@ -7,10 +7,7 @@ use super::{
 use crate::model::window_view::WindowView;
 use kernel::{Cause, Host, ProjectTurn};
 use protocol::FileState;
-use std::{
-    sync::PoisonError,
-    time::{Duration, Instant},
-};
+use std::{sync::PoisonError, time::Instant};
 
 /// Просьба сохранить, которую нажали, пока проект пишут. Отдают её писарю сразу: окно могут свернуть в тот же миг, и кадра, который о ней вспомнил бы, уже не будет.
 #[derive(Debug)]

@@ -394,7 +394,7 @@ fn a_place_chosen_during_a_write_is_not_asked_for_again() {
     let (proceed, permission) = std::sync::mpsc::channel();
     let gated = super::close::GatedWriter {
         started,
-        proceed: permission,
+        proceed: permission.into(),
     };
     proceed.send(()).unwrap();
     let mut app = saved_and_edited(&path, Box::new(gated));

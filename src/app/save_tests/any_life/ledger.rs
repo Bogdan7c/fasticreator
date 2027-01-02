@@ -4,7 +4,7 @@
 //! Утверждений у неё два. Ни одна подтверждённая правка не исчезла из всех мест сразу. И следующий запуск предложит всё, что человек не сохранил и от
 //! чего не отказался, а первой — последнюю работу; старого поверх нового не предлагают вовсе.
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Работа по её содержимому: ширина кадра и метки. Каждая правка ставит то, чего раньше не было, поэтому двух разных работ с одним содержимым не
 /// бывает.
@@ -24,7 +24,7 @@ pub struct Found {
 }
 
 /// Работа одного проекта, как бы его ни открывали: спасённую копию открыли — линия прежняя.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Line(u32);
 
 /// Сбережённая работа, которую человеку ещё должны предложить.
@@ -36,6 +36,8 @@ struct Owed {
     at: u64,
     /// И когда в последний раз: пришлось ли класть её снова, снаружи не видно.
     again_at: u64,
+    /// Файл в памяти компьютера, в который эту работу записали, и что в нём лежит. Пока он цел, о копии молчат, а сотрёт его перезагрузка — обязаны предложить.
+    hidden_by: Option<(PathBuf, Work)>,
 }
 
 /// Работа, которую класть пробовали, а диск не ответил.
@@ -75,6 +77,7 @@ pub struct Ledger {
     kept: HashMap<Work, Kept>,
     /// Работа, от которой отказались. Копии её лежат свой срок, а потом уходят.
     declined: HashSet<Work>,
+    declined_lines: HashSet<Line>,
     /// Работа, которую просили записать: она вправе встать на место той, из которой выросла.
     ///
     /// И когда об этом просили: записали её такой, какой она тогда была.
@@ -148,6 +151,15 @@ impl Ledger {
         self.robbed.insert(work.clone());
     }
 
+    pub fn was_taken_by_others(&self, work: &Work) -> bool {
+        self.robbed.contains(work)
+    }
+
+    /// Пустой ли это проект: терять в нём нечего, и отказываться не от чего.
+    pub fn is_nothing(&self, work: &Work) -> bool {
+        self.blank.contains(work)
+    }
+
     /// Согласие было на одно дело, и оно кончилось.
     pub fn forget_consents(&mut self) {
         self.given_up.clear();
@@ -201,6 +213,7 @@ impl Ledger {
                 work,
                 at,
                 again_at,
+                hidden_by: None,
             });
         }
     }
@@ -233,8 +246,52 @@ impl Ledger {
 
     /// От работы этой линии отказались: копии её теперь лежат, пока не выйдет срок.
     pub fn is_declined(&mut self, line: Line) {
+        self.declined_lines.insert(line);
         let copied = self.copied.iter().filter(|(own, _)| *own == line);
         self.declined.extend(copied.map(|(_, work)| work.clone()));
+    }
+
+    pub fn was_declined(&self, line: Line) -> bool {
+        self.declined_lines.contains(&line)
+    }
+
+    /// Должны ли ещё предложить что-нибудь из этой линии.
+    pub fn owes_anything(&self, line: Line) -> bool {
+        self.owed.iter().any(|owed| owed.line == line)
+    }
+
+    /// Работу этой линии записали в файл, которого перезагрузка не переживёт.
+    pub fn is_hidden_by(&mut self, line: Line, file: &Path, saved: &Work) {
+        for owed in self.owed.iter_mut().filter(|owed| owed.line == line) {
+            owed.hidden_by = Some((file.to_owned(), saved.clone()));
+        }
+    }
+
+    /// Спросить об этой работе вправе, а обязаны уже не её: чем она кончилась, снаружи не узнать.
+    pub fn may_be_asked_about(&mut self, work: &Work) {
+        self.undone.insert(work.clone());
+    }
+
+    /// Какая копия от какой пошла, уже не узнать: спросить могут о любой, которую когда-нибудь клали.
+    pub fn may_be_asked_about_any(&mut self) {
+        let copied = self.copied.iter().map(|(_, work)| work.clone());
+        self.undone.extend(copied);
+    }
+
+    /// Эту копию стёрли не мы. Другой такой нет — предложить её больше нечем, а о прежних той же работы могут и спросить.
+    pub fn loses_the_last_copy(&mut self, work: &Work) {
+        self.robbed.insert(work.clone());
+        let owed = self.owed.extract_if(.., |owed| owed.work == *work);
+        let lines: Vec<_> = owed.map(|owed| owed.line).collect();
+        for line in lines {
+            self.may_be_asked_again(line);
+        }
+    }
+
+    /// Компьютер перезагрузили: остались только работы из `left`.
+    pub fn survives_a_restart(&mut self, left: &[Found]) {
+        self.owed
+            .retain(|owed| left.iter().any(|found| found.work == owed.work));
     }
 
     /// От этой работы отказались, когда копия её ещё не легла.
@@ -250,9 +307,19 @@ impl Ledger {
     }
 
     /// То, что предложил запуск, самое свежее первым. `held` — работа, с которой сидят в другом окне: о ней молчат.
-    pub fn check_offered(&self, offered: &[Work], held: Option<Line>) -> Result<(), String> {
+    /// `lies` — какая работа лежит в этом файле сейчас.
+    pub fn check_offered(
+        &self,
+        offered: &[Work],
+        held: Option<Line>,
+        lies: impl Fn(&Path) -> Option<Work>,
+    ) -> Result<(), String> {
+        let is_hidden = |owed: &Owed| {
+            let hidden_by = owed.hidden_by.as_ref();
+            hidden_by.is_some_and(|(file, saved)| lies(file).as_ref() == Some(saved))
+        };
         let owed = self.owed.iter().filter(|owed| Some(owed.line) != held);
-        let owed: Vec<_> = owed.collect();
+        let owed: Vec<_> = owed.filter(|owed| !is_hidden(owed)).collect();
         let missing = owed.iter().find(|owed| !offered.contains(&owed.work));
         if let Some(missing) = missing {
             return Err(format!("не предложили {missing:?}"));

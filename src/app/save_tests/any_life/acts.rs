@@ -10,7 +10,7 @@ use crate::{
 pub(super) type Act = (&'static str, fn(&mut Life));
 
 /// Что бывает. Повторённое бывает чаще.
-pub(super) const ACTS: [Act; 57] = [
+pub(super) const ACTS: [Act; 65] = [
     ("правит человек", person_edits),
     ("правит человек", person_edits),
     ("правит человек", person_edits),
@@ -77,6 +77,20 @@ pub(super) const ACTS: [Act; 57] = [
     ("программа сохраняет", program_saves),
     ("программа открывает", program_opens),
     ("программа начинает новый", program_starts_anew),
+    ("диск замолкает навсегда", silence::disk_goes_silent),
+    ("диск замолкает навсегда", silence::disk_goes_silent),
+    (
+        "файл подменяют, пока о нём спрашивают диск",
+        wounds::swapped_while_the_disk_is_asked,
+    ),
+    (
+        "файл подменяют, пока о нём спрашивают диск",
+        wounds::swapped_while_the_disk_is_asked,
+    ),
+    ("в копии портится отметка", wounds::a_mark_is_damaged),
+    ("в копии портится отметка", wounds::a_mark_is_damaged),
+    ("копию стёрли", wounds::someone_removes_a_copy),
+    ("компьютер перезагрузили", wounds::restarts),
 ];
 
 /// Что бывает, пока человека спрашивают: чаще всего он отвечает, но мир вокруг его не ждёт.
@@ -232,7 +246,10 @@ fn person_answers(life: &mut Life) {
                 names_a_place(life);
             }
         }
-        UnsavedAnswer::Discard => life.ledger.is_given_up(&life.open),
+        UnsavedAnswer::Discard => {
+            life.ledger.is_given_up(&life.open);
+            life.refused.insert(life.open.clone());
+        }
         UnsavedAnswer::Cancel => {}
     }
     life.app.apply_unsaved_answer(answer);
@@ -297,7 +314,10 @@ pub(super) fn system_ends(life: &mut Life) {
     life.told.push(format!("  {answer:?}"));
     match answer {
         HomelessAnswer::Stay => {}
-        HomelessAnswer::CloseAnyway => life.ledger.is_given_up(&life.open),
+        HomelessAnswer::CloseAnyway => {
+            life.ledger.is_given_up(&life.open);
+            life.closes_without_a_place();
+        }
         HomelessAnswer::SaveAs => {
             life.is_saving_everything = true;
             life.ledger.is_asked_to_save(&life.open);
@@ -372,6 +392,9 @@ fn killed_after_saving(life: &mut Life) {
     life.settle();
     life.follow_the_file();
     survivors.are_still_there();
+    if life.dice.roll(3) == 0 {
+        life.will_be_swapped_at_launch();
+    }
     life.ledger.is_given_up(&life.open);
     let line = life.line;
     life.begins_again();
@@ -418,12 +441,22 @@ fn copies_hang(life: &mut Life) {
         let lies = disk
             .iter()
             .any(|found| found.is_copy && found.work == *late.work());
-        match late.line() == life.line {
-            _ if !lies => {}
+        let line = late.line();
+        if !lies {
+            continue;
+        }
+        if line == life.line {
             // Новее её надёжной копии у этого проекта нет — теперь предложить должны её.
-            true => life.ledger.owes_late(late),
+            life.ledger.owes_late(late);
+        } else if life.ledger.was_declined(line) {
             // С проектом расстались раньше, чем она легла: она часть того, от чего отказались, и лежит свой срок.
-            false => life.ledger.declines_late(late),
+            life.ledger.declines_late(late);
+        } else if life.ledger.owes_anything(line) {
+            // Ту работу отложили, а не бросили: опоздавшая копия — одна из её копий.
+            life.ledger.owes_late(late);
+        } else {
+            // Та работа в файле, а опоздавшую забрать не вышло: спросить о ней вправе.
+            life.ledger.may_be_asked_about(late.work());
         }
     }
 }
@@ -441,7 +474,7 @@ fn someone_writes_as_before(life: &mut Life) {
     is_written_over(life, &serde_json::to_vec(&theirs).unwrap());
 }
 
-fn new_work(life: &mut Life) -> Project {
+pub(super) fn new_work(life: &mut Life) -> Project {
     life.unique += 1;
     let mut theirs = Project::new(Default::default());
     let at = Time::try_from_secs_f64(f64::from(life.unique)).unwrap();

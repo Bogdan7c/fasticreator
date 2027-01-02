@@ -38,6 +38,7 @@ use std::{
 
 mod certain;
 mod copies;
+mod found_again;
 mod late;
 mod lines;
 mod meanwhile;
@@ -687,7 +688,7 @@ fn a_copy_in_use_is_cleaned_away_later() {
     let copy = desk.home.safe_places().keep_calmly(work).unwrap();
     desk.home.is_kept_in(copy.clone(), turn);
     assert_eq!(Work::of(&desk.host, &desk.home).copies().len(), 1);
-    let busy = desk.home.take_turn(copy.file().real());
+    let busy = desk.home.occupies(copy.file().real());
     let film = desk.file("film.fcreator");
     desk.act(SAVE_AS, json!({ "path": film })).unwrap();
     desk.clean_up();
@@ -722,7 +723,7 @@ fn ending_one_project_does_not_remove_the_copy_of_the_next() {
     desk.session.undo(desk.owner).unwrap();
     assert_eq!(desk.host.file_state(), FileState::Saved);
     // Файл занят, и счёт ждёт своей очереди. Тут и открывают копию.
-    let busy = Mutex::new(Some(desk.home.take_turn(&film)));
+    let busy = Mutex::new(Some(desk.home.occupies(&film)));
     let open_the_copy = || {
         if let Some(turn) = busy.lock().unwrap().take() {
             let next = desk.home.read(copy.clone()).unwrap();

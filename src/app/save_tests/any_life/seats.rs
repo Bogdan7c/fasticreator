@@ -31,7 +31,13 @@ pub(super) fn changes_the_window(life: &mut Life) {
     life.check();
     if life.other.is_none() {
         let (copies, places) = CopiesDisk::under(&life.folder, life.has_more_places, &life.clock);
-        let mut app = window(&life.folder, (&copies, &places), &life.disk, &life.hand);
+        let recent = recent(life.remembers_recent);
+        let mut app = window(
+            &life.folder,
+            (&copies, &places),
+            (&life.disk, recent),
+            &life.hand,
+        );
         let blank = Seat {
             neighbour: neighbour_within(&mut app, &[life.folder.path()]),
             context: Context::default(),

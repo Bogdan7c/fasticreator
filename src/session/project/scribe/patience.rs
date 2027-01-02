@@ -3,10 +3,7 @@
 //! Медленный диск — ещё не мёртвый, и запись, которая никому не мешает, пишется сколько угодно. Но если её конца ждут — чтобы сохранить снова или чтобы уйти, — срок у неё есть. Вышел — человеку
 //! говорят, что диск молчит и где лежит его работа, а мешать она перестаёт.
 use super::{
-    super::{
-        PLACE_ANSWERS_WITHIN, Work, aside::NotSafe, names::Spot,
-        saving::Saving,
-    },
+    super::{PLACE_ANSWERS_WITHIN, Work, aside::NotSafe, names::Spot, saving::Saving},
     Desk, Told,
 };
 use crate::saving::SaveReason;

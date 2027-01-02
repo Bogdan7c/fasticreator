@@ -1,10 +1,16 @@
 //! Диск под файлом проекта замолчал и больше не отвечает. Следующее сохранение идёт мимо него, окно можно закрыть, а проснувшаяся запись не трогает того, что легло после неё.
 use super::{
-    foreign::{markers_in, save, writer},
+    foreign::{asks, last_event, markers_in, save},
     left_over::Suggested,
     *,
 };
-use crate::{app::close::Closing, saving::Autosaving, session::project::SafePlaces};
+use crate::{
+    app::{close::Closing, variant_panel_tests::neighbour_within},
+    saving::Autosaving,
+    session::project::SafePlaces,
+    ui::{confirm::HomelessAnswer, notices, notices::HoldsTheWindow},
+};
+use protocol::{Action, OperationId, Request, RequestId, ServerMessage};
 use std::{
     path::Path,
     sync::{Arc, Condvar, Mutex},
@@ -14,6 +20,9 @@ use std::{
 const PATIENCE: Duration = Duration::from_secs(60);
 /// Дольше этого замолчавшую запись не ждут: срок ей десять секунд, остальное — запас на занятую машину.
 const IS_ENOUGH: Duration = Duration::from_secs(40);
+
+/// Срок, с которым ждать в проверке некого.
+pub(super) const SOON: Duration = Duration::from_millis(100);
 
 /// Диск, который замолкает, когда скажут, и просыпается, когда скажут. Запись, начатая в молчании, просыпается вместе с ним.
 #[derive(Clone, Default)]
@@ -184,5 +193,128 @@ fn a_window_over_a_silent_disk_can_be_closed() {
         std::thread::sleep(Duration::from_millis(5));
         closing = app.follow_closing();
     }
-    let _ = (places, writer());
+    let held = app.homeless.clone().expect("о диске не сказали");
+    let HoldsTheWindow::SilentDisk { file, copy } = &held else {
+        panic!("{held:?}");
+    };
+    assert_eq!(file, &path);
+    assert_eq!(markers_in(copy), 3, "в копии не вся работа");
+    let words = notices::homeless_words(&held);
+    assert!(words.text.contains(&copy.display().to_string()));
+    let context = Context::default();
+    for shown in [notices::SILENT_DISK_TITLE, words.close, notices::SAVE_AS] {
+        assert!(asks(&context, &mut app, shown), "{shown}");
+    }
+    let copy = copy.clone();
+    app.answer_homeless(HomelessAnswer::CloseAnyway);
+    let asked = Instant::now();
+    while app.follow_closing() != Closing::Done {
+        assert!(asked.elapsed() < IS_ENOUGH, "окно так и не закрылось");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let closed = Instant::now();
+    drop(app);
+    assert!(closed.elapsed() < IS_ENOUGH, "программа ждёт мёртвый диск");
+    assert_eq!(places.untold(&[]), [copy], "о копии не спросят");
+    assert_eq!(markers_in(&path), 1);
+}
+
+/// То же, а человек выбирает другой диск: работа ложится туда, и окно закрывается само.
+#[test]
+fn a_window_over_a_silent_disk_closes_after_saving_elsewhere() {
+    let (folder, own) = (
+        TempDir::new("silent-close-as"),
+        TempDir::new("silent-close-as-own"),
+    );
+    let (path, other) = (folder.file("film.fcreator"), folder.file("other.fcreator"));
+    let (mut app, disk, places) = silent_under(&path, &own);
+    app.controller.home().waits_for_writes(SOON);
+    let mut closing = app.close_is_asked();
+    let asked = Instant::now();
+    while closing != Closing::PersonDecides {
+        assert!(asked.elapsed() < IS_ENOUGH, "закрытие ждёт вечно");
+        std::thread::sleep(Duration::from_millis(5));
+        closing = app.follow_closing();
+    }
+    app.save.use_picker(Box::new(Suggested {
+        offered: Arc::default(),
+        answer: Some(other.clone()),
+    }));
+    app.answer_homeless(HomelessAnswer::SaveAs);
+    let asked = Instant::now();
+    while app.follow_closing() != Closing::Done {
+        assert!(asked.elapsed() < IS_ENOUGH, "окно так и не закрылось");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(markers_in(&other), 2);
+    disk.wakes();
+    drop(app);
+    assert_eq!(markers_in(&path), 1, "проснувшаяся запись тронула файл");
+    let films = [path, other];
+    assert!(places.untold(&films).is_empty(), "всё сохранено");
+}
+
+/// Сохраняет чужая программа, а файл держит замолчавшее автосохранение окна. Ждёт она не вечно, и работа её доходит до файла.
+#[test]
+fn a_program_saves_past_a_silent_write() {
+    let (folder, own) = (TempDir::new("silent-door"), TempDir::new("silent-door-own"));
+    let path = folder.file("film.fcreator");
+    let (mut app, disk, _) = silent_under(&path, &own);
+    app.controller.home().waits_for_writes(SOON);
+    edit_document(&mut app, 3.0);
+    let (session, link) = neighbour_within(&mut app, &[folder.path()]);
+    let saving = std::thread::spawn(move || {
+        let request = Request::Act(Action {
+            operation: OperationId::new("save").unwrap(),
+            seen: Some(last_event((&session, link))),
+            action: "project.save".to_owned(),
+            input: serde_json::json!({}),
+        });
+        session.handle(link, RequestId(1), request)
+    });
+    until(&mut app, "программе ответили", |_| saving.is_finished());
+    let answer = saving.join().unwrap();
+    assert!(matches!(answer, ServerMessage::Done { .. }), "{answer:?}");
+    assert_eq!(markers_in(&path), 3);
+    disk.wakes();
+    assert_eq!(markers_in(&path), 3, "старое легло поверх нового");
+}
+
+/// Диск замолчал под записью самой программы. Ответ она получает, и причина названа, а не «занято».
+#[test]
+fn a_program_hears_that_the_disk_is_silent() {
+    let (folder, own) = (TempDir::new("silent-own"), TempDir::new("silent-own-own"));
+    let path = folder.file("film.fcreator");
+    let disk = SilentDisk::default();
+    let mut app = app_with_files(None, Some(path.clone()), Box::new(disk.clone()));
+    app.keep_copies_in(SafePlaces::within(own.path()));
+    app.controller.home().waits_for_writes(SOON);
+    edit_document(&mut app, 1.0);
+    save(&mut app);
+    edit_document(&mut app, 2.0);
+    disk.hangs_next(1);
+    let (session, link) = neighbour_within(&mut app, &[folder.path()]);
+    let saving = std::thread::spawn(move || {
+        let request = Request::Act(Action {
+            operation: OperationId::new("save").unwrap(),
+            seen: Some(last_event((&session, link))),
+            action: "project.save".to_owned(),
+            input: serde_json::json!({}),
+        });
+        session.handle(link, RequestId(1), request)
+    });
+    disk.wait_until_hung();
+    edit_document(&mut app, 3.0);
+    app.apply_file_choice(FileMenuChoice::Save);
+    until(&mut app, "программе ответили", |_| saving.is_finished());
+    let answer = saving.join().unwrap();
+    let ServerMessage::Refused { refusal, .. } = &answer else {
+        panic!("{answer:?}");
+    };
+    let why = refusal.details["why"].to_string();
+    assert!(why.contains("does not answer"), "{why}");
+    wait_for_save(&mut app);
+    assert_eq!(markers_in(&path), 3, "работа человека дошла мимо");
+    disk.wakes();
+    assert_eq!(markers_in(&path), 3);
 }

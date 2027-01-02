@@ -279,7 +279,7 @@ pub struct EditorApp {
     /// Записи голоса, которые остались недописанными.
     unfinished_voices: unfinished_voices::UnfinishedVoices,
     /// Система просит закончить, а работу не положить никуда: что с ней делать, решает человек.
-    homeless: Option<HoldsTheWindow>,
+    homeless: Option<notices::HoldsTheWindow>,
     /// Версия всей работы, при которой об этом спросили впервые.
     homeless_asked_at: Option<u64>,
     /// Проигрыватель проверок: тест двигает его часы временем кадра.
@@ -1641,7 +1641,7 @@ impl EditorApp {
             }
             // Закрыть окно не даёт диск: что делать, решает человек, и слова об этом — в вопросе.
             SaveEvent::DiskHoldsTheWindow { path, kept } => {
-                self.homeless = Some(HoldsTheWindow::silent(path, kept));
+                self.homeless = Some(notices::HoldsTheWindow::silent(path, kept));
                 self.homeless_asked_at = None;
             }
             SaveEvent::DiskIsSilent {

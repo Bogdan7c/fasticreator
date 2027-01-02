@@ -6,7 +6,7 @@
 //!
 //! Можно ли писать в сам файл, решает [`OwnFile`]: диска он касается без этого замка.
 use super::{
-    aside::{Leaving, Left},
+    aside::Leaving,
     copies::KeptCopy,
     file::ProjectFile,
     has_nothing_to_lose,
@@ -66,7 +66,7 @@ pub(super) struct Home {
     safe_places: Mutex<SafePlaces>,
     /// Проверкам: что стало с работой, когда проект сменили. `None` — с прошлого вопроса его не меняли.
     #[cfg(test)]
-    was_left: Mutex<Option<Left>>,
+    was_left: Mutex<Option<super::Left>>,
     #[cfg(test)]
     pub(super) writes_end_within: Mutex<Duration>,
     /// Кому рассказать, что проект теперь живёт в другом файле.
@@ -606,7 +606,7 @@ impl ProjectHome {
 
     /// Что стало с работой, когда проект сменили в первый раз после прошлого вопроса. `None` — его не меняли.
     #[cfg(test)]
-    pub fn how_it_was_left(&self) -> Option<Left> {
+    pub fn how_it_was_left(&self) -> Option<super::Left> {
         whole(&self.0.was_left).take()
     }
 
@@ -843,6 +843,12 @@ impl ProjectHome {
     /// Держит ли этот файл другая программа. Спрашивает диск.
     pub(super) fn is_open_elsewhere(&self, file: &Path) -> bool {
         self.0.locks.is_held_elsewhere(file)
+    }
+
+    /// Проверкам: файл держит кто-то ещё.
+    #[cfg(test)]
+    pub(super) fn occupies(&self, real: &Path) -> super::queue::Turn<'_> {
+        self.0.queue.try_take(real).expect("файл занят")
     }
 
     /// Есть ли работа, которой нет в файле.

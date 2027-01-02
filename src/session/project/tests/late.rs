@@ -43,12 +43,10 @@ fn a_copy_is_written_once() {
     // Новую копию унесли мимо нас, и прежняя своя — последнее, что есть.
     let aside = desk.file("carried away.fcreator");
     fs::rename(next.path(), &aside).unwrap();
-    desk.home
-        .is_safe_in_copy(work.turn, &next, Lifetime::Lasting);
+    desk.home.is_safe_in_copy(work.turn, &next);
     assert_eq!(markers_in(kept.path()), marks);
     fs::rename(&aside, next.path()).unwrap();
-    desk.home
-        .is_safe_in_copy(work.turn, &next, Lifetime::Lasting);
+    desk.home.is_safe_in_copy(work.turn, &next);
     assert!(!kept.path().exists());
     assert_eq!(markers_in(next.path()), marks + 1);
     assert_eq!(fs::read(&path).unwrap(), before);

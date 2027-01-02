@@ -59,7 +59,7 @@ impl<Arrives, Looks> Tour<Arrives, Looks> {
                 #[cfg(test)]
                 let _busy = busy;
                 if place.kind != Kind::BesideProject && place.is_trusted().unwrap_or(false) {
-                    for folder in folders_in(&place.folder).known {
+                    for (_, folder) in folders_in(&place.folder).known {
                         if tour.is_new(&folder) {
                             tour.send(tour.places.beside(&folder));
                         }

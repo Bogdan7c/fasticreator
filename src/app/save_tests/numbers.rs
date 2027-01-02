@@ -169,7 +169,7 @@ fn a_person_saves_while_the_numbers_are_written() {
     let (proceed, permission) = mpsc::channel();
     let writer = GatedWriter {
         started,
-        proceed: permission,
+        proceed: permission.into(),
     };
     let mut app = app_with_files(None, Some(path.clone()), Box::new(writer));
     edit_document(&mut app, 1.0);
