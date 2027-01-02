@@ -138,8 +138,10 @@ fn whenever_the_program_dies_what_the_disk_confirmed_comes_back() {
                 assert!(matches!(restored, OfShown::Done(_)), "{note}");
             }
         }
-        // Читают так, как прочтёт любой проигрыватель: сколько обещает заголовок.
-        let found = sounds_in(&remains).into_iter().flat_map(|path| {
+        // Читают так, как прочтёт любой проигрыватель: сколько обещает заголовок. Под рабочим именем остаётся только файл, в котором звука ещё не было.
+        let whole = sounds_in(&remains).into_iter();
+        let whole = whole.filter(|path| !shelf::is_working(path));
+        let found = whole.flat_map(|path| {
             let length = MediaTime::from_samples(promised(&path), losses::SLOW_RATE);
             sound_of(&TakePart::whole(path, length), &note).1
         });
