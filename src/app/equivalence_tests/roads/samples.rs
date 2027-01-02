@@ -16,7 +16,7 @@ use crate::{
     },
     test_support::{DirectEdits as _, TempDir, sample_effect},
 };
-use media_engine::recording::{OfShown, leave_unfinished, restore, sign_of, unfinished_in};
+use media_engine::recording::{leave_restored, leave_unfinished, sign_of, unfinished_in};
 use protocol::{JobId, VariantId};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -480,14 +480,7 @@ fn services() -> Vec<Act> {
         },
         Act {
             name: "voice.set_aside",
-            input: |_, scene| {
-                let file = leave_unfinished(&scene.out(VOICES), 1);
-                let OfShown::Done(restored) = restore(&file, &sign_of(&file), &|_| false).unwrap()
-                else {
-                    unreachable!("её и показывали");
-                };
-                json!({ "file": restored })
-            },
+            input: |_, scene| json!({ "file": leave_restored(&scene.out(VOICES), 1) }),
             apart: NOT_GRANTED,
             ..PLAIN
         },

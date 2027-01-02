@@ -5,7 +5,7 @@ use super::{
     *,
 };
 use crate::recording::{
-    OfShown,
+    LastWord, Renamed,
     stand::{BadDisk, samples_in},
     unfinished::{restore, unfinished_in},
 };
@@ -112,8 +112,8 @@ fn whenever_the_program_dies_what_the_disk_confirmed_comes_back() {
         }
         for folder in ["usual", "rescued"].map(|name| remains.join(name)) {
             for own in unfinished_in(&folder).unwrap() {
-                let restored = restore(&own.path, &own.sign, &|_| false).unwrap();
-                assert!(matches!(restored, OfShown::Done(_)), "{note}");
+                let restored = restore(&own.path, &own.sign, &|_| LastWord::Go).unwrap();
+                assert!(matches!(restored, Renamed::At(_)), "{note}");
             }
         }
         // Читают так, как прочтёт любой проигрыватель: сколько обещает заголовок. Под рабочим именем остаётся только файл, в котором звука ещё не было.

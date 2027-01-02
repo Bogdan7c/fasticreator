@@ -287,8 +287,8 @@ fn prove_words<Own: Craft>(
     }
 }
 
-/// Падает, если ключ дела стал другим, а входы у него прежние. Дело, которое просто стало никому не нужно, — не новый ключ: видно это по тому, что под новым именем его
-/// никто не назвал.
+/// Падает, если ключ дела и его входы расходятся. Ключ стал другим, а входы прежние — сделанное заказали бы заново после каждой правки, и неудачное тоже. Входы другие, а ключ прежний — хуже: сделанным считалось бы
+/// посчитанное по прежнему, и нового не заказал бы никто. Дело, которое просто стало никому не нужно, — не новый ключ: видно это по тому, что под новым именем его никто не назвал.
 pub fn prove_keys<Own: Craft>(service: &Own, stage: &Stage) {
     let known = Knowledge::default();
     let Variations {
@@ -325,7 +325,8 @@ pub fn prove_keys<Own: Craft>(service: &Own, stage: &Stage) {
     });
     let wanted: Vec<_> = wanted.collect();
     let former: HashSet<&String> = wanted.iter().map(|(key, ..)| key).collect();
-    let mut fickle = Vec::new();
+    let (mut fickle, mut deaf) = (Vec::new(), Vec::new());
+    let mut is_excused = false;
     for variation in &others {
         let varied = open(variation.document().unwrap(), 2);
         let now = Situation {
@@ -348,6 +349,16 @@ pub fn prove_keys<Own: Craft>(service: &Own, stage: &Stage) {
         if wanted.iter().any(is_renamed) {
             fickle.push(variation.field.as_str());
         }
+        for (key, _, before) in &wanted {
+            let same = named.iter().filter(|(now, _)| now == key);
+            let unnoticed = same.flat_map(|(_, after)| differing(before, after));
+            for input in unnoticed {
+                match stage.midst.beyond_key {
+                    Some((name, _)) if name == input => is_excused = true,
+                    _ => deaf.push(format!("{input}: {}", variation.field)),
+                }
+            }
+        }
     }
     assert!(
         fickle.is_empty(),
@@ -355,6 +366,26 @@ pub fn prove_keys<Own: Craft>(service: &Own, stage: &Stage) {
         service.described().id,
         fickle.join("\n")
     );
+    assert!(
+        deaf.is_empty(),
+        "{}: вход другой, а ключ прежний, и заново за дело не возьмутся:\n{}",
+        service.described().id,
+        deaf.join("\n")
+    );
+    if let Some((input, why)) = stage.midst.beyond_key {
+        let id = service.described().id;
+        assert!(
+            is_excused,
+            "{id}: о входе «{input}» ключ будто бы молчит ({why}), а это не так"
+        );
+    }
+}
+
+/// Имена входов, версии которых не совпали. Вход, которого с одной из сторон нет, — тоже другой.
+fn differing<'a>(one: &'a InputVersions, other: &'a InputVersions) -> BTreeSet<&'a str> {
+    let all = one.keys().chain(other.keys());
+    let other = all.filter(|name| one.get(*name) != other.get(*name));
+    other.map(String::as_str).collect()
 }
 
 /// Ядро и инструменты, при которых служба считает.
@@ -474,7 +505,7 @@ impl<'a> Lab<'a> {
         let inputs = inputs_of(service, &parcel.errand, (document, knowledge));
         let is_free = inputs.are_none();
         let order = parcel.order_of(&run);
-        let underway = Underway::new((&self.host, &run), &desk, (None, order), &now);
+        let underway = Underway::new((&self.host, &run), &desk, (None, order), &now, &|| Ok(()));
         let made = service.make(&parcel.errand, &underway);
         assert!(
             !underway.has_entered_late(),

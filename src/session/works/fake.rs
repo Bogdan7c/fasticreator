@@ -844,6 +844,13 @@ impl Gate {
         self.wait(|passed| passed.is_reached);
     }
 
+    /// Дошла ли уже. Сюда доходят не всегда, и ждать этого до самого срока незачем.
+    pub fn is_reached(&self) -> bool {
+        let (passed, _) = &*self.0;
+        let passed = passed.lock();
+        passed.unwrap_or_else(PoisonError::into_inner).is_reached
+    }
+
     pub fn open(&self) {
         self.change(|passed| passed.is_open = true);
     }

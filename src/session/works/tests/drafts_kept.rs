@@ -3,6 +3,7 @@ use super::{
     draft_book::Disk,
     drafts::{self, FileSeen, Placed},
     endings::Place,
+    replacing::{AWAITED, told},
     *,
 };
 
@@ -14,7 +15,7 @@ pub(super) fn placed(
 ) -> Result<Placed, Refusal> {
     let draft = book.draft(place, content, None)?;
     std::fs::write(draft.path(), content).unwrap();
-    draft.seal()?.publish()
+    told(draft.seal()?.publish(AWAITED))
 }
 
 /// Приём кончился так.
@@ -57,7 +58,7 @@ pub(super) fn crash(place: &Place) -> String {
     let draft = book.draft(drafts::Place::Exactly(place.piece(1)), &made_for, None);
     let draft = draft.unwrap();
     std::fs::write(draft.path(), b"piece 1").unwrap();
-    let placed = draft.seal().unwrap().publish().unwrap();
+    let placed = draft.seal().unwrap().publish(AWAITED).unwrap();
     std::mem::forget(placed);
     forget_the_run(place);
     made_for
@@ -143,7 +144,7 @@ fn a_draft_written_after_it_was_sealed_takes_no_place() {
         std::fs::write(&path, "half").unwrap();
         let ready = draft.seal().unwrap();
         std::fs::write(&path, "half and the rest").unwrap();
-        refused(ready.publish().err(), &place, &[]);
+        refused(told(ready.publish(AWAITED)).err(), &place, &[]);
     }
     std::fs::write(place.piece(1), "former").unwrap();
     let agreed = FileSeen::at(&place.piece(1)).unwrap();
@@ -151,8 +152,8 @@ fn a_draft_written_after_it_was_sealed_takes_no_place() {
     let path = draft.path().to_owned();
     let ready = draft.seal().unwrap();
     std::fs::write(&path, "the rest").unwrap();
-    let outcome = drafts::publish_over(ready, || Ok(()));
-    refused(replacing::told(outcome).err(), &place, &["film.1.dat"]);
+    let outcome = drafts::publish_over(ready, || Ok(()), AWAITED);
+    refused(told(outcome).err(), &place, &["film.1.dat"]);
     assert_eq!(std::fs::read_to_string(place.piece(1)).unwrap(), "former");
 }
 
@@ -166,11 +167,11 @@ fn a_file_of_a_crashed_run_is_never_deleted() {
     for _ in 0..2 {
         let made = book.made_before(&made_for, None).unwrap();
         assert!(book.made_before(&made_for, None).is_none(), "взяли двое");
-        decide(&book, made.publish().unwrap(), false);
+        decide(&book, made.publish(AWAITED).unwrap(), false);
         assert_eq!(place.files(), ["film.1.dat"]);
     }
     let made = book.made_before(&made_for, None).unwrap();
-    decide(&book, made.publish().unwrap(), true);
+    decide(&book, made.publish(AWAITED).unwrap(), true);
     assert!(book.made_before(&made_for, None).is_none());
     assert_eq!((place.files().len(), marks(&place)), (1, 0));
 }
@@ -259,8 +260,8 @@ fn a_refused_work_never_removes_a_file_that_is_not_its_own() {
         let agreed = FileSeen::at(place).unwrap();
         let draft = book.draft_over(place.to_owned(), agreed, None).unwrap();
         std::fs::write(draft.path(), "other 3").unwrap();
-        let replaced = drafts::publish_over(draft.seal().unwrap(), || Ok(()));
-        assert_eq!(replacing::told(replaced).unwrap().warning(), None);
+        let replaced = drafts::publish_over(draft.seal().unwrap(), || Ok(()), AWAITED);
+        assert_eq!(told(replaced).unwrap().warning(), None);
     };
     let cases = [by_hand, by_other_program, by_next_work];
     for (case, meanwhile) in (1..).zip(cases) {
@@ -362,7 +363,7 @@ fn the_same_size_is_not_the_same_file() {
         if is_late {
             spoil();
         }
-        let Err(refusal) = ready.publish() else {
+        let Err(refusal) = told(ready.publish(AWAITED)) else {
             panic!("чужое приняли за своё");
         };
         assert_eq!(reason(&refusal), reasons::PLACE_TAKEN);
@@ -592,11 +593,33 @@ fn half_of_the_files_is_not_left() {
     };
     let both = vec![ready(1), ready(2)];
     std::fs::write(place.piece(2), b"mine").unwrap();
-    let placed = drafts::publish(both, || Ok(()), || Ok(()));
+    let placed = drafts::publish(both, || Ok(()), || Ok(()), AWAITED);
     let Err(kernel::NotPublished::Refused(refusal)) = placed else {
         panic!("место было занято");
     };
     assert_eq!(reason(&refusal), reasons::PLACE_TAKEN);
+    tidied(&book);
+    assert_eq!(place.files(), ["film.2.dat"]);
+}
+
+/// Просьбу сняли, пока диск отвечал на последние вопросы. Новый файл на место не встаёт, заменяемый остаётся прежним, а от черновика и пометки о нём не остаётся ничего.
+#[test]
+fn a_stop_heard_by_the_last_word_moves_nothing() {
+    let place = Place::new("last-word");
+    let book = place.book();
+    let stopped: &drafts::LastWord<'_> = &|| Err(kernel::NotPublished::Stopped);
+    let fresh = book.draft(drafts::Place::Exactly(place.piece(1)), "fresh", None);
+    let fresh = fresh.unwrap().seal().unwrap();
+    let placed = drafts::publish(vec![fresh], || Ok(()), || Ok(()), stopped);
+    assert!(matches!(placed, Err(kernel::NotPublished::Stopped)));
+
+    std::fs::write(place.piece(2), "mine").unwrap();
+    let agreed = FileSeen::at(&place.piece(2)).unwrap();
+    let over = book.draft_over(place.piece(2), agreed, None).unwrap();
+    std::fs::write(over.path(), "newer").unwrap();
+    let replaced = drafts::publish_over(over.seal().unwrap(), || Ok(()), stopped);
+    assert!(matches!(replaced, Err(kernel::NotPublished::Stopped)));
+    assert_eq!(std::fs::read(place.piece(2)).unwrap(), b"mine");
     tidied(&book);
     assert_eq!(place.files(), ["film.2.dat"]);
 }
@@ -616,7 +639,7 @@ fn the_rest_of_the_files_hears_the_stop() {
         asked.fetch_add(1, Ordering::SeqCst);
         Err(kernel::NotPublished::Stopped)
     };
-    let placed = drafts::publish(all, || Ok(()), next);
+    let placed = drafts::publish(all, || Ok(()), next, AWAITED);
     assert!(matches!(placed, Err(kernel::NotPublished::Stopped)));
     assert_eq!(asked.into_inner(), 1);
     tidied(&book);

@@ -6,9 +6,11 @@ use super::{
 use crate::{
     cache_making::{CacheTask, Stop},
     engine::{
-        ahead::frames::WhichFrames, format_trials::Verdict, steady_making::fake::SteadyProgress,
+        ahead::frames::WhichFrames,
+        format_trials::Verdict,
+        steady_making::{SteadyAsk, fake::SteadyProgress},
     },
-    model::{per_row::Whereabouts, steadiness::Steadiness},
+    model::{knowledge::Told, per_row::Whereabouts, steadiness::Steadiness},
     session::services::ahead::{prepare::PREPARE, turns::Obstacles},
 };
 use media_engine::{
@@ -38,7 +40,20 @@ impl Lab {
             steadiness: Some(Steadiness::default()),
         });
         until("пути без краёв", || lab.lacking() == parts);
+        // Документ узнаёт о пути позже движка. Покажи окно монтаж раньше этого — он так и остался бы собранным без пути: второй раз окно здесь не показывают.
+        until("пути камеры в документе", || {
+            lab.knows_the_path()
+        });
         (lab, parts.to_vec())
+    }
+
+    /// Знает ли путь камеры сам документ: с ним монтаж и собирают.
+    fn knows_the_path(&self) -> bool {
+        let open = self.bench.host.everywhere();
+        let own = &open.documents[0];
+        let ask = SteadyAsk::all_of(&own.document).remove(0);
+        let told = own.knowledge.steady_pictures().told(&ask.question);
+        matches!(told, Told::Exact(Some(_)))
     }
 
     pub(super) fn lacking(&self) -> Vec<EdgePart> {

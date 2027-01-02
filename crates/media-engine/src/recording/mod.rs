@@ -27,11 +27,11 @@ mod writer;
 pub use shelf::TakeFolders;
 pub use shelf::is_working as is_unfinished_name;
 pub use unfinished::{
-    IsHeld, OfShown, RecordingSign, Search, SetAside, Unfinished, discard, look_for_unfinished,
-    restore, set_aside, unfinished_in,
+    AskLast, Discarded, LastWord, RecordingSign, Renamed, Search, Unfinished, discard,
+    look_for_unfinished, restore, set_aside, unfinished_in,
 };
 #[cfg(any(test, feature = "test-support"))]
-pub use unfinished::{leave_unfinished, sign_of};
+pub use unfinished::{leave_restored, leave_unfinished, sign_of};
 
 use crate::{
     error::{EngineError, Result},

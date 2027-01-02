@@ -10,15 +10,15 @@ use crate::{
     session::works::{
         craft::{About, Asking, Craft, Described, Inputs, Made, Occupation, Ordered, SignsOfLife},
         tools::Memory,
-        underway::Underway,
+        underway::{Underway, left},
     },
 };
 use kernel::reasons;
 use media_engine::{
     error::EngineError,
     recording::{
-        self, OfShown, RecordingSign, Unfinished, discard, is_same_file, is_unfinished_name,
-        look_for_unfinished, restore, set_aside,
+        Discarded, LastWord, RecordingSign, Renamed, Unfinished, discard, is_same_file,
+        is_unfinished_name, look_for_unfinished, restore, set_aside,
     },
 };
 use operations::reasons::MEDIA_IN_USE;
@@ -47,7 +47,7 @@ const LOOK_AGAIN_IN: &str = "look_again_in";
 pub struct FoundVoice {
     /// Полный путь.
     pub file: String,
-    /// Примета: её возвращают, когда запись просят убрать.
+    /// Примета: её возвращают, когда запись просят вернуть или убрать.
     pub sign: RecordingSign,
     /// Сколько в ней звука, в секундах.
     pub seconds: f64,
@@ -222,19 +222,6 @@ impl ShownVoice {
     }
 }
 
-/// Вышло, или почему запись не тронули.
-fn of_shown<T>(done: Result<OfShown<T>, EngineError>) -> Result<T, Refusal> {
-    match done.map_err(|error| refused(&error))? {
-        OfShown::Done(done) => Ok(done),
-        OfShown::InUse => Err(in_use()),
-        OfShown::AnotherIsThere => {
-            let refusal = Refusal::new(RefusalCode::Conflict);
-            let refusal = refusal.because(reasons::VOICE_ANOTHER_RECORDING);
-            Err(refusal.in_field(FILE))
-        }
-    }
-}
-
 pub(super) struct Restore;
 
 impl Craft for Restore {
@@ -278,8 +265,9 @@ impl Craft for Restore {
         underway.step();
         let real = underway.enter(Right::WriteFiles, &errand.file)?;
         underway.begin_for_good()?;
-        let is_held = |own: &Path| InUse::unfinished_now(underway).holds(own);
-        let restored = of_shown(restore(real.as_path(), &errand.sign, &is_held))?;
+        let may_go = |own: &Path| last_word(&InUse::unfinished_now(underway), own, underway);
+        let restored = restore(real.as_path(), &errand.sign, &may_go);
+        let restored = placed(restored.map_err(|error| refused(&error))?)?;
         let told = json!(restored.to_string_lossy());
         Ok(Made::told(Map::from_iter([(FILE.to_owned(), told)])))
     }
@@ -334,11 +322,14 @@ impl Craft for Discard {
         let real = underway.enter(Right::WriteFiles, &errand.file)?;
         underway.begin_for_good()?;
         let bin = &underway.tools().media.bin;
-        let is_held = |own: &Path| InUse::unfinished_now(underway).holds(own);
-        of_shown(discard(real.as_path(), &errand.sign, &is_held, |path| {
-            bin(path)
-        }))?;
-        Ok(Made::told(Map::new()))
+        let may_go = |own: &Path| last_word(&InUse::unfinished_now(underway), own, underway);
+        let discarded = discard(real.as_path(), &errand.sign, &may_go, |path| bin(path));
+        match discarded.map_err(|error| refused(&error))? {
+            Discarded::Away => Ok(Made::told(Map::new())),
+            Discarded::InUse => Err(in_use()),
+            Discarded::CalledOff => Err(left()),
+            Discarded::AnotherIsThere => Err(another_is_there()),
+        }
     }
 
     #[cfg(test)]
@@ -402,12 +393,9 @@ impl Craft for SetAside {
         underway.step();
         let real = underway.enter(Right::WriteFiles, &errand.file)?;
         underway.begin_for_good()?;
-        let is_held = |own: &Path| InUse::any_now(underway).holds(own);
-        let aside = set_aside(real.as_path(), &is_held).map_err(|error| refused(&error))?;
-        let recording::SetAside::At(aside) = aside else {
-            return Err(in_use());
-        };
-        let told = json!(aside.to_string_lossy());
+        let may_go = |own: &Path| last_word(&InUse::any_now(underway), own, underway);
+        let aside = set_aside(real.as_path(), &may_go).map_err(|error| refused(&error))?;
+        let told = json!(placed(aside)?.to_string_lossy());
         Ok(Made::told(Map::from_iter([(FILE.to_owned(), told)])))
     }
 
@@ -415,6 +403,34 @@ impl Craft for SetAside {
     fn trial(&self) -> crate::session::works::proof::Trial {
         super::fake::trial_of_set_aside()
     }
+}
+
+/// Сначала — не держит ли запись проект: ради этого ходят по ссылкам на диске. Потом — ждут ли ещё саму просьбу: этот вопрос последний.
+fn last_word(held: &InUse, own: &Path, underway: &Underway<'_>) -> LastWord {
+    if held.holds(own) {
+        return LastWord::InUse;
+    }
+    match underway.last_word() {
+        Ok(()) => LastWord::Go,
+        Err(_) => LastWord::CalledOff,
+    }
+}
+
+/// Где теперь лежит запись, которой меняли имя.
+fn placed(renamed: Renamed) -> Result<PathBuf, Refusal> {
+    match renamed {
+        Renamed::At(place) => Ok(place),
+        Renamed::AnotherIsThere => Err(another_is_there()),
+        Renamed::InUse => Err(in_use()),
+        Renamed::CalledOff => Err(left()),
+    }
+}
+
+/// Под этим именем лежит уже не та запись, которую показывали: найти и спросить надо заново.
+fn another_is_there() -> Refusal {
+    let refusal = Refusal::new(RefusalCode::Conflict);
+    let refusal = refusal.because(reasons::VOICE_ANOTHER_RECORDING);
+    refusal.in_field(FILE)
 }
 
 /// Запись держит открытый проект.

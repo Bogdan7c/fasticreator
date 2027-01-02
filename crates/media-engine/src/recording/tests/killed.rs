@@ -53,7 +53,7 @@ fn a_recording_of_a_killed_program_is_found_and_opens() {
     }
     let usual = home.join("usual");
     assert_eq!(unfinished_in(&usual).unwrap(), [], "запись ещё идёт");
-    assert!(restore(&path, &sign_of(&path), &|_| false).is_err());
+    assert!(restore(&path, &sign_of(&path), &|_| LastWord::Go).is_err());
     child.kill().unwrap();
     child.wait().unwrap();
 
@@ -64,8 +64,8 @@ fn a_recording_of_a_killed_program_is_found_and_opens() {
     assert_eq!(own.path, path);
     let samples = own.length.to_samples(RATE);
     assert!(samples as u64 * 4 >= 200_000 - 60);
-    let OfShown::Done(restored) = restore(&path, &own.sign, &|_| false).unwrap() else {
-        panic!("её и показывали");
+    let Renamed::At(restored) = restore(&path, &own.sign, &|_| LastWord::Go).unwrap() else {
+        panic!("проекта здесь нет");
     };
     assert_eq!(restored, usual.join("Voice 1.wav"));
     // Движок открывает её, как любой файл.

@@ -399,8 +399,8 @@ const MUTANTS: &[Mutant] = &[
         needs: Needs::App,
         changes: &[Change::Rename(
             "crates/media-engine/src/recording/unfinished.rs",
-            "if !is_shown {",
-            "if !is_shown && false {",
+            "LastWord::Go if !is_shown =>",
+            "LastWord::Go if !is_shown && false =>",
         )],
         caught: of_the_app("session::works::tests::meddling::a_swapped_file_stays_as_it_was_put"),
     },
@@ -408,12 +408,34 @@ const MUTANTS: &[Mutant] = &[
         title: "запись уводят из-под проекта, который взял её тем временем",
         needs: Needs::App,
         changes: &[Change::Rename(
-            "crates/media-engine/src/recording/unfinished.rs",
-            "if is_held(path) {",
-            "if is_held(path) && false {",
+            "src/session/services/media/unfinished.rs",
+            "if held.holds(own) {",
+            "if held.holds(own) && false {",
         )],
         caught: of_the_app(
             "session::works::tests::meddling::a_file_the_project_has_taken_is_not_touched",
+        ),
+    },
+    Mutant {
+        title: "просьбу сняли, пока отвечал диск, а файл всё равно уходит",
+        needs: Needs::App,
+        changes: &[Change::Rename(
+            "src/session/services/media/unfinished.rs",
+            "Err(_) => LastWord::CalledOff,",
+            "Err(_) => LastWord::Go,",
+        )],
+        caught: of_the_app("session::works::tests::meddling::a_stopped_work_leaves_nothing"),
+    },
+    Mutant {
+        title: "исполнитель упал, а чтение отвечает «идёт»",
+        needs: Needs::App,
+        changes: &[Change::Rename(
+            "src/session/services/ahead/prepare.rs",
+            "if !memory.ahead.postponed.is_lost(key) {",
+            "if true || !memory.ahead.postponed.is_lost(key) {",
+        )],
+        caught: of_the_app(
+            "session::works::tests::meddling::fallen::a_worker_fallen_over_its_own_work_is_forgotten_too",
         ),
     },
 ];
@@ -487,8 +509,8 @@ pub fn target_directory(root: &Path) -> Result<PathBuf> {
 /// Что сказала проверка о копии.
 enum Verdict {
     Green,
-    /// Упала так, как и ждали от поломки.
-    Red,
+    /// Упала так, как и ждали от поломки. Слова — её собственные: у целой копии, где падать не ждали, без них не понять, в чём дело.
+    Red(String),
     /// Упала иначе или не дошла до дела: это не доказательство.
     Broken(String),
 }
@@ -515,7 +537,12 @@ fn try_mutants(workplace: &Workplace) -> Result<()> {
     for mutant in &mutants {
         match examine(workplace, &mutant.caught)? {
             Verdict::Green => {}
-            Verdict::Red => bail!("целая копия уже красная: {}", name_of(&mutant.caught)),
+            Verdict::Red(why) => {
+                bail!(
+                    "целая копия уже красная: {}\n{why}",
+                    name_of(&mutant.caught)
+                )
+            }
             Verdict::Broken(why) => bail!("целая копия: {}: {why}", name_of(&mutant.caught)),
         }
     }
@@ -528,7 +555,7 @@ fn try_mutants(workplace: &Workplace) -> Result<()> {
     for mutant in &mutants {
         let check = name_of(&mutant.caught);
         match examine(workplace, &mutant.caught)? {
-            Verdict::Red => println!("поймано как надо: {} — {check}", mutant.title),
+            Verdict::Red(_) => println!("поймано как надо: {} — {check}", mutant.title),
             Verdict::Green => {
                 failed += 1;
                 println!("НЕ ПОЙМАНО: {} — {check} зелёная", mutant.title);
@@ -584,7 +611,7 @@ fn compare_language(workplace: &Workplace, file: &str, name: &str) -> Result<Ver
     }
     let count = |text: &str| text.matches(name).count();
     Ok(if count(&assembled) < count(&known) {
-        Verdict::Red
+        Verdict::Red(format!("в собранном описании нет {name}"))
     } else {
         Verdict::Broken(format!("описание разошлось, но {name} на месте"))
     })
@@ -604,7 +631,9 @@ fn run_test(workplace: &Workplace, package: &str, target: &[&str], name: &str) -
     Ok(if done.status.success() && has("ok") {
         Verdict::Green
     } else if has("FAILED") {
-        Verdict::Red
+        // Ниже этой строки — то, что напечатала сама проверка, пока шла.
+        let (_, failures) = said.split_once("failures:").unwrap_or_default();
+        Verdict::Red(failures.trim().to_owned())
     } else {
         let why = String::from_utf8_lossy(&done.stderr);
         let mut tail: Vec<_> = why.lines().rev().take(20).collect();
