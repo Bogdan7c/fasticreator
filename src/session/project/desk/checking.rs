@@ -15,11 +15,6 @@ pub(super) enum Checking {
 }
 
 impl ProjectDesk {
-    pub(super) fn check(&mut self, why: Checking) {
-        self.checking = Some(why);
-        self.scribe.check_file();
-    }
-
     /// С чем расстанутся, когда посмотрят в файл.
     pub(super) const fn checked_to_leave(&self) -> Option<PendingIntent> {
         match self.checking {
@@ -40,7 +35,8 @@ impl ProjectDesk {
             self.finish_with_project(intent, person, events);
             return;
         }
-        self.check(Checking::ToLeave(intent));
+        self.checking = Some(Checking::ToLeave(intent));
+        self.scribe.check_file();
     }
 
     /// В файл посмотрели. Работы там не оказалось — дальше она такая же несохранённая, как любая правка.
@@ -63,13 +59,12 @@ impl ProjectDesk {
                 }
                 events.push(SaveEvent::NothingToSave);
             }
-            (Checking::ToSave, _) => {
-                if self.has_file() {
-                    self.start_write(person, events, Purpose::User);
-                } else {
-                    self.save_as(person, events);
-                }
+            // Пока смотрели, вышла ещё одна правка: раз человек просил сохранить, пишут и её.
+            (Checking::ToSave, StillThere::Yes) => {
+                self.start_write(person, events, Purpose::User);
             }
+            // Писарь уже пишет сам: окно для этого не нужно.
+            (Checking::ToSave, StillThere::No) => {}
             (Checking::ToLeave(intent), StillThere::Yes)
                 if InFile::from(person.save_state()) == InFile::Whole =>
             {

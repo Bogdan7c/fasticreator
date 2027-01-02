@@ -542,9 +542,7 @@ impl Stage {
     /// Своя работа в файле проекта. Чужое — не она.
     fn in_own_file(&self) -> Option<usize> {
         let inside = fs::read(&self.film).ok()?;
-        (inside != theirs())
-            .then(|| work_at(&self.film))
-            .flatten()
+        (inside != theirs()).then(|| work_at(&self.film)).flatten()
     }
 
     fn opens_the_offered(&mut self) {

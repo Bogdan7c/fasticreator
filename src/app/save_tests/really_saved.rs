@@ -60,6 +60,22 @@ fn a_deleted_file_is_written_again() {
     assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), print);
 }
 
+/// То же, а окно свернули сразу после нажатия, и кадров больше нет. Просьбу приняли — файл всё равно ложится на место.
+#[test]
+fn a_deleted_file_is_written_again_without_a_single_frame() {
+    let (folder, own) = (TempDir::new("gone-hidden"), TempDir::new("gone-hidden-own"));
+    let path = folder.file("film.fcreator");
+    let (mut app, _) = saved(&path, &own);
+    fs::remove_file(&path).unwrap();
+    app.apply_file_choice(FileMenuChoice::Save);
+    let until = Instant::now() + PATIENCE;
+    while app.save.is_writing() {
+        assert!(Instant::now() < until, "просьба не дошла до конца");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(markers_in(&path), 2);
+}
+
 /// Файл подменили, а правок поверх записи нет. Ctrl+S спрашивает о чужом файле, как спросил бы и с правками.
 #[test]
 fn a_replaced_file_is_asked_about_even_without_edits() {

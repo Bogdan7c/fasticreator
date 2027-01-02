@@ -91,7 +91,8 @@ impl ProjectDesk {
         }
         if person.save_state() == SaveState::Saved && !self.home.has_unkept_view() {
             // Записывать нечего, если она и правда там лежит.
-            self.check(Checking::ToSave);
+            self.checking = Some(Checking::ToSave);
+            self.scribe.check_then_save(person.save_next(Where::Home));
             return;
         }
         if self.has_file() {

@@ -487,7 +487,10 @@ impl Place {
                 Contents::Moved(known) if self.kind != Kind::BesideProject => {
                     if let Some(found) = self.untold(copy, known) {
                         let is_at_home = false;
-                        tells.tell(News::Copy(Found { is_at_home, ..found }));
+                        tells.tell(News::Copy(Found {
+                            is_at_home,
+                            ..found
+                        }));
                     }
                 }
                 Contents::Moved(_) | Contents::NotACopy => {}

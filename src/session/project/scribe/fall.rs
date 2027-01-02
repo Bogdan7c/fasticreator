@@ -20,6 +20,8 @@ pub(super) enum Deed {
     SaveNext,
     PutAside,
     CheckFile,
+    /// Споткнулись раньше, чем узнали, есть ли что писать.
+    CheckThenSave,
     /// Узнать, что с файлом, или сохранить самому. Ответа об этом не ждёт никто: ждут только, когда писарь освободится.
     Look,
 }
@@ -54,14 +56,20 @@ impl Desk {
                 let why = NotKept::Disk(ErrorKind::Other);
                 (self.tell)(Told::PutAside(Err(why)));
             }
-            Deed::CheckFile => {
-                // Не узнали — значит, не видели.
-                let there = self.home.has_left_its_file(&self.host, self.home.turn());
-                (self.tell)(Told::FileChecked(there));
+            Deed::CheckFile => self.has_not_seen_the_file(),
+            Deed::CheckThenSave => {
+                self.has_not_seen_the_file();
+                (self.tell)(Told::NotNext(NotNext::Crashed));
             }
             Deed::Look => {}
         }
         self.unfinished.fetch_sub(1, Ordering::AcqRel);
+    }
+
+    /// Не узнали — значит, не видели.
+    fn has_not_seen_the_file(&self) {
+        let there = self.home.has_left_its_file(&self.host, self.home.turn());
+        (self.tell)(Told::FileChecked(there));
     }
 
     /// Кладёт копию. Споткнулся на ней — идёт дальше: пока её клали, рука могла писать файл, и бросать запись из-за копии нельзя. А человек видит, что копии нет.

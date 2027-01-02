@@ -184,7 +184,9 @@ fn a_person_saves_while_the_numbers_are_written() {
     writes.recv_timeout(Duration::from_secs(2)).unwrap();
 
     app.request_close();
-    app.pump_until("счёт дописывают", |_| writes.try_recv().is_ok());
+    app.pump_until("счёт дописывают", |_| {
+        writes.try_recv().is_ok()
+    });
     assert!(!app.save.take_close_approval(), "счёт ещё пишется");
     edit_document(&mut app, 3.0);
     app.apply_file_choice(FileMenuChoice::Save);

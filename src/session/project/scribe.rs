@@ -96,6 +96,8 @@ enum Job {
     LookAgain,
     /// Прежде чем сказать «сохранять нечего» или расстаться с проектом, смотрят, лежит ли работа в файле.
     CheckFile,
+    /// То же, а нет её там — сразу и записывают: человек об этом просил, и кадра для этого не ждут.
+    CheckThenSave(Box<NextSave>),
     /// Человек расстаётся со своей работой, но просит её не терять.
     PutAside,
     /// Человек включил автосохранение, выключил или поменял срок.
@@ -180,6 +182,12 @@ impl Scribe {
     pub fn check_file(&self) {
         self.unfinished.fetch_add(1, Ordering::AcqRel);
         self.send(Job::CheckFile);
+    }
+
+    /// То же, а работы там нет — записывает её. Кадра для этого не нужно: окно могли и свернуть.
+    pub fn check_then_save(&self, save: NextSave) {
+        self.unfinished.fetch_add(1, Ordering::AcqRel);
+        self.send(Job::CheckThenSave(Box::new(save)));
     }
 
     /// Кладёт нынешнюю работу копией в сторону и рассказывает, где она.
@@ -355,6 +363,16 @@ impl Desk {
                     self.deed = Some(Deed::CheckFile);
                     let there = self.check_file();
                     (self.tell)(Told::FileChecked(there));
+                    self.has_told();
+                }
+                Ok(Job::CheckThenSave(save)) => {
+                    self.deed = Some(Deed::CheckThenSave);
+                    let there = self.check_file();
+                    (self.tell)(Told::FileChecked(there));
+                    if there == StillThere::No {
+                        self.deed = Some(Deed::SaveNext);
+                        self.save_next(*save);
+                    }
                     self.has_told();
                 }
                 Ok(Job::PutAside) => {
