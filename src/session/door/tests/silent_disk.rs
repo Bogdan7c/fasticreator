@@ -250,12 +250,19 @@ fn rights_come_by_themselves_when_the_disk_answers() {
     let granted = Granted::new("door-wakes");
     let id = &granted.helper.0;
     granted.disk.falls_silent(&granted.shared);
-    let program = granted.start();
+    let mut program = granted.start();
     wait("папка не отвечает", || {
         !program.folders_shown(id).is_empty()
     });
     assert!(!program.may_read_files(id));
+    let (woken, wakes) = std::sync::mpsc::channel();
+    program.desk.wake_by(move || {
+        // Проверка могла уже кончиться: будить некого.
+        let _heard = woken.send(());
+    });
     granted.disk.answers_again();
+    // Карточка перерисуется сама: окно будят, а не ждут, пока человек шевельнёт мышью.
+    wakes.recv_timeout(PATIENCE).expect("окно не разбудили");
     wait("права по папке", || program.may_read_files(id));
     assert_eq!(program.folders_shown(id), Vec::<String>::new());
 }
