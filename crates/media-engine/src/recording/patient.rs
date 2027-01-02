@@ -214,7 +214,16 @@ impl Drop for PatientFile {
         self.requests = None;
         if !is_silent {
             // Замок с файла уходит вместе с ним. Дальше запись могут взять другие, и держать её уже нельзя.
-            let _ = self.closed.recv_timeout(self.patience.within());
+            match self.closed.recv_timeout(self.patience.within()) {
+                Ok(()) => {}
+                // Ждать дольше некого: замок уйдёт, когда диск ответит или кончится программа.
+                Err(RecvTimeoutError::Timeout) => {
+                    eprintln!("Диск не закрывает файл записи голоса");
+                }
+                Err(RecvTimeoutError::Disconnected) => {
+                    eprintln!("Поток, который вёл файл записи голоса, упал");
+                }
+            }
         }
     }
 }
