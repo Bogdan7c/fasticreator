@@ -1,11 +1,12 @@
 //! Физика монтажа, какой её знает диск. Ни видеокарты, ни самого расчёта здесь нет: по монтажу видно отпечаток падения и чьи файлы лежат рядом.
 use super::{
     head::Key,
+    listed::worlds_of,
     shelf::{clips_of, key_of},
 };
 use crate::{
     model::{ids::MediaId, knowledge::Knowledge, media::MediaSource, project::Project},
-    plan::{PlaybackPlan, World},
+    plan::{PlaybackPlan, SnapshotError, World},
 };
 use std::collections::BTreeSet;
 
@@ -27,6 +28,19 @@ impl MontagePhysics {
             key: key_of(&world),
             world,
         })
+    }
+
+    /// Физика всего, из чего складывают открытый монтаж: его собственная и вложенных монтажей, как угодно глубоко.
+    pub fn everywhere(
+        project: &Project,
+        knowledge: &Knowledge,
+    ) -> Result<Vec<Self>, SnapshotError> {
+        let worlds = worlds_of(project, knowledge)?.into_iter();
+        let all = worlds.map(|world| Self {
+            key: key_of(&world),
+            world,
+        });
+        Ok(all.collect())
     }
 
     /// То же по одному документу.

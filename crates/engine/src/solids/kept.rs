@@ -5,8 +5,8 @@
 #[cfg(any(test, feature = "test-support"))]
 use super::shelved::{DocumentPrint, MontagePhysics};
 use super::{
-    head::{Edition, Head, Key, Origin, Place},
-    health::{Health, Look, is_spoiling, look_of},
+    head::{Head, Key, MARK, Origin, Place},
+    health::{Health, Look, look_at, look_of, replaced},
     recording::{KeepFailure, Told},
     rig::Layout,
     shelf::{clips_of, key_of},
@@ -41,12 +41,19 @@ pub(super) struct KeptTape {
     path: PathBuf,
     head: Arc<Head>,
     health: Health,
-    /// Каким он был, когда его открыли.
-    look: Option<Look>,
+    /// Каким он был, когда его открыли. Всё, что о нём сказано, сказано об этом файле, а не о том, который лежит под его именем теперь.
+    look: Look,
 }
 
 fn broken(what: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, what.to_owned())
+}
+
+/// Отдаёт прочитанное, если файл всё это время был тем, который открыли.
+fn unchanged<Read>(file: &File, look: Look, read: Read) -> io::Result<Read> {
+    (look_at(file)? == look)
+        .then_some(read)
+        .ok_or_else(replaced)
 }
 
 fn sum_of(bytes: &[u8]) -> u32 {
@@ -66,12 +73,15 @@ fn number_before(file: &mut (impl Read + Seek), end: i64) -> io::Result<(u64, u6
 impl KeptTape {
     /// Файл открывают один раз за сеанс, а дальше помнят: описание бывает и в мегабайт, а спрашивают о нём после каждой правки.
     pub(super) fn open(path: &Path, health: &Health) -> io::Result<Arc<Self>> {
-        let look = look_of(path);
-        let head = match health.opened(path) {
+        let file = File::open(path)?;
+        let look = look_at(&file)?;
+        let head = match health.opened(path, look) {
             Some(known) => known,
             None => {
-                let head = Arc::new(Self::read_head(path)?);
-                health.is_opened(path, &head);
+                let head = Self::head_in(&file).and_then(|head| unchanged(&file, look, head));
+                let head = head.inspect_err(|error| health.has_trouble(path, look, error))?;
+                let head = Arc::new(head);
+                health.is_opened(path, look, &head);
                 head
             }
         };
@@ -84,29 +94,29 @@ impl KeptTape {
     }
 
     pub(super) fn read_head(path: &Path) -> io::Result<Head> {
-        let mut file = BufReader::new(File::open(path)?);
+        Self::head_in(&File::open(path)?)
+    }
+
+    fn head_in(file: &File) -> io::Result<Head> {
+        let mut file = BufReader::new(file);
         let short = |error: io::Error| match error.kind() {
             io::ErrorKind::UnexpectedEof | io::ErrorKind::InvalidInput => broken("файл обрезан"),
             _ => error,
         };
         let mut mark = [0; 12];
         file.read_exact(&mut mark).map_err(short)?;
-        let edition = Edition::of(&mark).ok_or_else(|| broken("файл другого формата"))?;
-        let (length, end) = number_before(&mut file, 0).map_err(short)?;
-        let (sum, end) = match edition {
-            Edition::First => (None, end),
-            Edition::Second => {
-                let (sum, end) = number_before(&mut file, 8).map_err(short)?;
-                (Some(sum), end)
-            }
-        };
+        if mark != *MARK {
+            return Err(broken("файл другого формата"));
+        }
+        let (length, _) = number_before(&mut file, 0).map_err(short)?;
+        let (sum, end) = number_before(&mut file, 8).map_err(short)?;
         if length > MOST_HEAD || length > end {
             return Err(broken("описание не на месте"));
         }
         file.seek(SeekFrom::Start(end - length))?;
         let mut packed = Vec::new();
         file.by_ref().take(length).read_to_end(&mut packed)?;
-        if sum.is_some_and(|sum| sum != u64::from(sum_of(&packed))) {
+        if sum != u64::from(sum_of(&packed)) {
             return Err(broken("описание испорчено"));
         }
         let mut head = Vec::new();
@@ -114,7 +124,7 @@ impl KeptTape {
             .take(MOST_HEAD)
             .read_to_end(&mut head)
             .map_err(|_| broken("описание испорчено"))?;
-        let head = Head::parse(&head, edition).ok_or_else(|| broken("описание испорчено"))?;
+        let head = Head::parse(&head).ok_or_else(|| broken("описание испорчено"))?;
         let is_inside = |place: &Place| {
             let end_of_piece = place.start.checked_add(place.bytes);
             end_of_piece.is_some_and(|piece| piece <= end - length)
@@ -129,26 +139,34 @@ impl KeptTape {
         &self.path
     }
 
+    pub(super) const fn look(&self) -> Look {
+        self.look
+    }
+
     /// Перестали ли ему верить, пока из него играли.
     pub(super) fn is_rejected(&self) -> bool {
-        let look = self.look;
-        look.is_some_and(|look| self.health.is_rejected(&self.path, look))
+        self.health.is_rejected(&self.path, self.look)
     }
 
     /// Прочесть не вышло. Испорченному больше не верят: пересчёт иначе нашёл бы его снова.
     fn note_trouble(&self, error: &io::Error) {
-        if let Some(look) = self.look.filter(|_| is_spoiling(error)) {
-            self.health.is_rejected_now(&self.path, look);
-        }
+        self.health.has_trouble(&self.path, self.look, error);
+    }
+
+    /// Этот самый файл, открытый снова. Под его именем могли положить другой: описание у того своё, и по нашему его не читают.
+    fn reopened(&self) -> io::Result<File> {
+        let file = File::open(&self.path)?;
+        unchanged(&file, self.look, ())?;
+        Ok(file)
     }
 
     pub(super) fn steps(&self) -> &[Counted] {
         &self.head.steps
     }
 
-    /// Чьё это падение по одному документу. `None` — файл первого издания, и этого он не знает.
-    pub(super) fn document(&self) -> Option<&Key> {
-        self.head.origin.as_ref().map(|own| &own.document)
+    /// Чьё это падение по одному документу.
+    pub(super) fn document(&self) -> &Key {
+        &self.head.origin.document
     }
 
     /// То же ли это падение на бумаге.
@@ -174,7 +192,7 @@ impl KeptTape {
 
     /// Тем ли решателем это посчитано, который считает здесь. Другой ответил бы иначе: продолжить за ним или выдать его ответ за нынешний нельзя.
     pub(super) fn is_solved_as_here(&self) -> bool {
-        self.head.solver() == u64::from(physics::SOLVER)
+        self.head.origin.solver == u64::from(physics::SOLVER)
     }
 
     /// Тот же ли решатель и столько ли в записи тел и шагов, сколько в этом мире.
@@ -193,26 +211,29 @@ impl KeptTape {
     }
 
     /// Записано ли здесь это самое падение. Одинаковых слов для этого мало: картинку под тем же именем могли заменить. Не уверены — значит, нет: посчитать заново можно всегда.
-    pub(super) fn is_of(&self, key: &Key, world: &World, layout: &Layout) -> bool {
-        if self.head.key != *key || !self.fits(layout) {
-            return false;
-        }
-        self.is_laid_as(layout)
-            || match &self.head.origin {
-                Some(origin) => origin.shapes.are_like(&layout.shapes),
-                // Облика первое издание не знает. Без картинок форму задаёт сам документ, а он тот же.
-                None => world.members.iter().all(|member| member.bare.is_none()),
-            }
+    pub(super) fn is_of(&self, key: &Key, layout: &Layout) -> bool {
+        let is_same_body = || self.is_laid_as(layout) || self.has_shapes_of(layout);
+        self.head.key == *key && self.fits(layout) && is_same_body()
     }
 
-    /// Прочитать каждый кусок и сверить суммы. `false` — велели остановиться. Однажды проверенный файл второй раз не читают.
+    fn has_shapes_of(&self, layout: &Layout) -> bool {
+        self.head.origin.shapes.are_like(&layout.shapes)
+    }
+
+    /// Прочитать каждый кусок и сверить суммы. `false` — велели остановиться. Однажды проверенный файл второй раз не читают. Ответ — о том, что лежит под его именем и в миг ответа: положили другой —
+    /// это отказ ([`is_replaced`](super::health::is_replaced)), и выбирают заново.
     pub(super) fn is_whole(&self, should_stop: &dyn Fn() -> bool) -> io::Result<bool> {
-        if self.health.is_whole(&self.path) {
-            return Ok(true);
-        }
-        let checked = self.check(should_stop);
+        let checked = if self.health.is_whole(&self.path, self.look) {
+            Ok(true)
+        } else {
+            self.check(should_stop)
+        };
+        let checked = checked.and_then(|is_whole| {
+            let is_here = !is_whole || look_of(&self.path) == Some(self.look);
+            is_here.then_some(is_whole).ok_or_else(replaced)
+        });
         match &checked {
-            Ok(true) => self.health.is_whole_now(&self.path),
+            Ok(true) => self.health.is_whole_now(&self.path, self.look),
             Ok(false) => {}
             Err(error) => self.note_trouble(error),
         }
@@ -220,16 +241,9 @@ impl KeptTape {
     }
 
     fn check(&self, should_stop: &dyn Fn() -> bool) -> io::Result<bool> {
-        let mut file = File::open(&self.path)?;
+        let mut file = self.reopened()?;
         let mut portion = vec![0; PORTION];
-        for (number, place) in self.head.reels.iter().enumerate() {
-            let Some(expected) = place.sum else {
-                if should_stop() {
-                    return Ok(false);
-                }
-                self.unpacked(number)?;
-                continue;
-            };
+        for place in &self.head.reels {
             file.seek(SeekFrom::Start(place.start))?;
             let mut sum = Crc::new();
             let mut left = place.bytes;
@@ -242,11 +256,11 @@ impl KeptTape {
                 sum.update(&portion[..most]);
                 left -= most as u64;
             }
-            if sum.sum() != expected {
+            if sum.sum() != place.sum {
                 return Err(broken("кусок испорчен"));
             }
         }
-        Ok(true)
+        unchanged(&file, self.look, true)
     }
 
     fn shape_of(&self, number: usize) -> ReelShape {
@@ -264,11 +278,11 @@ impl KeptTape {
             .get(number)
             .ok_or_else(|| broken("такого куска нет"))?;
         let shape = self.shape_of(number);
-        let mut file = File::open(&self.path)?;
+        let mut file = self.reopened()?;
         file.seek(SeekFrom::Start(place.start))?;
         let mut packed = Vec::new();
         file.take(place.bytes).read_to_end(&mut packed)?;
-        if place.sum.is_some_and(|sum| sum != sum_of(&packed)) {
+        if place.sum != sum_of(&packed) {
             return Err(broken("кусок испорчен"));
         }
         let mut whole = Vec::with_capacity(shape.bytes());
@@ -293,7 +307,9 @@ impl KeptTape {
         did: &mut dyn FnMut(f32),
     ) -> io::Result<bool> {
         let mut file = DraftTape::create(draft)?;
-        let mut source = File::open(&self.path)?;
+        let mut source = self
+            .reopened()
+            .inspect_err(|error| self.note_trouble(error))?;
         for (number, place) in self.head.reels.iter().enumerate() {
             if should_stop() {
                 return Ok(false);
@@ -301,7 +317,7 @@ impl KeptTape {
             source.seek(SeekFrom::Start(place.start))?;
             let mut packed = Vec::new();
             (&source).take(place.bytes).read_to_end(&mut packed)?;
-            if place.sum.is_some_and(|sum| sum != sum_of(&packed)) {
+            if place.sum != sum_of(&packed) {
                 let error = broken("кусок испорчен");
                 self.note_trouble(&error);
                 return Err(error);
@@ -313,11 +329,11 @@ impl KeptTape {
             key: key_of(world),
             clips: clips_of(world),
             layout: layout.print,
-            origin: Some(Origin {
+            origin: Origin {
                 document,
-                solver: self.head.solver(),
+                solver: self.head.origin.solver,
                 shapes: layout.shapes.clone(),
-            }),
+            },
             ..(*self.head).clone()
         };
         file.close(head)?;
@@ -571,7 +587,7 @@ pub(super) fn write_draft(
         shape: order.shape,
         steps: order.steps.clone(),
         reels: Vec::new(),
-        origin: Some(order.origin.clone()),
+        origin: order.origin.clone(),
     })
 }
 
@@ -585,11 +601,10 @@ struct DraftTape {
 impl DraftTape {
     fn create(path: &Path) -> io::Result<Self> {
         let mut file = BufWriter::new(File::create(path)?);
-        let mark = Edition::Second.mark();
-        file.write_all(mark)?;
+        file.write_all(MARK)?;
         Ok(Self {
             file,
-            at: mark.len() as u64,
+            at: MARK.len() as u64,
             places: Vec::new(),
         })
     }
@@ -600,7 +615,7 @@ impl DraftTape {
         self.places.push(Place {
             start: self.at,
             bytes: packed.len() as u64,
-            sum: Some(sum_of(packed)),
+            sum: sum_of(packed),
         });
         self.at += packed.len() as u64;
         Ok(())
@@ -645,7 +660,7 @@ pub(super) fn counted_elsewhere(path: &Path) {
         first: head.first,
         shape: head.shape,
         steps: head.steps,
-        origin: head.origin.unwrap(),
+        origin: head.origin,
     };
     write_draft(&order, reels, &|| ()).unwrap();
 }
@@ -655,7 +670,7 @@ pub(super) fn counted_elsewhere(path: &Path) {
 pub(super) fn solved_by(path: &Path, solver: u64) {
     let tape = KeptTape::open(path, &Health::default()).unwrap();
     let mut head = (*tape.head).clone();
-    head.origin.as_mut().unwrap().solver = solver;
+    head.origin.solver = solver;
     let mut file = DraftTape::create(path.with_extension("draft").as_path()).unwrap();
     let bytes = std::fs::read(path).unwrap();
     for place in &tape.head.reels {
@@ -689,19 +704,18 @@ pub(super) fn spoil(path: &Path, number: usize) {
 /// Описание с подменёнными числами обязано разобраться или отказаться.
 #[cfg(test)]
 pub(super) fn survives(whole: &[u8], path: &Path) {
-    let parse = |bytes: &[u8]| Head::parse(bytes, Edition::Second);
     let head = KeptTape::read_head(path).unwrap();
-    assert_eq!(parse(&head.written()).as_ref(), Some(&head));
+    assert_eq!(Head::parse(&head.written()).as_ref(), Some(&head));
     let written = head.written();
     for place in 0..written.len().min(4000) {
         for wrong in [0x00, 0x7f, 0xff] {
             let mut changed = written.clone();
             changed[place] = wrong;
-            let _ = parse(&changed);
+            let _ = Head::parse(&changed);
         }
     }
     for length in [0, 31, 40, written.len() - 1] {
-        assert_eq!(parse(&written[..length.min(written.len())]), None);
+        assert_eq!(Head::parse(&written[..length.min(written.len())]), None);
     }
     for place in (0..whole.len()).step_by(whole.len() / 200 + 1) {
         let mut changed = whole.to_vec();

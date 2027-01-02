@@ -14,7 +14,11 @@ use document::file_stamp::FileStamp;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    io::{self, Read as _},
+    io::{
+        self,
+        ErrorKind::{NotADirectory, NotFound},
+        Read as _,
+    },
     path::{Path, PathBuf},
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
     thread::Builder,
@@ -96,8 +100,10 @@ pub(crate) enum Standing {
     Here(FileStamp),
     /// Под этим именем папка, труба или устройство.
     NotAFile,
-    /// Файла нет.
+    /// Файла нет: так ответил диск.
     Gone,
+    /// Спросить не вышло: нет прав, отвалилась сеть, сбой диска. Это не «файла нет».
+    Unanswered,
 }
 
 impl Standing {
@@ -105,7 +111,9 @@ impl Standing {
         match fs::metadata(path) {
             Ok(own) if own.is_file() => Self::Here(FileStamp::of(&own)),
             Ok(_) => Self::NotAFile,
-            Err(_) => Self::Gone,
+            // `NotADirectory` — посреди пути файл вместо папки: такого имени тоже нет.
+            Err(error) if matches!(error.kind(), NotFound | NotADirectory) => Self::Gone,
+            Err(_) => Self::Unanswered,
         }
     }
 
@@ -115,6 +123,7 @@ impl Standing {
             Self::Here(stamp) => stamp.written_out(),
             Self::NotAFile => "not a file".to_owned(),
             Self::Gone => "gone".to_owned(),
+            Self::Unanswered => "unanswered".to_owned(),
         }
     }
 }

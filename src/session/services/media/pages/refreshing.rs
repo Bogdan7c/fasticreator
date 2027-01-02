@@ -137,6 +137,9 @@ impl<Kind: Page> Craft for Refreshing<Kind> {
         wanted.collect()
     }
 
+    /// О неудаче чтения работа говорит сама, а «идёт» здесь не отвечают никому: вещь остаётся прежней, пока файл не сменится снова.
+    fn will_not_retry(&self, _: &str, _: &Memory, _: &Refusal) {}
+
     /// Тот же ли у вещи файл и идёт ли она за ним: дали другой — эта работа опоздала. Содержимое сверяют, когда правка ложится.
     fn inputs(&self, errand: &Self::Errand, document: &Project, _: &Knowledge) -> Inputs {
         let mut print = DefaultHasher::new();

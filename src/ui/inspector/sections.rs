@@ -63,7 +63,7 @@ use super::timing;
 use super::transitions::{self, TransitionContext};
 use super::{
     InspectorOutcome, InspectorPage, animate, chart, compound, creative, family, follow, frame_fit,
-    graphic, info, outside, own_look, shape, source_color, steadiness, titles, voice,
+    graphic, info, narrowed_row, outside, own_look, shape, source_color, steadiness, titles, voice,
 };
 use crate::state::enhance::EnhanceView;
 use crate::state::kept_physics::KeptPhysicsView;
@@ -380,6 +380,11 @@ impl ShownTab<'_> {
     fn effects(&self, ui: &mut Ui, part: &InspectorSelection<'_>, edits: &mut Edits) {
         let tools = self.panels.effect_tools();
         let (config, revealed) = (self.config, self.revealed);
+        let narrowed = part.narrowed();
+        if let Some(clip) = narrowed.as_ref().and_then(InspectorSelection::single_clip) {
+            narrowed_row::show(ui, config, clip, part.len(), edits);
+        }
+        let part = narrowed.as_ref().unwrap_or(part);
         creative::show_effect_stack(ui, config, part, tools, revealed, self.availability, edits);
     }
 
@@ -518,6 +523,7 @@ fn effect_to_reveal(
         .into_iter()
         .find(|target| {
             let part = selection.part(*target);
+            let part = part.narrowed().unwrap_or(part);
             part.single_clip().is_some_and(|clip| {
                 let effects = clip.effects().instances();
                 effects.iter().any(|effect| effect.id() == added)

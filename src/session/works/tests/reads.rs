@@ -93,6 +93,9 @@ impl craft::Craft for Forgetful {
         Ok(craft::Ordered::about(frozen, errand))
     }
 
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &tools::Memory, _: &Refusal) {}
+
     fn inputs(&self, _: &ForgetfulErrand, document: &Project, known: &Knowledge) -> craft::Inputs {
         let Some(track) = document.tracks().first() else {
             return craft::Inputs::none("дорожек нет");
@@ -270,6 +273,9 @@ impl craft::Craft for Paired {
         Ok(craft::Ordered::about(frozen, (track, name)))
     }
 
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &tools::Memory, _: &Refusal) {}
+
     fn inputs(&self, _: &(usize, String), document: &Project, _: &Knowledge) -> craft::Inputs {
         let first = document.tracks().first();
         let print = first.map(|own| own.name().bytes().map(u64::from).sum());
@@ -317,6 +323,9 @@ impl craft::Craft for Misdescribed {
     fn order(&self, _: Self::Input, asking: &Asking<'_>) -> Result<craft::Ordered<()>, Refusal> {
         Ok(craft::Ordered::about(asking.frozen()?, ()))
     }
+
+    /// Сама она ни за что не берётся.
+    fn will_not_retry(&self, _: &str, _: &tools::Memory, _: &Refusal) {}
 
     fn inputs(&self, (): &(), _: &Project, _: &Knowledge) -> craft::Inputs {
         craft::Inputs::none("ей нечего читать")

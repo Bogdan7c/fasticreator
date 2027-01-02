@@ -87,6 +87,7 @@ pub(super) fn show(
             KeptPhysicsFiles::Checking
             | KeptPhysicsFiles::Kept(_)
             | KeptPhysicsFiles::Unreadable
+            | KeptPhysicsFiles::FolderUnreadable
             | KeptPhysicsFiles::LeftBehind => None,
         };
         if let Some((text, hint)) = to_keep {
@@ -165,6 +166,9 @@ fn standing_text(view: &KeptPhysicsView) -> String {
         (None, KeptPhysicsFiles::Unreadable) => {
             "The file with the kept physics cannot be read right now"
         }
+        (None, KeptPhysicsFiles::FolderUnreadable) => {
+            "The folder with the kept physics cannot be read right now, so it is not known what is in it"
+        }
         (None, KeptPhysicsFiles::Checking) => "Checking the files next to the project…",
         (None, KeptPhysicsFiles::LeftBehind) => {
             "The kept physics stayed next to the former project file"
@@ -208,6 +212,7 @@ mod tests {
         assert!(here.contains("damaged") && !here.contains("another computer"));
         assert!(elsewhere.contains("damaged") && elsewhere.contains("another computer"));
         assert!(told(KeptPhysicsFiles::Unreadable).contains("cannot be read"));
+        assert!(told(KeptPhysicsFiles::FolderUnreadable).contains("folder"));
         assert!(told(KeptPhysicsFiles::Checking).contains("Checking"));
         assert!(told(KeptPhysicsFiles::LeftBehind).contains("former project file"));
         let working = KeptPhysicsView {

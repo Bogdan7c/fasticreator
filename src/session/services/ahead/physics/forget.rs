@@ -17,6 +17,7 @@ use crate::{
         works::{
             craft::{About, Asking, Craft, Described, Inputs, Made, Ordered, SignsOfLife, Wanted},
             standing::Situation,
+            tools::Memory,
             underway::{Underway, left},
         },
     },
@@ -161,6 +162,9 @@ impl Craft for Forget {
         wanted.into_iter().collect()
     }
 
+    /// Лишнее осталось лежать, и больше ничего: уберут его после следующей записи проекта.
+    fn will_not_retry(&self, _: &str, _: &Memory, _: &Refusal) {}
+
     fn inputs(&self, _: &ForgetErrand, _: &Project, _: &Knowledge) -> Inputs {
         Inputs::none(
             "чьи файлы убрать, решают по монтажу, каким он был в миг просьбы: правка об этом не просила",
@@ -267,7 +271,7 @@ impl Found {
         });
         let others: Vec<_> = variants.chain(beside).collect();
         let played = MontagePhysics::of(&named.seen, &named.knowledge);
-        let spoiled = played.map_or_else(Vec::new, |own| shelf.spoiled_for(&own));
+        let spoiled = played.map_or_else(|| Ok(Vec::new()), |own| shelf.spoiled_for(&own))?;
         let sorted = match MontagePhysics::of_document(&named.plain) {
             Some(montage) => {
                 let others = others.iter().map(|(_, document)| *document);
