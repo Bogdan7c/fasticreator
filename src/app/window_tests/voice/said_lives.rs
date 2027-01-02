@@ -46,6 +46,8 @@ enum Act {
     /// Человек: кнопка записи начинает и заканчивает, Escape отменяет отсчёт.
     Record,
     Escape,
+    /// Он же говорит, пока его слушают: запись уже идёт, или он её начал и дождался.
+    SpeaksUp,
     /// Программа просит записать и остановить.
     Ask,
     Stop,
@@ -216,6 +218,18 @@ impl Room {
         std::thread::sleep(Duration::from_millis(3));
     }
 
+    fn speaks_up(&mut self) {
+        if self.app().voice.is_none() {
+            self.press(Key::R);
+        }
+        let until = Instant::now() + CLOSES_WITHIN;
+        // Не дождались — поверх окна вопрос, и записи не будет.
+        while !self.talker.stand.is_open() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        self.says(1500);
+    }
+
     fn says(&mut self, samples: usize) {
         let before = self.talker.said.len();
         self.talker.says(samples);
@@ -240,8 +254,10 @@ impl Room {
         let files = sources.iter().filter_map(|own| own.asset_path());
         let files = files.map(Path::new).filter(|own| own.exists());
         let is_foreign = |own: &&Path| {
-            let bytes = std::fs::metadata(own).unwrap().len();
-            samples_in(own).is_empty() && bytes >= u64::from(FOREIGN_SECONDS) * 8000 * 4
+            // Отсчёты здешних записей все разные, а у подложенных один и тот же.
+            let samples = samples_in(own);
+            let is_even = samples.iter().all(|one| Some(one) == samples.first());
+            is_even && samples.len() == FOREIGN_SECONDS as usize * 8000
         };
         files.filter(is_foreign).count()
     }
@@ -359,6 +375,7 @@ impl Room {
         match act {
             Act::Record => self.press(Key::R),
             Act::Escape => self.press(Key::Escape),
+            Act::SpeaksUp => self.speaks_up(),
             Act::Ask => self.send("voice.record"),
             Act::Stop => self.send("voice.stop"),
             Act::RightTaken | Act::RightBack => {
@@ -457,9 +474,13 @@ const fn countdown(seed: u64) -> u32 {
 fn live(seed: u64) -> Life {
     let mut dice = Dice::of(seed);
     let mut acts: Vec<Act> = (0..STEPS).map(|_| next(&mut dice)).collect();
-    // Половина жизней кончается тем, что говорят и закрывают окно, а диск и устройство остаются, какими были.
+    // Половина жизней кончается худшим: посреди речи молчит диск, и окно закрывают.
     if seed % 4 < 2 {
-        acts.extend([Act::Say(400), Act::Close]);
+        let everywhere = seed % 8 < 4;
+        let silence = Act::DiskFallsSilent { everywhere };
+        let healthy = [Act::DeviceAnswers, Act::DiskAnswers, Act::SpeaksUp];
+        acts.extend(healthy);
+        acts.extend([silence, Act::Say(400), Act::Close]);
     }
     run(countdown(seed), acts)
 }
