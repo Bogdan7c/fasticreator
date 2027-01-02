@@ -626,6 +626,9 @@ struct Meter {
     window: Instant,
     busy: Duration,
     written: u64,
+    /// Когда рекордер просыпался в последний раз и сколько к тому мигу было записано.
+    seen_at: Instant,
+    seen: u64,
     last: Option<Cost>,
 }
 
@@ -638,27 +641,34 @@ impl Meter {
             window: Instant::now(),
             busy: Duration::ZERO,
             written: 0,
+            seen_at: Instant::now(),
+            seen: 0,
             last: None,
         }
     }
 
     fn add(&mut self, busy: Duration, recorder: &Recorder) {
         self.busy += busy;
-        if self.window.elapsed() < METER_WINDOW {
-            return;
-        }
         let written = recorder.status().written;
-        *self = Self {
-            window: Instant::now(),
-            busy: Duration::ZERO,
-            written,
-            last: self.now(written),
-        };
+        if self.window.elapsed() >= METER_WINDOW {
+            *self = Self {
+                window: Instant::now(),
+                busy: Duration::ZERO,
+                written,
+                last: self.now(written),
+                ..*self
+            };
+        }
+        (self.seen_at, self.seen) = (Instant::now(), written);
     }
 
     /// Скорость и загрузка к этому мигу; `written` — сколько всего записано. Пока рекордер спит, окна никто не закрывает, и тишину видно по тому, которое
     /// ещё открыто. `None` — не прошло и первого.
     fn now(&self, written: u64) -> Option<Cost> {
+        // Записанное до сна нельзя размазывать по всему сну: скорость падала бы к нулю минутами.
+        if written == self.seen && self.seen_at.elapsed() >= METER_WINDOW {
+            return Some(Cost::default());
+        }
         let passed = self.window.elapsed();
         if passed < METER_WINDOW {
             return self.last;
