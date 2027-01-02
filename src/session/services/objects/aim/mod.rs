@@ -15,8 +15,8 @@ pub mod beside;
 pub mod eye;
 #[cfg(test)]
 pub mod fake;
-pub(super) mod seen_on;
-mod still;
+mod seen_on;
+pub(super) mod still;
 pub mod target;
 
 use crate::model::tracking::WhenHidden;
