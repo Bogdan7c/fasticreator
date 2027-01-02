@@ -588,7 +588,8 @@ impl Shown {
                     former.filter(|ahead| ahead.is_failed && ahead.ticket < written.ticket);
                 for ahead in former {
                     ahead.taken.retain(|(id, what)| {
-                        !holds::speaks_about(&written.action, done.before, id, &what.subject())
+                        let (new, old) = (&written.action, &ahead.action);
+                        !holds::speaks_about(new, old, done.before, id, &what.subject())
                     });
                 }
                 self.ahead

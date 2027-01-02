@@ -2,7 +2,7 @@
 //! стало. Держать вместо этого весь прежний снимок прав нельзя: вторая просьба вернула бы отнятое первой, а одна неудачная
 //! запись стала бы потолком для всего, чего она не касалась.
 use super::{
-    DoorAction,
+    DoorAction, EngineeringAnswer, RightChoice,
     access::Access,
     connectors::{Connector, Listing},
     meet, roles,
@@ -229,10 +229,11 @@ pub(super) fn shown(connector: &mut Connector, roles: &[roles::Role], taken: &[&
     }
 }
 
-/// Говорит ли просьба о том же предмете у этой программы: записавшись, она решает его заново и снимает прежнее держание.
-/// `before` — список, к которому её применили.
+/// Решает ли записавшаяся просьба `action` заново то, что отняла у программы не записавшаяся `former`: тогда прежнее
+/// держание снимают. `before` — список, к которому `action` применили.
 pub(super) fn speaks_about(
     action: &DoorAction,
+    former: &DoorAction,
     before: &Listing,
     id: &ConnectorId,
     subject: &Subject,
@@ -260,10 +261,17 @@ pub(super) fn speaks_about(
             connector == id && !Access::has_own_switch(*own)
         }
         (DoorAction::SetGrants { connector, .. }, Said(_) | Folder(_) | Term) => connector == id,
-        (DoorAction::Wear { connector, .. }, Said(_)) => connector == id,
-        (DoorAction::SettleEngineering { connector, .. }, Said(own)) => {
-            connector == id && *own == Right::Engineering
+        // Прямое «нет» переживает и надетую, и снятую роль: записанное осталось бы, значит и незаписанное остаётся.
+        (DoorAction::Wear { connector, .. }, Said(own)) => {
+            connector == id && !is_a_direct_no(former, *own)
         }
+        (
+            DoorAction::SettleEngineering {
+                connector,
+                answer: EngineeringAnswer::Allow,
+            },
+            Said(own),
+        ) => connector == id && *own == Right::Engineering,
         (
             DoorAction::LimitBytes {
                 connector, right, ..
@@ -281,9 +289,36 @@ pub(super) fn speaks_about(
             Page(own),
         ) => connector == id && page == own,
         (DoorAction::SetPages { connector, .. }, Page(_)) => connector == id,
-        (DoorAction::SetRoleRight { role, right, .. }, Said(own)) => right == own && wears(role),
-        (DoorAction::LimitRoleBytes { role, right, .. }, Bytes(own)) => right == own && wears(role),
-        (DoorAction::RemoveRole(role), Said(_) | Bytes(_)) => wears(role),
+        // Роль не заслоняет своих строк программы: её правка решает заново только то, что отняла другая правка роли.
+        (DoorAction::SetRoleRight { role, right, .. }, Said(own)) => {
+            right == own && is_of_a_role(former) && wears(role)
+        }
+        (DoorAction::LimitRoleBytes { role, right, .. }, Bytes(own)) => {
+            right == own && is_of_a_role(former) && wears(role)
+        }
+        (DoorAction::RemoveRole(role), Said(_) | Bytes(_)) => is_of_a_role(former) && wears(role),
+        _ => false,
+    }
+}
+
+fn is_of_a_role(action: &DoorAction) -> bool {
+    matches!(
+        action,
+        DoorAction::SetRoleRight { .. }
+            | DoorAction::LimitRoleBytes { .. }
+            | DoorAction::RemoveRole(_)
+    )
+}
+
+/// Сказала ли просьба «нет» этому праву самой программы.
+fn is_a_direct_no(action: &DoorAction, right: Right) -> bool {
+    match action {
+        DoorAction::SetRight {
+            right: named,
+            choice,
+            ..
+        } => *named == right && *choice == RightChoice::Deny,
+        DoorAction::SetRights { choices, .. } => choices.contains(&(right, RightChoice::Deny)),
         _ => false,
     }
 }

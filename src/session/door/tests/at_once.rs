@@ -125,3 +125,47 @@ fn new_real_paths_reach_the_core_under_an_unwritten_narrowing() {
         takes_file(&client, &file)
     });
 }
+
+/// «Нет», которое не записалось, переживает надетую роль, как пережило бы записанное. Повторное «да» снимает его.
+#[cfg(unix)]
+#[test]
+fn an_unwritten_no_survives_a_role_put_on_and_is_lifted_by_yes() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let folder = TempDir::new("door-no-under-role");
+    let program = Program::over(&folder);
+    let (model, _) = program.add("Model", Level::Edit);
+    let (helper, _) = program.add("Helper", Level::Edit);
+    let done = |action: DoorAction| {
+        let answer = program.desk.carry_out(action.clone());
+        assert_eq!(answer, Ok(DoorAnswer::Done), "{action:?}");
+    };
+    let name = "Editor".to_owned();
+    done(DoorAction::MakeRole { name, from: model });
+    let role = program.desk.view().roles[0].role.id.clone();
+    let choose = |right, choice| DoorAction::SetRight {
+        connector: helper.clone(),
+        right,
+        choice,
+    };
+    let exports = || {
+        let rights = program.rights_in_the_core(&helper);
+        let mut exports = rights.iter().filter(|own| own.right == Right::Export);
+        exports.any(|own| own.decision != Decision::Deny)
+    };
+    let settings = settings_in(&folder);
+    let mode = |mode| {
+        let permissions = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(&settings, permissions).unwrap();
+    };
+    mode(0o500);
+    let refused = program
+        .desk
+        .carry_out(choose(Right::Export, RightChoice::Deny));
+    mode(0o700);
+    assert!(refused.is_err(), "{refused:?}");
+    let (connector, role) = (helper.clone(), Some(role));
+    done(DoorAction::Wear { connector, role });
+    assert!(!exports(), "роль вернула отнятое");
+    done(choose(Right::Export, RightChoice::Allow));
+    assert!(exports(), "повторное «да» не сработало");
+}
