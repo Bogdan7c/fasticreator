@@ -132,6 +132,8 @@ struct Room {
     asking: Vec<JoinHandle<Client>>,
     talker: Talker,
     lived: Lived,
+    /// Недописанные записи соседей.
+    of_neighbours: Vec<PathBuf>,
     finding: Option<(&'static str, String)>,
     folder: TempDir,
 }
@@ -153,6 +155,7 @@ impl Room {
             asking: Vec::new(),
             talker,
             lived: Lived::default(),
+            of_neighbours: Vec::new(),
             finding: None,
             folder,
         }
@@ -247,11 +250,12 @@ impl Room {
         self.lived.neighbours += 1;
         let folder = self.folders().remove(0);
         let left = leave_unfinished(&folder.join("neighbour"), NEIGHBOUR_SECONDS);
-        // Номера свои: имени, под которым пишут здесь, сосед не займёт.
-        let name = format!("Voice {} (unfinished).wav", 900 + self.lived.neighbours);
+        // Здесь пишут под номером больше всех прежних, а сосед берёт всё меньшие: имени, под которым пишут, он не займёт.
+        let name = format!("Voice {} (unfinished).wav", 900 - self.lived.neighbours);
         let own = folder.join(name);
         std::fs::rename(left, &own).unwrap();
-        self.app().offer_what_is_left(&[own]);
+        self.app().offer_what_is_left(std::slice::from_ref(&own));
+        self.of_neighbours.push(own);
     }
 
     fn restores(&mut self, is_swapped: bool) {
@@ -293,7 +297,7 @@ impl Room {
             );
         }
         // Своя с замолчавшего диска ещё заперта, и вернуть её нельзя, а соседскую не держит никто.
-        let is_neighbour = |own: &&PathBuf| own.to_string_lossy().contains("Voice 9");
+        let is_neighbour = |own: &&PathBuf| self.of_neighbours.contains(own);
         let stays = shown.iter().filter(is_neighbour).find(|own| own.exists());
         if let Some(stays) = stays.filter(|_| !is_swapped).cloned() {
             let app = self.app();
@@ -472,6 +476,7 @@ fn what_was_said_is_always_in_a_file() {
         all.spoken += life.lived.spoken;
         all.restored += life.lived.restored;
         all.swapped += life.lived.swapped;
+        all.moved += life.lived.moved;
         all.neighbours += life.lived.neighbours;
         all.closed += life.lived.closed;
         let Some((kind, words)) = life.finding else {
@@ -495,7 +500,7 @@ fn what_was_said_is_always_in_a_file() {
     let told: Vec<String> = told.into_iter().map(|(_, told)| told).collect();
     assert!(told.is_empty(), "{}", told.join("\n"));
     // Зелёный ответ чего-то стоит, только если в жизнях говорили. Одной повторяемой это не должно.
-    let is_full = all.spoken > 0 && all.restored > 0 && all.swapped > 0 && all.closed > 0;
+    let is_full = all.spoken > 0 && all.restored > 0 && all.moved > 0 && all.closed > 0;
     assert!(lives < LIVES || is_full, "проверять было нечего: {all:?}");
     eprintln!("{all:?}");
 }

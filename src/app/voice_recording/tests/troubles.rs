@@ -322,7 +322,10 @@ fn a_question_does_not_grow_under_the_hand() {
     booth.window.wait_until("вопроса", is_asked);
     let second = folder.join("Voice 2 (unfinished).wav");
     std::fs::rename(leave_unfinished(&folder.join("other"), 7), &second).unwrap();
-    booth.window.app().offer_what_is_left(&[second.clone()]);
+    booth
+        .window
+        .app()
+        .offer_what_is_left(std::slice::from_ref(&second));
     booth.window.settle();
     booth.window.wait_until("нового поиска", |window| {
         window.app().asked_works.is_empty()
