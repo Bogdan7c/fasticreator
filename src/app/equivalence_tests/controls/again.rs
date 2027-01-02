@@ -3,14 +3,14 @@
 use super::{
     found::{Empty, Found, LATER, Place, Rank, listed},
     hand::{
-        Explorer, Ground, Step, drag, is_dragged, kind_of, press, reach, reached_by, survive,
-        type_in, walk,
+        Explorer, Step, drag, is_dragged, kind_of, press, reach, reached_by, survive, type_in, walk,
     },
     listed::Listed,
     proof::Before,
     rounds,
     screen::{Control, appeared, controls},
     states::State,
+    walk::Ground,
 };
 use crate::app::editing_tests::Window;
 use egui::{Modifiers, PointerButton, Vec2, accesskit::Role};

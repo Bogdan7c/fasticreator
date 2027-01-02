@@ -4,9 +4,9 @@
 use super::{
     FOUND, HANDS, by_intents, by_other_checks, doing_names,
     found::{Kind, Pressed, Record, Unpressed, listed},
-    hand::{self, Ground},
     keys,
     listed::Listed,
+    walk::{self, Ground},
 };
 use crate::app::window_desk;
 use std::collections::{BTreeMap, BTreeSet};
@@ -51,15 +51,13 @@ fn silent_ones(records: &BTreeMap<Kind, Record>) -> BTreeMap<String, String> {
     silent.map(|(kind, _)| (listed(kind), met(kind))).collect()
 }
 
-#[test]
-fn a_control_proves_itself() {
+pub(super) fn a_control_proves_itself() {
     let excused = Listed::of(include_str!("self_unproven.txt"));
     compare(silent_ones(&FOUND.known), &excused, &everyone());
 }
 
 /// Вторая дорожка, второй эффект, вторая строка: их кнопки доводят до дела так же, и о себе, а не о первой.
-#[test]
-fn the_second_of_the_same_is_no_worse() {
+pub(super) fn the_second_of_the_same_is_no_worse() {
     let excused = Listed::of(include_str!("second_unproven.txt"));
     compare(silent_ones(&FOUND.second), &excused, &everyone());
     let proven = FOUND.second.values().filter(|own| !own.proven.is_empty());
@@ -67,8 +65,7 @@ fn the_second_of_the_same_is_no_worse() {
 }
 
 /// У ручки бывает запасное дело: с ключами она ставит ключ, а не постоянное значение. Ставят его все ручки раздела одной дорогой, поэтому доказать довольно одной.
-#[test]
-fn a_spare_name_is_proven_by_a_control_alike() {
+pub(super) fn a_spare_name_is_proven_by_a_control_alike() {
     let elsewhere: BTreeSet<String> = by_intents().into_iter().chain(by_other_checks()).collect();
     let excused = Listed::of(include_str!("spare_unproven.txt"));
     let (mut spare, mut all) = (BTreeMap::new(), BTreeSet::new());
@@ -85,8 +82,7 @@ fn a_spare_name_is_proven_by_a_control_alike() {
 }
 
 /// Отказ — не исполнение: он ничего не доказывает, и человеку о нём говорят.
-#[test]
-fn a_refusal_is_told() {
+pub(super) fn a_refusal_is_told() {
     let refused = FOUND.pressed.iter().filter(|own| !own.proof.is_told);
     let refused = refused.flat_map(|own| own.proof.refused().map(move |why| (own, why)));
     let refused: BTreeMap<String, String> = refused
@@ -99,8 +95,7 @@ fn a_refusal_is_told() {
     );
 }
 
-#[test]
-fn a_press_is_done_once() {
+pub(super) fn a_press_is_done_once() {
     let pressed = FOUND.pressed.iter();
     // Файлы приходят каждый своей записью: отменяют их тоже по одному.
     let pressed = pressed.filter(|own| own.control.deeds != ["media.import"]);
@@ -111,8 +106,7 @@ fn a_press_is_done_once() {
     assert!(twice.is_empty(), "{}", twice.join("\n"));
 }
 
-#[test]
-fn a_press_is_about_what_the_control_stands_on() {
+pub(super) fn a_press_is_about_what_the_control_stands_on() {
     let pressed = FOUND.pressed.iter();
     let astray = pressed.filter_map(|own| {
         let control = &own.control;
@@ -126,7 +120,7 @@ fn a_press_is_about_what_the_control_stands_on() {
 /// Тот же обход одной кнопки у двух дорожек: за секунды видно, что чужой адрес он ловит. Поломку сюда вносит `cargo xtask selftest`: целый обход ради неё шёл бы полчаса.
 #[test]
 fn the_same_button_of_another_track_takes_its_own() {
-    let found = hand::press_one(&Ground::new(), "клип «Лид»", "Lock / unlock track");
+    let found = walk::press_one(&Ground::new(), "клип «Лид»", "Lock / unlock track");
     let locks = found.pressed.iter();
     let locks = locks.filter(|own| own.control.deeds == ["track.set_locked"]);
     let locks: Vec<&Pressed> = locks.collect();
@@ -140,8 +134,7 @@ fn the_same_button_of_another_track_takes_its_own() {
 }
 
 /// Два управления с одной подписью и одним делом на одном экране: о ком каждое, не узнать ни чтецу экрана, ни программе.
-#[test]
-fn the_same_controls_tell_whose_they_are() {
+pub(super) fn the_same_controls_tell_whose_they_are() {
     let twins = FOUND.twins.iter();
     let twins = twins.map(|(kind, met)| (listed(kind), met.clone()));
     let excused = Listed::of(include_str!("twins.txt"));
@@ -149,8 +142,7 @@ fn the_same_controls_tell_whose_they_are() {
 }
 
 /// Увидели и не нажали: выключено во всех состояниях обхода или закрыто другим.
-#[test]
-fn what_was_never_reached_is_named() {
+pub(super) fn what_was_never_reached_is_named() {
     let missed = FOUND.out_of_reach.iter();
     let missed = missed.map(|(kind, (why, met))| {
         let why = match why {
@@ -169,8 +161,7 @@ const SKIPPED_ROWS_AT_MOST: usize = 120;
 /// Кнопок, которые открыли что-то глубже, чем обход заходит.
 const TOO_DEEP_AT_MOST: usize = 160;
 
-#[test]
-fn what_was_skipped_is_counted() {
+pub(super) fn what_was_skipped_is_counted() {
     let rows: usize = FOUND.skipped_rows.values().sum();
     println!("не нажато строк списков: {rows}: {:?}", FOUND.skipped_rows);
     println!("не открыто вглубь: {:?}", FOUND.too_deep);
@@ -179,8 +170,7 @@ fn what_was_skipped_is_counted() {
 }
 
 /// Упавшее место обход не останавливает, поэтому о нём говорят здесь.
-#[test]
-fn the_walk_falls_nowhere() {
+pub(super) fn the_walk_falls_nowhere() {
     assert!(FOUND.fallen.is_empty(), "{:?}", FOUND.fallen);
 }
 
@@ -207,8 +197,7 @@ fn a_chord_does_what_its_action_names() {
 
 /// Таблица «в какой панели бывает управление» отвечает человеку и программе, где искать. Каждую строку подтверждает окно: новая панель без строки роняет проверку, и новое имя без
 /// строки — тоже. Не увидел обход только тех управлений, до которых рука доходит в других проверках.
-#[test]
-fn the_panels_of_every_deed_are_known() {
+pub(super) fn the_panels_of_every_deed_are_known() {
     let told: BTreeMap<String, BTreeSet<String>> = window_desk::PANELS_OF_DEEDS
         .lines()
         .filter_map(|row| row.split_once('\t'))

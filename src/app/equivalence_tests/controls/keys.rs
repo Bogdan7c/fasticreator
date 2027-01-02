@@ -1,10 +1,11 @@
 //! Клавиши: каждое сочетание нажимают в разных состояниях окна, пока оно не исполнит того, что обещает его действие.
 use super::{
     found::Found,
-    hand::{Explorer, Ground, survive},
+    hand::{Explorer, survive},
     proof::{Before, Proof},
     rounds,
     states::State,
+    walk::Ground,
 };
 use crate::ui::editor_request::{SHORTCUTS, Shortcut};
 use egui::{Key, Modifiers};

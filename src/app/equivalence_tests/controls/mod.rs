@@ -15,26 +15,27 @@ mod rounds;
 mod rules;
 mod screen;
 mod states;
+mod walk;
 
 use super::{coverage::doing_names, intents};
 use crate::{app::reached, test_support::TempDir, ui::editor_request::SHORTCUTS};
 use found::Found;
-use hand::{Ground, Looked};
 use listed::Listed;
 use serde_json::Value;
-use std::{collections::BTreeSet, process::Command, sync::LazyLock};
+use std::{collections::BTreeSet, panic::catch_unwind, process::Command, sync::LazyLock};
+use walk::{Ground, Looked};
 
 /// Сколько окон ведут сразу. Это не настройка: проверка, которая нажимает на всё подряд, в одни руки шла бы четверть часа.
 const HANDS: usize = 6;
 
 static GROUND: LazyLock<Ground> = LazyLock::new(Ground::new);
 
-static LOOKED: LazyLock<Looked> = LazyLock::new(|| hand::look(&GROUND, HANDS));
+static LOOKED: LazyLock<Looked> = LazyLock::new(|| walk::look(&GROUND, HANDS));
 
 /// Обход один на все проверки.
 static FOUND: LazyLock<Found> = LazyLock::new(|| {
     let proven = by_intents().into_iter().chain(by_other_checks());
-    hand::press_everything(&GROUND, &LOOKED, HANDS, proven.collect())
+    walk::press_everything(&GROUND, &LOOKED, HANDS, proven.collect())
 });
 
 /// Все имена, которые умеет назвать программа: те, что исполняет и ядро без окна, и те, что есть только с ним.
@@ -85,12 +86,75 @@ fn promised() -> BTreeSet<String> {
         .collect()
 }
 
+/// Правила обхода.
+const RULES: [(&str, fn()); 16] = [
+    (
+        "every_state_of_the_window_opens",
+        every_state_of_the_window_opens,
+    ),
+    ("a_control_names_what_it_does", a_control_names_what_it_does),
+    (
+        "a_promise_of_a_control_is_kept",
+        a_promise_of_a_control_is_kept,
+    ),
+    (
+        "every_deed_has_a_control_or_a_reason",
+        every_deed_has_a_control_or_a_reason,
+    ),
+    (
+        "what_stays_in_the_window_is_named",
+        what_stays_in_the_window_is_named,
+    ),
+    ("a_control_proves_itself", rules::a_control_proves_itself),
+    (
+        "the_second_of_the_same_is_no_worse",
+        rules::the_second_of_the_same_is_no_worse,
+    ),
+    (
+        "a_spare_name_is_proven_by_a_control_alike",
+        rules::a_spare_name_is_proven_by_a_control_alike,
+    ),
+    ("a_refusal_is_told", rules::a_refusal_is_told),
+    ("a_press_is_done_once", rules::a_press_is_done_once),
+    (
+        "a_press_is_about_what_the_control_stands_on",
+        rules::a_press_is_about_what_the_control_stands_on,
+    ),
+    (
+        "the_same_controls_tell_whose_they_are",
+        rules::the_same_controls_tell_whose_they_are,
+    ),
+    (
+        "what_was_never_reached_is_named",
+        rules::what_was_never_reached_is_named,
+    ),
+    (
+        "what_was_skipped_is_counted",
+        rules::what_was_skipped_is_counted,
+    ),
+    ("the_walk_falls_nowhere", rules::the_walk_falls_nowhere),
+    (
+        "the_panels_of_every_deed_are_known",
+        rules::the_panels_of_every_deed_are_known,
+    ),
+];
+
+/// Ждут правила один и тот же обход, поэтому идут одной проверкой: порознь они заняли бы ожиданием все потоки прогона, и остальные проверки стояли бы. Сломанных называют всех сразу.
 #[test]
+fn the_walk_keeps_every_rule() {
+    let broken = RULES.iter().filter(|(_, rule)| catch_unwind(rule).is_err());
+    let broken: Vec<&str> = broken.map(|(name, _)| *name).collect();
+    assert!(
+        broken.is_empty(),
+        "нарушены правила обхода: {}",
+        broken.join(", ")
+    );
+}
+
 fn every_state_of_the_window_opens() {
     assert!(LOOKED.broken.is_empty(), "{:?}", LOOKED.broken);
 }
 
-#[test]
 fn a_control_names_what_it_does() {
     let pressed = FOUND.pressed.iter();
     let silent: Vec<String> = pressed
@@ -108,7 +172,6 @@ fn a_control_names_what_it_does() {
 }
 
 /// Обещанное доказано нажатием: в обходе или намерением с начала до конца. Остальное названо с причиной.
-#[test]
 fn a_promise_of_a_control_is_kept() {
     let all = every_name();
     let unproven = Listed::of(include_str!("unproven.txt"));
@@ -178,7 +241,6 @@ fn a_gesture_tried_elsewhere_reaches_its_name() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-#[test]
 fn every_deed_has_a_control_or_a_reason() {
     let absent = Listed::of(include_str!("no_control.txt"));
     // Намерение прошло им с начала до конца — управление есть, хотя обход его и не встретил: двойной щелчок по ячейке, например.
@@ -196,7 +258,6 @@ fn every_deed_has_a_control_or_a_reason() {
 }
 
 /// Управление без имени, которое ни до чего не довело, — это дело самого окна. Какое, названо: иначе забытая кнопка сошла бы за такую.
-#[test]
 fn what_stays_in_the_window_is_named() {
     let known = Listed::of(include_str!("window_only.txt"));
     let silent = FOUND.staying();

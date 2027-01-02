@@ -91,6 +91,10 @@ const REQUIRED: &[Required] = &[
     ),
     guard("src/app/equivalence_tests/mod.rs", "mod compare_tests;"),
     guard("src/app/equivalence_tests/mod.rs", "mod process;"),
+    guard(
+        "src/app/equivalence_tests/controls/mod.rs",
+        "fn the_walk_keeps_every_rule()",
+    ),
     walk("fn a_control_proves_itself()"),
     walk("fn the_second_of_the_same_is_no_worse()"),
     walk("fn a_press_is_done_once()"),
