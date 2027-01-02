@@ -10,7 +10,7 @@ use std::{
 };
 
 /// Жизни постоянны: проверка не мигает.
-const LIVES: u64 = 24;
+const LIVES: u64 = 16;
 const STEPS: usize = 7;
 const FOLDERS: [&str; 3] = ["a", "b", "c"];
 
@@ -468,16 +468,12 @@ fn node(window: &Window, label: &str) -> egui::Rect {
 }
 
 /// Одна жизнь карточки: щелчки подряд, после каждого шага — сверка. Возвращает первое расхождение с рассказом.
-fn life(seed: u64) -> Option<String> {
+fn life(seed: u64, paces: &[Pace]) -> Option<String> {
     let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let mut card = Card::new();
     let mut history = Vec::new();
     for _ in 0..STEPS {
-        let pace = match dice.below(5) {
-            0 | 1 => Pace::Failing,
-            2 => Pace::Twice,
-            _ => Pace::Calm,
-        };
+        let pace = paces[dice.below(paces.len())];
         let offered = card.offered();
         let click = offered[dice.below(offered.len())];
         history.push((pace, click));
@@ -519,9 +515,8 @@ fn life(seed: u64) -> Option<String> {
     None
 }
 
-#[test]
-fn clicks_leave_exactly_what_was_given_and_not_taken() {
-    let broken: Vec<String> = (1..=LIVES).filter_map(life).collect();
+fn judge(paces: &[Pace]) {
+    let broken: Vec<String> = (1..=LIVES).filter_map(|seed| life(seed, paces)).collect();
     let shortest = broken.iter().min_by_key(|story| story.len());
     assert!(
         broken.is_empty(),
@@ -529,4 +524,22 @@ fn clicks_leave_exactly_what_was_given_and_not_taken() {
         broken.len(),
         shortest.map_or("", String::as_str)
     );
+}
+
+/// Все записи удаются, но щелчки идут по два подряд, пока первый ещё пишется.
+#[test]
+fn a_second_click_does_not_bring_back_what_the_first_took() {
+    judge(&[Pace::Twice, Pace::Twice, Pace::Calm]);
+}
+
+/// Часть записей не удаётся, а за ними щёлкают дальше: отнимают, возвращают, повторяют.
+#[test]
+fn a_failed_write_holds_only_what_it_took() {
+    judge(&[
+        Pace::Failing,
+        Pace::Failing,
+        Pace::Calm,
+        Pace::Calm,
+        Pace::Twice,
+    ]);
 }
