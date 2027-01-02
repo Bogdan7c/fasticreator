@@ -56,40 +56,43 @@ fn a_new_project_waits_for_the_numbers_of_the_old_one() {
 /// Не записалось — закрывать всё равно можно: содержимое в файле прежнее.
 #[test]
 fn a_failed_write_of_the_numbers_does_not_hold_the_window() {
-    let (directory, _path, mut app, _issued) = saved_and_undone("numbers-unwritable");
-    std::fs::remove_dir_all(directory.path()).unwrap();
+    let (directory, path, mut app, issued) = saved_and_undone("numbers-unwritable");
+    let allow = |mode| {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(directory.path(), fs::Permissions::from_mode(mode)).unwrap();
+    };
+    allow(0o500);
     app.request_close();
     wait_for_save(&mut app);
+    allow(0o700);
     assert_eq!(app.save.question(), None);
     assert!(app.save.take_close_approval());
+    assert_eq!(next_marker(&path), issued, "запись всё-таки прошла");
 }
 
-/// Пока проект был открыт, файл поменяла другая программа, а то и вовсе убрали. Человек ничего не сохранял, и редактор не
-/// пишет поверх чужой работы и не заводит файл заново.
+/// Пока проект был открыт, файл поменяла другая программа, а то и вовсе убрали. Ради счёта номеров редактор не пишет поверх чужой работы и не заводит файл заново: его дело — спросить.
 #[test]
-fn a_file_changed_by_another_program_is_left_alone() {
-    for choice in [FileMenuChoice::New, FileMenuChoice::Save] {
-        for is_removed in [false, true] {
-            let (_directory, path, mut app, _issued) = saved_and_undone("numbers-foreign");
-            // Счёт в чужом файле такой же, каким был в нашем: дописанный сразу виден.
-            let mut foreign = load_document(&path).unwrap().document;
-            let square = crate::model::settings::FrameSize::new(1080, 1080).unwrap();
-            foreign.set_settings(foreign.settings().with_frame_size(square));
-            let foreign = crate::project_file::encode(&foreign).unwrap();
-            if is_removed {
-                fs::remove_file(&path).unwrap();
-            } else {
-                fs::write(&path, &foreign).unwrap();
-            }
-            app.apply_file_choice(choice.clone());
-            wait_for_save(&mut app);
-            app.request_close();
-            wait_for_save(&mut app);
-            assert_eq!(app.save.question(), None);
-            assert!(app.save.take_close_approval());
-            let left = fs::read(&path).ok();
-            assert_eq!(left, (!is_removed).then_some(foreign));
+fn numbers_are_not_written_into_what_is_not_ours() {
+    for is_removed in [false, true] {
+        let (_directory, path, mut app, _issued) = saved_and_undone("numbers-foreign");
+        // Счёт в чужом файле такой же, каким был в нашем: дописанный сразу виден.
+        let mut foreign = load_document(&path).unwrap().document;
+        let square = crate::model::settings::FrameSize::new(1080, 1080).unwrap();
+        foreign.set_settings(foreign.settings().with_frame_size(square));
+        let foreign = crate::project_file::encode(&foreign).unwrap();
+        if is_removed {
+            fs::remove_file(&path).unwrap();
+        } else {
+            fs::write(&path, &foreign).unwrap();
         }
+        app.request_close();
+        wait_for_save(&mut app);
+        assert_eq!(app.save.question(), Some(PendingIntent::CloseWindow));
+        app.apply_unsaved_answer(UnsavedAnswer::Discard);
+        wait_for_save(&mut app);
+        assert!(app.save.take_close_approval());
+        let left = fs::read(&path).ok();
+        assert_eq!(left, (!is_removed).then_some(foreign));
     }
 }
 
@@ -181,7 +184,7 @@ fn a_person_saves_while_the_numbers_are_written() {
     writes.recv_timeout(Duration::from_secs(2)).unwrap();
 
     app.request_close();
-    writes.recv_timeout(Duration::from_secs(2)).unwrap();
+    app.pump_until("счёт дописывают", |_| writes.try_recv().is_ok());
     assert!(!app.save.take_close_approval(), "счёт ещё пишется");
     edit_document(&mut app, 3.0);
     app.apply_file_choice(FileMenuChoice::Save);

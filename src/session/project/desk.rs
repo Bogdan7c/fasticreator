@@ -191,6 +191,12 @@ impl ProjectDesk {
         !self.has_no_scribe && self.scribe.is_busy()
     }
 
+    /// Смотрят ли ещё в файл, прежде чем ответить человеку.
+    #[cfg(test)]
+    pub const fn is_checking(&self) -> bool {
+        self.checking.is_some()
+    }
+
     /// Нужен ли окну следующий кадр: дело ещё не кончено, а ждёт оно не человека.
     pub fn is_waiting(&self) -> bool {
         self.after_write.is_some()

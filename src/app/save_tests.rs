@@ -195,12 +195,30 @@ impl EditorApp {
     pub(super) fn wait_for_opening(&mut self) {
         for _ in 0..SAVE_WAIT_STEPS {
             self.pump_save();
-            if self.save.opening().is_none() {
+            if self.save.opening().is_none() && !self.save.is_checking() {
                 return;
             }
             std::thread::sleep(Duration::from_millis(1));
         }
         panic!("проект так и не прочитали");
+    }
+
+    /// Ждёт от окна дела, которому сперва надо заглянуть в файл проекта: взгляд кончается на кадре.
+    pub(super) fn pump_until(&mut self, what: &str, is_so: impl Fn(&mut Self) -> bool) {
+        for _ in 0..SAVE_WAIT_STEPS {
+            self.pump_save();
+            if is_so(self) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        panic!("так и нет: {what}");
+    }
+
+    /// Просит открыть проект и дожидается, пока за него возьмутся.
+    pub(super) fn begins_opening(&mut self) {
+        self.apply_file_choice(FileMenuChoice::Open);
+        self.pump_until("открывают", |app| app.save.opening().is_some());
     }
 }
 
@@ -747,6 +765,7 @@ fn project_name_follows_the_file() {
     assert_eq!(app.state.project_name, "My Clip");
     // Новый проект возвращает название по умолчанию.
     app.apply_file_choice(FileMenuChoice::New);
+    wait_for_save(&mut app);
     // Проект сохранён, правок нет: новый проект создаётся без вопроса.
     assert_eq!(app.state.project_name, "Untitled");
 }

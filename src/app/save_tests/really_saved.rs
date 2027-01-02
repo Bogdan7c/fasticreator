@@ -208,7 +208,10 @@ fn a_file_that_came_back_is_saved_again() {
     fs::write(&path, ours).unwrap();
     app.save.ask_about_file();
     wait_for_save(&mut app);
-    assert_eq!(app.controller.save_state(), SaveState::Saved);
+    // Документ с файлом сверяет обход, и отвечает он не сразу.
+    app.pump_until("снова сохранён", |app| {
+        app.controller.save_state() == SaveState::Saved
+    });
     assert_eq!(closes(&mut app), Closing::Done);
 }
 

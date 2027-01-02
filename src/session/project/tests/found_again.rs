@@ -235,7 +235,8 @@ fn a_new_place_is_known_before_anything_is_written_there() {
         fault: Fault::KilledAfter,
     };
     let (trial, guard) = Trial::over(desk.folder.path(), (film.clone(), Vec::new()), Some(killed));
-    desk.act(SAVE_AS, json!({ "path": film })).unwrap_err();
+    // Что программе ответили, слышать уже некому.
+    let _ = desk.act(SAVE_AS, json!({ "path": film }));
     assert!(trial.is_over());
     drop(guard);
     desk.home.let_go();

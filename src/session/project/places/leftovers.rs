@@ -185,6 +185,8 @@ struct Found {
     former: Option<PathBuf>,
     /// Её держит живое окно. Спрашивать о ней нечего, а прежние копии той же работы лишние и при ней.
     is_held: bool,
+    /// Лежит ли она там, где её положили.
+    is_at_home: bool,
     /// Файлы, которых о ней спросили. `None` — ещё молчит.
     asked: BTreeMap<PathBuf, Option<FileSays>>,
 }
@@ -193,7 +195,12 @@ impl Found {
     /// Есть ли вся её работа и в `other`. Лежит в обеих одно и то же — лишняя та, что старше.
     fn is_spare_beside(&self, other: &Self) -> bool {
         other.work.cover_all(&self.work)
-            && (!self.work.cover_all(&other.work) || self.age() < other.age())
+            && (!self.work.cover_all(&other.work) || self.rank() < other.rank())
+    }
+
+    /// Из двух одинаковых предлагают ту, что лежит на своём месте: за другой, возможно, присматривает сам человек.
+    fn rank(&self) -> (bool, (SystemTime, &Path)) {
+        (self.is_at_home, self.age())
     }
 
     fn is_in_a_file(&self) -> bool {
@@ -479,7 +486,8 @@ impl Place {
                 // В личной папке чужого не бывает. А в своей человек распоряжается копией сам.
                 Contents::Moved(known) if self.kind != Kind::BesideProject => {
                     if let Some(found) = self.untold(copy, known) {
-                        tells.tell(News::Copy(found));
+                        let is_at_home = false;
+                        tells.tell(News::Copy(Found { is_at_home, ..found }));
                     }
                 }
                 Contents::Moved(_) | Contents::NotACopy => {}
@@ -568,6 +576,7 @@ impl Place {
             written_at,
             // Та, что открыта в соседнем окне, уже нашла человека. А в той, которую держит живое окно, лежит работа, с которой в нём сидят прямо сейчас.
             is_held: self.skips_open() && is_open(&path),
+            is_at_home: true,
             copy: LeftCopy { path, work: mark },
             work: known.work,
             former: known.former,
