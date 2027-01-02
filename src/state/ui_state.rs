@@ -12,7 +12,7 @@ use super::scopes::ScopesState;
 use super::settings_window::SettingsWindow;
 use super::speech_selection::SpeechSelection;
 use super::transcript::TranscriptView;
-use super::voice::{VoiceCleaningView, VoiceView};
+use super::voice::{DrawnProgram, VoiceCleaningView, VoiceView};
 use super::{
     canvas::CanvasState, library::LibraryState, mask_tool::MaskTool, player::PlayerState,
     timeline::TimelineState, title_tool::TitleTool,
@@ -170,6 +170,8 @@ pub struct UiState {
     pub compare: CompareView,
     /// Идущая запись голоса.
     pub voice: Option<VoiceView>,
+    /// Имя программы на плашке записи в этом кадре. `None` — его не рисовали.
+    pub drawn_program: Option<DrawnProgram>,
     /// Открыт ли микрофон на самом деле. Бывает и после записи: устройство закрывается, когда может.
     pub microphone_is_open: bool,
     /// Время кадра, в котором сообщение появилось на экране.
@@ -299,6 +301,8 @@ impl UiState {
             cutouts: _,
             balance_progress: _,
             voice_cleaning: _,
+            // Живёт один кадр.
+            drawn_program: _,
             // Устройство закрывается само по себе, какой бы проект ни открыли.
             microphone_is_open: _,
             steady: _,

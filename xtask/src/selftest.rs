@@ -16,7 +16,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Что копируется: код, списки и инвентарь возможностей. Остальная документация и эталоны правилам не нужны.
+/// Что копируется: код, списки и договоры ядра. Договоры берут целиком: с ними сверяют свои слова и проверки самого приложения, и без любого из них оно не соберётся. Остальная документация и эталоны
+/// правилам не нужны.
 const COPIED_FOLDERS: &[&str] = &[
     "src",
     "crates",
@@ -25,11 +26,7 @@ const COPIED_FOLDERS: &[&str] = &[
     "examples",
     ".cargo",
     ".github/workflows",
-    "docs/core/coverage",
-    "docs/core/language.json",
-    "docs/core/protocol.json",
-    "docs/core/program.json",
-    "docs/core/pump.md",
+    "docs/core",
 ];
 const EXCEPTIONS: &str = architecture::ratchet::EXCEPTIONS;
 const IGNORED: &str = architecture::ignored::LIST;
@@ -388,6 +385,14 @@ const CASES: &[Case] = &[
             "        self.push_work_forward();",
         )],
         expected: &["compose_content зовёт `push_work_forward`"],
+    },
+    Case {
+        title: "проверка запускает программу в настоящих папках человека",
+        changes: &[Change::Append(
+            "src/app/clock_tests.rs",
+            "\nfn another() { std::process::Command::new(std::env::current_exe().unwrap()); }\n",
+        )],
+        expected: &["не селит её в папке проверки"],
     },
     Case {
         title: "служба, которая ходит на диск мимо инструментов",

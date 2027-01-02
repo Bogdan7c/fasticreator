@@ -17,6 +17,9 @@
 //!
 //! Окна, его библиотек и файлов настроек крейт не знает: настройки ему передают, а место кеша говорит программа
 //! ([`cache_folder::choose_cache_home`]).
+/// Собран ли движок для проверок. Такой программе личное и общее человека ни к чему.
+pub const IS_BUILT_FOR_CHECKS: bool = cfg!(any(test, feature = "test-support"));
+
 pub mod ahead;
 pub mod automation;
 pub mod black_box;

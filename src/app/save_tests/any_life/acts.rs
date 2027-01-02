@@ -10,7 +10,7 @@ use crate::{
 pub(super) type Act = (&'static str, fn(&mut Life));
 
 /// Что бывает. Повторённое бывает чаще.
-pub(super) const ACTS: [Act; 51] = [
+pub(super) const ACTS: [Act; 57] = [
     ("правит человек", person_edits),
     ("правит человек", person_edits),
     ("правит человек", person_edits),
@@ -42,6 +42,18 @@ pub(super) const ACTS: [Act; 51] = [
     ("убили посреди копии", killed_while_copying),
     ("убили посреди копии", killed_while_copying),
     ("убили сразу после записи", killed_after_saving),
+    ("правит, пока файл пишут", slow::edits_while_saving),
+    ("правит, пока файл пишут", slow::edits_while_saving),
+    ("часы перевели", days::clock_is_changed),
+    ("прошли месяцы", days::days_pass),
+    (
+        "сохраняет поверх устаревшей копии",
+        days::saves_over_an_expired_copy,
+    ),
+    (
+        "сохраняет поверх устаревшей копии",
+        days::saves_over_an_expired_copy,
+    ),
     ("диск под копиями зависает или отвечает", copies_hang),
     ("диск под копиями зависает или отвечает", copies_hang),
     ("пересаживается за другое окно", seats::changes_the_window),
@@ -124,7 +136,7 @@ fn program_edits(life: &mut Life) {
     life.has_edited();
 }
 
-fn person_resizes(life: &mut Life) {
+pub(super) fn person_resizes(life: &mut Life) {
     life.unique += 1;
     let size = FrameSize::new(1000 + life.unique * 2, 500).unwrap();
     let edits = vec![SettingsEdit::FrameSize(size)];
@@ -133,7 +145,7 @@ fn person_resizes(life: &mut Life) {
     life.has_edited();
 }
 
-fn person_undoes(life: &mut Life) {
+pub(super) fn person_undoes(life: &mut Life) {
     // Отменять может быть и нечего.
     let _ = life.app.controller.undo();
     life.has_edited();
@@ -153,7 +165,7 @@ fn is_asked_to_save(life: &mut Life) {
     life.is_saving_everything |= life.app.save.is_writing();
 }
 
-fn person_saves(life: &mut Life) {
+pub(super) fn person_saves(life: &mut Life) {
     is_asked_to_save(life);
     if life.app.save.location().is_none() {
         names_a_place(life);
@@ -161,7 +173,7 @@ fn person_saves(life: &mut Life) {
     life.app.apply_file_choice(FileMenuChoice::Save);
 }
 
-fn person_saves_as(life: &mut Life) {
+pub(super) fn person_saves_as(life: &mut Life) {
     is_asked_to_save(life);
     names_a_place(life);
     life.app.apply_file_choice(FileMenuChoice::SaveAs);
@@ -321,8 +333,9 @@ fn killed_while_copying(life: &mut Life) {
     if life.disk.now().is_held || life.copies.is_held() {
         return;
     }
+    let known: Vec<_> = life.found().into_iter().map(|found| found.path).collect();
     life.copies
-        .dies_before(life.dice.pick(&[Step::Note, Step::Copy]));
+        .dies_before(life.dice.pick(&[Step::Copy, Step::Tidy]));
     life.ledger.is_set_aside(&life.open);
     if life.dice.roll(2) == 0 {
         life.app.save.copy_is_due();
@@ -333,7 +346,15 @@ fn killed_while_copying(life: &mut Life) {
     }
     // Копия могла и не понадобиться: работа легла в файл или уже лежала в нём.
     life.follow_the_file();
-    life.needs_no_copies();
+    let is_whole = life.needs_no_copies();
+    let found = life.found();
+    // Пустой проект от другого пустого не отличить, и чужую прежнюю копию приняли бы за свою новую.
+    let has_landed =
+        |found: &Found| found.is_copy && found.work == life.open && !known.contains(&found.path);
+    if !is_whole && found.iter().any(has_landed) {
+        // Убили уже после неё: прежнюю убрать не успели, а предлагать должны новую.
+        life.ledger.owes(life.line, &life.open);
+    }
     life.ledger.is_given_up(&life.open);
     life.begins_again();
 }
@@ -341,7 +362,9 @@ fn killed_while_copying(life: &mut Life) {
 /// Работу записали в файл, а убрать копии не успели: программу убили. Всё, что в них есть, лежит и в файле, и предлагать их нельзя.
 fn killed_after_saving(life: &mut Life) {
     let is_hung = life.disk.now().is_held || life.copies.is_held();
-    if is_hung || life.app.save.location().is_none() {
+    // Пока висит вопрос, запись на него и отвечает: проект тут же сменяется, и это уже другое дело.
+    let is_asked = life.app.save.question().is_some();
+    if is_hung || is_asked || life.app.save.location().is_none() {
         return;
     }
     let survivors = Survivors::of(life);
@@ -356,26 +379,15 @@ fn killed_after_saving(life: &mut Life) {
     life.ledger.may_be_asked_again(line);
 }
 
-/// Копии и записки, какими их застал сбой.
+/// Копии, какими их застал сбой.
 struct Survivors(Vec<(PathBuf, Vec<u8>, SystemTime)>);
 
 impl Survivors {
     fn of(life: &Life) -> Self {
-        let beside = ["one", "two"].map(|name| life.folder.file(name));
-        let folders = life.folders_of_copies().into_iter().chain(beside);
-        let entries = folders.filter_map(|folder| {
-            let entries = fs::read_dir(folder).ok()?;
-            Some(entries.map(|entry| entry.unwrap().path()))
-        });
-        let all: Vec<_> = entries.flatten().collect();
-        // Своё несохранённое держат рядом с запиской о нём.
-        let noted = all.iter().filter(|path| {
-            let name = path.file_name().unwrap().to_str().unwrap();
-            name.ends_with(".note") || all.contains(&path.with_file_name(format!(".{name}.note")))
-        });
-        let known = noted.filter_map(|path| {
-            let written_at = fs::metadata(path).ok()?.modified().ok()?;
-            Some((path.clone(), fs::read(path).ok()?, written_at))
+        let copies = life.found().into_iter().filter(|found| found.is_copy);
+        let known = copies.filter_map(|Found { path, .. }| {
+            let written_at = fs::metadata(&path).ok()?.modified().ok()?;
+            Some((path.clone(), fs::read(&path).ok()?, written_at))
         });
         Self(known.collect())
     }
@@ -406,9 +418,12 @@ fn copies_hang(life: &mut Life) {
         let lies = disk
             .iter()
             .any(|found| found.is_copy && found.work == *late.work());
-        // Новее её надёжной копии у этого проекта нет — теперь предложить должны её. Остальным опоздавшим здесь не место: лежать они не останутся.
-        if lies && late.line() == life.line {
-            life.ledger.owes_late(late);
+        match late.line() == life.line {
+            _ if !lies => {}
+            // Новее её надёжной копии у этого проекта нет — теперь предложить должны её.
+            true => life.ledger.owes_late(late),
+            // С проектом расстались раньше, чем она легла: она часть того, от чего отказались, и лежит свой срок.
+            false => life.ledger.declines_late(late),
         }
     }
 }

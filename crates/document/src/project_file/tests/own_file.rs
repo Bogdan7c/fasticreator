@@ -409,56 +409,6 @@ fn a_file_replaced_while_it_is_being_checked_survives() {
     );
 }
 
-/// Ждёт, пока прочтут начало файла. Спрашивает о нём систему: к этому мигу его уже открыли, приметы его сняты, а дочитывать ещё много.
-#[cfg(target_os = "linux")]
-fn wait_until_its_start_is_read(path: &Path) {
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    let is_read = || {
-        let files = fs::read_dir("/proc/self/fd").unwrap().flatten();
-        let mut own =
-            files.filter(|file| fs::read_link(file.path()).is_ok_and(|lead| lead == path));
-        own.any(|file| {
-            let about = Path::new("/proc/self/fdinfo").join(file.file_name());
-            let about = fs::read_to_string(about).unwrap_or_default();
-            let read = about.lines().find_map(|line| line.strip_prefix("pos:"));
-            read.and_then(|read| read.trim().parse::<u64>().ok()) > Some(1 << 20)
-        })
-    };
-    while !is_read() {
-        assert!(std::time::Instant::now() < until, "файл так и не читали");
-    }
-}
-
-/// То же о копии, которая больше не нужна: её сверили и убирают, а под её именем тем временем лежит уже чужая работа.
-#[cfg(target_os = "linux")]
-#[test]
-fn a_file_replaced_while_its_removal_is_being_checked_survives() {
-    use crate::model::{
-        project::{ClipSpec, TrackKind},
-        time::TimeRange,
-    };
-    let folder = TempDir::new("own-file-removed");
-    let path = folder.path().canonicalize().unwrap().join("film.fcreator");
-    let theirs = folder.file("theirs");
-    fs::write(&theirs, "someone's work").unwrap();
-    // Длинный титр — большой файл: сверка длится, и подмена успевает посреди неё.
-    let mut long = film(0);
-    let track = long.add_track(TrackKind::Text, "Long");
-    let range = TimeRange::new(Time::ZERO, Time::try_from_secs_f64(1.0).unwrap()).unwrap();
-    let title = ClipSpec::text("title", &"a".repeat(48 << 20), range);
-    long.add_clip(track, title).unwrap();
-    let file = place(&path);
-    save(&file, &long).unwrap();
-    let removed = std::thread::scope(|scope| {
-        let removing = scope.spawn(|| file.remove());
-        wait_until_its_start_is_read(&path);
-        fs::rename(&theirs, &path).unwrap();
-        removing.join().unwrap()
-    });
-    assert_eq!(fs::read(&path).unwrap(), b"someone's work");
-    assert_eq!(removed, Removal::NotOurs);
-}
-
 /// В общей папке замок оставил другой пользователь, и прочесть его нам не дают. Держит ли он кого-нибудь, не узнать — значит, писать
 /// нельзя, и сказано об этом честно.
 #[cfg(unix)]
@@ -573,12 +523,36 @@ fn a_file_opened_again_here_is_not_removed() {
     let locks = Locks::default();
     let (_, ours) = OwnFile::read(&path, &locks).unwrap();
     let (_, again) = OwnFile::read(&path, &locks).unwrap();
-    assert_eq!(ours.remove(), Removal::NotOurs);
+    assert_eq!(ours.remove(&|| true), Removal::NotOurs);
     assert!(path.exists());
     assert_eq!(again.trouble(), None);
     assert!(again.is_as_we_left());
     drop(again);
-    assert_eq!(ours.remove(), Removal::Removed);
+    assert_eq!(ours.remove(&|| true), Removal::Removed);
+}
+
+/// Последнее слово — за тем, кто знает, нужен ли файл: спрашивают его, когда файл уже держат. А подменят файл, пока он думает, — это уже не тот файл, и убирать его нельзя.
+#[test]
+fn the_last_question_is_asked_with_the_file_in_hand() {
+    let folder = TempDir::new("own-file-last-word");
+    let path = written(&folder, &film(1));
+    let ours = opened(&path);
+    let other = Locks::default();
+    let is_ours = || OwnFile::read(&path, &other).unwrap().1.trouble().is_some();
+    assert_eq!(ours.remove(&|| false), Removal::StillNeeded);
+    assert_eq!(markers_in(&path), 1);
+    assert!(is_ours(), "остался, а его отпустили");
+    ours.let_go();
+    assert_eq!(ours.remove(&|| false), Removal::StillNeeded);
+    assert!(!is_ours(), "не держали — и не держат");
+    let asks = || {
+        let taken = OwnFile::read(&path, &other).unwrap().1;
+        assert!(taken.trouble().is_some(), "файл отпустили раньше времени");
+        fs::write(&path, "someone's work").unwrap();
+        true
+    };
+    assert_eq!(ours.remove(&asks), Removal::NotOurs);
+    assert_eq!(fs::read(&path).unwrap(), b"someone's work");
 }
 
 /// Убирают только своё: то самое, что оставили, и пока его никто не открыл.
@@ -590,17 +564,17 @@ fn only_our_own_untouched_file_is_removed() {
     save(&ours, &film(1)).unwrap();
     ours.let_go();
     let reader = opened(&path);
-    assert_eq!(ours.remove(), Removal::NotOurs, "его открыли");
+    assert_eq!(ours.remove(&|| true), Removal::NotOurs, "его открыли");
     assert!(path.exists());
     save(&reader, &film(2)).unwrap();
     drop(reader);
-    assert_eq!(ours.remove(), Removal::NotOurs, "его поправили");
+    assert_eq!(ours.remove(&|| true), Removal::NotOurs, "его поправили");
     assert_eq!(markers_in(&path), 2);
     let ours = opened(&path);
-    assert_eq!(ours.remove(), Removal::Removed);
+    assert_eq!(ours.remove(&|| true), Removal::Removed);
     assert!(folder.entries().is_empty(), "{:?}", folder.entries());
     // В своём же файле может лежать и то, чего мы никогда не видели.
     fs::write(&path, "someone's work").unwrap();
-    assert_eq!(place(&path).remove(), Removal::NotOurs);
+    assert_eq!(place(&path).remove(&|| true), Removal::NotOurs);
     assert!(path.exists());
 }

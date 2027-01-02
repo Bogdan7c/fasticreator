@@ -7,18 +7,22 @@
 //! | --- | --- |
 //! | `told` | Снимок окна и место показа в любой миг между кадрами |
 //! | `described` | Имена, входы и права |
+//! | `held` | Запись голоса, которую держит программа: остановить её можно без кадра окна |
 mod described;
+mod held;
 #[cfg(test)]
 mod tests;
 mod told;
 
+pub use held::HeldVoice;
 pub use told::{Walk, WindowTold, in_passing, moment};
 
 use super::project::{Asker, Errands};
 use described::{PAUSE, PLAY, POINT, RECORD, SEEK, STATE, STOP_RECORDING, VOICE};
+use held::{MicrophoneLight, Stopped, VoiceBoard};
 use kernel::{Acted, Actions, Asked, Reading, ReadingAsked, Readings, reasons};
 use protocol::{
-    Capability, NoInput, Place, Refusal, RefusalCode, Value,
+    Capability, ClientId, NoInput, Place, Refusal, RefusalCode, Value,
     window::{PlayerPlay, PlayerSeek, PointAt, RecordVoice, VoiceRecordingState, WindowBusy},
 };
 use serde::de::DeserializeOwned;
@@ -95,6 +99,8 @@ pub struct WindowDesk {
     told: Mutex<Option<Arc<WindowTold>>>,
     /// Запись голоса — отдельно: громкость меняется каждый кадр, а снимок окна от этого не стареет.
     voice: Mutex<VoiceRecordingState>,
+    /// Чья она и слушает ли микрофон на самом деле.
+    board: VoiceBoard,
 }
 
 impl WindowDesk {
@@ -113,7 +119,24 @@ impl WindowDesk {
 
     fn voice(&self) -> VoiceRecordingState {
         let told = self.voice.lock().unwrap_or_else(PoisonError::into_inner);
-        told.clone()
+        let mut told = told.clone();
+        self.board.correct(&mut told);
+        told
+    }
+
+    /// Программа просила записать голос. С этого мига она вправе и остановить запись.
+    pub fn holds_voice(&self, held: &Arc<HeldVoice>) {
+        self.board.hold(held);
+    }
+
+    /// Просит остановить запись этой программы и конца не ждёт. `false` — её записи нет.
+    pub fn raises_stop(&self, client: ClientId) -> bool {
+        self.board.raise(client).is_some()
+    }
+
+    /// Началась запись, чьей бы она ни была: индикатор её устройства.
+    pub fn listens(&self, light: MicrophoneLight) {
+        self.board.listens(light);
     }
 
     fn told(&self) -> Result<Arc<WindowTold>, Refusal> {
@@ -151,8 +174,9 @@ impl Actions for WindowPort {
     /// Судят по последнему снимку: будить окно ради вопроса «можно ли» незачем. Последнее слово — у него самого.
     fn ready(&self, action: &str) -> Result<(), Refusal> {
         match self.desk.told()?.state.busy {
-            // Чья это запись, знает само окно: свою программа остановить вправе.
-            Some(WindowBusy::VoiceRecording) if action == STOP_RECORDING => Ok(()),
+            // Чья это запись, узнают дальше: свою программа остановить вправе, чем бы человек ни был занят.
+            _ if action == STOP_RECORDING => Ok(()),
+            Some(WindowBusy::VoiceRecording) if self.desk.board.is_over_unseen() => Ok(()),
             Some(busy) if described::waits_for_the_hand(action) => Err(busy_with(busy)),
             _ => Ok(()),
         }
@@ -160,6 +184,20 @@ impl Actions for WindowPort {
 
     fn perform(&self, asked: &Asked, action: &str, input: &Value) -> Result<Acted, Refusal> {
         let wish = WindowWish::read(action, input)?;
+        if wish == WindowWish::StopRecording {
+            match self.desk.board.stop(asked.client, self.errands.patience()) {
+                Stopped::Yes => {
+                    // Дубль ставит окно, и ждать его кадра программе незачем.
+                    self.errands.wake_window();
+                    return Ok(Acted::Done(Value::Null));
+                }
+                Stopped::StillListening => {
+                    self.errands.wake_window();
+                    return Err(busy_with(WindowBusy::VoiceRecording));
+                }
+                Stopped::NotOwn => {}
+            }
+        }
         let by = Asker {
             client: asked.client,
             operation: asked.operation.clone(),
@@ -169,7 +207,11 @@ impl Actions for WindowPort {
         };
         if let WindowWish::Record(_) = wish {
             let within = (self.seen_within)();
-            self.errands.ask_window_in_sight(wish, by, within)?;
+            let done = self.errands.ask_window_in_sight(wish, by, within);
+            if done.is_err() {
+                self.desk.board.is_refused(&asked.operation);
+            }
+            done?;
         } else {
             self.errands.ask_window(wish, by)?;
         }
@@ -191,7 +233,11 @@ impl Readings for WindowPort {
         let items = if asked.query == VOICE {
             serde_json::to_value(self.desk.voice())
         } else {
-            serde_json::to_value(self.desk.told()?.seen_by(asked.content, Instant::now()))
+            let mut state = self.desk.told()?.seen_by(asked.content, Instant::now());
+            if state.busy == Some(WindowBusy::VoiceRecording) && self.desk.board.is_over_unseen() {
+                state.busy = None;
+            }
+            serde_json::to_value(state)
         };
         Ok(Reading {
             items: items.map_err(|_| Refusal::new(RefusalCode::Failed))?,

@@ -46,8 +46,10 @@ mod asked;
 mod branding;
 mod close;
 mod consent;
+mod fallen;
 mod foreign;
 mod identity;
+mod in_turn;
 mod kept_view;
 mod killed;
 mod last_copy;
@@ -58,6 +60,7 @@ mod offered;
 mod opening;
 mod recent;
 mod safety;
+mod unread;
 mod unseen;
 mod variants;
 mod while_typing;
@@ -294,9 +297,9 @@ fn a_failed_first_write_is_repeated_into_the_chosen_file() {
     assert_eq!(app.save.location(), Some(&*path));
 }
 
-// Проверяем, что запись во время идущей записи не начинается второй раз.
+// Проверяем, что просьба сохранить во время идущей записи дожидается её, а второй раз то же самое не пишут.
 #[test]
-fn second_save_while_saving_is_refused() {
+fn a_second_save_waits_for_the_first() {
     // Готовим временный каталог и путь файла проекта.
     let directory = TempDir::new("second-save");
     // Путь файла проекта.
@@ -313,17 +316,14 @@ fn second_save_while_saving_is_refused() {
     app.apply_file_choice(FileMenuChoice::Save);
     // Запись идёт: владелец документа ещё не получил ответа.
     assert!(app.controller.save_in_progress());
-    // Вторая просьба сохранить не начинается поверх первой.
+    // Вторая просьба сохранить поверх первой не начинается.
     app.apply_file_choice(FileMenuChoice::Save);
-    // Служебная полоса объясняет отказ словами.
-    assert_eq!(
-        app.state.last_notice.as_deref(),
-        Some("Saving is already in progress.")
-    );
+    assert!(app.controller.save_in_progress());
     // Дожидаемся окончания записи.
     wait_for_save(&mut app);
-    // Документ записан.
+    // Документ записан, и сказано это один раз и без отказов.
     assert_eq!(app.controller.save_state(), SaveState::Saved);
+    assert_eq!(app.state.last_notice.as_deref(), Some("Project saved."));
 }
 
 // Проверяем, что правка во время записи не становится сохранённой.

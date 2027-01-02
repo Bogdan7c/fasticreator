@@ -12,7 +12,7 @@ use super::{
     has_nothing_to_lose,
     lineage::Lineage,
     names::{ChosenFile, Destination, Spot, Wanted},
-    places::SafePlaces,
+    places::{Decided, SafePlaces},
     queue::{FileQueue, NewestSafe, SnapshotNumber, Turn},
     reason_of,
     saving::{PhysicsLeft, Saving, StoreError, What, WholeSave},
@@ -23,19 +23,20 @@ use crate::{
     model::{project::Project, window_view::WindowView},
     project_file::{
         AtomicProjectWriter, Consent, FilePrint, FileTrouble, LoadError, Locks, OwnFile,
-        ProjectWriter, Variants, WorkMarks,
+        ProjectWriter, WorkMarks,
     },
     saving::{Autosaving, SafetyCopies},
     session::services::ahead::physics::known::KnownPhysics,
 };
 use kernel::{
-    AutosaveStart, Cause, Host, Moment, Opened, ProjectTurn, Whole, WorkVersion, reasons,
+    AutosaveStart, Cause, Host, Moment, Opened, ProjectSave, ProjectTurn, Whole, WorkVersion,
+    reasons,
 };
 use protocol::{Refusal, VariantId};
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
+    sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError},
     time::{Duration, SystemTime},
 };
 
@@ -64,6 +65,8 @@ pub(super) struct Home {
     was_put_aside: Mutex<Option<bool>>,
     /// Кому рассказать, что проект теперь живёт в другом файле.
     follower: OnceLock<Box<dyn Follower>>,
+    /// Кончилась ещё одна запись.
+    pub(super) write_ended: Condvar,
     /// Файлы, где проект этого сеанса жил, и копии, которые легли. Рядом с ними и ищут оставшееся: проект оттуда мог давно уйти.
     visited: Mutex<BTreeSet<PathBuf>>,
 }
@@ -111,6 +114,12 @@ pub(super) struct Place {
     rewritten: Option<Rewritten>,
     /// Прежние файлы проекта, рядом с которыми ещё лежит его физика.
     physics_left_at: Vec<PathBuf>,
+    /// Сколько записей уже кончилось: по этому числу ждущий узнаёт конец той, что ему мешала.
+    pub(super) ended: u64,
+    /// Работы нет в файле, и надёжного места страховочной копии не нашлось.
+    pub(super) is_homeless: bool,
+    /// Копии прошлых запусков, работа которых теперь в файле, уже поискали: чаще раза за открытие это ни к чему.
+    is_line_clear: bool,
     /// Которым по счёту был выбор ветки, когда файл записали. Открытый проект начинает этот счёт с нуля.
     pub(super) choices_in_file: u64,
     /// Как смотрит окно сейчас. `None` — окна нет.
@@ -122,7 +131,7 @@ pub(super) struct Place {
     /// Файл, в который нынешний проект пишут, пока запись не принята.
     pub(super) claimed: Option<PathBuf>,
     newest_safe: NewestSafe,
-    lineage: Lineage,
+    pub(super) lineage: Lineage,
 }
 
 /// Взгляд, который помнит файл проекта: как смотрят и на какую ветку.
@@ -198,6 +207,8 @@ pub(super) struct Taken {
     pub newest_safe: NewestSafe,
     pub locks: Locks,
     pub marks: WorkMarks,
+    /// Проект открыли и ничего в нём не поменяли.
+    pub is_untouched: bool,
 }
 
 /// До какого места дошла работа открытого проекта.
@@ -215,8 +226,8 @@ pub struct At {
     pub look: Look,
     /// Какая работа там уже лежит.
     pub marks: WorkMarks,
-    /// `None` — это не файл проекта, а копия спасённой работы.
-    pub in_file: Option<Whole>,
+    /// Каким проект прочли.
+    pub whole: Whole,
     pub physics_left_at: Vec<PathBuf>,
 }
 
@@ -279,6 +290,7 @@ impl ProjectHome {
             #[cfg(test)]
             was_put_aside: Default::default(),
             follower: OnceLock::new(),
+            write_ended: Condvar::new(),
             visited: Mutex::default(),
         }))
     }
@@ -395,8 +407,10 @@ impl ProjectHome {
         // Проект меняют под этим же замком.
         let mut place = whole(&self.0.place);
         let work = host.work();
+        let (at, now) = (work.1, (&work.0.document, &work.0.variants));
         Taken {
-            marks: place.marks_until(work.1, (&work.0.document, &work.0.variants)),
+            is_untouched: place.lineage.is_untouched(at, now),
+            marks: place.lineage.up_to(at),
             work,
             turn: place.turn,
             former: place.lives_at(),
@@ -416,7 +430,10 @@ impl ProjectHome {
         }
         drop(place);
         // С тем проектом человек уже расстался.
-        self.chore(move |home| home.leave_copy(&copy));
+        self.chore(move |home| {
+            home.safe_places().remembers(copy.work(), Decided::Settled);
+            copy.let_go();
+        });
     }
 
     /// Какой проект открыт и до какого места дошла его работа: одно без другого ничего не значит.
@@ -439,10 +456,10 @@ impl ProjectHome {
         whole(&self.0.place).chosen.clone()
     }
 
-    /// Человек выбрал место. Пока проект туда не лёг, своим оно не становится.
-    pub fn choose(&self, chosen: ChosenFile) {
+    /// Человек выбрал место проекту `about`. Пока проект туда не лёг, своим оно не становится. Открыт уже другой — ему это место не достаётся.
+    pub fn choose(&self, about: ProjectTurn, chosen: ChosenFile) {
         let mut place = whole(&self.0.place);
-        if place.own.is_none() {
+        if place.turn == about && place.own.is_none() {
             place.chosen = Some(chosen);
         }
     }
@@ -514,11 +531,11 @@ impl ProjectHome {
         self.tell_opened();
     }
 
-    /// Проект живёт в этом файле. Лежит тот среди копий — впредь о нём не спрашивают: человек знает, что это его проект.
-    fn lives_in(&self, file: &Path) {
-        if self.safe_places().is_among_copies(file) {
-            KeptCopy::is_a_project(file);
-        }
+    /// Сессия родилась с этим проектом. Зовут раньше, чем к ней пустят клиентов.
+    pub fn is_carried_by(&self, host: &Host) {
+        let mut place = whole(&self.0.place);
+        place.lineage.begins(host.work_version());
+        place.tell_trouble(host);
     }
 
     fn has_moved(&self, place: &Place) {
@@ -544,7 +561,7 @@ impl ProjectHome {
             }
             Next::New(document) => (Opened::new(*document), None),
         };
-        let next = at.map(Place::of).unwrap_or_default();
+        let mut next = at.map(Place::of).unwrap_or_default();
         let mut place = whole(&self.0.place);
         if let Err(refusal) = host.open_losing(opened, parting) {
             drop(place);
@@ -555,18 +572,15 @@ impl ProjectHome {
         #[cfg(test)]
         whole(&self.0.was_put_aside).get_or_insert(aside.is_some());
         let turn = host.project_turn();
-        let home = next.own.as_ref().map(|own| own.file.real().to_owned());
+        next.lineage.begins(host.work_version());
         self.has_moved(&next);
         let former = std::mem::replace(&mut *place, Place { turn, ..next });
+        // Ждали записи прежнего проекта — ждать больше нечего.
+        self.0.write_ended.notify_all();
         place.tell_trouble(host);
         drop(place);
         self.tell_opened();
-        self.chore(move |this| {
-            this.leave(&former, aside.as_ref());
-            if let Some(home) = home {
-                this.lives_in(&home);
-            }
-        });
+        self.chore(move |this| this.leave(&former, aside.as_ref()));
         Ok(())
     }
 
@@ -576,8 +590,8 @@ impl ProjectHome {
         whole(&self.0.was_put_aside).take().unwrap_or_default()
     }
 
-    /// Рассказывает клиентам, что в файл не записать. Сессия узнаёт об этом сама, кроме одного раза: когда родилась позже файла.
-    pub fn tell_trouble(&self, host: &Host) {
+    /// Рассказывает клиентам, что в файл не записать.
+    fn tell_trouble(&self, host: &Host) {
         whole(&self.0.place).tell_trouble(host);
     }
 
@@ -615,7 +629,11 @@ impl ProjectHome {
         let leaves = own.filter(|own| !Arc::ptr_eq(&own.file, &target.own.file));
         let leaves = leaves.map(|own| own.path.clone());
         let physics = PhysicsLeft::behind(place.physics_left_at.clone(), leaves);
-        let marks = place.marks_until(begin.at, (&begin.snapshot, &begin.variants));
+        // Нетронутый проект остаётся в своём файле байт в байт прежним. А в другом отметки новые: по ним узнают и копии, которые легли после открытия.
+        let marks = match place.is_in(&target.own.file) {
+            true => place.marks_in_own_file(&begin),
+            false => place.lineage.up_to(begin.at),
+        };
         let what = What::Project(Box::new(WholeSave::new(begin, (view, marks), physics)));
         // Место ещё под замком: чей снимок взяли позже, у того и номер больше.
         Ok(self.saving(&place, target.own, target.consent, what))
@@ -658,7 +676,7 @@ impl ProjectHome {
             AutosaveStart::Project(begin) => {
                 place.claimed = Some(own.file.real().to_owned());
                 let physics = PhysicsLeft::behind(place.physics_left_at.clone(), None);
-                let marks = place.marks_until(begin.at, (&begin.snapshot, &begin.variants));
+                let marks = place.marks_in_own_file(&begin);
                 What::Project(Box::new(WholeSave::new(begin, (view, marks), physics)))
             }
             AutosaveStart::Counter(begin) => What::Counter(begin),
@@ -694,6 +712,8 @@ impl ProjectHome {
         if !is_own {
             return false;
         }
+        place.ended += 1;
+        self.0.write_ended.notify_all();
         let (mut former, mut kept) = (None, None);
         let mut moved_in = Vec::new();
         if let What::Project(own) = &saving.what {
@@ -711,9 +731,15 @@ impl ProjectHome {
                 // Записали прямо в копию: домом она становится под тем же замком, под которым перестаёт быть копией.
                 let is_home_now = |copy: &mut KeptCopy| copy.file().real() == saving.file.real();
                 moved_in = place.copies.extract_if(.., is_home_now).collect();
-                kept = Some(begin.at);
-                place.newest_safe.reach(saving.number);
+                let saved = place.lineage.up_to(begin.at);
+                let saved = Confirmed::in_file(saving.turn, saved, &saving.file);
+                place.newest_safe.reach(saving.number, saved.clone());
+                kept = Some(saved);
+                place.is_homeless = false;
                 place.choices_in_file = begin.at.choices;
+                if !place.is_in(&saving.file) {
+                    place.lineage.has_moved();
+                }
                 former = place.own.replace(Own {
                     path: saving.path.clone(),
                     file: saving.file.clone(),
@@ -755,15 +781,14 @@ impl ProjectHome {
             former.file.let_go();
         }
         moved_in.iter().for_each(KeptCopy::is_a_project_now);
-        if kept.is_some() {
-            self.lives_in(saving.file.real());
-        }
         // Работа всех веток легла в свой файл. Копия, в которой за это время появилось что-то новее, остаётся.
-        if let Some(saved) = kept {
+        if let Some(confirmed) = kept {
             self.has_been_at(&saving.path);
-            let confirmed = Confirmed::in_file(saving.turn, saved, &saving.file);
-            self.tidy(&confirmed);
-            self.tidy_ancestors(&moved_in, &confirmed);
+            // Файл уже записан, и просившему об этом пора знать: папка с копиями могла и зависнуть.
+            self.chore(move |home| {
+                home.tidy(&confirmed);
+                home.clear_line(&confirmed);
+            });
         }
         true
     }
@@ -805,11 +830,12 @@ impl Place {
             Lives::InCopy(copy) => (None, vec![copy]),
         };
         Self {
+            // Копия спасённой работы — не файл проекта: на неё никто не ссылается.
+            in_file: own.is_some().then(|| at.whole.clone()),
+            lineage: Lineage::after(at.marks, Some(at.whole)),
             own,
             copies,
             look: at.look,
-            lineage: Lineage::after(at.marks),
-            in_file: at.in_file,
             physics_left_at: at.physics_left_at,
             ..Self::default()
         }
@@ -822,12 +848,15 @@ impl Place {
         own.or_else(chosen).or_else(former)
     }
 
-    /// Чем отметить запись, в которую вошло всё до `at`.
-    fn marks_until(&mut self, at: Moment, now: (&Project, &Variants)) -> WorkMarks {
-        let in_file = self.in_file.as_ref();
-        self.lineage.until(at, || {
-            in_file.is_some_and(|own| (&own.document, &own.variants) == now)
-        })
+    fn marks_in_own_file(&mut self, begin: &ProjectSave) -> WorkMarks {
+        let now = (&*begin.snapshot, &begin.variants);
+        self.lineage.in_own_file(begin.at, now)
+    }
+
+    /// Вся ли работа копий прошлых запусков, от которых проект пошёл, ещё не искана. Второй раз ответит «нет».
+    pub(super) fn has_line_to_clear(&mut self) -> bool {
+        let is_first = !std::mem::replace(&mut self.is_line_clear, true);
+        is_first && !self.lineage.former().is_empty()
     }
 
     fn has_unkept_view(&self) -> bool {

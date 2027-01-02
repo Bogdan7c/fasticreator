@@ -65,6 +65,8 @@ const IN_MEMORY: &str = "in-memory";
 struct Editor {
     program: Child,
     said: BufReader<std::process::ChildStdout>,
+    /// Его личные папки. Отдельно от проекта: там смотрят, что осталось лежать.
+    _home: TempDir,
 }
 
 impl Editor {
@@ -91,20 +93,26 @@ impl Editor {
         mood: &str,
         errors: Stdio,
     ) -> Self {
-        let mut program = program
+        program
             .args([
                 "--exact",
                 "app::ending_tests::the_window_itself",
                 "--nocapture",
             ])
             .env(FOLDER, folder.path())
-            .env(MOOD, mood)
+            .env(MOOD, mood);
+        let home = TempDir::new("window-home");
+        let mut program = engine::test_program::lives_in(&mut program, home.path())
             .stdout(Stdio::piped())
             .stderr(errors)
             .spawn()
             .unwrap();
         let said = BufReader::new(program.stdout.take().unwrap());
-        let mut editor = Self { program, said };
+        let mut editor = Self {
+            program,
+            said,
+            _home: home,
+        };
         editor.hear("ready");
         editor
     }

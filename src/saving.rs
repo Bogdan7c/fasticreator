@@ -26,6 +26,23 @@ impl SafetyCopies {
     };
 }
 
+/// Сколько хранить копию работы, сохранять которую человек отказался. Выбирает он же, хранят настройки.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeepsDiscarded {
+    /// Сколько лежит копия работы, от которой отказались.
+    pub for_at_least: Duration,
+    /// Сколько ещё ждут, когда срок вышел: часы, которые ушли вперёд, успеют вернуться.
+    pub then_waits: Duration,
+}
+
+impl KeepsDiscarded {
+    /// Всегда. Так живут, пока не сказали иного.
+    pub const FOREVER: Self = Self {
+        for_at_least: Duration::MAX,
+        then_waits: Duration::MAX,
+    };
+}
+
 // Почему началась запись: от этого зависит, показывать ли подтверждение.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SaveReason {

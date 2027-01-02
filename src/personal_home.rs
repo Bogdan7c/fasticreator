@@ -58,6 +58,30 @@ pub fn drafts_home() -> PathBuf {
     own.join("drafts")
 }
 
+/// Запасные папки вместо обычных, через разделитель путей этой системы.
+const SPARE: &str = "FASTICREATOR_SPARE_FOLDERS";
+
+/// Общие временные папки: сюда ложится копия работы, когда закрыта и личная папка, и папка проекта. Человек вправе назвать свои.
+///
+/// Сборка для проверок настоящих не знает вовсе. Общие они для всей машины, и копия, которую оставила проверка, вышла бы вопросом в живом редакторе человека.
+pub fn spare_homes() -> Vec<PathBuf> {
+    if let Some(chosen) = std::env::var_os(SPARE) {
+        let folders = std::env::split_paths(&chosen);
+        return folders
+            .filter(|folder| !folder.as_os_str().is_empty())
+            .collect();
+    }
+    if engine::IS_BUILT_FOR_CHECKS {
+        return Vec::new();
+    }
+    // Обычную временную папку система чистит при выключении, а гасят компьютер как раз тогда, когда копия и нужна. Поэтому сперва пробуют ту, что перезапуск переживает.
+    #[cfg(unix)]
+    let usual = vec![PathBuf::from("/var/tmp"), std::env::temp_dir()];
+    #[cfg(not(unix))]
+    let usual = vec![std::env::temp_dir()];
+    usual
+}
+
 /// Место кеша, пока владелец не выбрал другое.
 pub fn usual_cache() -> PathBuf {
     // Домашней папки нет: временная хуже только тем, что её чистит система.
@@ -107,6 +131,13 @@ mod tests {
     use super::*;
     use crate::test_support::TempDir;
     use std::fs;
+
+    /// Программа, собранная для проверок, общих папок машины не знает, пока ей не назовут свои. Иначе её копию однажды предложил бы живой редактор человека.
+    #[test]
+    fn a_program_built_for_checks_knows_no_real_folders() {
+        assert!(std::env::var_os(SPARE).is_none(), "папки назвали снаружи");
+        assert_eq!(spare_homes(), [] as [PathBuf; 0]);
+    }
 
     #[test]
     fn everything_kept_under_the_former_name_is_found_under_the_new_one() {

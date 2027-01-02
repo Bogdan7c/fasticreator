@@ -580,6 +580,26 @@ fn what_was_cut_from_the_file_is_counted_as_lost() {
     }
 }
 
+/// Файл обрезали, и в тот же миг диск отказался подтверждать уцелевшее. Заголовок поправить не успели, но обещать исчезнувшее он не остаётся.
+#[test]
+fn a_file_cut_while_the_drive_is_silent_promises_only_what_is_left() {
+    let mut bench = Bench::new("cut-silent", Duration::from_secs(60));
+    bench.says_seconds(4);
+    bench.disk.change(|own| own.hangs = true);
+    let file = bench.working().remove(0);
+    let open = std::fs::File::options().write(true).open(&file).unwrap();
+    open.set_len(u64::from(HEADER_BYTES) + 4 * 700).unwrap();
+    // Отказов два: первый мог достаться подтверждению, которое началось ещё до обрезки.
+    bench.disk.change(|own| {
+        own.refuses_to_confirm = 2;
+        own.hangs = false;
+    });
+    bench.says_seconds(2);
+    let phase = bench.ends();
+    bench.is_accounted_for(&phase, "обрезали, а диск молчит");
+    assert!(matches!(phase, RecordingPhase::Finished(_)), "{phase:?}");
+}
+
 /// Запись давно продолжают в другом файле, а обрезали прежний: своего имени он ждёт до конца разговора.
 #[test]
 fn a_finished_part_is_looked_at_before_it_is_handed_over() {

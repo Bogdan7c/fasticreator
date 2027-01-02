@@ -14,6 +14,7 @@
 //! - `frame` — каждый шаг кадра окна назван в `docs/core/pump.md` вместе с причиной ([`frame`]);
 //! - `channel` — конец канала не сходит за тишину ([`channels`]);
 //! - `irreversible` — каждое место, где файл заменяют или удаляют, названо вместе с проверкой, которая его стережёт ([`irreversible`]);
+//! - `homes` — программа, которую проверка запускает отдельно, живёт в папках проверки ([`homes`]);
 //! - `ignored` — список выключенных тестов совпадает с `tests/ignored.txt` ([`ignored`]);
 //! - `leftover` — в коде не осталось временных строк отладки ([`leftovers`]);
 //! - `mandatory` — обязательные шаги проверки, задания CI и тесты-сторожа на месте ([`mandatory`]).
@@ -26,6 +27,7 @@ pub mod bypass;
 mod channels;
 pub mod crates;
 pub mod frame;
+mod homes;
 pub mod ignored;
 mod irreversible;
 pub mod layers;
@@ -97,6 +99,7 @@ pub fn check(root: &Path, lockfile: Lockfile) -> Result<Report> {
     ratchet::compare(root, &findings, &mut problems)?;
     ignored::check(root, &workspace, &mut problems)?;
     leftovers::check(&workspace, &mut problems)?;
+    homes::check(&workspace, &mut problems)?;
     mandatory::check(root, &mut problems)?;
     Ok(Report {
         problems,

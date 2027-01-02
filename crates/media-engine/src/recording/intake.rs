@@ -1,6 +1,6 @@
 //! Поток микрофона: включает его, забирает звук у карты и отдаёт в запас. Диска здесь нет, поэтому закрыть микрофон можно в любой миг, как бы ни завис файл.
 use super::{
-    PEAKS_PER_SECOND, Shared, cancelled,
+    PEAKS_PER_SECOND, Shared,
     feed::{Feed, Gap, Gauge, Heard},
     stock::Stock,
 };
@@ -15,11 +15,17 @@ const DRAIN_INTERVAL: Duration = Duration::from_millis(10);
 
 /// Готовит приёмник звука, когда у источника уже известна частота.
 pub(super) struct FeedMaker {
+    shared: Arc<Shared>,
     pub gauge: Arc<Gauge>,
     pub heard: mpsc::Sender<Heard>,
 }
 
 impl FeedMaker {
+    /// Открыть устройство — это иногда и секунды ожидания. Прежде чем оно начнёт слушать, спрашивают ещё раз.
+    pub(super) fn may_listen(&self) -> Result<()> {
+        self.shared.may_open()
+    }
+
     pub(super) fn feed(&self, sample_rate: u32, channels: u16) -> Feed {
         let (feed, heard) = Feed::new(self.gauge.clone(), sample_rate, channels);
         // Получатель ждёт в этом же потоке и до нас никуда не денется.
@@ -36,29 +42,23 @@ pub(super) struct Opened {
 
 /// Держит микрофон открытым, пока не велят закончить. `ready` получает ответ, как только он открылся или отказал.
 pub(super) fn listen<Source>(
-    shared: &Shared,
+    shared: &Arc<Shared>,
     gauge: &Arc<Gauge>,
     stock_for: Duration,
     open: impl FnOnce(FeedMaker) -> Result<(Source, u32)>,
     ready: &mpsc::Sender<Result<Opened>>,
 ) {
-    // Слушать запретили раньше, чем дошли до устройства: его не открывают вовсе.
-    if shared.cutoff.is_due() {
-        let _ = ready.send(Err(super::cancelled()));
-        return;
-    }
     let (sender, receiver) = mpsc::channel();
     let maker = FeedMaker {
+        shared: Arc::clone(shared),
         gauge: gauge.clone(),
         heard: sender,
     };
+    // Сперва индикатор, потом вопрос: кто просит остановить, делает наоборот, и хотя бы один из двоих другого увидит.
     let light = Light::on(shared);
-    // Отменили раньше, чем дошло до устройства: включать его уже незачем.
-    let opened = if shared.is_cancelled() {
-        Err(cancelled())
-    } else {
-        open(maker)
-    };
+    // Дошло сюда не сразу: файл заводил диск. Отменили, запретили или согласие за это время устарело — устройства не открывают вовсе.
+    let opened = shared.may_open().and_then(|()| open(maker));
+    let opened = opened.and_then(|source| shared.may_open().map(|()| source));
     let opened = opened.and_then(|(source, sample_rate)| {
         let heard = receiver.try_recv();
         let heard = heard.map_err(|_| EngineError::Microphone("источник не дал звука".into()))?;

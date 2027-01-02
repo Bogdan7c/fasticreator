@@ -208,6 +208,11 @@ impl Gpu {
         &self.inner.marks
     }
 
+    /// Говорит ли драйвер, что стало с кадром после очереди показа. Нет — показанным не доказать ни один.
+    pub fn reports_presents(&self) -> bool {
+        self.inner.device.present_reports.is_some()
+    }
+
     /// Название видеокарты.
     pub fn name(&self) -> &str {
         &self.inner.device.name

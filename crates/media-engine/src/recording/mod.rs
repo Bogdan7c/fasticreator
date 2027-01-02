@@ -65,7 +65,10 @@ pub struct RecordingRules {
 /// Чем запись обрывают со стороны: «слушать больше нельзя». Спрашивает поток микрофона сам, много раз в секунду, поэтому закрывается он и тогда, когда хозяину записи не до него:
 /// свёрнутому окну кадров не дают. Сказанное до этого мига дописывается в файл, как после [`Recorder::finish`].
 #[derive(Clone)]
-pub struct Cutoff(Arc<dyn Fn() -> bool + Send + Sync>);
+pub struct Cutoff {
+    is_due: Arc<dyn Fn() -> bool + Send + Sync>,
+    opens_by: Option<Instant>,
+}
 
 impl Cutoff {
     /// Обрывать некому: пишут, пока не велят закончить.
@@ -75,11 +78,33 @@ impl Cutoff {
 
     /// `is_due` зовут из потока микрофона: ждать ни окна, ни диска ей нельзя.
     pub fn when(is_due: impl Fn() -> bool + Send + Sync + 'static) -> Self {
-        Self(Arc::new(is_due))
+        Self {
+            is_due: Arc::new(is_due),
+            opens_by: None,
+        }
+    }
+
+    /// Позже этого мига микрофон не включают: до него ждали диска или самого устройства, и то, на чём держалось согласие, устарело. Уже включённого это не касается.
+    pub fn opens_by(self, latest: Instant) -> Self {
+        Self {
+            opens_by: Some(latest),
+            ..self
+        }
     }
 
     pub fn is_due(&self) -> bool {
-        (self.0)()
+        (self.is_due)()
+    }
+
+    /// Последнее слово перед тем, как устройство включат. Спрашивает его тот, кто включает, после всех своих ожиданий.
+    pub fn allows_opening(&self) -> Result<()> {
+        if self.is_due() {
+            return Err(cancelled());
+        }
+        match self.opens_by {
+            Some(latest) if Instant::now() > latest => Err(EngineError::MicrophoneLate),
+            _ => Ok(()),
+        }
     }
 }
 
@@ -214,6 +239,14 @@ impl Shared {
         self.stop.load(Ordering::Acquire) || self.cutoff.is_due()
     }
 
+    /// Можно ли включать: не отменили, не запретили и не поздно.
+    fn may_open(&self) -> Result<()> {
+        if self.is_cancelled() {
+            return Err(cancelled());
+        }
+        self.cutoff.allows_opening()
+    }
+
     fn is_cancelled(&self) -> bool {
         // Один порядок с индикатором на всех: см. [`Recorder::abandon`].
         self.is_cancelled.load(Ordering::SeqCst)
@@ -310,6 +343,12 @@ impl Recorder {
     /// Открыт ли микрофон на самом деле. Просьба закончить его ещё не закрывает: устройство отвечает, когда может.
     pub fn is_microphone_open(&self) -> bool {
         self.shared.is_microphone_open.load(Ordering::SeqCst)
+    }
+
+    /// Тот же индикатор отдельно от записи: смотреть на него можно из любого потока и после неё.
+    pub fn light(&self) -> impl Fn() -> bool + Send + Sync + use<> {
+        let shared = Arc::clone(&self.shared);
+        move || shared.is_microphone_open.load(Ordering::SeqCst)
     }
 
     /// Сколько сказанного уже пропало.

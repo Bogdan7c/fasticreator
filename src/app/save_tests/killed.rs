@@ -17,6 +17,7 @@ use crate::{
 };
 use gpu::Format;
 use std::{
+    os::unix::fs::PermissionsExt as _,
     path::Path,
     process::{Child, Command, Stdio},
     time::Instant,
@@ -46,6 +47,8 @@ enum Trouble {
     ChangedOutside,
     /// Диск под файлом завис.
     Hung,
+    /// Ни в личную папку, ни рядом с проектом копии не положить: остаётся запасная.
+    OnlySpareIsLeft,
 }
 
 /// Не проверка, а само окно: соседняя запускает его отдельным процессом и убивает. Просто так оно ничего не делает.
@@ -101,17 +104,7 @@ impl Window {
         if let Some(film) = film {
             window.env(FILM, film);
         }
-        for (name, place) in [
-            ("XDG_CONFIG_HOME", "config"),
-            ("XDG_DATA_HOME", "data"),
-            ("XDG_CACHE_HOME", "cache"),
-            ("XDG_STATE_HOME", "state"),
-            ("XDG_RUNTIME_DIR", "run"),
-        ] {
-            let place = folder.file(place);
-            fs::create_dir_all(&place).unwrap();
-            window.env(name, place);
-        }
+        engine::test_program::lives_in(&mut window, folder.path());
         window.stdout(Stdio::null()).stderr(Stdio::inherit());
         Self(window.spawn().unwrap())
     }
@@ -143,6 +136,7 @@ fn killed_after_a_while_the_editor_loses_nothing() {
             Trouble::AutosaveIsOff,
             Trouble::ChangedOutside,
             Trouble::Hung,
+            Trouble::OnlySpareIsLeft,
         ] {
             scope.spawn(move || killed_in(trouble));
         }
@@ -150,8 +144,9 @@ fn killed_after_a_while_the_editor_loses_nothing() {
 }
 
 fn killed_in(trouble: Trouble) {
-    let folder = TempDir::new("killed");
-    let film = folder.file("film.fcreator");
+    let folder = TempDir::on_disk("killed");
+    let films = TempDir::on_disk("killed-film");
+    let film = films.file("film.fcreator");
     let autosave = trouble != Trouble::AutosaveIsOff;
     let every = EVERY.as_secs();
     // Зависнуть файл должен под самим автосохранением: поэтому срок у него такой же.
@@ -166,6 +161,18 @@ fn killed_in(trouble: Trouble) {
     }
     let elsewhere = (trouble == Trouble::OpenElsewhere)
         .then(|| OwnFile::read(&film, &Locks::default()).unwrap());
+    let own = crate::personal_home::within(&folder.file("data"));
+    let kept_in = match trouble {
+        Trouble::OnlySpareIsLeft => {
+            // Вместо папки программы лежит файл.
+            fs::create_dir_all(own.parent().unwrap()).unwrap();
+            fs::write(&own, "").unwrap();
+            fs::set_permissions(films.path(), fs::Permissions::from_mode(0o500)).unwrap();
+            let user = rustix::process::getuid().as_raw();
+            folder.file("spare").join(format!("fasticreator-{user}"))
+        }
+        _ => own.clone(),
+    };
     let window = Window::open(&folder, is_named.then_some(&*film));
     until("окна", || folder.file("opened").exists());
     match trouble {
@@ -179,9 +186,8 @@ fn killed_in(trouble: Trouble) {
     until("правок", || folder.file("edited").exists());
     let edited_at = Instant::now();
 
-    let own = crate::personal_home::within(&folder.file("data"));
     let marks = if is_named { EDITS + 2 } else { EDITS };
-    let copies = own.join("Unsaved projects");
+    let copies = kept_in.join("Unsaved projects");
     until("копии всей работы", || {
         let Ok(names) = fs::read_dir(&copies) else {
             return false;
@@ -199,7 +205,8 @@ fn killed_in(trouble: Trouble) {
     assert!(took < EVERY * 4, "{trouble:?}: копии ждали {took:?}");
 
     let mut next = app_with_files(None, None, Box::new(AtomicProjectWriter::new()));
-    next.keep_copies_in(SafePlaces::of(Some(own), []));
+    let spare = folder.file("spare");
+    next.keep_copies_in(SafePlaces::of(Some(own), [spare]));
     next.answer_copy_question(CopyAnswer::Open);
     next.wait_for_opening();
     assert_eq!(next.document().markers().len(), marks, "{trouble:?}");
@@ -216,5 +223,29 @@ fn killed_in(trouble: Trouble) {
             2
         };
         assert_eq!(markers_in(&film), expected);
+        assert_eq!(
+            left_in_real_folders(&film),
+            [] as [PathBuf; 0],
+            "{trouble:?}"
+        );
     }
+}
+
+/// Копии этого проекта в запасных папках, общих для всей машины. Живой редактор человека нашёл бы их и предложил открыть.
+fn left_in_real_folders(film: &Path) -> Vec<PathBuf> {
+    let film = film.to_str().unwrap();
+    let real = engine::test_program::real_spare_folders();
+    let users = real.iter().filter_map(|folder| fs::read_dir(folder).ok());
+    let users = users.flatten().filter_map(Result::ok);
+    let users = users.filter(|user| {
+        user.file_name()
+            .to_string_lossy()
+            .starts_with("fasticreator-")
+    });
+    let copies = users.filter_map(|user| fs::read_dir(user.path().join("Unsaved projects")).ok());
+    let copies = copies.flatten().filter_map(Result::ok);
+    let copies = copies.map(|copy| copy.path());
+    copies
+        .filter(|copy| fs::read_to_string(copy).is_ok_and(|text| text.contains(film)))
+        .collect()
 }
