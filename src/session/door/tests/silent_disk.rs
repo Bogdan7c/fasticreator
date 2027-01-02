@@ -202,16 +202,38 @@ fn a_silent_folder_holds_no_click_and_no_start() {
             name: "Renamed".to_owned(),
         });
         program.does(granted.with_folder());
+        // Смена срока.
+        program.does(DoorAction::SetUntil {
+            connector: id.clone(),
+            until: Some(4_000_000_000),
+        });
     }
     assert_eq!(granted.disk.stuck.load(Ordering::SeqCst), 1);
 
     // Убранную папку не читают: права без неё встают, хотя диск так и молчит.
     program.does(granted.without_folders());
     wait("права без папки", || {
-        program.rights_in_the_core(&id).iter().any(|_| true)
+        program.rights_in_the_core(&id) != []
     });
     mark(&client, "2s").unwrap();
     assert_eq!(program.folders_shown(&id), Vec::<String>::new());
+
+    // Плашка с вопросом: ответ на неё диска не касается и с молчащей папкой в списке.
+    program.does(DoorAction::SetRight {
+        connector: id.clone(),
+        right: Right::EditDirectly,
+        choice: RightChoice::Ask,
+    });
+    std::thread::scope(|scope| {
+        let asking = scope.spawn(|| mark(&client, "4s"));
+        wait("вопрос дошёл до окна", || {
+            !program.desk.view().questions.is_empty()
+        });
+        let question = program.desk.view().questions[0].id;
+        let answer = Answer::Once;
+        program.does(DoorAction::Answer { question, answer });
+        asking.join().unwrap().unwrap();
+    });
 
     program.does(granted.with_folder());
     program.does(DoorAction::Disconnect(id.clone()));
