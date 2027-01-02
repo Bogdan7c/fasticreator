@@ -416,8 +416,9 @@ impl Recorder {
             self.phase(),
             RecordingPhase::Opening | RecordingPhase::Recording
         );
-        // Пока устройство слушает, последнее слово может ещё лежать у карты: неизвестное не считают сохранённым. Спрашивают о нём раньше, чем о сказанном: знак гаснет последним.
-        let may_hear_more = self.shared.device.is_open();
+        // Пока устройство слушают, последнее слово может ещё лежать у карты: неизвестное не считают сохранённым. Спрашивают об этом раньше, чем о сказанном: слушать перестают, когда всё
+        // уже посчитано.
+        let may_hear_more = self.shared.device.is_listening();
         if is_over || !(may_hear_more || self.shared.has_speech()) {
             return None;
         }

@@ -62,13 +62,48 @@ fn the_word_the_card_still_holds_is_not_lost() {
         bench.says(503);
         bench.recorder.abandon();
         while bench.recorder.is_microphone_open() {
-            assert!(bench.recorder.unsaved().is_some(), "сохранять нечего?");
+            // Дубль мог и дописаться, пока спрашивали.
+            let is_known = bench.recorder.unsaved().is_some() || is_over(&bench.recorder.phase());
+            assert!(is_known, "сохранять нечего?");
             std::hint::spin_loop();
         }
         assert!(bench.recorder.has_speech(), "знак погас раньше времени");
         let phase = wait_for(&bench.recorder, is_over);
         bench.is_accounted_for(&phase, "слово у карты");
         assert!(matches!(phase, RecordingPhase::Finished(_)), "{phase:?}");
+    }
+}
+
+/// Запись отменили на отсчёте, а карта микрофон не отпускает. Беречь в ней нечего, и закрытие программы такую не ждёт. А сказали хоть что-то — ждёт.
+#[test]
+fn a_card_that_holds_on_keeps_nobody_waiting_for_silence() {
+    struct Slow(#[expect(dead_code, reason = "держит источник включённым")] Feed);
+    impl Drop for Slow {
+        fn drop(&mut self) {
+            sleep(Duration::from_millis(600));
+        }
+    }
+    for lead_in in [LONG, Duration::ZERO] {
+        let home = scratch("holds-on");
+        let place = (folders(&home), Arc::new(RealDisk) as Arc<dyn Disk>);
+        let ways = (Cutoff::never(), silent_wake());
+        let recorder = Recorder::start_with(place, rules(lead_in), ways, |maker: FeedMaker| {
+            let (feed, rate) = steady(1.0, Instant::now())(maker)?;
+            Ok((Slow(feed), rate))
+        });
+        wait_for(&recorder, |_| recorder.peaks_after(0).len() == 50);
+        recorder.abandon();
+        sleep(Duration::from_millis(200));
+        assert!(recorder.is_microphone_open(), "устройство ещё не отпустило");
+        assert_eq!(
+            recorder.unsaved().is_some(),
+            lead_in.is_zero(),
+            "{lead_in:?}"
+        );
+        let phase = wait_for(&recorder, is_over);
+        let is_kept = matches!(phase, RecordingPhase::Finished(_));
+        assert_eq!(is_kept, lead_in.is_zero(), "{phase:?}");
+        std::fs::remove_dir_all(home).unwrap();
     }
 }
 

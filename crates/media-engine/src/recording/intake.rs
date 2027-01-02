@@ -106,6 +106,9 @@ pub(super) fn listen<Source>(
         std::thread::sleep(DRAIN_INTERVAL);
         intake.take(&stock, shared);
     }
+    // Закрывается устройство, когда может, а сказанное до этого мига уже у карты: забирают его, не дожидаясь.
+    intake.take(&stock, shared);
+    shared.device.is_heard_out();
     gauge.is_closing();
     drop(source);
     intake.take(&stock, shared);

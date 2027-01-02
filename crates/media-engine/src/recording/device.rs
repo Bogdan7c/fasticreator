@@ -10,6 +10,8 @@ const OPENING: u8 = 1;
 const OPEN: u8 = 2;
 /// Срок вышел, а устройство так и не ответило.
 const GIVEN_UP: u8 = 3;
+/// Слушать его перестали, а оно ещё не отпустило.
+const LEAVING: u8 = 4;
 
 /// Порядок у всех один, SeqCst: просящий остановить и включающий смотрят на признаки друг друга, и хотя бы один другого увидит.
 #[derive(Debug, Default)]
@@ -41,14 +43,19 @@ impl Device {
         self.0.store(SHUT, Ordering::SeqCst);
     }
 
-    /// Слушает ли оно уже.
-    pub(super) fn is_open(&self) -> bool {
+    /// Сказанное до конца записи забрали, осталось закрыть само устройство. Это оно делает, когда может.
+    pub(super) fn is_heard_out(&self) {
+        self.0.store(LEAVING, Ordering::SeqCst);
+    }
+
+    /// Может ли в нём ещё лежать сказанное, о котором запись не знает.
+    pub(super) fn is_listening(&self) -> bool {
         self.0.load(Ordering::SeqCst) == OPEN
     }
 
     /// Горит ли знак: слушают или вот-вот начнут.
     pub(super) fn is_lit(&self) -> bool {
-        matches!(self.0.load(Ordering::SeqCst), OPENING | OPEN)
+        matches!(self.0.load(Ordering::SeqCst), OPENING | OPEN | LEAVING)
     }
 }
 
@@ -61,7 +68,7 @@ mod tests {
         let late = Device::default();
         assert!(!late.is_lit() && !late.lets_in(), "его не просили");
         late.is_asked();
-        assert!(late.is_lit() && !late.is_open());
+        assert!(late.is_lit() && !late.is_listening());
         assert!(late.is_given_up());
         assert!(!late.is_lit() && !late.lets_in(), "опоздало");
 
@@ -69,8 +76,10 @@ mod tests {
         quick.is_asked();
         assert!(quick.lets_in() && quick.lets_in());
         assert!(!quick.is_given_up() && quick.is_lit(), "уже слушает");
-        assert!(quick.is_open());
+        assert!(quick.is_listening());
+        quick.is_heard_out();
+        assert!(quick.is_lit() && !quick.is_listening(), "ещё не отпустило");
         quick.is_shut();
-        assert!(!quick.is_lit() && !quick.is_open());
+        assert!(!quick.is_lit());
     }
 }

@@ -680,8 +680,11 @@ pub const WORKS_CLOSE_STOP: &str = "Stop and Close";
 /// Просьба к личной полке — не работа службы, и своего слова у неё нет.
 pub const WRITING_TO_SHELVES: &str = "Saving to your library";
 
-/// Диск не отвечает, и сказанное пока живёт только в памяти: столько секунд.
+/// Диск не отвечает, и сказанное пока живёт только в памяти: столько секунд. Ноль — всё на диске, но устройство ещё не отпустило, и дубля нет.
 pub fn voice_only_in_memory(seconds: f64) -> String {
+    if seconds <= 0.0 {
+        return "Finishing your voice recording".to_owned();
+    }
     format!(
         "Saving your voice recording: {:.0} s of it are not on the disk yet",
         seconds.ceil()

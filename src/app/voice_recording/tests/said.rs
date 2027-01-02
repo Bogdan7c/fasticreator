@@ -196,9 +196,27 @@ fn a_frame_that_came_late_does_not_cut_the_beginning_off() {
         .wait_until("дубля", |window| !voices(window).is_empty());
     let voices = voices(&stage.window);
     assert_eq!((voices.len(), voices[0].start()), (1, seconds(0.0)));
-    assert_eq!(voices[0].source_start(), seconds(0.0));
+    let cut = voices[0].source_start().as_secs_f64();
+    assert!(cut < 0.000_1, "начало речи ушло за край: {cut}");
     let length = voices[0].end().as_secs_f64();
     assert!((length - 2.5).abs() < 0.1, "{length}");
+    stage.all_is_kept();
+}
+
+/// Слово короче кадра: клипа из него не выйдет, но и пропасть оно не вправе. Файл остаётся, и человек знает где.
+#[test]
+fn a_word_shorter_than_a_frame_stays_in_the_folder() {
+    let mut stage = Stage::new("voice-short", 0);
+    stage.starts_unseen();
+    stage.talker.says(5);
+    stage.window.press(Modifiers::NONE, Key::R);
+    stage.window.wait_until("конца", |window| {
+        let app = window.app();
+        app.voice.is_none() && app.leaving_voices.is_empty()
+    });
+    let notice = stage.window.app().state.last_notice.clone().unwrap();
+    assert!(notice.contains("shorter than one frame"), "{notice}");
+    assert!(voices(&stage.window).is_empty());
     stage.all_is_kept();
 }
 

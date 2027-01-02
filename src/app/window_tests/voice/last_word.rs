@@ -322,6 +322,10 @@ fn what_a_program_heard_without_a_frame_is_never_cancelled() {
             );
         }
         studio.steps_until(VoiceRecordingStage::Idle);
+        // Ненужный файл убирает сама запись, в стороне от кадра.
+        studio.desk.until("запись всё ещё уходит", |desk| {
+            desk.app().leaving_voices.is_empty()
+        });
         let last = studio.last();
         let is_as_promised = match &last {
             Some(VoiceRecordingEnd::Placed { interrupted, .. }) => {
