@@ -255,6 +255,12 @@ impl Ledger {
         self.declined_lines.contains(&line)
     }
 
+    /// Всё, что ещё должны предложить: для рассказа о жизни.
+    pub fn owed(&self) -> Vec<(Line, &Work)> {
+        let owed = self.owed.iter();
+        owed.map(|owed| (owed.line, &owed.work)).collect()
+    }
+
     /// Должны ли ещё предложить что-нибудь из этой линии.
     pub fn owes_anything(&self, line: Line) -> bool {
         self.owed.iter().any(|owed| owed.line == line)

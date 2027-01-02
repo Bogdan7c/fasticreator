@@ -226,6 +226,7 @@ fn a_file_that_came_back_is_saved_again() {
     wait_for_save(&mut app);
     // Документ с файлом сверяет обход, и отвечает он не сразу.
     app.pump_until("снова сохранён", |app| {
+        app.controller.look();
         app.controller.save_state() == SaveState::Saved
     });
     assert_eq!(closes(&mut app), Closing::Done);

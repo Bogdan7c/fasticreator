@@ -482,6 +482,11 @@ impl Life {
         self.ledger.is_open(&self.open);
         let is_rescued = self.app.controller.home().rescued_from().is_some();
         self.line = self.ledger.line_of(is_rescued.then_some(&self.open));
+        let (line, work) = (self.line, &self.open);
+        let owed = self.ledger.owed();
+        self.told.push(format!(
+            "  открыт {line:?}, спасён {is_rescued}: {work:?}, должны {owed:?}"
+        ));
         if is_rescued {
             // Копию открыли, но проект так и не сохранили: она по-прежнему последнее, что есть.
             self.ledger.owes(self.line, &self.open);
@@ -622,7 +627,8 @@ impl Life {
         }
         if self.dice.roll(3) > 0 {
             self.app.answer_copy_question(CopyAnswer::Open);
-            self.told.push("  открывает найденную копию".to_owned());
+            let now = (self.app.save.opening().is_some(), &offered);
+            self.told.push(format!("  открывает найденную копию {now:?}"));
         }
     }
 

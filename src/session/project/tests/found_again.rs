@@ -231,13 +231,13 @@ fn a_new_place_is_known_before_anything_is_written_there() {
     let marks = desk.markers();
     let film = desk.file("film.fcreator");
     let killed = Plan {
-        at: trial::Place::first(Op::Rename, "film.fcreator"),
+        at: trial::Place::first(Op::Rename, "allowed/film.fcreator"),
         fault: Fault::KilledAfter,
     };
     let (trial, guard) = Trial::over(desk.folder.path(), (film.clone(), Vec::new()), Some(killed));
     // Что программе ответили, слышать уже некому.
     let _ = desk.act(SAVE_AS, json!({ "path": film }));
-    assert!(trial.is_over());
+    assert!(trial.is_over(), "{trial:#?}");
     drop(guard);
     desk.home.let_go();
     assert!(film.exists() && copy.exists(), "убили не в тот миг");

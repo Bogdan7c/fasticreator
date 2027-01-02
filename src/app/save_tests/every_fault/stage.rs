@@ -583,9 +583,9 @@ impl Stage {
                 .is_some_and(|plan| plan.fault == Fault::Swapped)
     }
 
-    /// Подменили перед самым удалением копии, уже после последней сверки. Закрыть эту щель нечем: удалить «если файл тот же» системы не умеют.
+    /// Файл проекта подменили, когда копию уже сверили в последний раз и убирают.
     fn is_swapped_under_the_hand(&self) -> bool {
-        self.is_swapped() && self.plan.as_ref().is_some_and(|plan| plan.at.removes())
+        self.is_swapped() && self.trial.came_too_late()
     }
 
     fn is_silent_now(&self) -> bool {

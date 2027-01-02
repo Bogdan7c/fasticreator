@@ -40,13 +40,6 @@ impl Place {
     }
 }
 
-impl Place {
-    /// Убирают ли здесь файл.
-    pub fn removes(&self) -> bool {
-        self.op == Op::Remove
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fault {
     /// Диск отказал.
@@ -80,6 +73,8 @@ struct State {
     /// Сколько полей было в файле, который читали.
     fields: BTreeMap<Place, usize>,
     has_met: bool,
+    /// Что сделали с этим же файлом сразу после.
+    came_next: Option<Op>,
     /// Программы больше нет: диска она уже не тронет.
     is_over: bool,
     /// Что вернётся после обрыва питания: имя и то, что под ним лежало.
@@ -152,6 +147,13 @@ impl Trial {
     /// Дошло ли до обращения, которое собирались сломать.
     pub fn has_met(&self) -> bool {
         self.state().has_met
+    }
+
+    /// Вмешались уже после последней сверки: следующим делом с этим файлом было удаление, или оно само. Закрыть такую щель нечем: удалить «если всё по-прежнему» системы не умеют.
+    pub fn came_too_late(&self) -> bool {
+        let at = self.plan.as_ref().map(|plan| plan.at.op);
+        let last = self.state().came_next.filter(|_| at != Some(Op::Remove));
+        last.or(at) == Some(Op::Remove)
     }
 
     /// Что лежало на диске сразу после чужой руки: этому пропадать уже не с чего.
@@ -237,6 +239,9 @@ impl Watches for Trial {
             return Ok(());
         };
         if plan.at != place {
+            if state.has_met && plan.at.file == place.file {
+                state.came_next.get_or_insert(touch.op);
+            }
             remember(&mut state, touch);
             return Ok(());
         }
