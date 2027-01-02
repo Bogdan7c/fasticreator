@@ -65,7 +65,7 @@ enum Outcome {
     Nothing,
     Changed,
     /// Открылось то, на что ещё не нажимали.
-    Opened(Opened),
+    Opened(Box<Opened>),
 }
 
 /// Меню, список или окошко, которое открыло нажатие.
@@ -498,11 +498,11 @@ impl<'a> Explorer<'a> {
             let inside: Vec<Step> = way.iter().chain([&step]).cloned().collect();
             let places = (0..after.len()).filter(|index| keys.contains(&after[*index].key()));
             let places = places.filter_map(|last| place_of(state, &inside, &after[..=last]));
-            Outcome::Opened(Opened {
+            Outcome::Opened(Box::new(Opened {
                 places: places.collect(),
                 by: step.clone(),
                 new,
-            })
+            }))
         } else if has_changed || !proof.is_empty() {
             Outcome::Changed
         } else {
