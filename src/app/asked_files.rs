@@ -184,11 +184,18 @@ impl EditorApp {
     }
 
     /// Возвращённую запись голоса уже просили ввезти: `import`. Карточка ждёт её, как и всякий другой файл, а легла она раньше, чем окно об этом узнало, — ждать нечего.
+    /// Возвращённая запись в проекте. Удалит её человек и сохранит проект — спрашивать о ней снова не станут.
+    pub(super) fn voice_has_landed(&self, voice: &ShownVoice) {
+        self.controller
+            .home()
+            .has_voices([PathBuf::from(&voice.file)]);
+    }
+
     pub(super) fn await_voice_import(&mut self, voice: ShownVoice, import: Ticket) {
         let file = Path::new(&voice.file);
         self.follow_others();
         if self.is_in_library(file) {
-            return;
+            return self.voice_has_landed(&voice);
         }
         let asked = self.asked_here(super::file_requests::UseOf::AnotherThing);
         let path = MediaPath::new(&written(file)).ok();

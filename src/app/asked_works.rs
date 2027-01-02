@@ -101,6 +101,7 @@ impl EditorApp {
                 self.asked_works.push(asked);
                 continue;
             }
+            let is_done_here = is_same_project && matches!(state, JobState::Done { .. });
             let ending = Ending {
                 state,
                 is_same_project,
@@ -108,6 +109,7 @@ impl EditorApp {
             match asked.what {
                 AskedFor::Subtitles(order) => self.end_subtitles(order, ending),
                 AskedFor::OtherFile(order) => self.end_other_file(&order, ending),
+                AskedFor::LandingVoice(voice) if is_done_here => self.voice_has_landed(&voice),
                 // О каждом уже сказано.
                 AskedFor::Files(_) | AskedFor::LandingVoice(_) => {}
                 AskedFor::Room => self.end_clearing(ending.state),

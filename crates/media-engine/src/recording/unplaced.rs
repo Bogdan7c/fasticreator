@@ -4,9 +4,12 @@
 //! отметку кладут раньше имени, а убирают последней: когда проект, в файле которого дубль уже лежит, закрывают. Запись с отметкой для поиска такая же незаконченная, как и та, что под
 //! рабочим именем: [`look_for_unfinished`](super::look_for_unfinished).
 //!
+//! Имя сменить не дали, и дубль стоит в проекте под рабочим — отметка ложится и рядом с таким: назвать его брошенным она не мешает, а проект, в котором он стоит, знает только она.
+//!
 //! Отметку этой программы держит замок, и уходит он вместе с ней, как бы она ни кончилась. Пока замок держат, о записи знают и без отметки: соседнее окно её не предлагает.
 use super::{
     draft::confirm_name,
+    shelf::{is_named_by_us, is_working},
     unfinished::{Life, Locks, RECENTLY, life_of},
 };
 use free_place::FileIdentity;
@@ -57,7 +60,7 @@ pub(super) fn recording_of(mark: &Path) -> Option<PathBuf> {
     let name = mark.file_name()?.to_str()?;
     let recording = name.strip_prefix('.')?.strip_suffix(EXTENSION)?;
     let recording = mark.with_file_name(recording.strip_suffix('.')?);
-    super::shelf::is_named_by_us(&recording).then_some(recording)
+    is_named_by_us(&recording).then_some(recording)
 }
 
 /// Кладёт отметку под имя, которого у записи ещё нет, и держит её. Занятое имя — отказ [`io::ErrorKind::AlreadyExists`]: под ним уже ждут другую.
@@ -123,6 +126,20 @@ fn takes_lock(file: &File) -> bool {
     }
 }
 
+/// Запись стоит в открытом проекте: её отметка теперь у этой программы, и соседнее окно запись не предложит и не уберёт. Держит её другая живая программа — пусть держит. Ходит на диск.
+pub fn takes_over(recording: &Path) {
+    let is_nameless = is_working(recording) && matches!(is_marked(recording), Ok(false));
+    let taken = match is_nameless {
+        // Самой записи нет — и отмечать нечего.
+        true if !recording.exists() => Ok(()),
+        true => put(recording, None),
+        false => adopt(recording).map(drop),
+    };
+    if let Err(error) = taken {
+        eprintln!("Отметка осталась ничьей: {}: {error}", recording.display());
+    }
+}
+
 /// Держит ли эту отметку сама эта программа. Ходит на диск.
 fn is_held(place: &Path) -> bool {
     let identity = FileIdentity::at(place);
@@ -155,8 +172,9 @@ pub(super) fn adopt(recording: &Path) -> io::Result<bool> {
 }
 
 /// Дубль теперь лежит в файле этого проекта. Записывали его, когда файла ещё не было, или проект переехал в другой: упади программа сейчас, и следующий запуск спросил бы о записи, которая уже сохранена.
-/// Чужих отметок не трогает.
+/// Чужих отметок не трогает, а брошенную берёт себе: [`takes_over`].
 pub fn belongs_to(recording: &Path, project: &Path) {
+    takes_over(recording);
     let place = beside(recording);
     let identity = FileIdentity::at(&place);
     let is_told = |own: &Held| own.project.as_deref() == Some(project);
@@ -183,6 +201,26 @@ pub(super) fn life_at(mark: &Path, locks: Locks) -> io::Result<Life> {
         return Ok(Life::Goes);
     }
     life_of(&File::open(mark)?, locks)
+}
+
+/// Держит ли запись хоть какая-нибудь живая программа, хотя бы и мы сами. Отметки нет — никакая.
+pub(super) fn is_kept_alive(recording: &Path, locks: Locks) -> io::Result<bool> {
+    match life_at(&beside(recording), locks) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        life => Ok(life? != Life::Over),
+    }
+}
+
+/// Держит ли запись другая живая программа. Отметки нет — не держит никто.
+pub(super) fn is_held_elsewhere(recording: &Path) -> io::Result<bool> {
+    let place = beside(recording);
+    match File::open(&place) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        file => {
+            let file = file?;
+            Ok(!is_held(&place) && life_of(&file, Locks::OF_MARKS)? != Life::Over)
+        }
+    }
 }
 
 /// Запись взяли, а с ней ничего не вышло: она снова брошенная.

@@ -242,6 +242,10 @@ fn look_at_mark(mark: &Path, recording: &Path, locks: Locks) -> io::Result<Seen>
         }
         file => file?,
     };
+    if is_working(recording) {
+        // О самой записи скажет её имя.
+        return Ok(Seen::Nothing);
+    }
     // Живую держит сама отметка: замок записи отпускают вместе с файлом, когда его дописали.
     match unplaced::life_at(mark, locks.of_marks())? {
         Life::Over => look_inside(recording, &mut file),
@@ -257,6 +261,8 @@ fn look(path: &Path, locks: Locks) -> io::Result<Seen> {
 /// То же об уже открытом файле. Пока спрашивали о замке, запись могли дописать, назвать и отпустить: замок свободен, а под рабочим именем её больше нет.
 pub(super) fn look_at(path: &Path, mut file: File, locks: Locks) -> io::Result<Seen> {
     match life_of(&file, locks)? {
+        // Дописать её дописали, а имени не дали, и стоит она в проекте живой программы.
+        Life::Over if unplaced::is_kept_alive(path, locks.of_marks())? => return Ok(Seen::Nothing),
         Life::Over if is_same(path, &file)? => {}
         Life::Over | Life::Goes => return Ok(Seen::Nothing),
         Life::Unclear(wait) => return Ok(Seen::TooEarly(wait)),
@@ -535,14 +541,17 @@ fn with_dead_recording<T>(
     let opened = OpenOptions::new().read(true).write(true).open(path);
     let mut file = opened.map_err(|error| EngineError::open(path, error))?;
     let is_dead = match is_working(path) {
-        true => life_of(&file, Locks::of_this_system()).map(|life| life == Life::Over),
+        // Стоит она в нашем же проекте — о нём спросят последним словом.
+        true => life_of(&file, Locks::of_this_system())
+            .and_then(|life| Ok(life == Life::Over && !unplaced::is_held_elsewhere(path)?)),
         false => unplaced::adopt(path),
     };
     if !is_dead.map_err(|error| failure(error.to_string()))? {
         return Err(failure("still being recorded".to_owned()));
     }
     let done = deed(&mut file);
-    if !done.as_ref().is_ok_and(stays) {
+    // Отпускают только взятое здесь: отметку записи под рабочим именем держит, может быть, наш же открытый проект.
+    if !is_working(path) && !done.as_ref().is_ok_and(stays) {
         unplaced::lets_go(path);
     }
     done.map_err(|error| failure(error.to_string()))

@@ -22,8 +22,8 @@ use media_engine::{
     error::EngineError,
     recording::{
         Discarded, KnownRecording, LastWord, RecordingSign, Renamed, Unfinished, discard,
-        is_recording_name, is_same_file, is_settled, look_for_unfinished, project_of, restore,
-        set_aside,
+        is_recording_name, is_same_file, is_settled, is_unfinished_name, look_for_unfinished,
+        project_of, restore, set_aside,
     },
 };
 use operations::reasons::MEDIA_IN_USE;
@@ -413,11 +413,13 @@ impl Craft for SetAside {
 }
 
 /// Лежит ли запись в файле того проекта, для которого её записывали. Тогда отметка «ещё не в проекте» осталась от прошлого запуска, и её убирают. Не узнали — «нет»: о записи спросят человека.
+///
+/// Под рабочим именем запись предложили бы и без отметки, поэтому такую оставляют: только она и говорит, в каком проекте дубль стоит.
 fn is_in_its_project(own: &Path) -> bool {
     let project = project_of(own);
     let is_there =
         project.is_some_and(|project| is_in_project_file(&project, own, PLACE_ANSWERS_WITHIN));
-    if is_there {
+    if is_there && !is_unfinished_name(own) {
         is_settled(own);
     }
     is_there

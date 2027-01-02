@@ -2,7 +2,7 @@
 use super::*;
 use crate::recording::{
     unfinished::{Locks, Seen, leave_restored, leave_unfinished, look_at},
-    unplaced::{belongs_to, holder_dies, is_settled, project_of},
+    unplaced::{belongs_to, holder_dies, is_settled, project_of, takes_over},
 };
 use free_place::test_support::just_before_settling;
 use std::{fs, slice::from_ref, time::SystemTime};
@@ -104,6 +104,59 @@ fn a_take_named_during_the_search_is_not_abandoned() {
     fs::rename(&working, home.join("Voice 1.wav")).unwrap();
     let seen = look_at(&working, file, Locks::Kept).unwrap();
     assert!(matches!(seen, Seen::Nothing), "{seen:?}");
+    fs::remove_dir_all(home).unwrap();
+}
+
+/// Проект с записью открыли после падения: отметка теперь у этой программы, и соседняя её не возьмёт — замок настоящий. Проект в ней назван нынешний. Программы снова не стало — она опять ничья.
+#[test]
+fn a_take_of_an_opened_project_belongs_to_this_program() {
+    let home = scratch("unplaced-opened");
+    let own = leave_restored(&home, 1);
+    let is_locked = || {
+        let mark = fs::File::open(mark_of(&own)).unwrap();
+        mark.try_lock().is_err()
+    };
+    holder_dies(&home);
+    assert!(!is_locked());
+    assert_eq!(found_in(&home), from_ref(&own));
+    takes_over(&own);
+    assert!(is_locked() && found_in(&home).is_empty());
+    let away = |_: &Path| unreachable!("её держит живая программа");
+    assert!(discard(&own, &sign_of(&own), GOES, away).is_err() && own.exists());
+    holder_dies(&home);
+    // Сохранили — и одного этого довольно, чтобы взять её себе.
+    let film = home.join("film.fcreator");
+    belongs_to(&own, &film);
+    assert!(is_locked());
+    assert_eq!(project_of(&own), Some(film));
+    fs::remove_dir_all(home).unwrap();
+}
+
+/// Имени записи не дали, и стоит она в проекте под рабочим. Отметка ложится и рядом с ней: пока программа жива, соседняя её не предлагает, а потом видно, чья она. Предлагают её один раз, а вернули под
+/// постоянным именем — прежней отметки не остаётся.
+#[test]
+fn a_take_without_a_name_is_marked_too() {
+    let home = scratch("unplaced-nameless");
+    let own = leave_unfinished(&home, 1);
+    let film = home.join("film.fcreator");
+    belongs_to(&own, &film);
+    assert!(found_in(&home).is_empty(), "проект с ней открыт");
+    // В своём проекте её чинят на месте.
+    let mended = restore(&own, &sign_of(&own), &|_| LastWord::InUse).unwrap();
+    assert!(matches!(mended, Renamed::At(known) if known.path == own));
+    let away = |_: &Path| unreachable!("она в проекте");
+    let stays = discard(&own, &sign_of(&own), &|_| LastWord::InUse, away);
+    assert_eq!(stays.unwrap(), Discarded::InUse);
+    assert!(found_in(&home).is_empty(), "и держат дальше");
+    holder_dies(&home);
+    assert_eq!(found_in(&home), from_ref(&own));
+    assert_eq!(project_of(&own), Some(film));
+    let named = home.join("Voice 1.wav");
+    assert!(restore(&own, &sign_of(&own), GOES).is_ok() && named.exists());
+    assert!(!mark_of(&own).exists() && mark_of(&named).exists());
+    // Чего нет, того не отмечают.
+    takes_over(&own);
+    assert!(!mark_of(&own).exists());
     fs::remove_dir_all(home).unwrap();
 }
 

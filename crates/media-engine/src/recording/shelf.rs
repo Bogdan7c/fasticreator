@@ -388,6 +388,10 @@ pub(super) fn give_name(
             unplaced::is_settled(&place);
         }
         if let Some(moved) = moved? {
+            if matches!(moved, Moved::To(_)) {
+                // Под рабочим именем запись могла стоять в проекте, и отметка была и там.
+                unplaced::is_settled(working);
+            }
             return Ok(moved);
         }
     }

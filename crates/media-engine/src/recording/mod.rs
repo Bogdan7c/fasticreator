@@ -36,7 +36,7 @@ pub use unfinished::{
 pub use unfinished::{leave_restored, leave_unfinished, offered_to_the_next_start, sign_of};
 #[cfg(any(test, feature = "test-support"))]
 pub use unplaced::holder_dies;
-pub use unplaced::{belongs_to, is_settled, is_unplaced, project_of};
+pub use unplaced::{belongs_to, is_settled, is_unplaced, project_of, takes_over};
 
 use crate::{
     error::{EngineError, Result},

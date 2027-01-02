@@ -7,6 +7,7 @@ use crate::{
     },
     ui::when::when,
 };
+use media_engine::recording::is_unfinished_name;
 use std::{
     path::{Path, PathBuf},
     time::SystemTime,
@@ -58,7 +59,22 @@ pub const SILENT_DISK_TITLE: &str = "The disk of this project does not answer.";
 pub const LOST_TITLE: &str = "Some work could not be saved last time.";
 pub const LOST_SEEN: &str = "OK";
 
-pub const UNFINISHED_VOICES_TITLE: &str = "A voice recording was cut off.";
+/// Одна запись оборвалась на полуслове, а другая цела, только в сохранённый проект не попала: назвать вторую оборванной значило бы напугать зря.
+pub fn unfinished_voices_title(found: &[FoundVoice]) -> &'static str {
+    match cut_off_among(found) {
+        0 => "A voice recording is not in any saved project.",
+        cut_off if cut_off == found.len() => "A voice recording was cut off.",
+        _ => "Some voice recordings were left behind.",
+    }
+}
+
+/// Сколько из них не дописали: имя у таких рабочее.
+fn cut_off_among(found: &[FoundVoice]) -> usize {
+    let cut_off = found
+        .iter()
+        .filter(|own| is_unfinished_name(Path::new(&own.file)));
+    cut_off.count()
+}
 pub const RESTORE_VOICES: &str = "Restore";
 pub const VOICE_NOT_RESTORED: &str =
     "The recording could not be restored. Its file is still in place.";
@@ -98,18 +114,24 @@ pub fn unwanted_voices_text(found: &[FoundVoice]) -> String {
 
 /// Что нашлось и что будет с этим, если вернуть.
 pub fn unfinished_voices_text(found: &[FoundVoice]) -> String {
-    let lengths = lengths_of(found);
-    let what = match &lengths[..] {
-        [one] => format!("{one} of sound did not get into a saved project."),
-        many => format!(
-            "{} recordings did not get into a saved project: {}.",
-            many.len(),
-            many.join(", ")
+    let is_cut_off = cut_off_among(found) == found.len();
+    let (one_is, many_are, rest) = match is_cut_off {
+        true => (
+            "was not saved to the end",
+            "were not saved to the end",
+            "Everything said until then",
+        ),
+        false => (
+            "did not get into a saved project",
+            "did not get into a saved project",
+            "Everything that was said",
         ),
     };
-    format!(
-        "{what} Everything that was said can be restored and added to the library of this project."
-    )
+    let what = match &lengths_of(found)[..] {
+        [one] => format!("{one} of sound {one_is}."),
+        many => format!("{} recordings {many_are}: {}.", many.len(), many.join(", ")),
+    };
+    format!("{what} {rest} can be restored and added to the library of this project.")
 }
 
 /// Ввоз ещё впереди: сорвётся он — скажет карточка файла.
@@ -355,6 +377,32 @@ fn found_copies_text(copies: &[Offered], now: SystemTime) -> String {
 mod tests {
     use super::*;
     use crate::project_file::{FilePrint, WorkMark, WorkMarks};
+
+    /// Оборванную запись называют оборванной, а целую — не попавшей в проект. Вместе — ни тем, ни другим.
+    #[test]
+    fn a_whole_recording_is_not_called_cut_off() {
+        let sign = serde_json::from_value(serde_json::json!("")).unwrap();
+        let found = |file: &str| FoundVoice {
+            file: file.to_owned(),
+            sign: Clone::clone(&sign),
+            seconds: 61.0,
+            written_at: 0,
+        };
+        let (cut, whole) = (
+            found("/x/Voice 1 (unfinished).wav"),
+            found("/x/Voice 2.wav"),
+        );
+        let words = |found: &[FoundVoice]| {
+            let text = unfinished_voices_text(found);
+            format!("{} {text}", unfinished_voices_title(found))
+        };
+        let of_cut = words(std::slice::from_ref(&cut));
+        assert!(of_cut.contains("was cut off. 1:01 of sound was not saved to the end."));
+        let of_whole = words(std::slice::from_ref(&whole));
+        assert!(of_whole.contains("not in any saved project. 1:01 of sound did not get into"));
+        let of_both = words(&[cut, whole]);
+        assert!(!of_both.contains("cut off") && of_both.contains("2 recordings did not get"));
+    }
 
     #[test]
     fn copies_are_named_by_their_projects_and_their_time() {
