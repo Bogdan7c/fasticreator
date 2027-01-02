@@ -238,6 +238,7 @@ struct Course {
     phase: ExportPhase,
     /// Клипы, которые пойдут в файл без улучшения.
     unimproved: Vec<Unimproved>,
+    late_cancel: LateCancel,
     /// Готовое в кеше, которое пойдёт в этот файл. Занято с мига, когда заказ приняли, и до конца попытки, чем бы она ни кончилась.
     kept: Option<Arc<KeptForExport>>,
 }
@@ -247,6 +248,7 @@ impl Attempt {
         Self(Arc::new(Mutex::new(Course {
             phase: ExportPhase::Queued,
             unimproved: Vec::new(),
+            late_cancel: LateCancel::NotAsked,
             kept: Some(Arc::new(gates.keep_for_export())),
         })))
     }
@@ -343,6 +345,11 @@ impl ExportJob {
         self.attempt.unimproved()
     }
 
+    /// Не отменяли ли видео, которое всё же вышло.
+    pub fn late_cancel(&self) -> LateCancel {
+        self.attempt.course().late_cancel
+    }
+
     fn enter(&mut self, phase: ExportPhase) {
         self.phase.clone_from(&phase);
         let mut course = self.attempt.course();
@@ -360,6 +367,7 @@ pub enum ExportNews {
         file: String,
         /// Клипы, которым не досталось улучшения, о котором просили.
         unimproved: Vec<Unimproved>,
+        late_cancel: LateCancel,
     },
     Failed {
         file: String,
@@ -367,6 +375,17 @@ pub enum ExportNews {
     },
     /// Строку, которую никто не видел, пришлось забыть: их набралось слишком много. Повторить её уже нельзя.
     Forgotten,
+}
+
+/// Что стало с отменой видео, которое всё же вышло.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LateCancel {
+    /// Отмены не было.
+    NotAsked,
+    /// Отмена опоздала: файл уже записан.
+    Written,
+    /// Опоздала, а писали поверх файла, который согласились заменить: прежнего больше нет.
+    Replaced,
 }
 
 /// Почему повтор не записали.
@@ -805,7 +824,23 @@ impl ExportQueue {
             RunEvent::ReadyToPlace => return,
             RunEvent::Finished => {
                 let unimproved = job.unimproved();
-                let news = ExportNews::Finished { file, unimproved };
+                // Отменили, а помощник уже поставил файл на место: он готов, и человеку это говорят прямо.
+                let late_cancel = if job.phase != ExportPhase::Cancelling {
+                    LateCancel::NotAsked
+                } else if matches!(
+                    job.snapshot.request.publishing.if_taken,
+                    IfTaken::ReplaceThis(_)
+                ) {
+                    LateCancel::Replaced
+                } else {
+                    LateCancel::Written
+                };
+                job.attempt.course().late_cancel = late_cancel;
+                let news = ExportNews::Finished {
+                    file,
+                    unimproved,
+                    late_cancel,
+                };
                 (ExportPhase::Succeeded, Some(news))
             }
             RunEvent::Cancelled => (ExportPhase::Cancelled, None),

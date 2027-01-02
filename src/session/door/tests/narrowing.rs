@@ -181,11 +181,11 @@ fn writing(program: &Program, connector: &ConnectorId, places: &Places) -> [u8; 
         .map(|place| openness(&rights, Right::WriteFiles, Some(place)))
 }
 
-/// Запрет, взявшийся из убранной последней папки, снимает новая папка: с прежним ответом и ровно в неё. Память об этом лежит в
-/// файле и переживает перезапуск.
+/// Убрали последнюю папку разрешения — новая папка возвращает «спрашивать», и ровно в неё: его строка помнит сама, и переживает
+/// перезапуск. «Да» убранной папки забывают: запомненное расширение ожило бы другой дорогой.
 #[test]
-fn a_folder_added_back_returns_what_its_removal_took() {
-    for (decision, level) in [(Decision::Allow, 2), (Decision::Ask, 1)] {
+fn a_folder_added_back_returns_only_what_narrows() {
+    for (decision, level) in [(Decision::Allow, 0), (Decision::Ask, 1)] {
         let places = Places::new(TempDir::new("door-back-files"));
         let storage = TempDir::new("door-back");
         let [first, second] = &places.named;

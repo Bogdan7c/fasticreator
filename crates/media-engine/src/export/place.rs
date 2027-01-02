@@ -174,6 +174,9 @@ pub(crate) struct UnfinishedFile {
     opened: File,
     target: PathBuf,
     terms: Publishing,
+    /// Проверкам: что случается после сверок с диском и перед самым переездом.
+    #[cfg(test)]
+    after_checks: Option<Box<dyn FnOnce() + Send>>,
 }
 
 impl UnfinishedFile {
@@ -201,6 +204,8 @@ impl UnfinishedFile {
             opened,
             target: target.to_owned(),
             terms: *terms,
+            #[cfg(test)]
+            after_checks: None,
         })
     }
 
@@ -227,7 +232,7 @@ impl UnfinishedFile {
     /// (папка, черновик, место), сверяют уже после него: иначе заменили бы файл, появившийся во время ожидания. `cancel` смотрят последним, после всех обращений к диску: на медленном диске
     /// передумать успевают и пока сверяют.
     pub(crate) fn publish_when(
-        self,
+        #[cfg_attr(not(test), expect(unused_mut))] mut self,
         may_place: impl FnOnce() -> bool,
         cancel: &AtomicBool,
     ) -> Result<()> {
@@ -244,6 +249,10 @@ impl UnfinishedFile {
         let taken = || EngineError::PlaceTaken(self.target.clone());
         // Вплотную к переезду. Чужую замену ровно между сверкой и переименованием не заметить: переезда «только поверх того самого» система не умеет.
         let landing = landing.ok_or_else(taken)?;
+        #[cfg(test)]
+        if let Some(happens) = self.after_checks.take() {
+            happens();
+        }
         if cancel.load(Ordering::Acquire) {
             return Err(EngineError::Cancelled);
         }
@@ -344,7 +353,7 @@ impl DraftOfAnother {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::symlink;
+    use std::{os::unix::fs::symlink, sync::Arc};
 
     /// Папка проверки. Убирает её каждая проверка сама: упавшая оставляет следы.
     fn folder(name: &str) -> PathBuf {
@@ -594,21 +603,18 @@ mod tests {
         std::fs::remove_dir_all(folder).unwrap();
     }
 
-    /// Передумали уже после слова редактора, пока шли сверки с диском: прежний файл цел. Отмену смотрят последней, вплотную к переименованию.
+    /// Передумали, пока шли сверки с диском: прежний файл цел. Отмену смотрят последней, вплотную к переименованию — проверка
+    /// поднимает её после всех сверок, и код, который смотрит отмену раньше, здесь заменил бы файл.
     #[test]
-    fn a_cancel_that_comes_after_the_word_still_keeps_the_former_file() {
-        let folder = folder("cancel-after-word");
+    fn a_cancel_that_comes_while_the_disk_is_checked_keeps_the_former_file() {
+        let folder = folder("cancel-while-checking");
         let target = folder.join("film.mp4");
         std::fs::write(&target, "прежнее").unwrap();
-        let file = written(&target, Publishing::default()).unwrap();
-        let cancel = AtomicBool::new(false);
-        let refused = file.publish_when(
-            || {
-                cancel.store(true, Ordering::Release);
-                true
-            },
-            &cancel,
-        );
+        let mut file = written(&target, Publishing::default()).unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let raised = Arc::clone(&cancel);
+        file.after_checks = Some(Box::new(move || raised.store(true, Ordering::Release)));
+        let refused = file.publish_when(|| true, &cancel);
         assert_eq!(refused, Err(EngineError::Cancelled));
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "прежнее");
         assert_eq!(left_in(&folder), ["film.mp4"]);

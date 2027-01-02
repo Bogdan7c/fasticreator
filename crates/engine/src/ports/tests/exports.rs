@@ -221,6 +221,41 @@ fn the_video_is_put_in_place_only_while_the_right_stands() {
     }
 }
 
+/// Файл стал исходником без единой правки проекта: ссылку, по которой взят исходник, перевели на него. Перед самым словом
+/// исходники читают с диска заново.
+#[cfg(unix)]
+#[test]
+fn a_file_that_became_a_source_is_not_replaced_at_the_last_word() {
+    let sources = TempDir::new("ports-source-link");
+    let link = sources.path().join("source.mp4");
+    std::os::unix::fs::symlink(media_engine::test_support::counter(), &link).unwrap();
+    let video = MediaStreams::only(MediaKind::Video);
+    let bench = Bench::new(film_of(&link, video, 6.0));
+    let program = bench.program("maker", &TO_EXPORT);
+    let path = target(&bench, "film.mp4");
+    let input = json!({ "path": path });
+    let job = job_of(&program.act("one", "export.video", input).unwrap());
+    wait_for_start(&bench, 1);
+    // Версия проекта та же, а стоит он теперь на том файле, который видео займёт.
+    std::fs::write(&path, "the source now").unwrap();
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(&path, &link).unwrap();
+    bench.runner.send(RunEvent::ReadyToPlace);
+    let deadline = Instant::now() + PATIENCE;
+    let answered = || {
+        let script = bench.runner.script();
+        (script.placed, script.cancelled)
+    };
+    while answered() == (0, 0) {
+        assert!(Instant::now() < deadline, "помощнику не ответили");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(answered().0, 0, "исходник открытого проекта заменят");
+    bench.runner.send(RunEvent::Cancelled);
+    let refusal = refusal_of(&program, job);
+    assert_eq!(reason(&refusal), reasons::EXPORT_OVER_SOURCE);
+}
+
 /// Заказ считается начатым и пока ждёт в ядре, и пока пишется: служба по нему решает, можно ли уходить.
 #[test]
 fn an_order_counts_until_it_is_over() {
@@ -370,6 +405,11 @@ fn a_wrong_export_is_refused_before_it_is_ordered() {
         why(json!({ "path": "/tmp/film.mp4" })),
         reasons::OUTSIDE_FOLDERS
     );
+    // Кадра, которого в проекте нет, молча основным не заменяют.
+    let gone = json!({ "path": film("film.mp4"), "frame": "format-999" });
+    let refused = program.act("no frame", "export.video", gone).unwrap_err();
+    assert_eq!(refused.code, RefusalCode::NotFound);
+    assert_eq!(refused.field.as_deref(), Some("frame"));
     assert!(bench.runner.script().started.is_empty());
     assert_eq!(program.situation().jobs, []);
     program

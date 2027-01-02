@@ -246,27 +246,17 @@ impl<'a> Effective<'a> {
         rows.iter().any(|row| row.grant.decision == Decision::Allow)
     }
 
-    /// Открывает ли право хоть что-нибудь в этой папке или спросит об этом. Строки те же и в том же порядке, что и для просьбы: вопрос или запрет обо всей папке прячет от неё всё ниже.
+    /// Открывает ли право хоть что-нибудь в этой папке или спросит об этом. Решает то же, что и просьба: строки по порядку, первая
+    /// подошедшая.
+    ///
+    /// Всю папку перебирать незачем: где строки начинают или перестают действовать, видно по их папкам. Поэтому смотрят саму папку
+    /// и каждую папку строк внутри неё — у любого файла внутри те же строки, что у ближайшей из них над ним.
     pub fn opens_in(&self, right: Right, folder: &RealPath, unix_seconds: u64) -> bool {
-        for row in self.rows(right, unix_seconds) {
-            // `None` — строка говорит обо всех местах.
-            let places = match row.entry.map(|own| &own.folders) {
-                Some(Folders::Inside(places)) => Some(&places.known),
-                _ => None,
-            };
-            let covers_all =
-                places.is_none_or(|known| known.iter().any(|own| folder.is_inside(&own.0)));
-            if row.grant.decision == Decision::Deny {
-                if covers_all || row.entry.is_some_and(Entry::closes_the_rest) {
-                    return false;
-                }
-            } else if covers_all
-                || places.is_some_and(|known| known.iter().any(|own| own.0.is_inside(folder)))
-            {
-                return true;
-            }
-        }
-        false
+        let rows = self.rows(right, unix_seconds);
+        let inner = rows.iter().filter_map(places_of).flatten();
+        let inner = inner.map(|own| &own.0).filter(|own| own.is_inside(folder));
+        let mut places = std::iter::once(folder).chain(inner);
+        places.any(|place| is_open_at(&rows, place))
     }
 
     /// Ответ об одном праве целиком.
@@ -346,6 +336,30 @@ impl<'a> Effective<'a> {
         });
         why.max().unwrap_or(Because::NotGranted)
     }
+}
+
+/// Папки строки. `None` — строка говорит обо всех местах.
+fn places_of<'r>(row: &'r Row<'_>) -> Option<&'r [(RealPath, String)]> {
+    match row.entry.map(|own| &own.folders) {
+        Some(Folders::Inside(places)) => Some(&places.known),
+        _ => None,
+    }
+}
+
+/// Что скажут строки о самом этом месте: разрешено или спросят.
+fn is_open_at(rows: &[Row<'_>], place: &RealPath) -> bool {
+    for row in rows {
+        let covers =
+            places_of(row).is_none_or(|known| known.iter().any(|own| place.is_inside(&own.0)));
+        if covers {
+            return row.grant.decision != Decision::Deny;
+        }
+        // Вопрос и запрет с непрочитанной папкой закрывают всё, что мимо прочитанных.
+        if row.entry.is_some_and(Entry::closes_the_rest) {
+            return false;
+        }
+    }
+    false
 }
 
 /// Заслонена ли строка теми, что выше: тогда до неё очередь не дойдёт ни при какой просьбе. Заслонять её могут и несколько строк

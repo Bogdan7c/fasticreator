@@ -108,6 +108,16 @@ struct Draft {
     project: Project,
 }
 
+/// Исходники всех открытых веток, как они записаны в проекте. Диска не читает.
+fn source_paths(host: &Host) -> Vec<String> {
+    let documents = host.everywhere().documents;
+    let sources = documents
+        .iter()
+        .flat_map(|own| own.document.media_sources());
+    let paths = sources.filter_map(|source| source.asset_path().map(str::to_owned));
+    paths.collect()
+}
+
 /// Стоит ли на этом файле проект, который открыт сейчас, в любой из его веток. Такой не заменяют никогда. Ходит на диск.
 fn is_in_use(host: &Host, output: &Path) -> bool {
     let Ok(existing) = output.canonicalize() else {

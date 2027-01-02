@@ -181,6 +181,13 @@ impl ExportDraft {
         folder.join(own.or(target.file_name()).unwrap_or_default())
     }
 
+    /// Форматы удалили, пока окно открыто: список кадров собирают заново, выбранное из оставшихся остаётся.
+    pub(super) fn drop_gone_frames(&mut self, project: &Project) {
+        let former = self.former.take();
+        self.take_frames(project, former.as_ref());
+        self.former = former;
+    }
+
     /// Выводят то, что сейчас на экране; остальные форматы добавляют сами. Выбранное прежде остаётся, пока на экране тот же формат.
     fn take_frames(&mut self, project: &Project, former: Option<&Former>) {
         let shown = project.place().format;

@@ -19,6 +19,9 @@ pub const CUSTOM: &str = "Its rights were made by hand. Choosing a step replaces
 pub const NO_FOLDERS: &str = "No folder: it cannot read or write files on your disk.";
 /// Подпись у папки, в которой сейчас нельзя ни читать, ни писать.
 pub const FOLDER_OFF: &str = "off";
+/// Общий срок на карточке не всё: у части прав он записан свой, и его правят не здесь.
+pub const OWN_TERMS: &str =
+    "Some rights end sooner: they have a term of their own. See All rights.";
 pub const SEE_SETTINGS: &str = "See the editor settings";
 pub const CHANGE_SETTINGS: &str = "Change the editor settings";
 pub const ABOUT_SETTINGS: &str =

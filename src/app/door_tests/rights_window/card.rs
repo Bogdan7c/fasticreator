@@ -275,13 +275,29 @@ fn a_remembered_ask_survives_a_change_that_does_not_name_files() {
         window.settle();
         line_of(window, "Add folder…");
         press(window, "Remove");
-        assert_eq!(writing(window), []);
+        // Спрашивающая строка помнит убранную папку, но писать по ней нельзя нигде, а карточка по-прежнему читается ступенью.
+        assert_eq!(may(window, Right::WriteFiles).0, Decision::Deny);
+        says_step(window, Level::Edit);
         change(window);
         window.app().open_folder_to(&connector, &shots);
         window.settle();
         let shots = vec![shots.display().to_string()];
-        assert_eq!(writing(window), [(Decision::Ask, shots)]);
+        assert_eq!(
+            may(window, Right::WriteFiles),
+            (Decision::Ask, shots.clone())
+        );
+        assert_eq!(may(window, Right::ReadFiles), (Decision::Allow, shots));
     }
+}
+
+/// Что ядро отвечает о праве: решение и папки действующих строк.
+fn may(window: &mut Window, right: Right) -> (Decision, Vec<String>) {
+    let mut rulings = view(window).rulings.into_iter();
+    let ruling = rulings.find(|own| own.right == right);
+    let ruling = ruling.expect("ядро отвечает о каждом праве");
+    let folders = ruling.grants.into_iter();
+    let folders = folders.flat_map(|own| own.scope.folders).collect();
+    (ruling.decision, folders)
 }
 
 fn change_term(window: &mut Window) {
