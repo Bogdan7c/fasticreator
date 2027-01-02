@@ -61,15 +61,26 @@ These rules apply to every part of the project: player-core, render, decoder, wo
 
 Owner's rule (01.01.2027). Independent reviews kept finding the same few mistakes in different modules. These rules hold for every change, by a person or an agent. Words alone did not stop them, so each rule has an automatic check, and new code falls under it by itself.
 
-1. **Check again right before the step that cannot be undone.** Replacing or deleting a file, writing into the project, granting a right, opening the microphone: everything the decision rests on is checked after the last wait, not before it. A late result never overwrites a newer decision of the person.
+1. **Check again right before the step that cannot be undone.** Replacing or deleting a file, writing into the project, granting a right, opening the microphone: everything the decision rests on is checked after the last wait, not before it. Check the thing itself, not its address: under the same path, number or name there may already be another one. Compare everything the work has read and everything it will overwrite. A late result never overwrites a newer decision of the person.
 2. **"Unknown" is never "yes".** No answer, a closed channel, a missing mark, a dropped frame, a half-made input are outcomes of their own, with a name. They are never read as success, as "nothing has changed" or as plain silence. Every wait ends: by an answer, by a named refusal or by a limit.
-3. **One fact has one owner.** Everyone else asks the owner. What the person reads on the screen and what the core allows or does come from the same place. Two ways to do one thing (remove a role, take a role off) run the same code.
+3. **One fact has one owner.** Everyone else asks the owner. What the person reads on the screen and what the core allows or does come from the same place. Two ways to do one thing (remove a role, take a role off) run the same code. Changing one part of a combined state never resets or widens the other parts.
 4. **A test proves the result, not the name.** It checks what changed, where, how many times and what the person is told, and that nothing else changed. For work that takes time it also changes the world in the middle: an edit by hand, undo, another variant or project, a replaced file, a revoked right, a cancel. A stand must not add frames, retries or waits that the real program does not have.
 5. **An accepted action reaches its end without the next frame.** The window may be minimized or closed right after the click. What was ordered, stopped or confirmed is handed over in the same frame.
 
 Before handing work over, the author answers these five points in writing: where each applies in the change and which test proves it. For work that replaces or deletes files, changes rights or opens the microphone, the independent review reads the design before the code is written.
 
 Where the checks live: `docs/core/checks.md`, section "Five mistakes".
+
+## The process learns from every finding
+
+Owner's rule (02.01.2027). The goal is to need an outside model less and less, without drowning in rules. Kinds of mistakes, the reader's questions and the numbers: `docs/core/review-loop.md`.
+
+1. **A finding is closed twice:** the code is fixed, and a general check learns to catch the whole kind. The proof is that the check is red on the old code. When no cheap check exists, the journal says so and why.
+2. **Fix the kind, not the scenario.** Before the fix, list the neighbouring paths that answer the same question or do the same thing. Fixes themselves were a frequent source of new findings.
+3. **The author does not review their own work.** A change that saves or deletes the person's work, changes rights, opens a device or does anything else that cannot be undone is read before the merge by a fresh agent of the strongest available Claude model that has not seen the author's reasoning, with the questions from the journal. Everything else gets the ordinary self-review.
+4. **Reading does not find everything.** Code from point 3 is also tested by going through its calls to the outside one by one: each call fails, hangs, returns damaged data, and the program is killed before and after it.
+5. **A new rule needs a new kind.** First try to sharpen an existing rule or check. A rule or check that has caught nothing for two stages is removed or merged.
+6. **Count it.** The journal keeps how many findings were caught by our own checks, by our readers and only by an outside review. If the last number does not fall, the process is wrong, not the people.
 
 ## GPU-first, CPU-orchestrated
 
