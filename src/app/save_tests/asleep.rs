@@ -230,6 +230,10 @@ fn a_look_into_the_file_and_a_copy_judged_at_last_wake_the_window() {
         window.app.document().markers().len() == 5
     });
     gate.wait_for_work();
+    // Прежние слова гаснут по своему сроку и разбудили бы окно вместо ответа.
+    window.wakes_up_to("погасших слов", |window| {
+        window.app.state.last_notice.is_none()
+    });
     window.falls_asleep();
     gate.open();
     window.wakes_up_to("слова о своей версии", |window| {
