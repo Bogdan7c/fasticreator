@@ -43,12 +43,10 @@ fn a_copy_is_written_once() {
     // Новую копию унесли мимо нас, и прежняя своя — последнее, что есть.
     let aside = desk.file("carried away.fcreator");
     fs::rename(next.path(), &aside).unwrap();
-    desk.home
-        .is_safe_in_copy(work.turn, &next, Lifetime::Lasting);
+    desk.home.is_safe_in_copy(work.turn, &next);
     assert_eq!(markers_in(kept.path()), marks);
     fs::rename(&aside, next.path()).unwrap();
-    desk.home
-        .is_safe_in_copy(work.turn, &next, Lifetime::Lasting);
+    desk.home.is_safe_in_copy(work.turn, &next);
     assert!(!kept.path().exists());
     assert_eq!(markers_in(next.path()), marks + 1);
     assert_eq!(fs::read(&path).unwrap(), before);
@@ -67,7 +65,7 @@ fn a_late_new_copy_is_not_made_when_newer_work_is_safe() {
     desk.mark(2.0);
     save_as(&desk, "film.fcreator");
     let keep = |work| desk.home.safe_places().keep_calmly(work);
-    fs::create_dir(&folder).unwrap();
+    fs::create_dir_all(&folder).unwrap();
     // До записи дело и не доходит: программа заканчивается, и убрать за собой поток мог бы не успеть.
     fs::set_permissions(&folder, fs::Permissions::from_mode(0o500)).unwrap();
     let kept = keep(late);
@@ -103,8 +101,16 @@ fn a_new_copy_that_grew_old_while_it_was_written_is_withdrawn() {
         keeping.join().unwrap()
     });
     assert_eq!(kept.unwrap_err(), NotKept::Outdated);
-    let left: Vec<_> = fs::read_dir(&folder).unwrap().collect();
-    assert!(left.is_empty(), "{left:?}");
+    // Пока копию писали, записка о новом месте была ещё нужна. Её уберёт следующий запуск.
+    let left = || {
+        let left = fs::read_dir(&folder).unwrap();
+        let left = left.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+        left.collect::<Vec<_>>()
+    };
+    let is_note = |name: &String| name.ends_with(".saved-to");
+    assert!(left().iter().all(is_note), "{:?}", left());
+    desk.home.safe_places().untold(&[]);
+    assert!(left().is_empty(), "{:?}", left());
 }
 
 /// Более новая работа в безопасности, только если переживёт перезагрузку и если она того же проекта. Иначе старая копия нужна.

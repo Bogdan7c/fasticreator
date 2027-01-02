@@ -90,12 +90,16 @@ impl EditorApp {
     }
 
     fn is_closing(&self) -> bool {
-        self.close != CloseState::Open || self.closing_is_called_off || self.save.is_closing()
+        self.close != CloseState::Open
+            || self.closing_is_called_off
+            || self.homeless.is_some()
+            || self.save.is_closing()
     }
 
     fn asks_before_closing(&self) -> bool {
         self.close == CloseState::AsksAboutExport
             || self.asks_about_works()
+            || self.homeless.is_some()
             || self.save.question().is_some()
             || self.save.asks_now()
     }
@@ -185,7 +189,10 @@ impl EditorApp {
             self.request_close();
             return false;
         }
-        self.controller.home().part_with_copies();
+        let host = self.controller.host();
+        let home = self.controller.home();
+        let in_file = (!home.has_work(host)).then(|| host.work_version());
+        home.is_closed(in_file, self.save.left());
         self.last_work.is_settled();
         self.shut_down();
         true

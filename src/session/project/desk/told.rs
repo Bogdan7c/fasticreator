@@ -54,8 +54,16 @@ pub enum SaveEvent {
     SaveUnavailable,
     /// Сохранять это окно больше не может.
     SavingStopped,
-    /// Сохранить просили, а диск всё ещё держит прежнюю запись. Отпустит — начнётся и эта.
-    StillWriting,
+    /// Диск под файлом молчит. `kept` — где работа лежит тем временем.
+    DiskIsSilent {
+        path: PathBuf,
+        kept: Result<PathBuf, NotSafe>,
+    },
+    /// То же, а окно хотели закрыть. Ждать диска его больше не держат, и решает человек.
+    DiskHoldsTheWindow {
+        path: PathBuf,
+        kept: Result<PathBuf, NotSafe>,
+    },
     /// Проект прочитан и проверен: пора сменить на него открытый.
     ProjectOpened {
         file: Box<ProjectFile>,
@@ -68,6 +76,8 @@ pub enum SaveEvent {
     CopyStays { copy: PathBuf },
     /// Своей версии места в стороне не нашлось, поэтому открыта по-прежнему она.
     VersionNotKept { why: NotKept },
+    /// Своя версия лежала в стороне, но, пока проект меняли, её не стало, и положить её снова не вышло.
+    VersionIsLost { why: NotKept },
     /// Работы нет в файле, и страховочную копию её положить некуда.
     NoSafetyCopy { why: NotSafe },
     /// Файл не прочитан: открыт прежний проект.

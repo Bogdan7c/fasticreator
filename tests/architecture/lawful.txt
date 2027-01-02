@@ -17,12 +17,14 @@ channel | src/app/effect_tiles/mod.rs | try_recv | 1 | — | без плитки
 channel | src/app/folders_shown.rs | try_recv | 1 | — | отправитель лежит рядом, в той же структуре: закрыться канал не может
 channel | src/app/variant_comparer.rs | try_recv | 1 | — | упал ли поток, окно спрашивает отдельно: `has_stopped`
 channel | src/ending/signals.rs | try_recv | 1 | — | отправитель лежит рядом, в той же структуре: закрыться канал не может
-channel | src/session/project/places/leftovers.rs | recv_timeout | 1 | — | «не ответили» и «ответить некому» здесь одно и то же «работу в файле не нашли»: копию тогда берегут
+channel | src/session/project/places/asked_files.rs | recv_timeout | 1 | — | «не ответили» и «ответить некому» здесь одно и то же «работу в файле не нашли»: копию тогда берегут
+channel | src/session/project/places/leftovers.rs | recv_timeout | 1 | — | кто не ответил, остаётся в списке молчащих, и о нём скажет сам вопрос
 channel | src/shell/desktop_theme.rs | try_iter | 1 | — | слушатель сам говорит в журнал, что следить больше некому; тема остаётся прежней
 channel | src/shell/wayland_drop.rs | try_iter | 1 | — | отправитель лежит рядом, в той же структуре: закрыться канал не может
 
 irreversible | crates/channel/src/local/unix.rs | места | 2 | своё | сокет, который заводит сам редактор; живой чужой не трогают
 irreversible | crates/document/src/atomic_file.rs | места | 4 | crates/document/src/atomic_file/claim_tests.rs::a_file_that_appeared_before_the_move_is_not_replaced | один на всех способ записать файл целиком: условие замены спрашивает вплотную к ней
+irreversible | crates/document/src/disk.rs | места | 2 | crates/document/src/atomic_file/claim_tests.rs::a_file_that_appeared_before_the_move_is_not_replaced | дверь к диску: сама она ничего не решает, а те, кто её зовёт, названы здесь же
 irreversible | crates/document/src/file_lock.rs | места | 1 | своё | замок `.имя.lock`, пока он за нами
 irreversible | crates/document/src/project_file/own_file.rs | места | 1 | crates/document/src/project_file/tests/own_file.rs::the_last_question_is_asked_with_the_file_in_hand | лишняя копия проекта: уходит, только если под именем всё ещё она
 irreversible | crates/engine/src/cache_care.rs | места | 3 | своё | кеш: всё в нём можно посчитать снова
@@ -63,8 +65,10 @@ irreversible | src/personal_home.rs | места | 1 | src/personal_home.rs::a_f
 irreversible | src/serve/service.rs | места | 1 | src/session/works/tests/meddling.rs::a_swapped_file_stays_as_it_was_put | программа без окна отдаёт службе записей корзину системы
 irreversible | src/session/door/private_file.rs | места | 3 | src/session/door/tests/edits.rs::an_edit_of_a_stale_list_is_refused | список прав: пишут в свою очередь и только поверх того, что видели
 irreversible | src/session/project/places.rs | места | 2 | своё | записка о пропавшей работе
-irreversible | src/session/project/places/answers.rs | места | 2 | своё | ответы человека о спасённых копиях: самой работы в них нет
+irreversible | src/session/project/places/answers.rs | места | 1 | своё | ответы человека о спасённых копиях: самой работы в них нет
+irreversible | src/session/project/places/destinations.rs | места | 1 | своё | записки о том, куда работу записывали: самой работы в них нет
 irreversible | src/session/project/places/folders.rs | места | 1 | своё | запись о том, в какой папке лежат копии
+irreversible | src/session/project/places/notes.rs | места | 1 | своё | испорченная записка о копии: прочесть её уже нельзя, и человеку о ней сказано
 irreversible | src/session/project/places/old_note.rs | места | 1 | своё | записка о копии, какую оставляли прежние сборки
 irreversible | src/session/project/places/sweep.rs | места | 3 | src/session/project/tests/certain.rs::a_project_put_over_a_copy_at_the_last_moment_stays | отслужившая копия: уходит запертой и только если это до сих пор она
 irreversible | src/session/works/draft_book.rs | места | 6 | src/session/works/tests/own_drafts.rs::a_sweep_removes_only_the_very_draft | черновики служб и пометки о них: убирают только тот файл, который завели

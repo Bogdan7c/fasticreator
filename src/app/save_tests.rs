@@ -30,7 +30,7 @@ use crate::editor::SaveState;
 // Импортируем точное время для маркера правки.
 use crate::model::time::Time;
 // Импортируем настоящую запись, чтение файла и исполнителя записи.
-use crate::project_file::{AtomicProjectWriter, Over, ProjectWriter, load_document};
+use crate::project_file::{AtomicProjectWriter, Grounds, ProjectWriter, load_document};
 // Импортируем общие средства тестов: временный каталог, подставные записи и документ с путём.
 use crate::test_support::{FakeWriter, FlakyWriter, TempDir, project_with_asset_path};
 
@@ -47,6 +47,8 @@ mod asleep;
 mod branding;
 mod close;
 mod consent;
+mod doubts;
+mod every_fault;
 mod fallen;
 mod foreign;
 mod identity;
@@ -59,8 +61,11 @@ mod mid_gesture;
 mod numbers;
 mod offered;
 mod opening;
+mod promised;
+mod really_saved;
 mod recent;
 mod safety;
+mod silent_disk;
 mod unread;
 mod unseen;
 mod variants;
@@ -175,6 +180,7 @@ fn settles(app: &mut EditorApp) -> bool {
         app.pump_save();
         // Записи больше нет: ответ получен. Сам кадр мог начать следующую.
         let is_writing = app.save.is_writing()
+            || app.save.is_checking()
             || app.save.opening().is_some()
             || app.controller.save_in_progress();
         if !was_writing && !is_writing && !app.controller.is_counting() {
@@ -191,12 +197,30 @@ impl EditorApp {
     pub(super) fn wait_for_opening(&mut self) {
         for _ in 0..SAVE_WAIT_STEPS {
             self.pump_save();
-            if self.save.opening().is_none() {
+            if self.save.opening().is_none() && !self.save.is_checking() {
                 return;
             }
             std::thread::sleep(Duration::from_millis(1));
         }
         panic!("проект так и не прочитали");
+    }
+
+    /// Ждёт от окна дела, которому сперва надо заглянуть в файл проекта: взгляд кончается на кадре.
+    pub(super) fn pump_until(&mut self, what: &str, is_so: impl Fn(&mut Self) -> bool) {
+        for _ in 0..SAVE_WAIT_STEPS {
+            self.pump_save();
+            if is_so(self) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        panic!("так и нет: {what}");
+    }
+
+    /// Просит открыть проект и дожидается, пока за него возьмутся.
+    pub(super) fn begins_opening(&mut self) {
+        self.apply_file_choice(FileMenuChoice::Open);
+        self.pump_until("открывают", |app| app.save.opening().is_some());
     }
 }
 
@@ -743,6 +767,7 @@ fn project_name_follows_the_file() {
     assert_eq!(app.state.project_name, "My Clip");
     // Новый проект возвращает название по умолчанию.
     app.apply_file_choice(FileMenuChoice::New);
+    wait_for_save(&mut app);
     // Проект сохранён, правок нет: новый проект создаётся без вопроса.
     assert_eq!(app.state.project_name, "Untitled");
 }

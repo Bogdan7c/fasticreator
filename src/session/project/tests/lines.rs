@@ -103,7 +103,7 @@ fn a_refusal_covers_the_older_copies_of_the_same_work() {
     let next = another_window(&places);
     assert_eq!(next.offers(), std::slice::from_ref(&second));
     assert_eq!(next.opens_the_offered(), second);
-    next.home.part_with_copies();
+    next.home.is_closed(None, Left::Declined);
     is_killed(next);
     let again = another_window(&places).offers();
     assert!(again.is_empty(), "предложили старое: {again:?}");
@@ -135,7 +135,7 @@ fn a_refusal_of_one_branch_leaves_the_other() {
     let (first, kept) = branch(2.0);
     is_killed(first);
     let (second, _) = branch(3.0);
-    second.home.part_with_copies();
+    second.home.is_closed(None, Left::Declined);
     is_killed(second);
     assert_eq!(another_window(&places).offers(), [kept]);
 }
@@ -195,7 +195,7 @@ fn discarded(places: &SafePlaces) -> PathBuf {
     let desk = another_window(places);
     desk.mark(1.0);
     let copy = desk.copy_is_due().unwrap();
-    desk.home.part_with_copies();
+    desk.home.is_closed(None, Left::Declined);
     is_killed(desk);
     copy
 }
@@ -374,7 +374,7 @@ fn a_refused_copy_in_a_closed_folder_goes_in_its_time() {
     let folder = copy.parent().unwrap();
     let allow = |mode| fs::set_permissions(folder, fs::Permissions::from_mode(mode)).unwrap();
     allow(0o500);
-    desk.home.part_with_copies();
+    desk.home.is_closed(None, Left::Declined);
     desk.home.let_go();
     allow(0o700);
     launches_in(&places, MONTH + DAY);

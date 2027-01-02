@@ -72,12 +72,31 @@ fn whole(root: &Path, request: &Request, video_block: VideoBlock) -> Result<()> 
     cargo(root, lint, &["--all-targets", "--", "-D", "warnings"])?;
     // Тесты включают признаки чтения видеопамяти и прячут мёртвый код обычной сборки.
     cargo(root, lint, &["--", "-D", "warnings"])?;
+    // Нужны настоящие именованные каналы и права файлов, а на чужой машине это ещё и слишком долго.
+    if cfg!(target_os = "linux") && matches!(video_block, VideoBlock::Present) {
+        every_fault(root)?;
+    }
     let parallel = Parallel {
         jobs: request.jobs,
         app_parts: request.app_parts,
         video_block,
     };
     keeping_tree_clean(root, || suites::run(root, &parallel))
+}
+
+/// Полный перебор сбоев диска под сохранением: каждое обращение и каждый сбой. В обычном прогоне долгие сбои достаются не каждому.
+fn every_fault(root: &Path) -> Result<()> {
+    println!("\n==> FASTICREATOR_FAULT=Every cargo test every_fault");
+    let status = Command::new("cargo")
+        .current_dir(root)
+        .env("FASTICREATOR_FAULT", "Every")
+        .args(["test", "--locked", "--bin", "fasticreator", "every_fault"])
+        .status()
+        .context("не запустился cargo test every_fault")?;
+    if !status.success() {
+        bail!("перебор сбоев диска: {status}");
+    }
+    Ok(())
 }
 
 /// Быстрые проверки идут все, даже если первая упала: они дешёвые.

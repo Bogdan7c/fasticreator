@@ -26,22 +26,22 @@ impl RecordingConsumer {
     }
 }
 fn saved_bytes(project: &Project) -> Vec<u8> {
-    struct RecordingWriter(std::cell::RefCell<Vec<u8>>);
+    struct RecordingWriter(std::sync::Mutex<Vec<u8>>);
     impl crate::project_file::ProjectWriter for RecordingWriter {
         fn write(
             &self,
             _: &std::path::Path,
             bytes: &[u8],
-            _: crate::project_file::Over,
+            _: crate::project_file::Grounds<'_>,
         ) -> Result<std::time::SystemTime, crate::project_file::WriteError> {
-            self.0.replace(bytes.to_vec());
+            *self.0.lock().unwrap() = bytes.to_vec();
             Ok(std::time::SystemTime::UNIX_EPOCH)
         }
     }
-    let writer = RecordingWriter(std::cell::RefCell::new(Vec::new()));
+    let writer = RecordingWriter(std::sync::Mutex::default());
     crate::project_file::save_document(project, std::path::Path::new("snapshot.fcreator"), &writer)
         .unwrap();
-    writer.0.into_inner()
+    writer.0.into_inner().unwrap()
 }
 fn secs(value: f64) -> Time {
     Time::try_from_secs_f64(value).unwrap()

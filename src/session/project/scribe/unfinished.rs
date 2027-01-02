@@ -25,6 +25,11 @@ impl Unfinished {
         self.deeds.load(SeqCst) > 0
     }
 
+    /// Стоит ли за нынешним делом ещё одно. Спрашивает сам писарь, и ждать ему нечего.
+    pub(super) fn has_others(&self) -> bool {
+        self.deeds.load(SeqCst) > 1
+    }
+
     /// Об одном деле рассказано всё. Ответ — ждал ли этого кто-нибудь.
     #[must_use = "тот, кто ждёт, сам не проснётся"]
     pub(super) fn ends(&self) -> bool {

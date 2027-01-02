@@ -15,6 +15,7 @@
 //! - `channel` — конец канала не сходит за тишину ([`channels`]);
 //! - `irreversible` — каждое место, где файл заменяют или удаляют, названо вместе с проверкой, которая его стережёт ([`irreversible`]);
 //! - `homes` — программа, которую проверка запускает отдельно, живёт в папках проверки ([`homes`]);
+//! - `disk` — к файлу проекта, копиям и запискам о них ходят через одну дверь ([`disk`]);
 //! - `ignored` — список выключенных тестов совпадает с `tests/ignored.txt` ([`ignored`]);
 //! - `leftover` — в коде не осталось временных строк отладки ([`leftovers`]);
 //! - `mandatory` — обязательные шаги проверки, задания CI и тесты-сторожа на месте ([`mandatory`]).
@@ -26,6 +27,7 @@
 pub mod bypass;
 mod channels;
 pub mod crates;
+mod disk;
 pub mod frame;
 mod homes;
 pub mod ignored;
@@ -100,6 +102,7 @@ pub fn check(root: &Path, lockfile: Lockfile) -> Result<Report> {
     ignored::check(root, &workspace, &mut problems)?;
     leftovers::check(&workspace, &mut problems)?;
     homes::check(&workspace, &mut problems)?;
+    disk::check(&workspace, &mut problems)?;
     mandatory::check(root, &mut problems)?;
     Ok(Report {
         problems,

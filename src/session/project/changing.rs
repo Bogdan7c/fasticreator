@@ -5,13 +5,17 @@ use super::{
     Leaving, LeftCopy, NotKept, ProjectActions, Unsaved, Wanted, Work, busy,
     described::{NewInput, OpenInput, Source, why_not_kept, why_not_read},
     desk::{Verdict, blank, judge},
+    has_nothing_to_lose,
     home::Next,
     not_here, project_replaced, real,
 };
 use crate::{editor::AutosaveScope, project_file::LoadError, terminal::say};
 use kernel::{Acted, Asked, Host, Parting, ProjectTurn, reasons};
 use protocol::{ProjectOpened, Refusal, RefusalCode};
-use std::path::Path;
+use std::{
+    path::Path,
+    sync::mpsc::{RecvTimeoutError, channel},
+};
 
 /// Что станет с работой, которой нет в файле.
 enum WayOut {
@@ -78,13 +82,19 @@ impl ProjectActions {
     /// просьбу ни повторяли.
     fn way_out(&self, asked: &Asked, unsaved: Unsaved) -> Result<WayOut, Refusal> {
         let host = self.host()?;
+        if has_nothing_to_lose(host.file_state()) {
+            // Терять нечего, если работа и правда лежит в файле. Нет её там — о ней спросят, как о любой несохранённой.
+            self.home
+                .is_in_its_file(&host, asked.project, &|| self.home.places_answer_within());
+        }
         let look = || {
             let now = host.work_version();
             (now, judge(host.file_state().into(), now, unsaved))
         };
         let (mut now, mut verdict) = look();
         // Проект пишет себя сам: кончит — терять, скорее всего, будет уже нечего.
-        if matches!(verdict, Verdict::Wait) && self.home.waits_for_any_write(&host, asked.project) {
+        if matches!(verdict, Verdict::Wait) {
+            self.home.waits_for_any_write(&host, asked.project);
             (now, verdict) = look();
         }
         let nothing = Parting::losing_nothing(asked.project);
@@ -114,7 +124,7 @@ impl ProjectActions {
     /// не должен. Так же расстаётся с проектом и окно.
     fn keep_the_count(&self, host: &Host) {
         let counting = self.home.begin_autosave(host, AutosaveScope::Counter);
-        let kept = counting.map(|saving| saving.carry_out(host, self.home.writer()));
+        let kept = counting.map(|saving| saving.carry_out_patiently(host, self.home.writer()));
         // Записи счёта никто не просил, и держать из-за неё проект нельзя: содержимое в файле прежнее.
         if let Some(Err(why)) = kept {
             say(format_args!(
@@ -131,7 +141,7 @@ impl ProjectActions {
         way: WayOut,
         next: Next,
     ) -> Result<(ProjectOpened, Option<String>), Refusal> {
-        let leaving = match way {
+        let mut leaving = match way {
             WayOut::Losing(parting) => Leaving::from(parting),
             WayOut::KeepingACopy => {
                 let work = Work::of(&self.host()?, &self.home);
@@ -142,8 +152,13 @@ impl ProjectActions {
                 Leaving::from(aside)
             }
         };
-        let aside = leaving.aside.clone();
+        let aside = leaving.aside().cloned();
         let kept = leaving.kept_copy().map(Path::to_owned);
+        let (tell, told) = channel();
+        leaving.is_heard_by(move |kept| {
+            // Просивший мог уже уйти.
+            let _ = tell.send(kept);
+        });
         self.replaces
             .replace(next, leaving)
             .map_err(|refusal| match &kept {
@@ -157,8 +172,23 @@ impl ProjectActions {
                     self.home.stays_with(&aside);
                 }
             })?;
-        let kept = kept.map(|copy| copy.display().to_string());
-        Ok((self.opened_instead_of(asked.project)?, kept))
+        let opened = self.opened_instead_of(asked.project)?;
+        if kept.is_none() {
+            return Ok((opened, None));
+        }
+        // Копию сверяют ещё раз, когда проект уже другой: пока его меняли, её могли и стереть. Тогда она теперь в другом месте.
+        let told = match told.recv_timeout(self.home.places_answer_within() * 2) {
+            Ok(told) => told,
+            // Не сказали вовремя или сказать уже некому: копии не видел никто, и обещать её нельзя.
+            Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {
+                Err(NotKept::TooSlow)
+            }
+        };
+        let kept = told.map_err(|why| {
+            let unknown = Refusal::new(RefusalCode::OutcomeUnknown);
+            unknown.in_field("unsaved").with("why", why_not_kept(&why))
+        })?;
+        Ok((opened, Some(kept.display().to_string())))
     }
 
     /// Ответ о смене, которую просил клиент. Её номер берут не из «нынешнего события»: пока ответ составляют, человек мог

@@ -126,6 +126,9 @@ fn a_file_changed_outside_is_asked_about_and_every_answer_is_kept() {
                 assert_eq!((own, in_file), (5, 5));
                 let kept = copies.untold(&[]);
                 assert_eq!(markers_in(&kept[0]), 2, "своя версия лежит копией");
+                // Говорят об этом, только сверив её ещё раз.
+                app.controller.home().wait_until_tidy();
+                app.pump_save();
                 let notice = app.state.last_notice.as_deref();
                 assert_eq!(notice, Some("Your version is kept as a copy."));
                 assert_eq!(app.state.notice_detail(), kept[0].to_str());
@@ -394,7 +397,7 @@ fn a_place_chosen_during_a_write_is_not_asked_for_again() {
     let (proceed, permission) = std::sync::mpsc::channel();
     let gated = super::close::GatedWriter {
         started,
-        proceed: permission,
+        proceed: permission.into(),
     };
     proceed.send(()).unwrap();
     let mut app = saved_and_edited(&path, Box::new(gated));

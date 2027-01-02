@@ -23,11 +23,11 @@ impl SlowFile {
         Self { path, inside }
     }
 
-    /// Ждёт, пока файл начнут читать, и делает `meanwhile`. Потом даёт его дочитать. Дальше на этом месте обычный файл.
+    /// Ждёт, пока файл начнут читать, и делает `meanwhile`. Потом даёт его дочитать. Для остальных на этом месте уже обычный файл.
     pub fn while_it_is_read(&self, meanwhile: impl FnOnce()) {
         let mut pipe = self.hold();
-        meanwhile();
         self.becomes_usual();
+        meanwhile();
         pipe.write_all(&self.inside).unwrap();
     }
 

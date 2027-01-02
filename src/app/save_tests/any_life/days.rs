@@ -111,6 +111,10 @@ impl Life {
     fn looks_beside(&self, places: &SafePlaces) {
         let keeps = UnsavedWorkSettings::default().keeps_discarded();
         let files = FILES.map(|name| self.folder.file(name));
-        places.clone().keeping_discarded(keeps).untold_now(&files);
+        let files = match self.remembers_recent {
+            true => &files[..],
+            false => &[],
+        };
+        places.clone().keeping_discarded(keeps).untold_now(files);
     }
 }

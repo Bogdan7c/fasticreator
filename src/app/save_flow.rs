@@ -17,16 +17,19 @@ use crate::{
     project_file::{FileTrouble, LostFile, ProjectWriter},
     saving::{Autosaving, SafetyCopies},
     session::project::{
-        Choice, Destination, FileChoice, NextSave, NotBegun, Opening, PendingIntent, Person,
-        ProjectDesk, ProjectHome, Replacement, SaveEvent, Saving, UnsavedChoice, Urgency, Wanted,
-        Where,
+        Choice, Destination, FileChoice, Leaving, Left, NextSave, NotBegun, Opening, PendingIntent,
+        Person, ProjectDesk, ProjectHome, Replacement, SaveEvent, Saving, UnsavedChoice, Urgency,
+        Wanted, Where,
     },
 };
 use kernel::{Host, View};
 use lost::LostFiles;
 use media_engine::playback::Wake;
 use protocol::Refusal;
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 pub struct SaveFlow {
     desk: ProjectDesk,
@@ -114,7 +117,7 @@ impl SaveFlow {
     pub fn new(
         host: &Host,
         home: &ProjectHome,
-        writer: Box<dyn ProjectWriter>,
+        writer: Arc<dyn ProjectWriter>,
         picker: Box<dyn FilePicker>,
         wake: Wake,
     ) -> std::io::Result<Self> {
@@ -343,6 +346,11 @@ impl SaveFlow {
         self.desk.opening()
     }
 
+    #[cfg(test)]
+    pub const fn is_checking(&self) -> bool {
+        self.desk.is_checking()
+    }
+
     /// Человек передумал открывать.
     pub fn stop_opening(&mut self, events: &mut Vec<SaveEvent>) {
         self.desk.stop_opening(events);
@@ -406,6 +414,26 @@ impl SaveFlow {
     /// Закрывает окно вместе с работой, которую сберечь негде: человек об этом знает.
     pub fn close_losing_all(&mut self, controller: &WindowController) {
         self.desk.close_losing(controller.known_work());
+    }
+
+    /// Закрывает окно, а работа остаётся лежать копией.
+    pub fn close_leaving_copies(&mut self, controller: &WindowController) {
+        self.desk.close_leaving_copies(controller.known_work());
+    }
+
+    /// Что стало с работой, с которой окно закрывают.
+    pub fn left(&self) -> Left {
+        self.desk.left()
+    }
+
+    /// Проект вот-вот сменят: об отложенной копии скажут, когда её сверят после этого.
+    pub fn is_about_to_leave(&mut self, leaving: &mut Leaving) {
+        self.desk.is_about_to_leave(leaving);
+    }
+
+    /// Проект не сменили.
+    pub fn has_not_left(&mut self) {
+        self.desk.has_not_left();
     }
 
     /// Появилась ли работа, о которой человек не знал, когда соглашался расстаться с проектом.

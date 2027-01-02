@@ -7,6 +7,9 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+/// Передумывать некому.
+const ALWAYS: &dyn Fn() -> io::Result<()> = &|| Ok(());
+
 fn names(folder: &Path) -> Vec<String> {
     let mut names: Vec<String> = fs::read_dir(folder)
         .unwrap()
@@ -17,7 +20,7 @@ fn names(folder: &Path) -> Vec<String> {
 }
 
 fn fill(path: &Path) -> io::Result<()> {
-    claim_and_fill(path, || write_draft(path, b"ours", None)).map(|_| ())
+    claim_and_fill(path, || write_draft(path, b"ours", None), ALWAYS).map(|_| ())
 }
 
 #[test]
@@ -47,19 +50,23 @@ fn a_file_that_appeared_before_the_move_is_not_replaced() {
         let folder = TempDir::new("claim-late");
         let path = folder.file("film.srt");
         let other = folder.file("other");
-        let refused = claim_and_fill(&path, || {
-            let draft = write_draft(&path, b"ours", None)?;
-            // Чужой файл кладут переездом: пустой тоже чужой, это другой файл. Время ему задано явно: на грубых часах он
-            // был бы ровесником пустышки.
-            fs::write(&other, foreign)?;
-            let long_ago = SystemTime::UNIX_EPOCH + Duration::from_secs(1000);
-            fs::File::options()
-                .write(true)
-                .open(&other)?
-                .set_modified(long_ago)?;
-            fs::rename(&other, &path)?;
-            Ok(draft)
-        });
+        let refused = claim_and_fill(
+            &path,
+            || {
+                let draft = write_draft(&path, b"ours", None)?;
+                // Чужой файл кладут переездом: пустой тоже чужой, это другой файл. Время ему задано явно: на грубых часах он
+                // был бы ровесником пустышки.
+                fs::write(&other, foreign)?;
+                let long_ago = SystemTime::UNIX_EPOCH + Duration::from_secs(1000);
+                fs::File::options()
+                    .write(true)
+                    .open(&other)?
+                    .set_modified(long_ago)?;
+                fs::rename(&other, &path)?;
+                Ok(draft)
+            },
+            ALWAYS,
+        );
         assert_eq!(refused.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(fs::read_to_string(&path).unwrap(), foreign);
         assert_eq!(names(folder.path()), ["film.srt"]);
@@ -74,7 +81,7 @@ fn a_file_nobody_can_tell_is_not_removed() {
     let path = folder.file("film.srt");
     fs::write(&path, "чужое").unwrap();
     let unknown = Err(io::ErrorKind::TimedOut.into());
-    let refused = fill_the_claim(&path, unknown, || panic!("писать уже незачем"));
+    let refused = fill_the_claim(&path, unknown, || panic!("писать уже незачем"), ALWAYS);
     assert_eq!(refused.unwrap_err().kind(), io::ErrorKind::TimedOut);
     assert_eq!(fs::read_to_string(&path).unwrap(), "чужое");
 }
@@ -83,7 +90,7 @@ fn a_file_nobody_can_tell_is_not_removed() {
 fn a_failed_write_leaves_no_empty_file() {
     let folder = TempDir::new("claim-failed");
     let path = folder.file("film.srt");
-    let refused = claim_and_fill(&path, || Err(io::ErrorKind::StorageFull.into()));
+    let refused = claim_and_fill(&path, || Err(io::ErrorKind::StorageFull.into()), ALWAYS);
     assert_eq!(refused.unwrap_err().kind(), io::ErrorKind::StorageFull);
     assert_eq!(names(folder.path()), Vec::<String>::new());
 }
@@ -94,7 +101,7 @@ fn a_place_that_cannot_be_read_is_not_free() {
     let folder = TempDir::new("claim-unread");
     let file = folder.file("not-a-folder");
     fs::write(&file, "x").unwrap();
-    let refused = claim_and_fill(&file.join("film.srt"), || panic!("писать некуда"));
+    let refused = claim_and_fill(&file.join("film.srt"), || panic!("писать некуда"), ALWAYS);
     assert_ne!(refused.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
     assert_eq!(fs::read_to_string(&file).unwrap(), "x");
 }

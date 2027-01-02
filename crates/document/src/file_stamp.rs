@@ -52,7 +52,7 @@ impl FileStamp {
 
     /// Приметы того, что лежит там сейчас. `None` — файла нет или диск о нём не говорит.
     pub fn at(path: &Path) -> Option<Self> {
-        fs::metadata(path).ok().as_ref().map(Self::of)
+        crate::disk::metadata(path).ok().as_ref().map(Self::of)
     }
 }
 

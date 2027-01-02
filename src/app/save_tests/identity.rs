@@ -97,6 +97,7 @@ fn new_and_older_projects_get_an_identity() {
     assert_ne!(opened, first);
     assert_eq!(app.controller.save_state(), SaveState::Saved);
     app.apply_file_choice(FileMenuChoice::New);
+    wait_for_save(&mut app);
     let new = app.controller.identity().unwrap();
     assert!(new != opened && new != first);
 }

@@ -71,6 +71,13 @@ impl Bench {
         Self::around(Window::new())
     }
 
+    /// Ждёт вопроса о закрытии. Спрашивают, когда диск ответил, что лежит в файле проекта.
+    fn waits_for_the_question(&mut self) {
+        self.window.wait_until("вопроса о правке", |window| {
+            window.app().save.question() == Some(PendingIntent::CloseWindow)
+        });
+    }
+
     /// Дверь открывается в уже готовом окне.
     pub(super) fn around(window: Window) -> Self {
         let mut bench = Self {
@@ -412,9 +419,8 @@ fn closing_the_window_never_loses_a_late_edit_from_outside() {
     let refused = mark(&helper, "1s").unwrap_err();
     assert_eq!(refused.reason(), Some(reasons::WINDOW_BUSY));
     mark_by_hand(app, 1.0);
-    bench.window.harness.step();
+    bench.waits_for_the_question();
     let app = bench.window.app();
-    assert_eq!(app.save.question(), Some(PendingIntent::CloseWindow));
     assert_eq!(app.close, CloseState::Open);
     // Передумал закрывать — дверь снова открыта, и программа вернулась на своё место сама.
     answer(app, UnsavedChoice::Cancel);
@@ -457,9 +463,8 @@ fn the_card_of_the_window_serves_programs_until_it_is_really_closed() {
 
     bench.window.app().request_close();
     mark_by_hand(bench.window.app(), 1.0);
-    bench.window.harness.step();
+    bench.waits_for_the_question();
     let app = bench.window.app();
-    assert_eq!(app.save.question(), Some(PendingIntent::CloseWindow));
     answer(app, UnsavedChoice::Cancel);
     bench.window.settle();
     assert_eq!(frame().unwrap().width, 64);
@@ -581,9 +586,12 @@ fn a_closing_window_refuses_frames_before_it_waits_for_programs() {
     });
     app.request_close();
     let began = Instant::now();
-    bench.window.harness.step();
+    // Сперва заглянут в файл проекта, лежит ли работа в нём, а потом закроют.
+    while bench.window.app().close != CloseState::Complete {
+        assert!(began.elapsed() < PATIENCE, "окно не закрывается");
+        bench.window.harness.step();
+    }
     let took = began.elapsed();
-    assert_eq!(bench.window.app().close, CloseState::Complete);
     // Дверь ждала бы застрявшего пять секунд; отпускает его только отказ в кадре.
     assert!(
         took < Duration::from_secs(4),

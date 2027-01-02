@@ -17,6 +17,7 @@ mod blank;
 mod branding;
 mod compounds;
 mod formats;
+mod given_up;
 mod knobs;
 mod leads;
 mod looks;

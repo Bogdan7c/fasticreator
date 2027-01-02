@@ -311,7 +311,7 @@ fn an_absent_font_does_not_hide_absent_files() {
             }],
             seen: None,
             marks: Default::default(),
-            is_older_than_its_file: false,
+            beside_its_file: crate::session::project::BesideItsFile::Newest,
             untied: vec![clip],
             physics_left_at: Vec::new(),
         }),

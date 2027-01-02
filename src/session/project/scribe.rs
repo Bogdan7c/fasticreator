@@ -9,21 +9,23 @@
 //! беречь.
 mod fall;
 mod next;
+mod patience;
 mod unfinished;
 
 pub use next::NotNext;
+pub use patience::{SilentDisk, ThenWhat};
 
 use fall::Deed;
-use next::Waiting;
+use patience::{Leaves, Watch};
 use unfinished::Unfinished;
 
 use super::{
-    PLACE_ANSWERS_WITHIN,
     aside::{NotSafe, PutAside},
+    checking::StillThere,
     copies::{NotKept, Work},
     home::{ProjectHome, Reached, whole},
     in_time::{LOOKS_EVERY, within},
-    in_turn::{NextSave, OWN_WRITE_ENDS_WITHIN},
+    in_turn::NextSave,
     names::Spot,
     saving::{Saving, StoreError},
 };
@@ -68,8 +70,10 @@ pub enum Told {
     AllInFile(PathBuf),
     /// Просьба дождалась своей очереди, а запись не началась.
     NotNext(NotNext),
-    /// Прежняя запись держит просьбу дольше, чем положено. Отпустит её диск — запись начнётся.
-    StillWriting,
+    /// Посмотрели, лежит ли работа в своём файле.
+    FileChecked(StillThere),
+    /// Диск под файлом молчит дольше положенного. Работа тем временем сбережена, и сказано где.
+    DiskIsSilent(SilentDisk),
     /// Писаря застали занятым, и дело, которое его занимало, кончилось: пора спросить снова. Остальные слова о деле приходят раньше, чем он освободится, и разбуженный
     /// ими застал бы его занятым.
     IsFree,
@@ -94,6 +98,10 @@ enum Job {
     SaveNext(Box<NextSave>),
     /// Человек спрашивает, что с файлом.
     LookAgain,
+    /// Прежде чем сказать «сохранять нечего» или расстаться с проектом, смотрят, лежит ли работа в файле.
+    CheckFile,
+    /// То же, а нет её там — сразу и записывают: человек об этом просил, и кадра для этого не ждут.
+    CheckThenSave(Box<NextSave>),
     /// Человек расстаётся со своей работой, но просит её не терять.
     PutAside,
     /// Человек включил автосохранение, выключил или поменял срок.
@@ -114,7 +122,7 @@ pub struct Scribe {
     jobs: Option<Sender<Job>>,
     thread: Option<JoinHandle<()>>,
     unfinished: Arc<Unfinished>,
-    waiting: Waiting,
+    leaves: Leaves,
 }
 
 impl Scribe {
@@ -122,24 +130,24 @@ impl Scribe {
     pub fn start(
         host: Host,
         home: ProjectHome,
-        writer: Box<dyn ProjectWriter>,
+        writer: Arc<dyn ProjectWriter>,
         tell: impl FnMut(Told) + Send + 'static,
     ) -> std::io::Result<Self> {
         let (jobs, asked) = channel();
-        let (unfinished, waiting) = (Arc::<Unfinished>::default(), Waiting::default());
+        let (unfinished, leaves) = (Arc::<Unfinished>::default(), Leaves::default());
         let desk = Desk {
             unfinished: unfinished.clone(),
             hand: Hand {
                 host: host.clone(),
                 home: home.clone(),
-                writer: Arc::new(Mutex::new(writer)),
+                writer,
             },
             host,
             home: home.clone(),
             tell: Box::new(tell),
             told: None,
             deed: None,
-            waiting: waiting.clone(),
+            leaves: leaves.clone(),
             refused_the_person_at: None,
             safety: Safety::default(),
         };
@@ -151,7 +159,7 @@ impl Scribe {
             jobs: Some(jobs),
             thread: Some(thread),
             unfinished,
-            waiting,
+            leaves,
         })
     }
 
@@ -164,7 +172,6 @@ impl Scribe {
     /// Отдаёт просьбу, которая ждёт конца нынешней записи. Дальше окно ей не нужно.
     pub fn save_next(&self, next: NextSave) {
         self.unfinished.begins();
-        self.waiting.begins();
         self.send(Job::SaveNext(Box::new(next)));
     }
 
@@ -174,10 +181,29 @@ impl Scribe {
         self.send(Job::LookAgain);
     }
 
+    /// Смотрит, лежит ли работа в своём файле на самом деле, и рассказывает ([`Told::FileChecked`]).
+    pub fn check_file(&self) {
+        self.unfinished.begins();
+        self.send(Job::CheckFile);
+    }
+
+    /// То же, а работы там нет — записывает её. Кадра для этого не нужно: окно могли и свернуть.
+    pub fn check_then_save(&self, save: NextSave) {
+        self.unfinished.begins();
+        self.send(Job::CheckThenSave(Box::new(save)));
+    }
+
     /// Кладёт нынешнюю работу копией в сторону и рассказывает, где она.
     pub fn put_aside(&self) {
         self.unfinished.begins();
         self.send(Job::PutAside);
+    }
+
+    /// Нынешнюю запись ждут, чтобы расстаться с проектом. Замолчит диск — держать человека она не вправе.
+    pub fn is_waited_for(&self) {
+        if self.is_busy() {
+            self.leaves.begins();
+        }
     }
 
     /// Осталось ли что-нибудь, о чём ещё не рассказали. Ядро узнаёт о конце записи мгновением раньше. Ответил «да» — потом скажет [`Told::IsFree`].
@@ -238,11 +264,13 @@ impl Drop for Scribe {
     /// Начатое дописывают: файл не должен меняться после того, как окна уже нет. Но завис диск — ждут не дольше срока: работа, с которой ушли, к этому мигу сбережена или
     /// отпущена, а программа обязана закончиться.
     fn drop(&mut self) {
+        // С этого мига записи, которой диск не отвечает, не ждёт никто.
+        self.leaves.begins();
         self.jobs.take();
         let Some(thread) = self.thread.take() else {
             return;
         };
-        let until = Instant::now() + OWN_WRITE_ENDS_WITHIN;
+        let until = Instant::now() + self.home.writes_end_within();
         while !thread.is_finished() {
             if Instant::now() >= until {
                 say(format_args!(
@@ -263,15 +291,8 @@ impl Drop for Scribe {
 struct Hand {
     host: Host,
     home: ProjectHome,
-    writer: Arc<Mutex<Box<dyn ProjectWriter>>>,
-}
-
-impl Hand {
-    fn carry_out(&self, saving: &Saving) -> Result<(), StoreError> {
-        // Писарь отдаёт руке по одному делу, и ждать здесь некого.
-        let writer = whole(&self.writer);
-        saving.carry_out(&self.host, &**writer)
-    }
+    /// Пишут им и двое сразу: прежняя запись бывает и зависшей.
+    writer: Arc<dyn ProjectWriter>,
 }
 
 /// То, что лежит у писаря на столе.
@@ -285,7 +306,7 @@ struct Desk {
     told: Option<(ProjectTurn, FileTrouble)>,
     /// За что он взялся и ещё не рассказал, чем это кончилось.
     deed: Option<Deed>,
-    waiting: Waiting,
+    leaves: Leaves,
     /// Когда сорвалась запись, о которой просил человек. `None` — последняя не сорвалась или просил не он.
     refused_the_person_at: Option<Instant>,
     safety: Safety,
@@ -338,6 +359,22 @@ impl Desk {
                     self.deed = Some(Deed::Look);
                     if let Some((spot, trouble)) = self.look_again() {
                         (self.tell)(Told::Stuck(spot, trouble, SaveReason::User));
+                    }
+                    self.has_told();
+                }
+                Ok(Job::CheckFile) => {
+                    self.deed = Some(Deed::CheckFile);
+                    let there = self.check_file();
+                    (self.tell)(Told::FileChecked(there));
+                    self.has_told();
+                }
+                Ok(Job::CheckThenSave(save)) => {
+                    self.deed = Some(Deed::CheckThenSave);
+                    let there = self.check_file();
+                    (self.tell)(Told::FileChecked(there));
+                    if there == StillThere::No {
+                        self.deed = Some(Deed::SaveNext);
+                        self.save_next(*save);
                     }
                     self.has_told();
                 }
@@ -415,7 +452,7 @@ impl Desk {
             // Работа вернулась к той, что лежит в файле: копия того, от чего отказались, ни к чему.
             if self.safety.kept.take().is_some() {
                 let home = self.home.clone();
-                within(&|| PLACE_ANSWERS_WITHIN, move || {
+                within(&|| self.home.places_answer_within(), move || {
                     home.is_safe_in_file(reached);
                 });
             }
@@ -425,7 +462,9 @@ impl Desk {
             return;
         }
         let work = Arc::new(Work::of(&self.host, &self.home));
-        let kept = self.home.keep_safe(&work, &|| PLACE_ANSWERS_WITHIN);
+        let kept = self
+            .home
+            .keep_safe(&work, &|| self.home.places_answer_within());
         let was_homeless = self.home.becomes_homeless(work.turn, kept.is_err());
         match kept {
             Ok(_) => {
@@ -439,11 +478,13 @@ impl Desk {
         }
     }
 
-    /// Отдаёт дело руке и ждёт её. Ждать приходится сколько угодно, и страховочные копии тем временем ложатся: места у них другие.
+    /// Отдаёт дело руке и ждёт её, пока `patience` не скажет, что ждать больше незачем: тогда ответа нет, а рука остаётся со своим диском одна, и следующее дело возьмёт другая. Страховочные копии
+    /// тем временем ложатся: места у них другие.
     fn by_hand<Done: Send + 'static>(
         &mut self,
         act: impl FnOnce(&Hand) -> Done + Send + 'static,
-    ) -> Done {
+        mut is_enough: impl FnMut(&mut Self) -> bool,
+    ) -> Option<Done> {
         let (tell, told) = channel();
         let (hand, act) = (self.hand.clone(), Arc::new(Mutex::new(Some(act))));
         let working = std::thread::Builder::new()
@@ -452,7 +493,7 @@ impl Desk {
                 let (hand, act) = (hand.clone(), act.clone());
                 move || {
                     if let Some(act) = whole(&act).take() {
-                        // Ждут всегда: уходя, писарь дожидается и руки.
+                        // Ответа могли уже и не дождаться.
                         let _ = tell.send(act(&hand));
                     }
                 }
@@ -464,7 +505,7 @@ impl Desk {
                 say(format_args!("The project is saved without help: {error}"));
                 let act = whole(&act).take();
                 return match act {
-                    Some(act) => act(&hand),
+                    Some(act) => Some(act(&hand)),
                     None => unreachable!("поток не начался, и дела никто не брал"),
                 };
             }
@@ -472,14 +513,14 @@ impl Desk {
         let began = Instant::now();
         loop {
             match told.recv_timeout(LOOKS_UP_EVERY) {
-                Ok(done) => return done,
+                Ok(done) => return Some(done),
                 Err(RecvTimeoutError::Timeout) => {
                     // Исправный диск отвечает раньше, и копия записанного уже не нужна.
                     if began.elapsed() >= AUTOSAVE_GOES_FIRST {
                         self.keep_safe_in_time();
                     }
-                    if self.waiting.is_too_long() {
-                        (self.tell)(Told::StillWriting);
+                    if is_enough(self) {
+                        return None;
                     }
                 }
                 // Рука упала. Чем это кончилось для дела, которое ей дали, скажет тот же, кто отвечает за упавшего писаря.
@@ -491,19 +532,43 @@ impl Desk {
         }
     }
 
+    /// Смотрит, не прошла ли беда с файлом. Диск не ответил вовремя — известно то же, что и раньше.
     fn look_again(&mut self) -> Option<(Spot, FileTrouble)> {
-        self.by_hand(|hand| hand.home.look_again(&hand.host))
+        let until = Instant::now() + self.home.writes_end_within();
+        let seen = self.by_hand(
+            |hand| hand.home.look_again(&hand.host),
+            |_| Instant::now() >= until,
+        );
+        seen.unwrap_or_else(|| self.home.known_trouble())
+    }
+
+    /// Лежит ли работа в файле. Диск не ответил вовремя — не лежит: не узнать — это не «да».
+    fn check_file(&mut self) -> StillThere {
+        let (about, until) = (
+            self.home.turn(),
+            Instant::now() + self.home.writes_end_within(),
+        );
+        let seen = self.by_hand(
+            move |hand| hand.home.looks_into_its_file(&hand.host, about),
+            |_| Instant::now() >= until,
+        );
+        seen.unwrap_or_else(|| self.home.has_left_its_file(&self.host, about))
     }
 
     /// Пишет файл и говорит, лёг ли он.
     fn write(&mut self, saving: Saving, reason: SaveReason) -> bool {
         let saving = Arc::new(saving);
         self.deed = Some(Deed::Write(saving.clone(), reason));
-        let stored = self.by_hand({
-            let saving = saving.clone();
-            move |hand| hand.carry_out(&saving)
-        });
-        self.tell_the_end(&saving, reason, stored)
+        let mut watch = Watch::over(&saving, reason);
+        let stored = self.by_hand(
+            {
+                let saving = saving.clone();
+                move |hand| saving.carry_out(&hand.host, &*hand.writer)
+            },
+            |desk| desk.is_given_up(&mut watch),
+        );
+        self.leaves.is_over();
+        self.tell_the_end(&saving, reason, stored.unwrap_or(Err(StoreError::Silent)))
     }
 
     /// Говорит, чем кончилась запись. Легла ли она.

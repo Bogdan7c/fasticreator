@@ -24,9 +24,13 @@ pub fn in_time_or<Done: Send + 'static>(
 ) -> Option<Done> {
     // Отдают из рук в руки. В очереди на одно место сделанное могло бы остаться навсегда: тот, кто ждал, уже ушёл, а тот, кто делал, об этом не узнал.
     let (tell, told) = sync_channel(0);
+    #[cfg(test)]
+    let errand = document::disk::watched::errand();
     let working = std::thread::Builder::new()
         .name("disk-in-time".to_owned())
         .spawn(move || {
+            #[cfg(test)]
+            document::disk::watched::belongs_to(errand);
             if let Err(SendError(done)) = tell.send(work()) {
                 late(done);
             }

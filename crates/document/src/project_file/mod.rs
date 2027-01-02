@@ -82,18 +82,25 @@ mod view;
 mod write;
 
 // Отдаём наружу исполнителя записи и сохранение документа.
-pub use atomic::{AtomicProjectWriter, Over, ProjectWriter, SavedFile, save_document, save_over};
+pub use atomic::{
+    AtomicProjectWriter, Grounds, Over, ProjectWriter, SavedFile, WhileWanted, save_document,
+    save_over,
+};
 pub use blank::{Blanked, Seed, blank};
 pub use counter::{CounterError, InFile, raise_counter};
 /// Язык правок сверяет с файлом эффекты, которых программа не знает.
 pub use effects::as_opened;
 // Отдаём наружу причины отказа при работе с файлом.
 pub use error::{LoadError, WriteError};
-pub use label::{CopyLabel, Head, PreparedCopy, Unread, file_covers};
+pub use label::{
+    CopyLabel, FileSays, Head, PreparedCopy, Unread, file_covers, file_says, reads_whole,
+};
 pub use locks::Locks;
 pub use marks::{Opening, WorkMark, WorkMarks};
-pub use own_file::{Consent, FileTrouble, NotStored, OwnFile, Removal, WriteRight, real_place};
-pub use print::FilePrint;
+pub use own_file::{
+    Consent, FileTrouble, LiesThere, NotStored, OwnFile, Removal, WriteRight, real_place,
+};
+pub use print::{FilePrint, Found as FoundFile};
 // Отдаём наружу чтение проекта с диска.
 pub use read::{LoadedProject, LostFile, load_document, unresolved_sources};
 // Отдаём наружу имя файла по умолчанию и расширение файла проекта.

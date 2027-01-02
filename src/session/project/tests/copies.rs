@@ -265,7 +265,12 @@ fn a_full_disk_costs_no_copy() {
 struct MeanwhileOnDisk(Mutex<Option<Box<dyn FnOnce() + Send>>>);
 
 impl ProjectWriter for MeanwhileOnDisk {
-    fn write(&self, path: &Path, bytes: &[u8], over: Over) -> Result<SystemTime, WriteError> {
+    fn write(
+        &self,
+        path: &Path,
+        bytes: &[u8],
+        over: Grounds<'_>,
+    ) -> Result<SystemTime, WriteError> {
         if let Some(act) = self.0.lock().unwrap().take() {
             act();
         }

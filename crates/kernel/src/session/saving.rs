@@ -337,6 +337,18 @@ impl Host {
         is_own
     }
 
+    /// Программа увидела на диске, что в файле проекта его работы больше нет: лежит там чужое или нет самого файла. С этого мига проект не сохранён, и спросят о нём везде, где спросили бы о
+    /// несохранённой правке. Ответ — было ли это новостью.
+    pub fn work_left_its_file(&self) -> bool {
+        self.inside(|inside| inside.branches.main_mut().editor.work_left_its_file())
+    }
+
+    /// Чужую запись отменили: в файле снова лежит то, что проект в нём оставил.
+    pub fn work_is_back_in_its_file(&self) {
+        self.inside(|inside| inside.branches.main_mut().editor.work_is_back_in_its_file());
+        self.session().tidy();
+    }
+
     pub fn fail_save(&self, ticket: SaveTicket) -> bool {
         let is_own = self.inside(|inside| inside.refuse_writing(ticket));
         self.session().tidy();

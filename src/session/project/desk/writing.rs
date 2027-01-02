@@ -3,12 +3,18 @@
 //! Счёт выданных номеров дописывают молча и отдельно от документа. Объект завели и отменили — содержимое прежнее, сохранять человеку
 //! нечего, а номер другой клиент уже видел: после открытия файла он не должен достаться новому объекту. Человек этой записи не
 //! просил, поэтому о ней не говорят, отказ её не повторяют, а файл, который успела поменять другая программа, не трогают.
-use super::{PendingIntent, Person, ProjectDesk, SaveEvent, parting::Waiting};
+use super::{
+    PendingIntent, Person, ProjectDesk, SaveEvent,
+    checking::Checking,
+    parting::{Consents, Waiting},
+};
 use crate::{
     editor::{AutosaveScope, SaveState},
     project_file::NotStored,
     saving::SaveReason,
-    session::project::{ChosenFile, Destination, Ended, NotBegun, NotNext, StoreError, Where},
+    session::project::{
+        ChosenFile, Destination, Ended, NotBegun, NotNext, SilentDisk, StoreError, ThenWhat, Where,
+    },
 };
 use kernel::NoEdits;
 use std::path::PathBuf;
@@ -68,6 +74,7 @@ impl ProjectDesk {
             return;
         }
         self.to_take = None;
+        self.give_up_checking();
         events.push(SaveEvent::SavingStopped);
         self.return_to_question();
     }
@@ -83,11 +90,9 @@ impl ProjectDesk {
             return;
         }
         if person.save_state() == SaveState::Saved && !self.home.has_unkept_view() {
-            // Человеку записывать нечего, а счёт номеров в файле мог и отстать.
-            if self.has_file() && person.view().has_unkept_numbers {
-                self.start_write(person, events, Purpose::Counter);
-            }
-            events.push(SaveEvent::NothingToSave);
+            // Записывать нечего, если она и правда там лежит.
+            self.checking = Some(Checking::ToSave);
+            self.scribe.check_then_save(person.save_next(Where::Home));
             return;
         }
         if self.has_file() {
@@ -125,10 +130,12 @@ impl ProjectDesk {
     ) {
         let is_behind = self.has_file() && person.view().has_unkept_numbers;
         let is_counting = person.view().is_counting;
-        if is_counting || is_behind && self.start_write(person, events, Purpose::Counter) {
+        // Диск, который уже не ответил, ради одного счёта второй раз не ждут.
+        let may_count = is_behind && !self.is_disk_silent;
+        if is_counting || may_count && self.start_write(person, events, Purpose::Counter) {
             self.after_write = Some(Waiting::judging(intent));
         } else {
-            self.carry_out(intent, person, events);
+            self.carry_out((intent, Consents::NothingToLose), person, events);
         }
     }
 
@@ -152,6 +159,21 @@ impl ProjectDesk {
             return false;
         };
         self.start_or_wait(chosen.destination(), person, purpose)
+    }
+
+    /// Диск под файлом молчит. Окно хотели закрыть — держать его он больше не вправе, и решает человек. Остальным просьбам возвращают вопрос.
+    pub(super) fn is_silent(&mut self, silent: SilentDisk, events: &mut Vec<SaveEvent>) {
+        let SilentDisk { spot, kept, then } = silent;
+        let path = spot.path().to_owned();
+        let closes = |waiting: &mut Waiting| waiting.intent == PendingIntent::CloseWindow;
+        if then == ThenWhat::LetsGo && self.after_write.take_if(closes).is_some() {
+            events.push(SaveEvent::DiskHoldsTheWindow { path, kept });
+            return;
+        }
+        events.push(SaveEvent::DiskIsSilent { path, kept });
+        if then == ThenWhat::LetsGo {
+            self.return_to_question();
+        }
     }
 
     /// Отдаёт просьбу писарю: он возьмётся за неё, как только кончится нынешняя запись, и кадра для этого не ждёт.
@@ -256,12 +278,18 @@ impl ProjectDesk {
             // О счёте номеров человек не просил и не слышит. А проект за это время могли сменить: его файл — уже не наш.
             Ok(()) if is_counter || has_moved => return,
             Ok(()) => {
+                self.is_disk_silent = false;
                 self.location = Some(path.clone());
                 events.push(SaveEvent::Saved { path, reason });
                 return;
             }
             // Проекта, который писали, больше нет.
             Err(StoreError::Superseded) => return,
+            // Об этом человек уже слышал, когда от записи отступались.
+            Err(StoreError::Silent) => {
+                self.is_disk_silent = true;
+                return;
+            }
             Err(StoreError::NotStored(why)) => why,
         };
         if is_counter {
