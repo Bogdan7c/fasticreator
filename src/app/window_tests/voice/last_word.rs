@@ -322,10 +322,6 @@ fn what_a_program_heard_without_a_frame_is_never_cancelled() {
             );
         }
         studio.steps_until(VoiceRecordingStage::Idle);
-        // Ненужный файл убирает сама запись, в стороне от кадра.
-        studio.desk.until("запись всё ещё уходит", |desk| {
-            desk.app().leaving_voices.is_empty()
-        });
         let last = studio.last();
         let is_as_promised = match &last {
             Some(VoiceRecordingEnd::Placed { interrupted, .. }) => {
@@ -348,8 +344,13 @@ fn what_a_program_heard_without_a_frame_is_never_cancelled() {
                 .is_empty(),
             "{note}"
         );
-        let files = std::fs::read_dir(folders.usual).unwrap().count();
-        assert_eq!(files, usize::from(is_spoken), "{note}");
+        // Ненужный файл убирает сама запись, в стороне от кадра.
+        let files = || std::fs::read_dir(&folders.usual).unwrap().count();
+        let until = Instant::now() + PATIENCE;
+        while files() != usize::from(is_spoken) {
+            assert!(Instant::now() < until, "{note}: файлов {}", files());
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 }
 

@@ -209,7 +209,7 @@ impl EditorApp {
         };
         match last_word {
             LastWord::Take(take) => self.place_voice_take(&take, voice),
-            LastWord::Failed(error) => self.report_voice_failure(&error, &voice),
+            LastWord::Failed(error) => self.report_voice_failure(&error, voice),
             LastWord::StillSaving => {
                 // Отпускают, а не ждут: зависший диск держал бы и окно. Микрофон уже закрывают, а дубль встанет на место, когда допишется.
                 self.leaving_voices.push(voice);
@@ -353,7 +353,7 @@ impl EditorApp {
             }
             Some(VoiceStep::Failed(error)) => {
                 if let Some(voice) = self.end_voice_recording() {
-                    self.report_voice_failure(&error, &voice);
+                    self.report_voice_failure(&error, voice);
                 }
             }
         }

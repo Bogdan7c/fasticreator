@@ -584,6 +584,8 @@ fn record<Source>(
 }
 
 /// Ждёт микрофона, но не дольше срока: зависшее внутри системы открытие прервать некому. Не дождались — устройство уже не заиграет, даже если ответит.
+///
+/// Бывает, что система открыла его, а на просьбе слушать повисла. Записи и тогда не будет, но знак горит, пока она не ответит: слушает ли устройство, не знает никто.
 fn wait_for_device(
     shared: &Shared,
     opened: &mpsc::Receiver<Result<Opened>>,
@@ -608,8 +610,12 @@ fn wait_for_device(
             .err()
             .unwrap_or(EngineError::MicrophoneSilent));
     }
-    // Оно успело открыться в последний миг и уже слушает: сказать «закрыто» нельзя.
-    opened.recv().unwrap_or_else(fell)
+    // Оно успело открыться в последний миг: сказать «закрыто» уже нельзя, и остаётся дослушать систему.
+    match opened.recv_timeout(within) {
+        Ok(answer) => answer,
+        Err(RecvTimeoutError::Disconnected) => Err(cancelled()),
+        Err(RecvTimeoutError::Timeout) => Err(EngineError::MicrophoneSilent),
+    }
 }
 
 /// Рабочий файл в первой же папке, где его дают завести.

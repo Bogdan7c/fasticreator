@@ -88,21 +88,26 @@ pub(super) fn listen<Source>(
     };
     let limit = stock_for.as_secs_f64() * f64::from(sample_rate);
     let stock = Arc::new(Stock::new(limit as usize));
-    let _ = shared.sample_rate.set(sample_rate);
-    let _ = shared.stock.set(stock.clone());
     let closing = Closing(&stock, gauge);
     let told = ready.send(Ok(Opened {
         sample_rate,
         stock: stock.clone(),
     }));
+    if told.is_err() {
+        // Поток записи не дождался и ушёл: слушать не для кого, и сказанным это не считают. Знак гаснет после устройства.
+        drop(source);
+        drop(light);
+        return;
+    }
+    let _ = shared.sample_rate.set(sample_rate);
+    let _ = shared.stock.set(stock.clone());
     let mut intake = Intake {
         heard,
         taken: 0,
         gap: None,
         bars: Bars::new(sample_rate),
     };
-    // Поток записи не дождался и ушёл: слушать не для кого.
-    while told.is_ok() && gauge.failure().is_none() && !shared.must_close() {
+    while gauge.failure().is_none() && !shared.must_close() {
         std::thread::sleep(DRAIN_INTERVAL);
         intake.take(&stock, shared);
     }

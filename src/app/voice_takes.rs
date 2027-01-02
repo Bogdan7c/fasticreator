@@ -124,11 +124,9 @@ impl EditorApp {
         for voice in std::mem::take(&mut self.leaving_voices) {
             match voice.phase() {
                 // Пустой дубль отменённой записи уберёт она сама.
-                _ if voice.is_cancelled() && !voice.has_speech() => {
-                    self.leaving_voices.push(voice);
-                }
+                _ if voice.is_kept_for_its_light() => self.leaving_voices.push(voice),
                 RecordingPhase::Finished(take) => self.place_voice_take(&take, voice),
-                RecordingPhase::Failed(error) => self.report_voice_failure(&error, &voice),
+                RecordingPhase::Failed(error) => self.report_voice_failure(&error, voice),
                 RecordingPhase::Opening | RecordingPhase::Recording => {
                     self.leaving_voices.push(voice);
                 }
@@ -137,7 +135,7 @@ impl EditorApp {
     }
 
     /// Дубля нет. Если что-то успели сказать, человек узнаёт, сколько пропало и где лежит остальное.
-    pub(super) fn report_voice_failure(&mut self, error: &EngineError, voice: &VoiceRecording) {
+    pub(super) fn report_voice_failure(&mut self, error: &EngineError, mut voice: VoiceRecording) {
         eprintln!("Запись голоса: {error}");
         self.voice_lost = voice.lost();
         self.voice_end = Some(VoiceRecordingEnd::Failed {
@@ -161,6 +159,11 @@ impl EditorApp {
         said.push_str(&notices::voice_lost(voice.lost()));
         self.state.notify(said);
         self.offer_what_is_left(&left);
+        if voice.is_microphone_open() {
+            // Записи нет, а система устройства ещё не отпустила.
+            voice.is_told_about();
+            self.leaving_voices.push(voice);
+        }
     }
 
     pub(super) fn place_voice_take(&mut self, take: &Take, voice: VoiceRecording) {

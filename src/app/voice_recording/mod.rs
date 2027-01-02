@@ -169,6 +169,8 @@ pub(super) struct VoiceRecording {
     is_cancelled: bool,
     /// Дописанного файла больше не ждут: так решил человек.
     is_given_up: bool,
+    /// Чем она кончилась, уже сказано. Держат её, пока устройство не отпустит микрофон: иначе знак погас бы раньше.
+    is_only_a_light: bool,
 }
 
 impl VoiceRecording {
@@ -189,6 +191,7 @@ impl VoiceRecording {
             fresh_at: 0.0,
             is_cancelled: false,
             is_given_up: false,
+            is_only_a_light: false,
         }
     }
 
@@ -266,13 +269,23 @@ impl VoiceRecording {
         self.is_given_up = true;
     }
 
-    /// Ждать от неё больше нечего: отменена, сказанного в ней нет, и устройство отпустило.
+    /// Ждать от неё больше нечего: отменена без единого сказанного слова или всё о ней сказано, и устройство отпустило.
     pub(super) fn is_gone(&self) -> bool {
         let is_going = matches!(
             self.run.phase(),
             RecordingPhase::Opening | RecordingPhase::Recording
         );
-        self.is_cancelled && !is_going && !self.run.has_speech() && !self.run.is_microphone_open()
+        self.is_kept_for_its_light() && !is_going && !self.run.is_microphone_open()
+    }
+
+    /// Дубля из неё не будет и говорить о ней нечего: держат её только ради знака микрофона.
+    pub(super) fn is_kept_for_its_light(&self) -> bool {
+        self.is_only_a_light || (self.is_cancelled && !self.run.has_speech())
+    }
+
+    /// О её конце сказали.
+    pub(super) const fn is_told_about(&mut self) {
+        self.is_only_a_light = true;
     }
 
     pub(super) fn hurries(&self, disk_answers_within: Duration) {
@@ -366,10 +379,6 @@ impl VoiceRecording {
     pub(super) fn abandon(&mut self) {
         self.is_cancelled = true;
         self.run.abandon();
-    }
-
-    pub(super) const fn is_cancelled(&self) -> bool {
-        self.is_cancelled
     }
 
     /// Файлы со сказанным, из которых дубля не вышло.

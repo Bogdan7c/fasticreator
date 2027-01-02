@@ -52,7 +52,10 @@ enum Act {
         everywhere: bool,
     },
     DiskAnswers,
-    DeviceFallsSilent,
+    /// Система не открывает устройство или виснет, уже открыв его.
+    DeviceFallsSilent {
+        half_open: bool,
+    },
     DeviceAnswers,
     /// Окно спросило о незаконченных: вернуть их или отложить. А до ответа под тем же именем могла лечь чужая.
     Restore {
@@ -78,7 +81,9 @@ fn next(dice: &mut Dice) -> Act {
             everywhere: dice.roll(3) == 0,
         },
         26..=28 => Act::DiskAnswers,
-        29 => Act::DeviceFallsSilent,
+        29 => Act::DeviceFallsSilent {
+            half_open: dice.roll(2) == 0,
+        },
         30 | 31 => Act::DeviceAnswers,
         32 | 33 => Act::Restore {
             is_swapped: dice.roll(2) == 0,
@@ -311,8 +316,12 @@ impl Room {
                 });
             }
             Act::DiskAnswers => self.talker.stand.disk.change(|own| own.hangs = false),
-            Act::DeviceFallsSilent => self.talker.stand.falls_silent(true),
-            Act::DeviceAnswers => self.talker.stand.falls_silent(false),
+            Act::DeviceFallsSilent { half_open: true } => self.talker.stand.hangs_half_open(true),
+            Act::DeviceFallsSilent { half_open: false } => self.talker.stand.falls_silent(true),
+            Act::DeviceAnswers => {
+                self.talker.stand.falls_silent(false);
+                self.talker.stand.hangs_half_open(false);
+            }
             Act::Restore { is_swapped } => self.restores(is_swapped),
             Act::Later => {
                 if self.is_asked_about_unfinished(notices::COPY_LATER) {

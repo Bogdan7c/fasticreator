@@ -147,6 +147,40 @@ fn a_file_that_came_too_late_is_not_left_behind() {
     std::fs::remove_dir_all(home).unwrap();
 }
 
+/// Система открыла микрофон, а на просьбе слушать повисла. Запись кончается в срок, но знак горит: слушает ли устройство, не знает никто. Ответила — оно тут же закрывается.
+#[test]
+fn a_device_that_hangs_half_open_keeps_its_light_but_not_the_recording() {
+    let home = scratch("device-half-open");
+    let (release, released) = mpsc::channel::<()>();
+    let open = move |maker: FeedMaker| {
+        maker.may_listen()?;
+        let _ = released.recv();
+        steady(1.0, Instant::now())(maker)
+    };
+    let rules = RecordingRules {
+        device_answers_within: SOON,
+        ..RULES
+    };
+    let place = (folders(&home), Arc::new(RealDisk) as Arc<dyn Disk>);
+    let ways = (Cutoff::never(), silent_wake());
+    let recorder = Recorder::start_with(place, rules, ways, open);
+    let silent = RecordingPhase::Failed(EngineError::MicrophoneSilent);
+    assert_eq!(wait_for(&recorder, is_over), silent);
+    assert!(
+        recorder.is_microphone_open(),
+        "знак погас раньше устройства"
+    );
+    assert!(is_empty(&home.join("usual")));
+    drop(release);
+    let until = Instant::now() + LONG;
+    while recorder.is_microphone_open() {
+        assert!(Instant::now() < until, "устройство осталось открытым");
+        sleep(Duration::from_millis(1));
+    }
+    assert!(!recorder.has_speech(), "подслушали");
+    std::fs::remove_dir_all(home).unwrap();
+}
+
 /// Система не открывает микрофон и не отказывает. Ждут до срока, причина названа, знак погас, и следующая запись идёт. Устройство ответит потом — слушать ему уже не дадут.
 #[test]
 fn a_device_that_never_answers_does_not_hold_the_next_recording() {

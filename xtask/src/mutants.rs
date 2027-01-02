@@ -320,12 +320,12 @@ const MUTANTS: &[Mutant] = &[
         },
     },
     Mutant {
-        title: "сказанное на замолчавшем диске не названо",
+        title: "сказанное на замолчавшем диске объявлено пропавшим",
         needs: Needs::App,
         changes: &[Change::Rename(
-            "crates/media-engine/src/recording/shelf.rs",
-            "own.for_each(|own| own.is_out_of_reach = true);",
-            "own.for_each(|own| own.is_out_of_reach = false);",
+            "crates/media-engine/src/recording/writer.rs",
+            "aside.push((from, from + draft.confirmed()));",
+            "aside.push((from, from));",
         )],
         caught: Caught::Test {
             package: "media-engine",

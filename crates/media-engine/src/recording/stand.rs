@@ -257,6 +257,8 @@ struct Microphone {
     said: usize,
     /// Система не открывает устройство и не отказывает.
     is_silent: bool,
+    /// Устройство она открыла, а на просьбе слушать повисла.
+    hangs_half_open: bool,
 }
 
 /// Микрофон и диск, которыми правит проверка. Копия — те же самые.
@@ -315,7 +317,11 @@ impl StandMicrophone {
         drop(silent.unwrap());
         // Так и спрашивает настоящий: уже открытый, но ещё не пущенный.
         maker.may_listen()?;
-        let mut microphone = self.microphone();
+        let hung = self
+            .microphone
+            .1
+            .wait_while(self.microphone(), |own| own.hangs_half_open);
+        let mut microphone = hung.unwrap();
         if microphone.feed.is_some() {
             return Err(EngineError::Microphone("устройство одно".to_owned()));
         }
@@ -328,6 +334,12 @@ impl StandMicrophone {
     /// Устройство перестаёт отвечать или отвечает снова.
     pub fn falls_silent(&self, is_silent: bool) {
         self.microphone().is_silent = is_silent;
+        self.microphone.1.notify_all();
+    }
+
+    /// Система виснет, уже открыв устройство, или отвечает снова.
+    pub fn hangs_half_open(&self, hangs: bool) {
+        self.microphone().hangs_half_open = hangs;
         self.microphone.1.notify_all();
     }
 

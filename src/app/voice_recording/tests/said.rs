@@ -78,6 +78,7 @@ impl Drop for Talker {
         // Повисшие потоки держали бы проверку до конца.
         self.stand.disk.change(|own| own.hangs = false);
         self.stand.falls_silent(false);
+        self.stand.hangs_half_open(false);
     }
 }
 
@@ -296,6 +297,44 @@ fn the_end_of_the_system_session_saves_the_voice_elsewhere() {
     });
     stage.talker.says(1500);
     let _ = stage.window.app().end_by_system();
+    stage.all_is_kept();
+}
+
+/// Система открыла микрофон и повисла на просьбе слушать. Запись кончается в срок, но знак горит, и второй рядом не начать: слушает ли устройство, не знает никто. Ответила система — знак гаснет.
+#[test]
+fn a_microphone_stuck_half_open_keeps_its_sign_on() {
+    let mut stage = Stage::new("voice-half-open", 0);
+    let app = stage.window.app();
+    app.change_settings(|own| own.voice.microphone_answers_within_seconds = 2);
+    stage.talker.stand.hangs_half_open(true);
+    stage.window.press(Modifiers::NONE, Key::R);
+    stage
+        .window
+        .wait_until("срока", |window| window.app().voice.is_none());
+    let notice = stage.window.app().state.last_notice.clone().unwrap();
+    assert!(notice.contains("does not answer"), "{notice}");
+    assert!(stage.window.app().is_microphone_open(), "знак погас");
+    stage.window.press(Modifiers::NONE, Key::R);
+    let app = stage.window.app();
+    assert!(
+        app.voice.is_none(),
+        "вторая запись рядом с открытым микрофоном"
+    );
+    assert_eq!(
+        app.state.last_notice.as_deref(),
+        Some(notices::MICROPHONE_STILL_CLOSES)
+    );
+    stage.talker.stand.hangs_half_open(false);
+    stage.window.wait_until("конца", |window| {
+        window.app().leaving_voices.is_empty()
+    });
+    assert!(!stage.window.app().is_microphone_open());
+    stage.starts_unseen();
+    assert!(stage.talker.says(1000));
+    stage.window.press(Modifiers::NONE, Key::R);
+    stage
+        .window
+        .wait_until("дубля", |window| !voices(window).is_empty());
     stage.all_is_kept();
 }
 
