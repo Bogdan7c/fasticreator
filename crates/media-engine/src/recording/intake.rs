@@ -6,7 +6,7 @@ use super::{
 };
 use crate::error::{EngineError, Result};
 use std::{
-    sync::{Arc, OnceLock, mpsc},
+    sync::{Arc, OnceLock, atomic::Ordering, mpsc},
     time::Duration,
 };
 
@@ -110,6 +110,10 @@ pub(super) fn listen<Source>(
     while gauge.failure().is_none() && !shared.must_close() {
         std::thread::sleep(DRAIN_INTERVAL);
         intake.take(&stock, shared);
+    }
+    if shared.cutoff.is_due() {
+        // Оборвали со стороны — то же, что отменили: сказанного это не трогает, а голос, записанный на одном отсчёте, на диске не остаётся, даже если окну ещё долго не до него.
+        shared.is_cancelled.store(true, Ordering::SeqCst);
     }
     // Закрывается устройство, когда может, а сказанное до этого мига уже у карты: забирают его, не дожидаясь.
     intake.take(&stock, shared);

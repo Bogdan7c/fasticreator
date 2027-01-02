@@ -344,7 +344,7 @@ fn what_a_program_heard_without_a_frame_is_never_cancelled() {
                 .is_empty(),
             "{note}"
         );
-        // Ненужный файл убирает сама запись, в стороне от кадра.
+        // Ненужный файл убирает сама запись, и кадра для этого тоже не нужно.
         let files = || std::fs::read_dir(&folders.usual).unwrap().count();
         let until = Instant::now() + PATIENCE;
         while files() != usize::from(is_spoken) {

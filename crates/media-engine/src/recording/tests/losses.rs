@@ -181,6 +181,7 @@ impl Bench {
 impl Drop for Bench {
     fn drop(&mut self) {
         self.disk.change(|own| *own = Trouble::default());
+        self.disk.calls.heal();
         let _ = std::fs::remove_dir_all(&self.home);
     }
 }

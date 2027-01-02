@@ -11,7 +11,10 @@ use crate::{
     error::{EngineError, Result},
     playback::Wake,
 };
-use free_place::FileIdentity;
+use free_place::{
+    FileIdentity,
+    test_support::every_call::{Calls, Told},
+};
 use std::{
     io,
     ops::Range,
@@ -32,32 +35,9 @@ pub enum Then {
     IsDead,
 }
 
-/// Беда одного обращения к диску.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Mishap {
-    Refuses,
-    /// Не отвечает, пока беду не снимут. Остальные обращения отвечают.
-    Hangs,
-    /// Читает не то, что в файле.
-    Lies,
-}
-
-/// Можно ли верить ответу.
-#[derive(Clone, Copy, PartialEq)]
-enum Told {
-    Truth,
-    Lie,
-}
-
 /// Чего ждать от диска.
 #[derive(Default)]
 pub struct Trouble {
-    /// Сколько раз к нему уже обращались.
-    pub calls: usize,
-    /// Беда обращения с этим номером.
-    pub at_call: Option<(usize, Mishap)>,
-    /// Начиная с этого обращения не отвечает ничего: программы не стало.
-    pub dies_at: Option<usize>,
     /// Столько байт ещё примет, а на следующем откажет.
     pub bytes_left: Option<u64>,
     pub then: Then,
@@ -73,17 +53,22 @@ pub struct Trouble {
     pub created: u32,
 }
 
+/// Копия — тот же самый диск.
 #[derive(Clone, Default)]
-pub struct BadDisk(Arc<(Mutex<Trouble>, std::sync::Condvar)>);
+pub struct BadDisk {
+    trouble: Arc<(Mutex<Trouble>, Condvar)>,
+    /// Беда одного обращения, какое бы оно ни было.
+    pub calls: Calls,
+}
 
 impl BadDisk {
     pub fn trouble(&self) -> MutexGuard<'_, Trouble> {
-        self.0.0.lock().unwrap()
+        self.trouble.0.lock().unwrap()
     }
 
     pub fn change(&self, change: impl FnOnce(&mut Trouble)) {
         change(&mut self.trouble());
-        self.0.1.notify_all();
+        self.trouble.1.notify_all();
     }
 
     /// Столько раз откажется подтвердить написанное.
@@ -96,23 +81,11 @@ impl BadDisk {
             let is_here = own.hangs_in.as_deref();
             own.hangs && is_here.is_none_or(|folder| path.starts_with(folder))
         };
+        let told = self.calls.answer()?;
         let mut trouble = self.trouble();
-        let number = trouble.calls;
-        trouble.calls += 1;
-        trouble.hangs |= trouble.dies_at.is_some_and(|last| number >= last);
         trouble.asked_in_silence += usize::from(is_hung(&mut trouble));
-        let mishap = trouble.at_call.filter(|(at, _)| *at == number);
-        let trouble = self.0.1.wait_while(trouble, is_hung).unwrap();
-        match mishap.map(|(_, mishap)| mishap) {
-            None => Ok(Told::Truth),
-            Some(Mishap::Lies) => Ok(Told::Lie),
-            Some(Mishap::Refuses) => Err(io::Error::other("the disk refuses")),
-            Some(Mishap::Hangs) => {
-                let waits = |own: &mut Trouble| own.at_call.is_some();
-                drop(self.0.1.wait_while(trouble, waits).unwrap());
-                Ok(Told::Truth)
-            }
-        }
+        drop(self.trouble.1.wait_while(trouble, is_hung).unwrap());
+        Ok(told)
     }
 }
 

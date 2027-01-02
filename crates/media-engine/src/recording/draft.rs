@@ -254,7 +254,8 @@ impl Draft {
 
     /// Файл стал такой длины не от нас. Последнему куску не верят: он мог лечь уже после этого, не на своё место.
     fn is_spoiled(&mut self, length: u64) -> Broken {
-        self.is_ours = self.begins_as_ours(length);
+        // Не прочлось — наш он или нет, неизвестно. Такого не правят и не убирают.
+        self.is_ours = self.begins_as_ours(length).unwrap_or(false);
         let sure = length.min(self.bytes).saturating_sub(self.last_put);
         let sound = sure.saturating_sub(u64::from(HEADER_BYTES)) / u64::from(SAMPLE_BYTES);
         let sound = if self.is_ours { sound } else { 0 };
@@ -265,19 +266,21 @@ impl Draft {
         Broken::Spoiled(self.failure("another program has changed the file"))
     }
 
-    fn begins_as_ours(&mut self, length: u64) -> bool {
+    fn begins_as_ours(&mut self, length: u64) -> io::Result<bool> {
         let mut start = vec![0; length.min(u64::from(HEADER_BYTES)) as usize];
-        self.file.read(0, &mut start).is_ok() && begins_as_ours(&start)
+        self.file.read(0, &mut start)?;
+        Ok(begins_as_ours(&start))
     }
 
     /// Последний взгляд перед тем, как отдать файл: дописали его, может быть, час назад, и тронуть его могли с тех пор.
     pub(super) fn recheck(&mut self) {
-        // Диск не ответил — об этом скажет сама попытка отдать файл.
+        // Диск не ответил — файл от этого чужим не стал. О беде скажет сама попытка его отдать.
         let Ok(length) = self.length() else { return };
-        if length != self.bytes || !self.begins_as_ours(length) {
-            let broken = self.is_spoiled(length);
-            self.seal(&broken);
+        if length == self.bytes && self.begins_as_ours(length).unwrap_or(true) {
+            return;
         }
+        let broken = self.is_spoiled(length);
+        self.seal(&broken);
     }
 
     pub(super) fn begin(&mut self, sample_rate: u32) -> std::result::Result<(), Broken> {

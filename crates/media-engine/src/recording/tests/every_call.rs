@@ -6,19 +6,17 @@ use super::{
 };
 use crate::recording::{
     OfShown,
-    stand::{BadDisk, Mishap, samples_in},
+    stand::{BadDisk, samples_in},
     unfinished::{restore, unfinished_in},
 };
-use std::{collections::BTreeSet, sync::atomic::AtomicUsize};
+use free_place::test_support::every_call::{Calls, Mishap, through_every_call};
+use std::collections::BTreeSet;
 
 /// Столько здесь ждут молчащий диск.
 const SOON: Duration = Duration::from_millis(60);
 
 /// Сколько отсчётов говорят в каждой записи.
 const SAID: usize = 1100;
-
-/// Сколько записей идёт разом. Не настройка: это доля машины, которую проверка берёт себе.
-const SIDE_BY_SIDE: usize = 4;
 
 fn rules(disk_answers_within: Duration) -> RecordingRules {
     RecordingRules {
@@ -27,23 +25,6 @@ fn rules(disk_answers_within: Duration) -> RecordingRules {
         disk_answers_within,
         ..RULES
     }
-}
-
-/// Проживает по записи на каждый номер, пока он не окажется больше, чем обращений было всего. `live` отвечает, случилось ли что-нибудь. Итог — сколько номеров перебрали.
-fn through_every_call(live: impl Fn(usize) -> bool + Sync) -> usize {
-    let (next, past_the_end) = (AtomicUsize::new(0), AtomicBool::new(false));
-    std::thread::scope(|scope| {
-        for _ in 0..SIDE_BY_SIDE {
-            scope.spawn(|| {
-                while !past_the_end.load(Ordering::Acquire) {
-                    if !live(next.fetch_add(1, Ordering::AcqRel)) {
-                        past_the_end.store(true, Ordering::Release);
-                    }
-                }
-            });
-        }
-    });
-    next.load(Ordering::Acquire)
 }
 
 fn speaks(bench: &mut Bench) {
@@ -71,8 +52,10 @@ fn whatever_one_call_to_the_disk_does_the_words_are_in_a_named_file() {
     for mishap in [Mishap::Refuses, Mishap::Hangs, Mishap::Lies] {
         let tried = through_every_call(|number| {
             let note = format!("{mishap:?} на обращении {number}");
-            let disk = BadDisk::default();
-            disk.change(|own| own.at_call = Some((number, mishap)));
+            let disk = BadDisk {
+                calls: Calls::breaking(number, mishap),
+                ..BadDisk::default()
+            };
             let mut bench = Bench::on(disk, &format!("call-{mishap:?}-{number}"), rules(SOON));
             speaks(&mut bench);
             let phase = bench.ends();
@@ -95,8 +78,8 @@ fn whatever_one_call_to_the_disk_does_the_words_are_in_a_named_file() {
             if mishap != Mishap::Lies {
                 assert!(bench.recorder.lost().is_none(), "{note}: {phase:?}");
             }
-            let is_reached = bench.disk.trouble().calls > number;
-            bench.disk.change(|own| own.at_call = None);
+            let is_reached = bench.disk.calls.made() > number;
+            bench.disk.calls.heal();
             sleep(Duration::from_millis(10));
             let files = sounds_in(&bench.home);
             let after = files.iter().flat_map(|path| samples_in(path)).collect();
@@ -113,17 +96,15 @@ fn whenever_the_program_dies_what_the_disk_confirmed_comes_back() {
     let tried = through_every_call(|number| {
         let note = format!("не стало на обращении {number}");
         let mut bench = Bench::with(&format!("dies-{number}"), rules(LONG));
-        bench
-            .disk
-            .change(|own| own.dies_at = Some(own.calls + number));
+        bench.disk.calls.dies_after(number);
         speaks(&mut bench);
         bench.recorder.finish();
         let until = Instant::now() + LONG;
-        while !bench.disk.trouble().hangs && !is_over(&bench.recorder.phase()) {
+        while !bench.disk.calls.is_dead() && !is_over(&bench.recorder.phase()) {
             assert!(Instant::now() < until, "{note}: запись не кончилась");
             sleep(Duration::from_millis(1));
         }
-        let is_reached = bench.disk.trouble().hangs;
+        let is_reached = bench.disk.calls.is_dead();
         let saved = bench.recorder.shared.saved.load(Ordering::Acquire) as usize;
         // Замки уходят вместе с программой, а эта ещё жива: смотрят на копию.
         let remains = scratch(&format!("remains-{number}"));
