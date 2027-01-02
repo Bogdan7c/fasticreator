@@ -365,6 +365,12 @@ fn program_bounds(
     view: &ConnectorView,
     asked: &mut Vec<ConnectionsAction>,
 ) {
+    term(ui, config, view, asked);
+    bounds::files(ui, config, view, asked);
+}
+
+/// Срок — отдельная просьба: она не называет прав, поэтому не трогает ни выдач, ни запомненных ответов. Просят о нём одинаково со ступенью и без неё.
+fn term(ui: &mut Ui, config: &AppConfig, view: &ConnectorView, asked: &mut Vec<ConnectionsAction>) {
     let mut until = view.connector.until;
     bounds::works(ui, config, &mut until);
     if until != view.connector.until {
@@ -374,7 +380,6 @@ fn program_bounds(
             until,
         }));
     }
-    bounds::files(ui, config, view, asked);
 }
 
 /// Первый уровень: ступени и то, что выбирают вместе с ними.
@@ -467,7 +472,7 @@ fn limits(
             segmented(knob, &choices, &mut access.export, config);
         });
     });
-    bounds::works(ui, config, &mut access.until);
+    term(ui, config, view, asked);
     let settings = access.settings;
     if switch(ui, config, words::SEE_SETTINGS, settings.sees()) {
         access.settings = match settings.sees() {

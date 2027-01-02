@@ -6,7 +6,6 @@ use crate::{
     ui::settings::rows::{hint, row},
 };
 use egui::{ComboBox, Ui};
-use protocol::{Decision, Right};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Сколько программа работает. `until` — секунды от начала 1970 года, `None` — пока не отключат.
@@ -56,7 +55,6 @@ pub(super) fn files(
     if folders.is_empty() {
         hint(ui, config, words::NO_FOLDERS);
     }
-    let is_off = is_closed(view, Right::ReadFiles) && is_closed(view, Right::WriteFiles);
     let mut dropped = None;
     for (number, folder) in folders.iter().enumerate() {
         ui.push_id(number, |ui| {
@@ -65,7 +63,8 @@ pub(super) fn files(
                     dropped = Some(number);
                 }
                 line.colored_label(config.theme.text_secondary, folder);
-                if is_off {
+                // Своя у каждой папки: право, открытое в соседней, об этой ничего не говорит.
+                if view.closed_folders.contains(folder) {
                     line.colored_label(config.theme.text_secondary, words::FOLDER_OFF);
                 }
             });
@@ -91,11 +90,4 @@ pub(super) fn files(
             &format!("{} is not allowed: {}", problem.folder, problem.problem),
         );
     }
-}
-
-/// Нельзя ли этого права сейчас вовсе: словами ядра, а не по строкам записи.
-fn is_closed(view: &ConnectorView, right: Right) -> bool {
-    view.rulings
-        .iter()
-        .any(|own| own.right == right && own.decision == Decision::Deny)
 }
