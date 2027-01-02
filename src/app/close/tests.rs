@@ -17,7 +17,7 @@ use std::{
 };
 
 /// Окно с проектом, который уже лежит в файле и сохраняет себя сам: вопросов о правках оно не задаёт.
-fn opened(folder: &TempDir) -> (Window, PathBuf, Calls) {
+pub(in crate::app) fn opened(folder: &TempDir) -> (Window, PathBuf, Calls) {
     let film = folder.file("film.fcreator");
     let empty = Project::new(Default::default());
     save_document(&empty, &film, &AtomicProjectWriter::new()).unwrap();
@@ -39,7 +39,7 @@ fn opened(folder: &TempDir) -> (Window, PathBuf, Calls) {
 }
 
 /// Ведёт закрытие, как цикл событий, которому система не даёт кадров.
-fn closes_unseen(app: &mut EditorApp, calls: &Calls) {
+pub(in crate::app) fn closes_unseen(app: &mut EditorApp, calls: &Calls) {
     calls.close_up_to(app, Closing::Done);
     assert!(app.close_is_confirmed());
 }

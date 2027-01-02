@@ -154,7 +154,10 @@ impl Sleeper {
 }
 
 /// Чем будят цикл событий свёрнутого окна. Пока не позвали и не вышел срок, который назвало само окно, он спит: смотреть чаще ему незачем.
-pub(super) struct Calls(Receiver<()>);
+pub(super) struct Calls {
+    heard: Receiver<()>,
+    bell: Wake,
+}
 
 impl Calls {
     pub fn to(app: &mut EditorApp) -> Self {
@@ -164,23 +167,36 @@ impl Calls {
             let _ = call.send(());
         });
         app.is_woken_by(&wake).unwrap();
-        Self(calls)
+        Self {
+            heard: calls,
+            bell: wake,
+        }
+    }
+
+    /// Тот же звонок для того, кого окно берёт уже после.
+    pub fn bell(&self) -> Wake {
+        Arc::clone(&self.bell)
     }
 
     /// Ведёт начатое закрытие без единого кадра, пока оно не дойдёт до `wanted`.
     pub fn close_up_to(&self, app: &mut EditorApp, wanted: Closing) {
+        let _ = self.close_until(app, |closing| closing == wanted);
+    }
+
+    /// То же, пока закрытие не станет таким, какого ждут.
+    pub fn close_until(&self, app: &mut EditorApp, is_it: impl Fn(Closing) -> bool) -> Closing {
         let deadline = Instant::now() + PATIENCE;
         loop {
             let closing = app.follow_closing();
-            if closing == wanted {
-                return;
+            if is_it(closing) {
+                return closing;
             }
             let left = deadline.saturating_duration_since(Instant::now());
-            assert!(!left.is_zero(), "так и нет: {wanted:?}, а есть {closing:?}");
+            assert!(!left.is_zero(), "закрытие стоит: {closing:?}");
             let sleeps = app.looks_at_closing_in(closing);
             // Не позвали — разбудил срок.
             let _ = self
-                .0
+                .heard
                 .recv_timeout(sleeps.map_or(left, |own| own.min(left)));
         }
     }

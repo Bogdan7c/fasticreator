@@ -196,7 +196,8 @@ impl EditorApp {
             asked,
             files: vec![Some(AskedFile { path, card })],
         };
-        self.await_work(import, AskedFor::Files(files));
+        self.await_work(import.clone(), AskedFor::Files(files));
+        self.await_work(import, AskedFor::LandingVoice(file.to_owned()));
     }
 
     fn is_in_library(&self, file: &Path) -> bool {

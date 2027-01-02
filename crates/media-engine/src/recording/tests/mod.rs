@@ -1,7 +1,10 @@
 //! Запись от звука карты до файла, который читает сам движок.
+mod every_call;
 mod killed;
 mod left;
 pub(super) mod losses;
+mod said;
+mod silence;
 
 use super::{
     draft::{DiskFile, Draft},
@@ -33,7 +36,14 @@ pub(super) fn folders(home: &Path) -> TakeFolders {
 const RULES: RecordingRules = RecordingRules {
     stock: Duration::from_secs(60),
     confirm_every: Duration::from_millis(100),
+    // Всё, что подают эти проверки, звучит на отсчёте: сказанного среди него нет. Речи посвящён модуль `said`.
+    lead_in: LONG,
+    disk_answers_within: LONG,
+    device_answers_within: LONG,
 };
+
+/// Дольше любой здешней проверки.
+const LONG: Duration = Duration::from_secs(60);
 
 fn started<Source>(
     home: &Path,
@@ -251,7 +261,7 @@ fn the_light_is_on_until_the_card_lets_go() {
         }
         sleep(Duration::from_millis(5));
     };
-    assert!(!shared.is_microphone_open.load(Ordering::Acquire));
+    assert!(!shared.device.is_lit());
     assert_eq!(take.length, test_support::seconds(1.0));
     assert!(take.parts[0].path.exists());
     std::fs::remove_dir_all(home).unwrap();
@@ -400,23 +410,32 @@ fn failures_leave_no_empty_files_and_keep_what_was_said() {
     std::fs::remove_dir_all(home).unwrap();
 }
 
-/// Слушать запретили посреди записи: микрофон закрывается сам, никто не зовёт `finish`, а сказанное лежит в файле.
+/// Слушать запретили посреди записи: микрофон закрывается сам, никто не зовёт `finish`, а сказанное лежит в файле. Запретили на отсчёте — файла нет, и об этом тоже никого не просят.
 #[test]
 fn a_cutoff_closes_the_microphone_without_anyone_asking() {
-    let home = scratch("cutoff");
-    let is_forbidden = Arc::new(AtomicBool::new(false));
-    let own = Arc::clone(&is_forbidden);
-    let cutoff = Cutoff::when(move || own.load(Ordering::Acquire));
-    let place = (folders(&home), Arc::new(RealDisk) as Arc<dyn Disk>);
-    let open = steady(1.0, Instant::now());
-    let recorder = Recorder::start_with(place, RULES, (cutoff, silent_wake()), open);
-    wait_for(&recorder, |_| recorder.peaks_after(0).len() == 50);
-    assert!(recorder.is_microphone_open());
-    is_forbidden.store(true, Ordering::Release);
-    let take = take_of(&recorder);
-    assert!(!recorder.is_microphone_open());
-    assert_eq!(take.length, test_support::seconds(1.0));
-    std::fs::remove_dir_all(home).unwrap();
+    for lead_in in [Duration::ZERO, LONG] {
+        let home = scratch("cutoff");
+        let is_forbidden = Arc::new(AtomicBool::new(false));
+        let own = Arc::clone(&is_forbidden);
+        let cutoff = Cutoff::when(move || own.load(Ordering::Acquire));
+        let place = (folders(&home), Arc::new(RealDisk) as Arc<dyn Disk>);
+        let open = steady(1.0, Instant::now());
+        let rules = RecordingRules { lead_in, ..RULES };
+        let recorder = Recorder::start_with(place, rules, (cutoff, silent_wake()), open);
+        wait_for(&recorder, |_| recorder.peaks_after(0).len() == 50);
+        assert!(recorder.is_microphone_open());
+        is_forbidden.store(true, Ordering::Release);
+        if lead_in.is_zero() {
+            let take = take_of(&recorder);
+            assert_eq!(take.length, test_support::seconds(1.0));
+        } else {
+            let phase = wait_for(&recorder, is_over);
+            assert!(matches!(phase, RecordingPhase::Failed(_)), "{phase:?}");
+            assert!(is_empty(&home.join("usual")), "голос с отсчёта остался");
+        }
+        assert!(!recorder.is_microphone_open());
+        std::fs::remove_dir_all(home).unwrap();
+    }
 }
 
 /// Запретили раньше, чем дошли до устройства: его не открывают, и пустых файлов не остаётся.

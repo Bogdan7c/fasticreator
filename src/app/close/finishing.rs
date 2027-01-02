@@ -1,4 +1,5 @@
 //! Заказанное человеком, что закрытие окна оборвало бы без следа: подгонка цвета, ввоз файлов, субтитры в файл, своя кривая на полке. Его доводят до конца и только потом закрывают.
+//! Так же ждут голоса, который ещё не лёг на диск: замолчи диск хоть на минуту, сказанное живёт только в памяти.
 //!
 //! Остальное не держит окна: расшифровка речи, скачивание, кадры впрок кладут готовое на диск по частям и в другой раз продолжают с того же места.
 use super::CloseState;
@@ -50,11 +51,16 @@ impl EditorApp {
     /// Закрывает окно, когда кончится то, что оборвать нельзя. Нет такого — сразу.
     pub(super) fn close_after_works(&mut self) {
         let works = self.works_cut_short();
-        if works.is_empty() && !self.shelves.is_waiting() {
+        if works.is_empty() && !self.is_writing_to_disk() {
             self.part_with_the_project();
         } else {
             self.close = CloseState::FinishesWorks(Finishing::begin(&works));
         }
+    }
+
+    /// Пишет ли на диск то, что живёт только в этом окне: вещи на полку или голос.
+    fn is_writing_to_disk(&self) -> bool {
+        self.shelves.is_waiting() || self.unsaved_voice().is_some()
     }
 
     fn works_cut_short(&self) -> Vec<CutShort> {
@@ -93,7 +99,7 @@ impl EditorApp {
             .map(|own| self.controller.work_state(own));
         if states.any(|state| matches!(state, JobState::Failed { .. } | JobState::Outdated)) {
             self.call_off_closing();
-        } else if left.is_empty() && !self.shelves.is_waiting() {
+        } else if left.is_empty() && !self.is_writing_to_disk() {
             self.close = CloseState::Open;
             self.part_with_the_project();
         }
@@ -120,6 +126,10 @@ impl EditorApp {
         if self.shelves.is_waiting() {
             doing.push(notices::WRITING_TO_SHELVES);
         }
+        let voice = self
+            .unsaved_voice()
+            .map(|left| notices::voice_only_in_memory(left.as_secs_f64()));
+        doing.extend(voice.as_deref());
         // Поиск и путь по нему — две работы с одним именем.
         doing.dedup();
         let question = notices::works_close_question(&doing);
@@ -135,6 +145,7 @@ impl EditorApp {
             for work in &finishing.works {
                 self.controller.stop_work(work);
             }
+            self.give_unsaved_voice_up();
             self.part_with_the_project();
             // Разрешение на закрытие читается в начале следующего кадра.
             ui.ctx().request_repaint();

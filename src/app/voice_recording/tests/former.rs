@@ -138,12 +138,16 @@ fn a_recording_its_project_has_taken_keeps_its_name() {
         let asked = app.asked_works.iter();
         let imports = asked.filter_map(|asked| match &asked.what {
             AskedFor::RestoredVoice(voice) => Some(app.controller.has_done(&voice.import)),
+            AskedFor::LandingVoice(_) => Some(app.controller.has_done(&asked.work)),
             _ => None,
         });
         let mut imports = imports.peekable();
         // Кадр мог застать её конец ещё во время щелчка.
         imports.peek().is_none() || imports.all(|is_done| is_done)
     });
+    // Кадры щелчка могли уже сказать о возвращении, и последним тогда говорит ввоз.
+    let mut asked = window.app().asked_works.iter();
+    let is_untold = asked.any(|asked| matches!(asked.what, AskedFor::RestoredVoice(_)));
     let empty = crate::model::project::Project::new(Default::default());
     let origin = crate::editor::DocumentOrigin::New;
     window.app().replace_document(empty, origin);
@@ -153,5 +157,26 @@ fn a_recording_its_project_has_taken_keeps_its_name() {
     assert!(pair.restored().exists() && !pair.cut_off.exists());
     assert_eq!(pair.voices_in_library(), 0);
     let notice = pair.booth.notice();
-    assert!(notice.contains("library"), "{notice}");
+    assert!(!is_untold || notice.contains("library"), "{notice}");
+    assert_ne!(notice, notices::VOICE_STAYS_WITH_ITS_PROJECT);
+}
+
+/// Запись вернули, окно об этом сказало, и в библиотеку она ещё летит. В этот миг открыли другой проект: прежний её не получил, и она ждёт его, как любая незаконченная.
+#[test]
+fn a_recording_on_its_way_to_the_library_is_set_aside_too() {
+    let mut pair = Pair::new("former-landing");
+    pair.booth.window.click("Restore");
+    pair.booth.window.wait_until("возвращения", |window| {
+        window.app().asked_works.is_empty()
+    });
+    let restored = pair.restored();
+    assert!(restored.exists());
+    // Ввоз быстрее, чем руки проверки: здесь он не состоялся.
+    let app = pair.booth.window.app();
+    let import = Ticket::refused(Refusal::new(RefusalCode::Conflict));
+    app.await_work(import, AskedFor::LandingVoice(restored));
+    let empty = crate::model::project::Project::new(Default::default());
+    let origin = crate::editor::DocumentOrigin::New;
+    app.replace_document(empty, origin);
+    pair.stays_with_the_first();
 }

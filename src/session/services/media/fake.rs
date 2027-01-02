@@ -6,7 +6,7 @@ use super::{
     hear::{Ears, HearInput, path_of},
     import::MediaImportInput,
     speech::Speech,
-    unfinished::{FindInput, FoundVoice, RestoredFile, UnwantedVoice, VoiceFile},
+    unfinished::{FindInput, FoundVoice, RestoredFile, ShownVoice},
     voice::VoiceInput,
 };
 use crate::{
@@ -351,14 +351,14 @@ pub fn trial_of_find() -> Trial {
 }
 
 pub fn trial_of_restore() -> Trial {
-    let trial = trial_of_cut_off(|_, found| json!(VoiceFile::of(found.file.clone())));
+    let trial = trial_of_cut_off(|_, found| json!(ShownVoice::of(found.clone())));
     trial.may_stop_halfway(
         "заголовок уже верный, а имя прежнее: такую запись найдут снова, и в ней всё цело",
     )
 }
 
 pub fn trial_of_discard() -> Trial {
-    trial_of_cut_off(|_, found| json!(UnwantedVoice::of(found.clone())))
+    trial_of_cut_off(|_, found| json!(ShownVoice::of(found.clone())))
 }
 
 /// Запись вернули, а в проект её так и не взяли.

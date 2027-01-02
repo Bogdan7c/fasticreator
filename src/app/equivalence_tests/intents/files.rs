@@ -340,8 +340,9 @@ const CUT_OFF: Intent = Intent {
     program: |speaker, _| {
         let folder = cut_off_again(TO_RESTORE).join(VOICES);
         let found = speaker.work("voice.find_unfinished", json!({ "folders": [folder] }))?;
-        let cut_off = found[0]["found"][0]["file"].clone();
-        let restored = speaker.work("voice.restore", json!({ "file": cut_off }))?;
+        let cut_off = &found[0]["found"][0];
+        let shown = json!({ "file": cut_off["file"], "sign": cut_off["sign"] });
+        let restored = speaker.work("voice.restore", shown)?;
         let input = json!({ "paths": [restored[0]["file"]] });
         speaker.work("media.import", input).map(drop)
     },

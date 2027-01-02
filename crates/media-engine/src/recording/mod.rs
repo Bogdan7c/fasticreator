@@ -8,11 +8,15 @@
 //!
 //! У записи известно, в какой момент прозвучал её первый отсчёт: задержка микрофона уже
 //! вычтена. По этому моменту дубль встаёт на монтаж ровно туда, где человек говорил.
+mod device;
 mod draft;
 mod feed;
 mod intake;
 mod microphone;
+mod patient;
 mod shelf;
+#[cfg(any(test, feature = "test-support"))]
+pub mod stand;
 mod stock;
 #[cfg(test)]
 mod tests;
@@ -27,24 +31,26 @@ pub use unfinished::{
     look_for_unfinished, restore, set_aside, unfinished_in,
 };
 #[cfg(any(test, feature = "test-support"))]
-pub use unfinished::{leave_restored, leave_unfinished};
+pub use unfinished::{leave_restored, leave_unfinished, sign_of};
 
 use crate::{
     error::{EngineError, Result},
     playback::Wake,
     time::MediaTime,
 };
+use device::Device;
 use draft::{Disk, RealDisk};
 use feed::Gauge;
 use free_place::FileIdentity;
-use intake::{FeedMaker, KnownStock};
+use intake::{FeedMaker, KnownStock, Opened};
+use patient::{Patience, PatientDisk};
 use shelf::{Begun, Shelf};
 use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, OnceLock, PoisonError,
-        atomic::{AtomicBool, Ordering},
-        mpsc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc::{self, RecvTimeoutError},
     },
     time::{Duration, Instant},
 };
@@ -60,10 +66,17 @@ pub struct RecordingRules {
     pub stock: Duration,
     /// Как часто велеть диску положить написанное на сам накопитель: столько самое большее пропадёт, если погаснет свет.
     pub confirm_every: Duration,
+    /// Сколько от первого отсчёта звука идёт отсчёт перед записью. Человек знает, что его ещё не пишут: сказанным считают только то, что после. Отменённая запись исчезает, пока сказанного
+    /// в ней нет.
+    pub lead_in: Duration,
+    /// Сколько ждать молчащий диск. Дальше он всё равно что отказал: сказанное ложится в новый файл, в другой папке.
+    pub disk_answers_within: Duration,
+    /// Сколько ждать, пока откроется микрофон.
+    pub device_answers_within: Duration,
 }
 
 /// Чем запись обрывают со стороны: «слушать больше нельзя». Спрашивает поток микрофона сам, много раз в секунду, поэтому закрывается он и тогда, когда хозяину записи не до него:
-/// свёрнутому окну кадров не дают. Сказанное до этого мига дописывается в файл, как после [`Recorder::finish`].
+/// свёрнутому окну кадров не дают. Сказанное до этого мига дописывается в файл, как после [`Recorder::finish`], а если не сказали ничего, файл исчезает, как после [`Recorder::abandon`].
 #[derive(Clone)]
 pub struct Cutoff {
     is_due: Arc<dyn Fn() -> bool + Send + Sync>,
@@ -221,7 +234,13 @@ struct Shared {
     stop: AtomicBool,
     /// Человек отменил запись: её файл убирает сам поток, когда допишет.
     is_cancelled: AtomicBool,
-    is_microphone_open: AtomicBool,
+    device: Device,
+    /// Сколько от первого отсчёта ещё не речь: [`RecordingRules::lead_in`].
+    lead_in: Duration,
+    /// Сколько ждать молчащий диск.
+    patience: Patience,
+    /// Сколько отсчётов от начала уже на накопителе.
+    saved: AtomicU64,
     gauge: Arc<Gauge>,
     stock: KnownStock,
     sample_rate: OnceLock<u32>,
@@ -239,12 +258,31 @@ impl Shared {
         self.stop.load(Ordering::Acquire) || self.cutoff.is_due()
     }
 
-    /// Можно ли включать: не отменили, не запретили и не поздно.
+    /// Можно ли включать: не отменили, не велели закончить, не запретили и не поздно.
     fn may_open(&self) -> Result<()> {
-        if self.is_cancelled() {
+        if self.is_cancelled() || self.stop.load(Ordering::SeqCst) {
             return Err(cancelled());
         }
         self.cutoff.allows_opening()
+    }
+
+    /// С какого мига звук — уже сказанное. `None` — микрофон ещё ничего не передал.
+    fn speech_since(&self) -> Option<Instant> {
+        self.gauge.started()?.checked_add(self.lead_in)
+    }
+
+    /// Сказано ли что-нибудь. Судят по самому звуку, а не по тому, что успело показать окно.
+    fn has_speech(&self) -> bool {
+        let (Some(rate), Some(stock)) = (self.sample_rate.get(), self.stock.get()) else {
+            return false;
+        };
+        let lead_in = self.lead_in.as_secs_f64() * f64::from(*rate);
+        stock.length() > lead_in as u64
+    }
+
+    /// Отменили, и сказанного в записи нет: файл не нужен.
+    fn is_unwanted(&self) -> bool {
+        self.is_cancelled() && !self.has_speech()
     }
 
     fn is_cancelled(&self) -> bool {
@@ -260,7 +298,7 @@ impl Shared {
         progress.left = left;
         drop(progress);
         // Отменить могли, пока файл уже ставили на место: тогда отменивший готового ещё не видел.
-        if self.is_cancelled() {
+        if self.is_unwanted() {
             self.discard();
         }
         (self.wake)();
@@ -303,7 +341,10 @@ impl Recorder {
             }),
             stop: AtomicBool::new(false),
             is_cancelled: AtomicBool::new(false),
-            is_microphone_open: AtomicBool::new(false),
+            device: Device::default(),
+            lead_in: rules.lead_in,
+            patience: Patience::of(rules.disk_answers_within),
+            saved: AtomicU64::new(0),
             gauge: Arc::default(),
             stock: KnownStock::new(),
             sample_rate: OnceLock::new(),
@@ -312,7 +353,8 @@ impl Recorder {
         });
         let working = shared.clone();
         let work = move || {
-            let shelf = Shelf::new(folders, disk);
+            let disk = PatientDisk::new(disk, working.patience.clone());
+            let shelf = Shelf::new(folders, Arc::new(disk));
             let guard = Fallen(working.clone(), shelf.begun());
             let phase = match record(&working, &shelf, rules, open) {
                 Ok(take) => RecordingPhase::Finished(take),
@@ -342,13 +384,51 @@ impl Recorder {
 
     /// Открыт ли микрофон на самом деле. Просьба закончить его ещё не закрывает: устройство отвечает, когда может.
     pub fn is_microphone_open(&self) -> bool {
-        self.shared.is_microphone_open.load(Ordering::SeqCst)
+        self.shared.device.is_lit()
     }
 
     /// Тот же индикатор отдельно от записи: смотреть на него можно из любого потока и после неё.
     pub fn light(&self) -> impl Fn() -> bool + Send + Sync + use<> {
         let shared = Arc::clone(&self.shared);
-        move || shared.is_microphone_open.load(Ordering::SeqCst)
+        move || shared.device.is_lit()
+    }
+
+    /// Есть ли в записи сказанное: звук после отсчёта. Есть — её заканчивают и хранят, а не отменяют.
+    pub fn has_speech(&self) -> bool {
+        self.shared.has_speech()
+    }
+
+    /// То же для чужих потоков.
+    pub fn speech(&self) -> impl Fn() -> bool + Send + Sync + use<> {
+        let shared = Arc::clone(&self.shared);
+        move || shared.has_speech()
+    }
+
+    /// Когда кончился отсчёт, по часам самого микрофона. `None` — он ещё ничего не передал.
+    pub fn speech_since(&self) -> Option<Instant> {
+        self.shared.speech_since()
+    }
+
+    /// Сколько записанного есть только в памяти: закроется программа — его не станет. `None` — беречь нечего: запись кончилась, или в ней ничего не сказано и уже не скажут. Ноль — всё на
+    /// накопителе, но дубля ещё нет.
+    pub fn unsaved(&self) -> Option<MediaTime> {
+        let is_over = !matches!(
+            self.phase(),
+            RecordingPhase::Opening | RecordingPhase::Recording
+        );
+        // Пока устройство слушают, последнее слово может ещё лежать у карты: неизвестное не считают сохранённым. Спрашивают об этом раньше, чем о сказанном: слушать перестают, когда всё
+        // уже посчитано.
+        let may_hear_more = self.shared.device.is_listening();
+        if is_over || !(may_hear_more || self.shared.has_speech()) {
+            return None;
+        }
+        let known = self.shared.sample_rate.get().zip(self.shared.stock.get());
+        let saved = self.shared.saved.load(Ordering::Acquire);
+        let left = known.map(|(rate, stock)| {
+            let left = stock.length().saturating_sub(saved);
+            MediaTime::from_samples(left as i64, *rate)
+        });
+        Some(left.unwrap_or(MediaTime::ZERO))
     }
 
     /// Сколько сказанного уже пропало.
@@ -379,10 +459,16 @@ impl Recorder {
 
     /// Просит закончить. Дубль появится в [`Recorder::phase`], когда допишется файл.
     pub fn finish(&self) {
-        self.shared.stop.store(true, Ordering::Release);
+        self.shared.stop.store(true, Ordering::SeqCst);
     }
 
-    /// Человек отменил запись: она уходит вместе с файлом. Ждать не заставляет: микрофон может включаться и секунду, и дольше, а диск — думать.
+    /// Времени осталось мало: молчащий диск ждут теперь не дольше этого, и того, кто уже ждёт, это тоже касается.
+    pub fn hurries(&self, disk_answers_within: Duration) {
+        self.shared.patience.shortens(disk_answers_within);
+    }
+
+    /// Человек отменил запись: она уходит вместе с файлом, если в ней так ничего и не сказали. Сказали — она кончается, как после [`Self::finish`]: дубль в [`Self::phase`] об этом и
+    /// говорит. Ждать не заставляет: микрофон может включаться и секунду, и дольше, а диск — думать.
     ///
     /// Открытый микрофон при этом ещё открыт, и говорит об этом только [`Self::is_microphone_open`]. Закрытый уже не включится: поток микрофона сперва зажигает индикатор, а потом
     /// спрашивает об отмене, здесь порядок обратный, и хотя бы один из двоих другого увидит.
@@ -390,7 +476,7 @@ impl Recorder {
         self.shared.is_cancelled.store(true, Ordering::SeqCst);
         self.finish();
         // Файл уже на месте, и поток записи на него больше не посмотрит.
-        if !matches!(self.phase(), RecordingPhase::Finished(_)) {
+        if !matches!(self.phase(), RecordingPhase::Finished(_)) || !self.shared.is_unwanted() {
             return;
         }
         let cleaning = std::thread::Builder::new().name("fasticreator-recording".into());
@@ -444,7 +530,7 @@ fn record<Source>(
         .name("fasticreator-microphone".into())
         .spawn(move || intake::listen(&own, &own.gauge, rules.stock, open, &ready));
     let opened = match spawned {
-        Ok(_) => opened.recv().unwrap_or_else(|_| Err(cancelled())),
+        Ok(_) => wait_for_device(shared, &opened, rules.device_answers_within),
         Err(error) => Err(EngineError::Microphone(error.to_string())),
     };
     let opened = match opened {
@@ -454,7 +540,6 @@ fn record<Source>(
             return Err(error);
         }
     };
-    let _ = shared.sample_rate.set(opened.sample_rate);
     shared.lock().phase = RecordingPhase::Recording;
     (shared.wake)();
     let writer = Writer {
@@ -467,7 +552,7 @@ fn record<Source>(
     let written = writer.run(draft);
     let captured_at = shared.gauge.started();
     let nothing = || EngineError::Microphone("микрофон ничего не передал".into());
-    if shared.is_cancelled() || written.is_empty() {
+    if shared.is_unwanted() || written.is_empty() {
         let why = written.why().cloned();
         written.remove();
         let is_cancelled = shared.is_cancelled();
@@ -496,6 +581,41 @@ fn record<Source>(
         lost,
         interrupted: saved.interrupted,
     })
+}
+
+/// Ждёт микрофона, но не дольше срока: зависшее внутри системы открытие прервать некому. Не дождались — устройство уже не заиграет, даже если ответит.
+///
+/// Бывает, что система открыла его, а на просьбе слушать повисла. Записи и тогда не будет, но знак горит, пока она не ответит: слушает ли устройство, не знает никто.
+fn wait_for_device(
+    shared: &Shared,
+    opened: &mpsc::Receiver<Result<Opened>>,
+    within: Duration,
+) -> Result<Opened> {
+    let fell = |_| Err(cancelled());
+    let own = Instant::now().checked_add(within);
+    // Разрешение программы стареет раньше: позже этого мига устройство всё равно не включат.
+    let latest = own.into_iter().chain(shared.cutoff.opens_by).min();
+    let Some(latest) = latest else {
+        return opened.recv().unwrap_or_else(fell);
+    };
+    match opened.recv_timeout(latest.saturating_duration_since(Instant::now())) {
+        Ok(answer) => return answer,
+        Err(RecvTimeoutError::Disconnected) => return Err(cancelled()),
+        Err(RecvTimeoutError::Timeout) => {}
+    }
+    if shared.device.is_given_up() {
+        (shared.wake)();
+        return Err(shared
+            .may_open()
+            .err()
+            .unwrap_or(EngineError::MicrophoneSilent));
+    }
+    // Оно успело открыться в последний миг: сказать «закрыто» уже нельзя, и остаётся дослушать систему.
+    match opened.recv_timeout(within) {
+        Ok(answer) => answer,
+        Err(RecvTimeoutError::Disconnected) => Err(cancelled()),
+        Err(RecvTimeoutError::Timeout) => Err(EngineError::MicrophoneSilent),
+    }
 }
 
 /// Рабочий файл в первой же папке, где его дают завести.

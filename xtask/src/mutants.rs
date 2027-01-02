@@ -306,6 +306,34 @@ const MUTANTS: &[Mutant] = &[
         },
     },
     Mutant {
+        title: "отмена записи голоса стирает уже сказанное",
+        needs: Needs::App,
+        changes: &[Change::Rename(
+            "crates/media-engine/src/recording/mod.rs",
+            "self.is_cancelled() && !self.has_speech()",
+            "self.is_cancelled()",
+        )],
+        caught: Caught::Test {
+            package: "media-engine",
+            target: &["--lib"],
+            name: "recording::tests::said::a_cancelled_recording_goes_away_only_when_nothing_was_said",
+        },
+    },
+    Mutant {
+        title: "сказанное на замолчавшем диске объявлено пропавшим",
+        needs: Needs::App,
+        changes: &[Change::Rename(
+            "crates/media-engine/src/recording/writer.rs",
+            "aside.push((from, from + draft.confirmed()));",
+            "aside.push((from, from));",
+        )],
+        caught: Caught::Test {
+            package: "media-engine",
+            target: &["--lib"],
+            name: "recording::tests::every_call::whatever_one_call_to_the_disk_does_the_words_are_in_a_named_file",
+        },
+    },
+    Mutant {
         title: "готовый файл встаёт и на занятое место",
         needs: Needs::Portable,
         changes: &[Change::Rename(

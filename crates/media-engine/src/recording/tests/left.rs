@@ -85,7 +85,12 @@ fn a_lock_held_for_a_moment_does_not_hide_a_recording() {
 fn a_recording_in_use_is_mended_under_its_own_name() {
     let home = scratch("in-place");
     let path = leave_unfinished(&home, 2);
-    let kept = restore(&path, &|_| LastWord::InUse).unwrap();
+    let other = sign_of(&leave_unfinished(&home.join("other"), 3));
+    let untouched = fs::read(&path).unwrap();
+    let another = restore(&path, &other, &|_| LastWord::InUse).unwrap();
+    assert_eq!(another, Renamed::AnotherIsThere);
+    assert_eq!(fs::read(&path).unwrap(), untouched);
+    let kept = restore(&path, &sign_of(&path), &|_| LastWord::InUse).unwrap();
     assert_eq!(kept, Renamed::At(path.clone()));
     let bytes = fs::read(&path).unwrap();
     assert_eq!(bytes[..56], wav::header(8000, 16_000));
@@ -119,6 +124,11 @@ fn a_recording_is_handed_over_to_be_thrown_away() {
     // Такая же с виду, но не та: её не показывали.
     let path = leave_unfinished(&home, 1);
     assert_eq!(throws(&path).unwrap(), Discarded::AnotherIsThere);
+    // И возвращать её тоже не просили.
+    assert_eq!(
+        restore(&path, &shown, GOES).unwrap(),
+        Renamed::AnotherIsThere
+    );
     // Та самая, но с тех пор в ней другой звук.
     let shown = sign();
     let mut sound = fs::read(&path).unwrap();
@@ -155,7 +165,7 @@ fn only_our_own_recording_is_set_aside() {
     );
 
     // Пока её не было, рабочее имя заняла другая.
-    let Renamed::At(restored) = restore(&aside, GOES).unwrap() else {
+    let Renamed::At(restored) = restore(&aside, &sign_of(&aside), GOES).unwrap() else {
         panic!("проекта здесь нет");
     };
     let other = leave_unfinished(&home, 1);
@@ -204,7 +214,7 @@ fn the_last_word_is_asked_last() {
 
     // Снятую просьбу слышат и до починки: ни байта в файле не сменилось.
     let untouched = fs::read(&path).unwrap();
-    let given_up = restore(&path, &called_off).unwrap();
+    let given_up = restore(&path, &sign, &called_off).unwrap();
     assert_eq!((given_up, asked.take()), (Renamed::CalledOff, 1));
     assert_eq!(fs::read(&path).unwrap(), untouched);
     // А второй раз — уже после неё.
@@ -213,14 +223,17 @@ fn the_last_word_is_asked_last() {
         (_, false) => LastWord::Go,
         (word, true) => word,
     };
-    let kept = restore(&path, &then_held).unwrap();
+    let kept = restore(&path, &sign, &then_held).unwrap();
     assert_eq!((kept, asked.take()), (Renamed::At(path.clone()), 2));
     let given_up_late = |own: &Path| match is_mended(own) {
         true => LastWord::CalledOff,
         false => LastWord::Go,
     };
     let late = leave_unfinished(&scratch("called-off-late"), 1);
-    assert_eq!(restore(&late, &given_up_late).unwrap(), Renamed::CalledOff);
+    assert_eq!(
+        restore(&late, &sign_of(&late), &given_up_late).unwrap(),
+        Renamed::CalledOff
+    );
     assert!(late.exists());
 
     let named = leave_restored(&scratch("held-named"), 1);

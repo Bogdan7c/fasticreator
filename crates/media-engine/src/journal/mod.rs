@@ -161,6 +161,7 @@ fn error_code(error: &EngineError) -> Value {
         EngineError::NotSteadied { .. } => 22,
         EngineError::VideoBlockSpent => 24,
         EngineError::MicrophoneLate => 25,
+        EngineError::MicrophoneSilent => 26,
         EngineError::Neural(_) | EngineError::Gpu(_) | EngineError::Shader { .. } => {
             // Сеть отказывает и сама по себе: тогда вида отказа у видеокарты нет.
             error

@@ -144,6 +144,12 @@ impl Feed {
         (feed, heard)
     }
 
+    /// Сколько ещё поместится. Настоящей карте это не нужно: за её куском стоит настоящее время, а подставная говорит быстрее любого человека.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn room(&self) -> usize {
+        self.sound.slots()
+    }
+
     /// Принимает кусок, первый отсчёт которого прозвучал в `captured`.
     pub(super) fn accept<T>(&mut self, input: &[T], captured: Instant)
     where
