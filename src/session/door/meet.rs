@@ -34,7 +34,11 @@ fn rows(charter: &Charter, right: Right) -> Option<Vec<Grant>> {
     let own = charter.own.iter().filter(|grant| grant.right == right);
     let mut said: Vec<&Grant> = own.collect();
     if said.is_empty() {
-        said = charter.role.iter().filter(|grant| grant.right == right).collect();
+        said = charter
+            .role
+            .iter()
+            .filter(|grant| grant.right == right)
+            .collect();
     }
     if said.is_empty() {
         return None;
@@ -77,7 +81,10 @@ fn meet_rows(right: Right, one: Option<Vec<Grant>>, other: Option<Vec<Grant>>) -
         first.filter(|_| open.next().is_none()).map(|(at, _)| at)
     };
     let denies = |rows: &[Grant]| -> Vec<Grant> {
-        rows.iter().filter(|grant| !is_open(grant)).cloned().collect()
+        rows.iter()
+            .filter(|grant| !is_open(grant))
+            .cloned()
+            .collect()
     };
     if let (Some(at), Some(its)) = (only_open(&one), only_open(&other))
         && at == its

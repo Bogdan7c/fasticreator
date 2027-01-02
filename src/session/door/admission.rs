@@ -164,12 +164,26 @@ impl Admission {
         self.shown.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Сделано ли всё, о чём просили, и пришли ли ответы дисков, которых ещё ждут. Молчащие папки в счёт не идут.
+    #[cfg(test)]
+    pub fn is_at_rest(&self) -> bool {
+        self.catch_up(KEEPER_ANSWERS_WITHIN);
+        let shown = self.shown();
+        let is_read = shown.is_read;
+        let is_reading = shown.reading.values().any(|reading| !reading.is_late);
+        is_read && !is_reading && shown.ahead.iter().all(|ahead| ahead.is_failed)
+    }
+
     pub fn wake_by(&self, wake: Wake) {
         *self.wake.lock().unwrap_or_else(PoisonError::into_inner) = Some(wake);
     }
 
     fn wake_window(&self) {
-        let wake = self.wake.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        let wake = self
+            .wake
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
         if let Some(wake) = wake {
             wake();
         }
@@ -199,9 +213,8 @@ impl Admission {
         let (reply, done) = mpsc::channel();
         let ticket = self.shown().hold(&self.host, &self.door, &action);
         // Отключить и убрать можно и по старому снимку: отнять лишнего этим нельзя.
-        let seen = seen.filter(|_| {
-            !matches!(action, DoorAction::Disconnect(_) | DoorAction::Remove(_))
-        });
+        let seen =
+            seen.filter(|_| !matches!(action, DoorAction::Disconnect(_) | DoorAction::Remove(_)));
         self.send(move |admission| {
             let result = admission.write(seen, ticket, &action);
             admission.settle();
@@ -536,8 +549,8 @@ impl Shown {
         ticket
     }
 
-    /// Просьба дошла до файла. Записалась — держать за неё больше некого, и прежние незаписанные о тех же программах тоже
-    /// уступают: файл теперь новее. Не записалась из-за самого файла — отнятое остаётся отнятым.
+    /// Просьба дошла до файла. Записалась — держать за неё больше некого. Не записалась из-за самого файла — отнятое ею
+    /// остаётся отнятым до конца запуска: позже записанное о другом его не вернёт. Снимает это только прямое «впустить снова».
     fn settle_ahead(&mut self, ticket: u64, error: Option<&ConnectorsError>) {
         let Some(at) = self.ahead.iter().position(|ahead| ahead.ticket == ticket) else {
             return;
@@ -551,8 +564,13 @@ impl Shown {
             }
             None => {
                 let written = self.ahead.remove(at);
+                let DoorAction::LetIn(let_in) = written.action else {
+                    return;
+                };
                 for former in self.ahead.iter_mut().filter(|ahead| ahead.is_failed) {
-                    former.holds.retain(|id, _| !written.holds.contains_key(id));
+                    former
+                        .holds
+                        .retain(|id, hold| *id != let_in || hold.charter.is_some());
                 }
                 self.ahead
                     .retain(|ahead| !ahead.is_failed || !ahead.holds.is_empty());
@@ -561,7 +579,9 @@ impl Shown {
     }
 
     fn holds_of<'a>(&'a self, id: &'a ConnectorId) -> impl Iterator<Item = &'a Hold> {
-        self.ahead.iter().filter_map(move |ahead| ahead.holds.get(id))
+        self.ahead
+            .iter()
+            .filter_map(move |ahead| ahead.holds.get(id))
     }
 
     fn is_held_off(&self, id: &ConnectorId) -> bool {

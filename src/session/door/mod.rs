@@ -274,6 +274,12 @@ impl DoorDesk {
         self.admission.is_read()
     }
 
+    /// Всё ли, о чём просили, сделано: проверкам окна ждать больше нечего.
+    #[cfg(test)]
+    pub fn is_at_rest(&self) -> bool {
+        self.admission.is_at_rest()
+    }
+
     /// То же над названным диском: на нём смотрят папки программ.
     fn closed_over(
         files: Arc<dyn Files>,
@@ -418,7 +424,9 @@ impl DoorDesk {
                 client,
                 right,
                 rule,
-            } => self.session.set_client_rule(owner()?, client, right, rule)?,
+            } => self
+                .session
+                .set_client_rule(owner()?, client, right, rule)?,
             DoorAction::LiftNewcomers(connector) => {
                 self.session.lift_newcomers(owner()?, &connector)?;
             }

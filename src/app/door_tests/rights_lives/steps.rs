@@ -261,6 +261,7 @@ fn tap(world: &mut World, find: impl for<'a> FnOnce(&'a Window) -> Option<Node<'
     // Нажатие доходит в первом кадре, а сделанное им видно во втором. Нажимать было нечего — и кадров незачем.
     if is_done {
         window.harness.run_steps(2);
+        window.await_door();
     }
     is_done
 }

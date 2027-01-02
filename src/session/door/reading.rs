@@ -94,7 +94,10 @@ impl Files for Asked<'_> {
 
     fn is_link(&self, path: &Path) -> io::Result<bool> {
         let answer = self.disk.is_link(path);
-        let kept = answer.as_ref().map(|is_link| *is_link).map_err(io::Error::kind);
+        let kept = answer
+            .as_ref()
+            .map(|is_link| *is_link)
+            .map_err(io::Error::kind);
         let mut answers = self.answers.lock().unwrap_or_else(PoisonError::into_inner);
         answers.links.insert(path.to_path_buf(), kept);
         answer
@@ -110,13 +113,17 @@ where
 {
     fn real_path(&self, path: &Path) -> io::Result<PathBuf> {
         let answer = self.0.clone().find_map(|answers| answers.real.get(path));
-        let answer = answer.cloned().unwrap_or(Err(io::ErrorKind::PermissionDenied));
+        let answer = answer
+            .cloned()
+            .unwrap_or(Err(io::ErrorKind::PermissionDenied));
         answer.map_err(io::Error::from)
     }
 
     fn is_link(&self, path: &Path) -> io::Result<bool> {
         let answer = self.0.clone().find_map(|answers| answers.links.get(path));
-        let answer = answer.copied().unwrap_or(Err(io::ErrorKind::PermissionDenied));
+        let answer = answer
+            .copied()
+            .unwrap_or(Err(io::ErrorKind::PermissionDenied));
         answer.map_err(io::Error::from)
     }
 }

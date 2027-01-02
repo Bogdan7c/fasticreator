@@ -13,8 +13,8 @@ use super::{
     super::{
         DoorAction,
         access::{Access, Level, SettingsAccess},
-        profiles::Profile,
         meet::meet,
+        profiles::Profile,
         reading::{self, CardRights},
         roles::{self, RightChoice, Role, RoleId},
     },
@@ -359,7 +359,11 @@ fn apply(connectors: &mut Connectors, id: &ConnectorId, edit: &Edit) -> bool {
 
 /// Ступень и ручки под ней есть только у программы без роли; ручки — пока ступень узнаётся и что-то даёт. Здесь то, о чём
 /// карточка просит; `None` — такого она сейчас не предлагает.
-fn card_asks(connectors: &Connectors, connector: &Connector, edit: &Edit) -> Option<Vec<DoorAction>> {
+fn card_asks(
+    connectors: &Connectors,
+    connector: &Connector,
+    edit: &Edit,
+) -> Option<Vec<DoorAction>> {
     if roles::worn(connector, connectors.roles()).is_some() {
         return None;
     }

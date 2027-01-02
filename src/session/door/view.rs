@@ -1,16 +1,16 @@
 //! Всё о двери, что показывает окно настроек. Слов для человека здесь почти нет: их подбирает окно.
 use super::{
     Access, Connector, Deed, DoorDesk,
-    reading::CardRights,
     gates::Gate,
+    reading::CardRights,
     roles::{self, Role},
     seconds_since_1970,
 };
 use channel::{TurnedAway, Way};
 use kernel::{FolderProblem, RealPath, Rights, Ruling};
 use protocol::{
-    ClientId, ClientName, ConnectorId, Grant, Participant, Question, RefusalNote, Request, RequestId,
-    RuledRight, ServerMessage,
+    ClientId, ClientName, ConnectorId, Grant, Participant, Question, RefusalNote, Request,
+    RequestId, RuledRight, ServerMessage,
 };
 use std::{collections::BTreeMap, time::SystemTime};
 

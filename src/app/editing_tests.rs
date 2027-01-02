@@ -205,6 +205,17 @@ impl Window {
         for _ in 0..3 {
             self.harness.step();
         }
+        self.await_door();
+    }
+
+    /// Дверь отвечает окну из своих потоков: ждут, пока всё, о чём просили, не сделано и не показано.
+    pub(super) fn await_door(&mut self) {
+        let deadline = Instant::now() + PATIENCE;
+        while !self.app().is_door_at_rest() {
+            assert!(Instant::now() < deadline, "дверь не ответила окну");
+            std::thread::sleep(Duration::from_millis(1));
+            self.harness.step();
+        }
     }
 
     /// Отдаёт окну сложенные в очередь щелчок или клавишу. У окна, которое сворачивают, это один шаг: кадр с отпусканием последний.

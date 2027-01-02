@@ -4,6 +4,7 @@ mod edits;
 mod narrowing;
 mod rights;
 mod roles;
+mod silent_disk;
 mod storage;
 mod turned_off;
 

@@ -55,6 +55,12 @@ fn name_of_touched(touched: &NamedObject, document: &Project) -> String {
 }
 
 impl EditorApp {
+    /// Всё ли, о чём просили дверь, сделано и забрано окном.
+    #[cfg(test)]
+    pub(super) fn is_door_at_rest(&self) -> bool {
+        self.door_asked.is_empty() && self.door.is_at_rest()
+    }
+
     /// Раз в кадр: дверь следует за настройками, а просьбы снаружи — за человеком.
     pub(super) fn follow_door(&mut self, context: &Context) {
         self.take_door_answers();
