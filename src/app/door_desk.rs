@@ -5,6 +5,7 @@ use super::{
     EditorApp, file_dialogs::FilePurpose, variant_reading::names_of,
     window_controller::ShownVersion, window_desk::has_person_acted,
 };
+use crate::widgets::deadline::wake_after;
 use crate::{
     engine::ports::WindowCard,
     model::project::Project,
@@ -333,7 +334,7 @@ impl EditorApp {
         }
         // Счёт секунд на плашке идёт сам.
         let every = self.config.background.diagnostics_interval;
-        ui.ctx().request_repaint_after(every);
+        wake_after(ui.ctx(), every);
         let allow_for = self.workspace.settings().door.allow_for();
         let variants = self.controller.variants();
         let answered =

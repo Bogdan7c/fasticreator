@@ -8,6 +8,7 @@ use std::time::Duration;
 use egui::{Id, Ui};
 
 use crate::model::time::Time;
+use crate::widgets::deadline::wake_after;
 
 /// Меньшую задержку глаз не успевает прочитать.
 const PATIENCE: Duration = Duration::from_millis(400);
@@ -46,8 +47,7 @@ pub(super) fn is_noticeable(ui: &Ui, shown_at: Option<Time>) -> bool {
     if left <= 0.0 {
         return true;
     }
-    ui.ctx()
-        .request_repaint_after(Duration::from_secs_f64(left));
+    wake_after(ui.ctx(), Duration::from_secs_f64(left));
     false
 }
 

@@ -34,6 +34,7 @@ use crate::session::{
     project::Asker,
     window::{WindowDesk, WindowPace, WindowTold},
 };
+use crate::widgets::deadline::wake_after;
 use egui::Context;
 use kernel::{Cause, News};
 use protocol::{
@@ -212,7 +213,7 @@ impl EditorApp {
                 self.publish_untold();
                 self.window_teller.news_at = Some(now);
             }
-            Err(left) => context.request_repaint_after(left),
+            Err(left) => wake_after(context, left),
         }
     }
 

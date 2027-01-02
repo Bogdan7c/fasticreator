@@ -3,6 +3,7 @@
 //!
 //! Остальное не держит окна: расшифровка речи, скачивание, кадры впрок кладут готовое на диск по частям и в другой раз продолжают с того же места.
 use super::{CloseState, VoiceAtClosing};
+use crate::widgets::deadline::wake_after;
 use crate::{
     app::{EditorApp, voice_recording::VoiceRecording, window_controller::CutShort},
     session::works::Ticket,
@@ -132,7 +133,7 @@ impl EditorApp {
         }
         if let Some(left) = self.stays_silent_for() {
             confirm::hold_input(ui);
-            ui.ctx().request_repaint_after(left);
+            wake_after(ui.ctx(), left);
             return;
         }
         let mut doing: Vec<&str> = self.works_cut_short().iter().map(|own| own.doing).collect();

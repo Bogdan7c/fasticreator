@@ -11,6 +11,7 @@ use super::{
 };
 use crate::model::knowledge::KnownProject;
 use crate::widgets::clicks::Clicks as _;
+use crate::widgets::deadline::wake_after;
 use crate::widgets::hand::hand_modifiers;
 use crate::widgets::keyboard::take_keyboard;
 use crate::{
@@ -509,7 +510,7 @@ fn caret_shines(painter: &Painter, touched: f64) -> bool {
     }
     let phase = (context.input(|input| input.time) - touched).max(0.0) / BLINK;
     let rest = (1.0 - phase.fract()) * BLINK;
-    context.request_repaint_after(Duration::from_secs_f64(rest));
+    wake_after(context, Duration::from_secs_f64(rest));
     (phase as u64).is_multiple_of(2)
 }
 

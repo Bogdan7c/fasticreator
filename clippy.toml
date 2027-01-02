@@ -4,3 +4,7 @@
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-panic-in-tests = true
+
+disallowed-methods = [
+    { path = "egui::Context::request_repaint_after", reason = "egui будит окно раньше срока, и тот, кто считает остаток, крутит пустые кадры: crate::widgets::deadline::wake_after" },
+]

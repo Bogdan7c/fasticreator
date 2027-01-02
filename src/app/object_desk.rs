@@ -3,6 +3,7 @@ use super::{
     EditorApp, needed_models::NeededModels, object_fix_desk::SceneKey,
     window_controller::WindowController,
 };
+use crate::widgets::deadline::wake_after;
 use crate::{
     editor::{EditorAction, EditorCommand},
     engine::{cutouts::hint_of, object_finding::ObjectFinding, to_media_time},
@@ -203,7 +204,7 @@ impl EditorApp {
         };
         if is_moving {
             self.state.mask_tool.search.phase = SurfacePhase::Looking { share: 0.0 };
-            context.request_repaint_after(settle);
+            wake_after(context, settle);
             return;
         }
         self.objects.finder.look(Some(order));
