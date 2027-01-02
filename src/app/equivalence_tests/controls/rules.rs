@@ -189,21 +189,25 @@ fn the_walk_falls_nowhere() {
 fn a_chord_does_what_its_action_names() {
     let pressed = keys::press_every_chord(&Demo::new(), HANDS);
     let excused = Listed::of(include_str!("keys.txt"));
-    let mut wrong = BTreeMap::new();
+    let (mut wrong, mut undeclared) = (BTreeMap::new(), Vec::new());
     for chord in keys::chords() {
         let told = keys::told(&chord);
         let own = &pressed[&told];
-        assert!(own.undeclared.is_empty(), "{told}: {:?}", own.undeclared);
+        if !own.undeclared.is_empty() {
+            undeclared.push(format!("{told}: {:?}", own.undeclared));
+        }
         if !chord.0.action.leads_to().is_empty() && own.proven.is_empty() {
             wrong.insert(told, format!("отказы: {:?}", own.refused));
         }
     }
+    assert!(undeclared.is_empty(), "{}", undeclared.join("\n"));
     let all = keys::chords().map(|chord| keys::told(&chord)).collect();
     compare(wrong, &excused, &all);
 }
 
 /// Таблица «в какой панели бывает управление» отвечает человеку и программе, где искать. Каждую строку подтверждает окно: новая панель без строки роняет проверку, и новое имя без
-/// строки — тоже. Не увидел обход только тех управлений, до которых рука доходит в других проверках.
+/// строки — тоже. Не увидел обход только тех управлений, до которых рука доходит в других проверках, и тех, что открываются нажатием: зайдёт он в меню одной панели или другой,
+/// решает порядок рук.
 #[test]
 fn the_panels_of_every_deed_are_known() {
     let told: BTreeMap<String, BTreeSet<String>> = window_desk::PANELS_OF_DEEDS
@@ -216,12 +220,15 @@ fn the_panels_of_every_deed_are_known() {
         .collect();
     let elsewhere: BTreeSet<String> = by_intents().into_iter().chain(by_other_checks()).collect();
     let absent = Listed::of(include_str!("no_control.txt"));
-    let names: BTreeSet<String> = told.keys().chain(FOUND.panels.keys()).cloned().collect();
+    let on_screen = FOUND.panels();
+    let names: BTreeSet<String> = told.keys().chain(on_screen.keys()).cloned().collect();
     let names: BTreeSet<String> = names.into_iter().chain(doing_names()).collect();
     let wrong = names.into_iter().filter_map(|name| {
-        let (told, seen) = (told.get(&name), FOUND.panels.get(&name));
+        let (told, seen) = (told.get(&name), on_screen.get(&name));
         let is_right = match (told, seen) {
-            (told, Some(_)) => told == seen,
+            (Some(told), Some(seen)) if FOUND.at_once.contains(&name) => told == seen,
+            (Some(told), Some(seen)) => seen.is_subset(told),
+            (None, Some(_)) => false,
             (Some(_), None) => elsewhere.contains(&name),
             (None, None) => absent.has(&name),
         };

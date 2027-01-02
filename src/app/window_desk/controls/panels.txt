@@ -1,6 +1,6 @@
 cache.clear	settings/storage
 cache.forget	status_bar
-cache.measure	settings/connections settings/detail settings/diagnostics settings/general settings/noise_removal settings/object_masks settings/playback settings/proxies settings/render_cache settings/smooth_motion settings/storage settings/timeline settings/tracking
+cache.measure	settings/storage settings/connections settings/detail settings/diagnostics settings/general settings/noise_removal settings/object_masks settings/playback settings/proxies settings/render_cache settings/smooth_motion settings/timeline settings/tracking
 cache.prepare	inspector/video timeline
 captions.edit	inspector/video
 captions.export	library/captions
@@ -50,7 +50,7 @@ diagnostics.capture	settings/diagnostics
 diagnostics.save_report	settings/diagnostics
 drawing.import	library/media
 drawing.refresh	inspector/video
-effect.add	inspector/color library/audio library/color library/effects timeline viewer
+effect.add	library/effects inspector/color library/audio library/color timeline viewer
 effect.add_layer	library/audio library/color library/effects
 effect.add_shared	inspector/color
 effect.check	library/effects
@@ -59,9 +59,9 @@ effect.move	inspector/color
 effect.remove	inspector/color inspector/audio timeline
 effect.remove_shared	inspector/color
 effect.rename	inspector/color inspector/audio
-effect.replace	inspector/video library/color library/effects inspector
+effect.replace	inspector/video inspector/color library/color library/effects inspector
 effect.set	inspector/color inspector/audio viewer
-effect.set_code	inspector/video library/color library/effects inspector
+effect.set_code	inspector/video inspector/color library/color library/effects inspector
 effect.set_enabled	inspector/color inspector/audio
 effect.set_lut_input	inspector/color
 effect.share	inspector/color inspector/audio
@@ -94,6 +94,7 @@ graphic.set_followed	inspector/video
 group.make	inspector/video timeline
 group.release	inspector/video timeline
 group.set_folded	timeline
+history.revert	settings/connections
 instrument.place	library/audio
 instrument.play_hits	inspector/audio
 instrument.play_notes	inspector/audio
@@ -188,22 +189,22 @@ pin.clear	inspector/video
 pin.remove	inspector/video timeline
 pin.set	inspector/video viewer
 plate.wrap	inspector/video
-player.pause	library/captions viewer
-player.play	inspector/video library/captions viewer
-player.seek	inspector/video library/captions timeline viewer variant_changes
+player.pause	viewer library/captions
+player.play	viewer inspector/video library/captions timeline
+player.seek	viewer inspector/video library/captions timeline variant_changes
 project.new	top_bar
 project.open	top_bar
 project.save	top_bar question
 project.save_as	top_bar question
 project.set	timeline viewer project_settings top_bar
 proxy.try	settings/proxies
-settings.reset	settings/detail settings/general settings/noise_removal settings/object_masks settings/playback settings/proxies settings/render_cache settings/smooth_motion settings/timeline settings/tracking
-settings.set	inspector/video library/captions library/color library/effects library/media timeline viewer settings/detail settings/general settings/noise_removal settings/object_masks settings/playback settings/proxies settings/render_cache settings/smooth_motion settings/storage settings/timeline settings/tracking top_bar
+settings.reset	settings/general settings/detail settings/noise_removal settings/object_masks settings/playback settings/proxies settings/render_cache settings/smooth_motion settings/timeline settings/tracking
+settings.set	settings/general inspector/video library/captions library/color library/effects library/media timeline viewer settings/detail settings/noise_removal settings/object_masks settings/playback settings/proxies settings/render_cache settings/smooth_motion settings/storage settings/timeline settings/tracking top_bar
 shape.become	inspector/video
 shape.reset	inspector/video
 shape.set	inspector/video timeline viewer
 shape.set_frame	viewer
-shelf.export	inspector/video library/color library/effects inspector
+shelf.export	inspector/video inspector/color library/color library/effects inspector
 shelf.import	inspector/video
 shelf.put	inspector/video inspector/color inspector/audio library/color library/effects timeline viewer inspector
 shelf.remove	inspector/video library/graphics
@@ -216,7 +217,7 @@ table.add_column	table
 table.import	library/media
 table.insert_row	table
 table.paste_cells	table
-table.refresh	library/media
+table.refresh	library/media table
 table.remove	library/media timeline
 table.remove_column	table
 table.remove_row	table

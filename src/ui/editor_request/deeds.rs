@@ -78,7 +78,12 @@ impl EditorActionRequest {
             Self::Range(RangeEdit::Render) => &["cache.prepare"],
             Self::TogglePlayback => TransportAction::TogglePlayback.leads_to(),
             Self::Shuttle(direction) => TransportAction::Shuttle(direction).leads_to(),
-            Self::GoToEdit(_) | Self::GoToStart | Self::GoToEnd | Self::StepFrames(_) => {
+            Self::Range(RangeEdit::Play) => &["player.play"],
+            Self::GoToEdit(_)
+            | Self::GoToStart
+            | Self::GoToEnd
+            | Self::StepFrames(_)
+            | Self::Range(RangeEdit::GoToStart | RangeEdit::GoToEnd) => {
                 TransportAction::GoToStart.leads_to()
             }
             Self::OpenSettings
@@ -94,7 +99,13 @@ impl EditorActionRequest {
             | Self::OpenChartTable
             | Self::CloseCompound
             | Self::CropSelection
-            | Self::Range(_)
+            // Отрезок — дело самого окна: у программ он стоит в каждой просьбе.
+            | Self::Range(
+                RangeEdit::SetStart
+                | RangeEdit::SetEnd
+                | RangeEdit::AroundClip
+                | RangeEdit::Clear,
+            )
             | Self::CheckOriginals
             | Self::ZoomIn
             | Self::ZoomOut

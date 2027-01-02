@@ -1,4 +1,5 @@
 //! Всё, на что в окне можно нажать, каким его рассказывает дерево доступности: им же пользуются чтецы экрана.
+use super::found::Kind;
 use crate::{app::editing_tests::Window, widgets::deed};
 use egui::{
     Context, Event, LayerId, Pos2, Rect,
@@ -59,6 +60,11 @@ impl Control {
     /// Как о нём говорить человеку.
     pub(super) fn told(&self) -> String {
         format!("{:?} «{}»", self.role, self.label)
+    }
+
+    /// Под каким именем помнят, где оно стоит и что открывает.
+    pub(super) fn kind(&self) -> Kind {
+        (self.plain(), self.deeds.clone())
     }
 
     pub(super) fn key(&self) -> Key {

@@ -78,11 +78,7 @@ pub(super) fn try_again(
     hands: usize,
     found: &Mutex<Found>,
 ) {
-    let explained = [
-        Listed::of(include_str!("self_unproven.txt")),
-        Listed::of(include_str!("second_unproven.txt")),
-    ];
-    let left = Mutex::new(unproven(found, &explained));
+    let left = Mutex::new(unproven(found));
     each_hand(hands, || {
         let next = || left.lock().unwrap().pop_front();
         while let Some(own) = next() {
@@ -131,13 +127,20 @@ fn state_of<'a>(states: &'a [State], place: &Empty) -> &'a State {
 }
 
 /// Управления, которые не доказали ничего из обещанного. Ради тех, о ком уже сказано почему, заново по всем состояниям не ходят.
-fn unproven(found: &Mutex<Found>, explained: &[Listed]) -> VecDeque<Left> {
+fn unproven(found: &Mutex<Found>) -> VecDeque<Left> {
+    let first = Listed::of(include_str!("self_unproven.txt"));
+    let second = Listed::of(include_str!("second_unproven.txt"));
     let mut found = found.lock().unwrap();
     let mut left: BTreeMap<Kind, Vec<Empty>> = BTreeMap::new();
     for own in std::mem::take(&mut found.empty) {
-        let kind = own.step.place.kind.clone();
-        let is_explained = explained.iter().any(|list| list.has(&listed(&kind)));
-        if !is_explained && !found.record(&own.step.place).proves_any_of(&kind.1) {
+        let place = &own.step.place;
+        let kind = place.kind.clone();
+        let is_explained = match place.rank {
+            Rank::First => first.has(&listed(&kind)),
+            Rank::Second => second.has(&listed(&kind)),
+            Rank::Row => false,
+        };
+        if !is_explained && !found.record(place).proves_any_of(&kind.1) {
             left.entry(kind).or_default().push(own);
         }
     }

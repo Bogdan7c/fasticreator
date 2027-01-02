@@ -73,6 +73,15 @@ pub(super) enum Unpressed {
     Covered,
 }
 
+/// Как до увиденного дошли.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Seen {
+    /// Видно в самом состоянии окна. Это всегда одно и то же.
+    AtOnce,
+    /// Открылось от нажатия, а на что нажмут первым, решает порядок рук.
+    Opened,
+}
+
 /// Куда записывать нажатие.
 #[derive(Clone, Debug)]
 pub(super) struct Place {
@@ -111,8 +120,12 @@ pub(super) struct Found {
     pub(super) seen: BTreeSet<String>,
     /// Всё увиденное, с числами в подписи и без них: строка списка об управлении, которого больше нет, лишняя.
     pub(super) met: BTreeSet<Kind>,
-    /// В каких панелях стоят управления каждого имени.
-    pub(super) panels: BTreeMap<String, BTreeSet<String>>,
+    /// В каких панелях видели каждое управление.
+    stands: BTreeMap<Kind, BTreeSet<String>>,
+    /// Что открывается нажатием, не уходя из панели. Открывают такое меню в одном-двух местах, а стоит оно и в остальных.
+    inside: BTreeMap<Kind, BTreeSet<Kind>>,
+    /// Имена управлений, которые видны сразу, без единого нажатия.
+    pub(super) at_once: BTreeSet<String>,
     pub(super) pressed: Vec<Pressed>,
     /// Что видели, но ни в одном состоянии не достали, и где.
     pub(super) out_of_reach: BTreeMap<Kind, (Unpressed, String)>,
@@ -129,6 +142,14 @@ pub(super) struct Found {
 }
 
 impl Found {
+    /// До этих имён руку уже доводят другие проверки.
+    pub(super) fn knowing(reached: BTreeSet<String>) -> Self {
+        Self {
+            reached,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn record(&mut self, place: &Place) -> &mut Record {
         let records = match place.rank {
             Rank::First => &mut self.known,
@@ -153,19 +174,52 @@ impl Found {
         met.or_insert_with(|| (why, state.to_owned()));
     }
 
-    pub(super) fn see(&mut self, shown: &[Control]) {
-        let names = shown.iter().flat_map(|own| &own.deeds);
-        self.seen.extend(names.cloned());
+    pub(super) fn see(&mut self, shown: &[Control], how: Seen) {
         for own in shown {
+            self.seen.extend(own.deeds.iter().cloned());
+            if how == Seen::AtOnce {
+                self.at_once.extend(own.deeds.iter().cloned());
+            }
             for told in [own.told(), own.plain()] {
                 self.met.insert((told, own.deeds.clone()));
             }
-            let Some(panel) = &own.panel else { continue };
-            for name in &own.deeds {
-                let panels = self.panels.entry(name.clone()).or_default();
+            if let Some(panel) = &own.panel {
+                let panels = self.stands.entry(own.kind()).or_default();
                 panels.insert(panel.clone());
             }
         }
+    }
+
+    /// Нажатие на `opener` открыло `new`.
+    pub(super) fn open(&mut self, opener: &Control, new: &[Control]) {
+        let same = new.iter().filter(|own| own.panel == opener.panel);
+        let inside = self.inside.entry(opener.kind()).or_default();
+        inside.extend(same.map(Control::kind));
+    }
+
+    /// В каких панелях бывают управления каждого имени: и те, что видели, и те, что лежат в таком же меню другой панели.
+    pub(super) fn panels(&self) -> BTreeMap<String, BTreeSet<String>> {
+        let mut stands = self.stands.clone();
+        loop {
+            let before = stands.clone();
+            for (opener, inside) in &self.inside {
+                let panels = before.get(opener).cloned().unwrap_or_default();
+                for own in inside {
+                    let known = stands.entry(own.clone()).or_default();
+                    known.extend(panels.iter().cloned());
+                }
+            }
+            if stands == before {
+                break;
+            }
+        }
+        let mut by_name: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for ((_, names), panels) in stands {
+            for name in names {
+                by_name.entry(name).or_default().extend(panels.clone());
+            }
+        }
+        by_name
     }
 
     /// Одинаковые на одном экране обязаны сказать, о ком каждое: иначе и рука, и программа путают их.

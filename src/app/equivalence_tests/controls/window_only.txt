@@ -124,8 +124,8 @@ Button «Outline»	рука: инструмент и режим монтажа �
 Button «Out»	открывает меню, раздел или окошко
 Button «Particles»	открывает меню, раздел или окошко
 Button «Pauses»	открывает меню, раздел или окошко
+Button «Pen»	рука: инструмент и режим монтажа этого окна
 Button «Physics»	открывает меню, раздел или окошко
-Button «Play range»	вид: что и как показано в самом окне
 Button «Playback»	открывает меню, раздел или окошко
 Button «Preview options»	открывает меню, раздел или окошко
 Button «Project frame aspect»	открывает меню, раздел или окошко
@@ -226,10 +226,7 @@ RadioButton «Vignette»	выделяет
 RadioButton «Тёплая плёнка»	выделяет
 Slider «Compare divider»	вид: что и как показано в самом окне
 Slider «Timeline zoom»	вид: что и как показано в самом окне
-TextInput «Audio»	черновик: до главной кнопки никуда не идёт
 TextInput «File»	черновик: до главной кнопки никуда не идёт
-TextInput «Frame»	черновик: до главной кнопки никуда не идёт
-TextInput «Motion blur»	черновик: до главной кнопки никуда не идёт
 TextInput «Range»	черновик: до главной кнопки никуда не идёт
 TextInput «Size»	черновик: до главной кнопки никуда не идёт
 TextInput «»	черновик: до главной кнопки никуда не идёт

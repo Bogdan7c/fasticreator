@@ -1,7 +1,7 @@
 //! Рука, которая нажимает на каждое управление и смотрит, до чего оно довело.
 use super::{
     again, around,
-    found::{Empty, Found, Kind, Place, Pressed, Rank, Unpressed},
+    found::{Empty, Found, Kind, Place, Pressed, Rank, Seen, Unpressed},
     proof::{Before, Proof},
     screen::{Control, Key as ControlKey, appeared, bring, controls},
     states::{self, State, replace},
@@ -11,6 +11,7 @@ use crate::{
     model::{ids::ClipId, project::Project},
     state::ui_state::UiState,
     test_support::TempDir,
+    workspace::settings::WorkspaceSettings,
 };
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Vec2, accesskit::Role};
 use operations::demo::Demo;
@@ -78,6 +79,8 @@ struct Ready {
     controls: Vec<Control>,
     memory: egui::Memory,
     state: UiState,
+    /// Большинство настроек на экране не видно: переключённая в меню всплыла бы потом на чужой странице.
+    settings: Arc<WorkspaceSettings>,
 }
 
 /// Обходит состояния, по потоку на руку, и нажимает в них на всё.
@@ -86,10 +89,7 @@ struct Ready {
 pub(super) fn press_everything(demo: &Demo, hands: usize, proven: BTreeSet<String>) -> Found {
     let files = around::files();
     let states = states::all(demo, &files);
-    let found = Mutex::new(Found {
-        reached: proven,
-        ..Found::default()
-    });
+    let found = Mutex::new(Found::knowing(proven));
     let left = Mutex::new(VecDeque::from_iter(&states));
     std::thread::scope(|scope| {
         let work = || {
@@ -216,7 +216,11 @@ impl<'a> Explorer<'a> {
         let here = controls(self.stand(state, way));
         {
             let mut found = self.found.lock().unwrap();
-            found.see(&here);
+            let how = match way {
+                [] => Seen::AtOnce,
+                _ => Seen::Opened,
+            };
+            found.see(&here, how);
             found.compare(&state.name, &here);
         }
         let mut deeper = Vec::new();
@@ -378,7 +382,10 @@ impl<'a> Explorer<'a> {
         let is_open = has_opened && way.len() < DEEPEST;
         {
             let mut found = self.found.lock().unwrap();
-            found.see(&new);
+            found.see(&new, Seen::Opened);
+            if has_opened {
+                found.open(&control, &new);
+            }
             if has_opened && !is_open {
                 found.too_deep.insert(control.plain());
             }
@@ -471,6 +478,7 @@ impl<'a> Explorer<'a> {
                 controls: controls(&window),
                 memory: window.harness.ctx.memory(Clone::clone),
                 state: window.app().state.clone(),
+                settings: window.app().workspace.settings().clone(),
                 window,
             }
         });
@@ -508,6 +516,10 @@ impl Ready {
                 return None;
             }
             replace(&mut self.window, &self.project);
+        }
+        if self.window.app().workspace.settings() != &self.settings {
+            let settings = WorkspaceSettings::clone(&self.settings);
+            self.window.app().change_settings(|own| *own = settings);
         }
         let memory = self.memory.clone();
         self.window.harness.ctx.memory_mut(|own| *own = memory);

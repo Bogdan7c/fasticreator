@@ -198,9 +198,10 @@ fn what_stays_in_the_window_is_named() {
     let unnamed = silent.iter().filter(|(own, _)| !known.has(own));
     let unnamed =
         unnamed.map(|(own, met)| format!("ни до чего не довело и не названо: {own} ({met})"));
-    // Нажатое в этот раз могло и довести до дела: лишняя строка та, у которой нет самого управления.
-    let pressed: BTreeSet<String> = FOUND.pressed.iter().map(found::Pressed::shown).collect();
-    let stale = known.idle(pressed.iter());
+    // Нажатое в этот раз могло и довести до дела, а до другого не дошла очередь: лишняя строка та, у которой нет самого управления.
+    let mut all: BTreeSet<String> = FOUND.pressed.iter().map(found::Pressed::shown).collect();
+    all.extend(FOUND.met.iter().map(|(told, _)| told.clone()));
+    let stale = known.idle(all.iter());
     let stale = stale
         .iter()
         .map(|own| format!("такого управления уже нет: {own}"));

@@ -11,6 +11,7 @@ key.delete у [title.count_from key.set key.delete]	app::title_actions::tests::a
 knob.stop у [* key.set knob.stop]	app::inspector_tests::editing_an_animated_property_sets_a_key_at_the_playhead
 knob.stop у [* path.set_point knob.stop]	app::inspector_tests::editing_an_animated_property_sets_a_key_at_the_playhead
 knob.stop у [clip.set_look key.set key.delete knob.stop]	app::sound_tests::points_are_added_shaped_and_deleted_on_the_line
+knob.stop у [clip.set_look knob.stop clip.set_reversed *]	связь или ключи у ручки есть не у каждого клипа: сброс останавливает их только там, а до такого клипа очередь доходит не всегда
 mask.add у [mask.set mask.reshape mask.edit_points mask.add mask.remove key.set]	app::mask_tests::an_unfinished_contour_is_dropped_by_escape_and_closed_by_enter
 mask.remove у [clip.delete transition.remove *]	app::delete_tests::delete_takes_the_last_choice_whatever_was_chosen_before
 mask.remove у [mask.set mask.reshape mask.edit_points mask.add mask.remove key.set]	меню по правой кнопке открывается на самой маске, а не посреди кадра
