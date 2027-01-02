@@ -264,22 +264,21 @@ pub(super) fn speaks_about(
             connector == id && !Access::has_own_switch(*own)
         }
         (DoorAction::SetGrants { connector, .. }, Said(_) | Folder(_) | Term) => connector == id,
-        // Надетая роль убирает свои разрешения и вопросы, а прямое «нет» переживает и её.
-        (
-            DoorAction::Wear {
-                connector,
-                role: Some(_),
-            },
-            Said(own),
-        ) => connector == id && !is_a_direct_no(former, *own),
-        // Снятая роль своих строк не трогает, как и удалённая: решает заново только отнятое правкой роли.
-        (
-            DoorAction::Wear {
-                connector,
-                role: None,
-            },
-            Said(_) | Bytes(_),
-        ) => connector == id && is_of_a_role(former),
+        (DoorAction::Wear { connector, role }, Said(_) | Bytes(_)) => {
+            let mut connectors = before.connectors.iter();
+            let is_same = connectors.any(|one| one.id == *id && one.role == *role);
+            let lifted = match (is_same, role) {
+                // Та же роль ещё раз ничего не переписывает: отменяет только незаписанное о роли.
+                (true, _) => is_of_a_role(former) || matches!(former, DoorAction::Wear { .. }),
+                // Надетая роль убирает свои разрешения и вопросы, а прямое «нет» переживает и её.
+                (false, Some(_)) => {
+                    matches!(subject, Said(own) if !is_a_direct_no(former, *own))
+                }
+                // Снятая роль своих строк не трогает, как и удалённая: решает заново только отнятое правкой роли.
+                (false, None) => is_of_a_role(former),
+            };
+            connector == id && lifted
+        }
         (
             DoorAction::SettleEngineering {
                 connector,

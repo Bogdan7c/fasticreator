@@ -236,16 +236,23 @@ fn an_unwritten_narrowing_survives_a_role_taken_off() {
     let refused = program.desk.carry_out(choose(RightChoice::Ask));
     mode(0o700);
     assert!(refused.is_err(), "{refused:?}");
+    let exports = || {
+        let rights = program.rights_in_the_core(&helper);
+        let export = rights.iter().find(|own| own.right == Right::Export);
+        export.map(|own| own.decision)
+    };
+    // Та же роль ещё раз своих строк не переписывает, значит и незаписанного о них не снимает.
+    let (connector, role) = (helper.clone(), program.seen(&helper).connector.role);
+    done(DoorAction::Wear { connector, role });
+    assert_eq!(exports(), Some(Decision::Ask), "та же роль вернула отнятое");
     let connector = helper.clone();
     done(DoorAction::Wear {
         connector,
         role: None,
     });
-    let rights = program.rights_in_the_core(&helper);
-    let export = rights.iter().find(|own| own.right == Right::Export);
     assert_eq!(
-        export.map(|own| own.decision),
+        exports(),
         Some(Decision::Ask),
-        "{rights:?}"
+        "снятая роль вернула отнятое"
     );
 }
