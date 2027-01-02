@@ -5,6 +5,7 @@ use super::{
     access::Access,
     connectors::{Connectors, ConnectorsError},
 };
+use kernel::Host;
 
 /// Правит ли просьба список. Остальные говорят с ядром и дверью и диска не касаются.
 pub(super) fn is_of_the_list(action: &DoorAction) -> bool {
@@ -18,10 +19,12 @@ pub(super) fn is_of_the_list(action: &DoorAction) -> bool {
     )
 }
 
-/// Правит список. Выдачи в просьбе уже подписаны проектом.
+/// Правит список. Выдачи, названные просьбой, уже подписаны проектом; выдачи ступени подписывает `host` здесь: ступень
+/// строят по записанному в этот миг.
 pub(super) fn perform(
     list: &mut Connectors,
     action: &DoorAction,
+    host: &Host,
 ) -> Result<DoorAnswer, ConnectorsError> {
     match action {
         DoorAction::Add { name, profile } => {
@@ -35,15 +38,14 @@ pub(super) fn perform(
             return Ok(DoorAnswer::Secret { connector, secret });
         }
         DoorAction::Rename { connector, name } => list.rename(connector, name)?,
-        DoorAction::ChooseStep { connector, grants } => {
-            list.choose_step(connector, grants.clone())?;
+        DoorAction::ChooseStep { connector, level } => {
+            list.choose_step(connector, *level, |grants| host.signed(grants))?;
         }
         DoorAction::SetGrants { connector, grants } => {
             list.set_grants(connector, grants.clone())?;
         }
-        DoorAction::SetFolders { connector, folders } => {
-            list.set_folders(connector, folders.clone())?;
-        }
+        DoorAction::AddFolder { connector, folder } => list.add_folder(connector, folder)?,
+        DoorAction::RemoveFolder { connector, folder } => list.remove_folder(connector, folder)?,
         DoorAction::SetUntil { connector, until } => list.set_until(connector, *until)?,
         DoorAction::SetRight {
             connector,
@@ -74,6 +76,8 @@ pub(super) fn perform(
         } => list.choose_role_right(role, *right, *choice)?,
         DoorAction::RemoveRole(role) => list.remove_role(role)?,
         DoorAction::SetPages { connector, pages } => list.set_pages(connector, pages)?,
+        DoorAction::AddPage { connector, page } => list.add_page(connector, page)?,
+        DoorAction::RemovePage { connector, page } => list.remove_page(connector, page)?,
         DoorAction::Disconnect(connector) => list.edit(connector, |one| one.is_on = false)?,
         DoorAction::LetIn(connector) => list.edit(connector, |one| one.is_on = true)?,
         DoorAction::Remove(connector) => list.remove(connector)?,

@@ -189,9 +189,7 @@ fn a_program_left_without_folders_has_no_files_at_all() {
             choice,
         },
     );
-    let connector = id.clone();
-    let folders = Vec::new();
-    done(&program, DoorAction::SetFolders { connector, folders });
+    refolder(&program, &id, &[]);
     // Остаться может только запрет: разрешать или спрашивать о файлах больше нечего.
     let grants = program.rights_in_the_core(&id);
     let open = |right| {

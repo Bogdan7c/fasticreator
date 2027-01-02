@@ -359,15 +359,24 @@ impl Connectors {
         self.edit(id, |connector| connector.name = name)
     }
 
-    /// Страницы записывают так, как их назовёт браузер.
+    /// Все страницы разом: так их называет тот, кто заводит коннектор из командной строки.
     pub fn set_pages(&mut self, id: &ConnectorId, pages: &[String]) -> Result<(), ConnectorsError> {
-        let pages = pages.iter().map(|page| {
-            let origin = Origin::new(page.trim().trim_end_matches('/'));
-            let origin = origin.map_err(|_| ConnectorsError::NotAPage(page.clone()))?;
-            Ok(origin.to_string())
-        });
+        let pages = pages.iter().map(|page| as_a_browser_names_it(page));
         let pages = pages.collect::<Result<Vec<_>, _>>()?;
         self.edit(id, |connector| connector.pages = pages)
+    }
+
+    pub fn add_page(&mut self, id: &ConnectorId, page: &str) -> Result<(), ConnectorsError> {
+        let page = as_a_browser_names_it(page)?;
+        self.edit(id, |connector| {
+            if !connector.pages.contains(&page) {
+                connector.pages.push(page);
+            }
+        })
+    }
+
+    pub fn remove_page(&mut self, id: &ConnectorId, page: &str) -> Result<(), ConnectorsError> {
+        self.edit(id, |connector| connector.pages.retain(|own| own != page))
     }
 
     /// Прежний секрет с этого мига не годится.
@@ -400,15 +409,20 @@ impl Connectors {
         })
     }
 
-    /// Ступень, выбранная на карточке: она заменяет все прежние строки, и запреты тоже, — это карточка и обещает. Срок и папки
-    /// принадлежат программе и ступенью не меняются: на выдачах названы те же.
+    /// Ступень, выбранная на карточке. Строят её по записанному в миг записи, а не по тому, что показывала страница: иначе
+    /// щелчок по прежней странице вернул бы отнятое предыдущим. Она заменяет строки ступеней и папок — это карточка и
+    /// обещает; «нет», поставленное своим переключателем права, и срок программы не её. `sign` подписывает выдачи проектом.
     pub fn choose_step(
         &mut self,
         id: &ConnectorId,
-        grants: Vec<Grant>,
+        level: Level,
+        sign: impl FnOnce(Vec<Grant>) -> Vec<Grant>,
     ) -> Result<(), ConnectorsError> {
         self.edit(id, |connector| {
-            connector.grants = grants;
+            let before = Access::read(&roles::own(connector));
+            let access = Access::stepped(before.as_ref(), level, connector);
+            let grants = sign(access.grants_over(before.as_ref(), &connector.grants));
+            connector.grants = keeping_switched_denials(&connector.grants, grants);
             // У «No access» разрешающих строк нет, и срок программы взять не с чего: он остаётся прежним.
             let mut grants = connector.grants.iter();
             if grants.any(|grant| grant.decision != Decision::Deny) {
@@ -436,25 +450,22 @@ impl Connectors {
         })
     }
 
-    /// Папки программы, когда её права идут из роли: ступени, вместе с которой их называют, у неё нет.
-    pub fn set_folders(
-        &mut self,
-        id: &ConnectorId,
-        folders: Vec<String>,
-    ) -> Result<(), ConnectorsError> {
+    /// Добавляет папку к тем, что записаны: остальные просьба не называет.
+    pub fn add_folder(&mut self, id: &ConnectorId, folder: &str) -> Result<(), ConnectorsError> {
         self.edit(id, |connector| {
-            let is_step = connector.role.is_none()
-                && Access::read(&roles::own(connector))
-                    .is_some_and(|own| own.level > Level::NoAccess);
-            let added = folders
-                .iter()
-                .filter(|folder| !connector.folders.contains(folder));
-            let added: Vec<String> = added.cloned().collect();
-            roles::move_to(connector, folders);
-            // У ступени файлы идут вместе с нею: то из чтения и записи, о чём своей строки нет, добавленная папка открывает.
-            if is_step {
-                open_unsaid_files(connector, added);
+            let mut folders = connector.folders.clone();
+            if !folders.iter().any(|own| own == folder) {
+                folders.push(folder.to_owned());
             }
+            refolder(connector, folders);
+        })
+    }
+
+    pub fn remove_folder(&mut self, id: &ConnectorId, folder: &str) -> Result<(), ConnectorsError> {
+        self.edit(id, |connector| {
+            let folders = connector.folders.iter().filter(|own| *own != folder);
+            let folders = folders.cloned().collect();
+            refolder(connector, folders);
         })
     }
 
@@ -632,6 +643,40 @@ impl Connector {
             self.engineering = EngineeringLine::Settled;
         }
     }
+}
+
+/// Страницы записывают так, как их назовёт браузер.
+fn as_a_browser_names_it(page: &str) -> Result<String, ConnectorsError> {
+    let origin = Origin::new(page.trim().trim_end_matches('/'));
+    let origin = origin.map_err(|_| ConnectorsError::NotAPage(page.to_owned()))?;
+    Ok(origin.to_string())
+}
+
+/// Ставит программе новый список папок.
+fn refolder(connector: &mut Connector, folders: Vec<String>) {
+    let is_step = connector.role.is_none()
+        && Access::read(&roles::own(connector)).is_some_and(|own| own.level > Level::NoAccess);
+    let added = folders
+        .iter()
+        .filter(|folder| !connector.folders.contains(folder));
+    let added: Vec<String> = added.cloned().collect();
+    roles::move_to(connector, folders);
+    // У ступени файлы идут вместе с нею: то из чтения и записи, о чём своей строки нет, добавленная папка открывает.
+    if is_step {
+        open_unsaid_files(connector, added);
+    }
+}
+
+/// Ступень не снимает «нет», поставленное своим переключателем права.
+fn keeping_switched_denials(former: &[Grant], grants: Vec<Grant>) -> Vec<Grant> {
+    let is_kept =
+        |old: &&Grant| old.decision == Decision::Deny && Access::has_own_switch(old.right);
+    let kept: Vec<Grant> = former.iter().filter(is_kept).cloned().collect();
+    let is_denied = |right| kept.iter().any(|old| old.right == right);
+    let grants = grants.into_iter().filter(|grant| !is_denied(grant.right));
+    let mut grants: Vec<Grant> = grants.collect();
+    grants.extend(kept);
+    grants
 }
 
 /// Новые выдачи вместе с прежними прямыми запретами. Смена срока или папок запрет не снимает; переключатель отдельного

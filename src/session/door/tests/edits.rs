@@ -137,13 +137,8 @@ fn a_chosen_step_replaces_the_rows_and_keeps_the_time() {
     let connector = helper.clone();
     done(&program, DoorAction::SetUntil { connector, until });
     for level in [Level::NoAccess, Level::Suggest] {
-        let access = Access {
-            until,
-            ..Access::usual(level)
-        };
         let connector = helper.clone();
-        let grants = access.grants();
-        done(&program, DoorAction::ChooseStep { connector, grants });
+        done(&program, DoorAction::ChooseStep { connector, level });
         let seen = program.seen(&helper);
         assert_eq!(seen.connector.until, until, "{level:?}");
         assert_eq!(seen.access.map(|own| own.level), Some(level));
@@ -203,9 +198,8 @@ fn only_an_added_folder_opens_files_to_a_step() {
     let program = Program::over(&storage);
     let (id, _) = program.add("Helper", Level::Edit);
     let set = |folders: &[&String]| {
-        let folders = folders.iter().map(|folder| (*folder).clone()).collect();
-        let connector = id.clone();
-        done(&program, DoorAction::SetFolders { connector, folders });
+        let folders: Vec<String> = folders.iter().map(|folder| (*folder).clone()).collect();
+        refolder(&program, &id, &folders);
     };
     let may_write = || has(&program.rights_in_the_core(&id), Right::WriteFiles);
 
@@ -267,11 +261,9 @@ fn a_removed_role_forgets_what_taking_it_off_forgets() {
         let place = |name: &str| {
             let place = folder.file(name);
             std::fs::create_dir(&place).unwrap();
-            let connector = helper.clone();
-            let folders = vec![place.display().to_string()];
-            DoorAction::SetFolders { connector, folders }
+            refolder(&program, &helper, &[place.display().to_string()]);
         };
-        done(&program, place("shots"));
+        place("shots");
         done(
             &program,
             DoorAction::SetRight {
@@ -281,9 +273,7 @@ fn a_removed_role_forgets_what_taking_it_off_forgets() {
             },
         );
         assert!(has(&program.rights_in_the_core(&helper), Right::WriteFiles));
-        let connector = helper.clone();
-        let folders = Vec::new();
-        done(&program, DoorAction::SetFolders { connector, folders });
+        refolder(&program, &helper, &[]);
 
         let connector = helper.clone();
         if is_removed {
@@ -297,7 +287,7 @@ fn a_removed_role_forgets_what_taking_it_off_forgets() {
                 },
             );
         }
-        done(&program, place("other"));
+        place("other");
         let rights = program.rights_in_the_core(&helper);
         assert!(
             !has(&rights, Right::WriteFiles),

@@ -16,7 +16,7 @@ use crate::{
     config::AppConfig,
     session::door::{
         Access, ConnectorView, DoorAction, DoorSettings, DoorView, EngineeringAnswer,
-        EngineeringLine, Level, Profile, RoleView, SettingsAccess,
+        EngineeringLine, Level, Profile, RoleView, SettingsAccess, Subject,
     },
     state::connections::{ConnectionsPage, ConnectorPast, NewSecret},
     theme::{fonts, shape::CONTROL_RADIUS},
@@ -35,7 +35,7 @@ use egui::{
     Align, ComboBox, Frame, Label, Layout, Margin, RichText, Sense, Stroke, TextEdit, Ui, Vec2,
     WidgetInfo, WidgetType,
 };
-use protocol::{ConnectorId, Decision, Grant, Reach, Revision};
+use protocol::{ConnectorId, Decision, Grant, Reach, Revision, Right};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const SEGMENTS_WIDTH: f32 = 350.0;
@@ -88,6 +88,7 @@ pub fn show(
         if let Some(why) = view.problem.as_ref().or(page.problem.as_ref()) {
             ui.colored_label(config.theme.accent, why);
             ui.add_space(6.0);
+            page.is_problem_unseen = false;
         }
         // Удалить программу могли и здесь, и из командной строки: её секрет уже никого не пустит.
         let is_known = |new: &mut NewSecret| {
@@ -217,9 +218,15 @@ fn card(
                 if button(end, config, label) {
                     asked.push(ConnectionsAction::Ask(action));
                 }
+                if words::is_unsaved(view, |subject| *subject == Subject::Program) {
+                    end.colored_label(theme.text_secondary, words::NOT_SAVED);
+                }
             });
         });
         ui.colored_label(theme.text_secondary, standing(view));
+        if words::is_unsaved(view, |_| true) {
+            hint(ui, config, words::NOT_SAVED_MEANS);
+        }
         if view.connector.engineering == EngineeringLine::Undecided {
             engineering_line(ui, config, id, asked);
         }
@@ -304,7 +311,6 @@ fn details(
     page: &mut ConnectionsPage,
     asked: &mut Vec<ConnectionsAction>,
 ) {
-    let id = &view.connector.id;
     naming(ui, config, view, page, asked);
     clients::show(ui, config, view, page, asked);
     match &view.role {
@@ -323,7 +329,19 @@ fn details(
         roles::of_connector(ui, config, (view, roles), page, asked);
         rights::of_connector(ui, config, view, asked);
     }
-    buttons(ui, config, id, asked);
+    buttons(ui, config, view, asked);
+}
+
+/// Отметка у строки, по чьему предмету отнятое не записалось.
+fn not_saved(
+    ui: &mut Ui,
+    config: &AppConfig,
+    view: &ConnectorView,
+    is_about: impl Fn(&Subject) -> bool,
+) {
+    if words::is_unsaved(view, is_about) {
+        hint(ui, config, words::NOT_SAVED);
+    }
 }
 
 /// Первый уровень у программы с ролью: права идут из неё, а свои отличия правят в полном списке.
@@ -373,6 +391,7 @@ fn program_bounds(
 fn term(ui: &mut Ui, config: &AppConfig, view: &ConnectorView, asked: &mut Vec<ConnectionsAction>) {
     let mut until = view.connector.until;
     bounds::works(ui, config, &mut until);
+    not_saved(ui, config, view, |subject| *subject == Subject::Term);
     let ends_sooner =
         |grant: &Grant| grant.decision != Decision::Deny && grant.scope.until.is_some();
     if view.connector.grants.iter().any(ends_sooner) {
@@ -406,6 +425,13 @@ fn steps(
         });
     });
     hint(ui, config, level.map_or(words::CUSTOM, Level::hint));
+    // Ступень говорит о тех правах, у которых своего переключателя нет.
+    not_saved(
+        ui,
+        config,
+        view,
+        |subject| matches!(subject, Subject::Right(right) if !Access::has_own_switch(*right)),
+    );
     let Some(level) = level else {
         return program_bounds(ui, config, view, asked);
     };
@@ -460,6 +486,8 @@ fn limits(
             segmented(knob, &choices, &mut access.export, config);
         });
     });
+    let about = |right: Right| move |subject: &Subject| *subject == Subject::Right(right);
+    not_saved(ui, config, view, about(Right::Export));
     term(ui, config, view, asked);
     let settings = access.settings;
     if switch(ui, config, words::SEE_SETTINGS, settings.sees()) {
@@ -475,17 +503,22 @@ fn limits(
             false => SettingsAccess::Change,
         };
     }
+    not_saved(ui, config, view, about(Right::ReadSettings));
+    not_saved(ui, config, view, about(Right::ChangeSettings));
     hint(ui, config, words::ABOUT_SETTINGS);
     if switch(ui, config, words::CHANGE_SHELVES, access.shelves.is_yes()) {
         access.shelves = access.shelves.reversed();
     }
+    not_saved(ui, config, view, about(Right::ChangeShelves));
     hint(ui, config, words::ABOUT_SHELVES);
     if switch(ui, config, words::OWN_EFFECTS, access.own_effects.is_yes()) {
         access.own_effects = access.own_effects.reversed();
     }
+    not_saved(ui, config, view, about(Right::CompileShaders));
     if switch(ui, config, words::DOWNLOAD_MODELS, access.models.is_yes()) {
         access.models = access.models.reversed();
     }
+    not_saved(ui, config, view, about(Right::Network));
     hint(ui, config, words::ABOUT_MODELS);
     bounds::files(ui, config, view, asked);
 }
@@ -506,7 +539,7 @@ fn pages(
     if is_local && known.is_empty() {
         return;
     }
-    let mut wanted = known.clone();
+    let id = &view.connector.id;
     row(ui, config, "Pages", |line| {
         text_field(
             line,
@@ -516,32 +549,38 @@ fn pages(
         );
         let is_typed = !page.address.trim().is_empty();
         if button(line, config, "Add page") && is_typed {
-            wanted.push(std::mem::take(&mut page.address).trim().to_owned());
+            asked.push(ConnectionsAction::Ask(DoorAction::AddPage {
+                connector: id.clone(),
+                page: std::mem::take(&mut page.address).trim().to_owned(),
+            }));
         }
     });
-    let mut dropped = None;
     for (number, address) in known.iter().enumerate() {
         ui.push_id(("page", number), |ui| {
             wrapped_row(ui, config, "", |line| {
                 if button(line, config, "Remove") {
-                    dropped = Some(number);
+                    asked.push(ConnectionsAction::Ask(DoorAction::RemovePage {
+                        connector: id.clone(),
+                        page: address.clone(),
+                    }));
                 }
                 line.colored_label(config.theme.text_secondary, address);
+                if let Some(mark) = words::removed(view, &Subject::Page(address.clone())) {
+                    line.colored_label(config.theme.text_secondary, mark);
+                }
             });
         });
     }
-    if let Some(number) = dropped {
-        wanted.remove(number);
-    }
-    if wanted != *known {
-        asked.push(ConnectionsAction::Ask(DoorAction::SetPages {
-            connector: view.connector.id.clone(),
-            pages: wanted,
-        }));
-    }
 }
 
-fn buttons(ui: &mut Ui, config: &AppConfig, id: &ConnectorId, asked: &mut Vec<ConnectionsAction>) {
+fn buttons(
+    ui: &mut Ui,
+    config: &AppConfig,
+    view: &ConnectorView,
+    asked: &mut Vec<ConnectionsAction>,
+) {
+    let id = &view.connector.id;
+    not_saved(ui, config, view, |subject| *subject == Subject::Secret);
     ui.add_space(4.0);
     ui.horizontal(|line| {
         if button(line, config, "New secret") {

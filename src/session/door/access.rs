@@ -263,7 +263,7 @@ impl Access {
         let Some(before) = stays else {
             return vec![DoorAction::ChooseStep {
                 connector: connector.id.clone(),
-                grants: self.grants_over(before, &connector.grants),
+                level: self.level,
             }];
         };
         let choices = self.turned(before);

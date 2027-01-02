@@ -142,6 +142,25 @@ impl Program {
     }
 }
 
+/// Приводит папки программы к названным — по одной, как это делает карточка.
+fn refolder(program: &Program, id: &ConnectorId, wanted: &[String]) {
+    let known = program.seen(id).connector.folders;
+    let gone = known.iter().filter(|own| !wanted.contains(own));
+    let gone = gone.map(|folder| DoorAction::RemoveFolder {
+        connector: id.clone(),
+        folder: folder.clone(),
+    });
+    let new = wanted.iter().filter(|own| !known.contains(own));
+    let new = new.map(|folder| DoorAction::AddFolder {
+        connector: id.clone(),
+        folder: folder.clone(),
+    });
+    for action in gone.chain(new) {
+        let done = program.desk.carry_out(action.clone());
+        assert_eq!(done, Ok(DoorAnswer::Done), "{action:?}");
+    }
+}
+
 fn settings_in(folder: &TempDir) -> PathBuf {
     folder.file("settings")
 }

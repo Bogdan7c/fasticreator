@@ -158,9 +158,9 @@ impl Granted {
 
     /// Так папку убирают с карточки.
     fn without_folders(&self) -> DoorAction {
-        DoorAction::SetFolders {
+        DoorAction::RemoveFolder {
             connector: self.helper.0.clone(),
-            folders: Vec::new(),
+            folder: self.shared.to_str().unwrap().to_owned(),
         }
     }
 }
