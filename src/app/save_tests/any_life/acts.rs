@@ -371,9 +371,12 @@ fn killed_while_copying(life: &mut Life) {
     // Пустой проект от другого пустого не отличить, и чужую прежнюю копию приняли бы за свою новую.
     let has_landed =
         |found: &Found| found.is_copy && found.work == life.open && !known.contains(&found.path);
-    if !is_whole && found.iter().any(has_landed) {
-        // Убили уже после неё: прежнюю убрать не успели, а предлагать должны новую.
-        life.ledger.owes(life.line, &life.open);
+    if let Some(landed) = found.iter().find(|found| !is_whole && has_landed(found)) {
+        // Убили уже после неё: прежнюю убрать не успели, а предлагать должны новую. Легла она туда, где её потом не найти, — об этом сказали бы, но не успели.
+        match life.places.will_find(&landed.path) {
+            true => life.ledger.owes(life.line, &life.open),
+            false => life.ledger.may_be_asked_about(&life.open),
+        }
     }
     life.ledger.is_given_up(&life.open);
     life.begins_again();

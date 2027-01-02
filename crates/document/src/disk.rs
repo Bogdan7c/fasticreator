@@ -213,7 +213,10 @@ pub mod watched {
         cell::Cell,
         io,
         path::{Path, PathBuf},
-        sync::{Arc, PoisonError, RwLock},
+        sync::{
+            Arc, PoisonError, RwLock,
+            atomic::{AtomicU64, Ordering},
+        },
     };
 
     pub trait Watches: Send + Sync {
@@ -257,6 +260,25 @@ pub mod watched {
             let mut all = ALL.write().unwrap_or_else(PoisonError::into_inner);
             all.retain(|(folder, _)| *folder != self.0);
         }
+    }
+
+    static ERRANDS: AtomicU64 = AtomicU64::new(1);
+
+    thread_local! {
+        static ERRAND: Cell<u64> = const { Cell::new(0) };
+    }
+
+    /// Чьё это дело. У каждого потока оно своё, пока он не взялся за чужое ([`belongs_to`]).
+    pub fn errand() -> u64 {
+        if ERRAND.get() == 0 {
+            ERRAND.set(ERRANDS.fetch_add(1, Ordering::Relaxed));
+        }
+        ERRAND.get()
+    }
+
+    /// Дальше этот поток делает часть того самого дела: его ждёт тот, кто поручил.
+    pub fn belongs_to(errand: u64) {
+        ERRAND.set(errand);
     }
 
     static ANOTHER_DISK: RwLock<Vec<PathBuf>> = RwLock::new(Vec::new());

@@ -183,6 +183,11 @@ impl<'de> Visitor<'de> for Top<'_> {
     }
 }
 
+/// Читается ли проект до конца. По началу этого не узнать: оно бывает цело и у испорченного.
+pub fn reads_whole(path: &Path) -> Result<(), LoadError> {
+    read_record(path).map(drop)
+}
+
 /// Что файл проекта говорит о чужой работе.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileSays {

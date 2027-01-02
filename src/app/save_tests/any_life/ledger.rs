@@ -218,6 +218,15 @@ impl Ledger {
         }
     }
 
+    /// Увидели копии, о которых сказать было некому: их кладут и тогда, когда замолчал диск. Предложить их вправе, пока работа не лежит в файле.
+    pub fn sees_copies(&mut self, line: Line, disk: &[Found]) {
+        for copy in disk.iter().filter(|found| found.is_copy) {
+            if !self.copied.iter().any(|(_, work)| *work == copy.work) {
+                self.copied.push((line, copy.work.clone()));
+            }
+        }
+    }
+
     /// Записать, что о копии этой линии спрашивать не надо, сейчас негде: могут спросить и ещё раз.
     pub fn may_be_asked_again(&mut self, line: Line) {
         // И о прежних копиях той же работы: убрать их тоже было нельзя.
@@ -313,11 +322,12 @@ impl Ledger {
     }
 
     /// То, что предложил запуск, самое свежее первым. `held` — работа, с которой сидят в другом окне: о ней молчат.
-    /// `lies` — какая работа лежит в этом файле сейчас.
+    /// `lies` — какая работа лежит в этом файле сейчас, а `saved` — всё, что лежит в проектах человека на постоянных дисках: пришла ли она туда этой дорогой или через другой файл, неважно.
     pub fn check_offered(
         &self,
         offered: &[Work],
         held: Option<Line>,
+        saved: &[Work],
         lies: impl Fn(&Path) -> Option<Work>,
     ) -> Result<(), String> {
         let is_hidden = |owed: &Owed| {
@@ -326,7 +336,13 @@ impl Ledger {
         };
         let owed = self.owed.iter().filter(|owed| Some(owed.line) != held);
         let owed: Vec<_> = owed.filter(|owed| !is_hidden(owed)).collect();
-        let missing = owed.iter().find(|owed| !offered.contains(&owed.work));
+        let is_saved = |work: &Work| {
+            // Предложили то, что из неё выросло, — она там вся.
+            let mut saved = saved.iter().chain(offered);
+            saved.any(|saved| saved == work || self.is_newer(work, saved))
+        };
+        let mut missing = owed.iter().filter(|owed| !offered.contains(&owed.work));
+        let missing = missing.find(|owed| !is_saved(&owed.work));
         if let Some(missing) = missing {
             return Err(format!("не предложили {missing:?}"));
         }

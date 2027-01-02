@@ -9,7 +9,7 @@
 //! Каждый ответ — своя записка ([`notes`](super::notes)). Пути в ней нет.
 use super::{
     SafePlaces,
-    notes::{Notes, notes_in, write_note},
+    notes::{Notes, Whole, notes_in, write_note},
 };
 use crate::{
     project_file::{WorkMark, WorkMarks},
@@ -52,6 +52,12 @@ fn seconds(time: SystemTime) -> u64 {
     time.duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs()
+}
+
+impl Whole for Answer {
+    fn is_whole(&self) -> bool {
+        self.about.own().is_some()
+    }
 }
 
 impl Answer {

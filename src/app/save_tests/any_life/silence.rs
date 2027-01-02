@@ -58,11 +58,29 @@ pub(super) fn disk_goes_silent(life: &mut Life) {
     }
     life.settle();
     life.follow_the_file();
+    life.follow_the_copy();
     life.wakes_the_disk();
     life.app.controller.home().waits_for_writes(HELD_AT_MOST);
 }
 
 impl Life {
+    /// Пока диск молчал, редактор сам положил копию. Лежит в ней открытая работа — предложить обязаны её, а нашлось ей место ненадёжное — об этом сказано.
+    fn follow_the_copy(&mut self) {
+        let home = self.app.controller.home();
+        let is_homeless = home.is_homeless(self.app.controller.host());
+        let disk = self.found();
+        let is_there = disk
+            .iter()
+            .any(|found| found.is_copy && found.work == self.open);
+        if self.needs_no_copies() || !is_there {
+            return;
+        }
+        match is_homeless {
+            true => self.ledger.may_be_asked_about(&self.open),
+            false => self.ledger.owes(self.line, &self.open),
+        }
+    }
+
     /// Дошла ли запись до диска, который её не отпустит.
     fn waits_until_hung(&mut self) -> bool {
         let until = Instant::now() + HELD_AT_MOST;

@@ -317,11 +317,11 @@ impl Stage {
 
     fn saves(&mut self) {
         self.presses_save();
-        if !self.is_it_saved() && self.is_swapped() {
-            // Файл подменили между последним взглядом и ответом: этого не увидел бы никто. А во второй раз увидеть обязаны.
+        if !self.is_it_saved() && self.is_by_others() {
+            // Файл подменили или испортили между последним взглядом и ответом: этого не увидел бы никто. А во второй раз увидеть обязаны.
             self.presses_save();
             if !self.is_it_saved() {
-                self.breaks("сказано «сохранено», а в файле чужое");
+                self.breaks("сказано «сохранено», а в файле не то");
             }
         }
     }
@@ -346,7 +346,7 @@ impl Stage {
         let is_there = lies == Some(self.work);
         if is_there {
             self.promised = self.work;
-        } else if !self.is_swapped() {
+        } else if !self.is_by_others() {
             self.breaks(format!("сказано «сохранено», а в файле {lies:?}"));
         }
         is_there
@@ -575,17 +575,10 @@ impl Stage {
         self.follows();
     }
 
-    fn is_swapped(&self) -> bool {
-        self.trial.has_met()
-            && self
-                .plan
-                .as_ref()
-                .is_some_and(|plan| plan.fault == Fault::Swapped)
-    }
-
-    /// Файл проекта подменили, когда копию уже сверили в последний раз и убирают.
-    fn is_swapped_under_the_hand(&self) -> bool {
-        self.is_swapped() && self.trial.came_too_late()
+    /// Вмешалась ли уже чужая рука или сам диск: файл подменили или испортили.
+    fn is_by_others(&self) -> bool {
+        let is_theirs = |plan: &Plan| matches!(plan.fault, Fault::Swapped | Fault::Spoilt(_));
+        self.trial.has_met() && self.plan.as_ref().is_some_and(is_theirs)
     }
 
     fn is_silent_now(&self) -> bool {
@@ -678,7 +671,7 @@ impl Stage {
             .plan
             .as_ref()
             .is_some_and(|plan| matches!(plan.fault, Fault::Spoilt(_)));
-        let required = match self.is_swapped() || spoilt {
+        let required = match self.is_by_others() {
             // Чужая рука могла забрать и последнее: судят по тому, что от неё осталось.
             true => self.best_on_disk().max(self.best_left_by_others()),
             false => self.promised.max(self.best_on_disk()),
@@ -708,7 +701,10 @@ impl Stage {
                 .chain(in_file)
                 .max()
                 .unwrap_or(0);
-            if best < required && required > self.declined && !self.is_swapped_under_the_hand() {
+            if best < required
+                && required > self.declined
+                && !(self.is_by_others() && self.trial.came_too_late())
+            {
                 self.broken = Some(format!("пропала работа {required}: осталась {best}"));
                 return;
             }

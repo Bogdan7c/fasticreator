@@ -1,5 +1,5 @@
 //! Сберечь мало: следующий запуск обязан копию найти, а спрашивая о ней — сказать, чего не узнал. Негде запомнить место, не прочёлся ответ, молчит файл — каждому своё имя.
-use super::{offered::Survivor, *};
+use super::{offered::Survivor, proven::spoil_the_first_mark, *};
 use crate::session::project::{
     Doubt, Step,
     slow_file::SlowFile,
@@ -153,6 +153,58 @@ fn an_answer_that_cannot_be_read_is_named() {
     assert_eq!(unknown, 1);
     allow(&answer, 0o600);
     assert_eq!(offered(&desk), (Vec::new(), 0));
+}
+
+/// Испортился один знак: в ответе — и он не касается уже никого, в самой копии — и узнать, о ней ли ответ, нельзя. Предлагают, но не молча.
+#[test]
+fn one_damaged_sign_in_an_answer_or_a_copy_is_a_doubt() {
+    for ending in [".answer", ".fcreator"] {
+        let desk = Desk::of_service();
+        desk.home
+            .keep_copies_in(SafePlaces::within(desk.folder.path()));
+        desk.mark(1.0);
+        let copy = desk.copy_is_due().unwrap();
+        desk.act(NEW, json!({ "unsaved": "discard", "work": desk.work() }))
+            .unwrap();
+        assert_eq!(offered(&desk), (Vec::new(), 0));
+        let inside = fs::read_dir(copy.parent().unwrap()).unwrap();
+        let mut inside = inside.map(|entry| entry.unwrap().path());
+        let spoilt = inside.find(|path| path.to_str().unwrap().ends_with(ending));
+        spoil_the_first_mark(&spoilt.unwrap());
+        let (copies, _) = offered(&desk);
+        let doubt = Doubt {
+            has_unread_note: true,
+            ..Doubt::default()
+        };
+        assert_eq!(copies, [(copy, doubt)], "{ending}");
+    }
+}
+
+/// Последняя копия испорчена посередине: начало цело, и по нему она новее прежней. Прежнюю она не прячет: открыть можно как раз её, а о последней говорят, что она не прочлась.
+#[test]
+fn a_damaged_copy_does_not_hide_the_former_one() {
+    let desk = Desk::of_service();
+    desk.home
+        .keep_copies_in(SafePlaces::within(desk.folder.path()));
+    desk.mark(1.0);
+    let marks = desk.markers();
+    let former = Survivor::of(&desk.copy_is_due().unwrap());
+    desk.mark(2.0);
+    let last = desk.copy_is_due().unwrap();
+    former.is_still_there();
+    desk.home.let_go();
+    let (copies, unknown) = offered(&desk);
+    assert_eq!((copies.len(), unknown), (1, 0));
+    assert_eq!(copies[0].0, last, "обе целы, и нужна одна последняя");
+    let whole = fs::read(&last).unwrap();
+    fs::write(&last, &whole[..whole.len() - 20]).unwrap();
+    let (copies, unknown) = offered(&desk);
+    assert_eq!(copies, [(former.path().to_owned(), Doubt::default())]);
+    assert_eq!(unknown, 1, "о последней промолчали");
+    let newest = json!({ "copy": "newest", "unsaved": "discard", "work": desk.work() });
+    desk.act_as(desk.owner, OPEN, newest).unwrap();
+    assert_eq!(desk.markers(), marks);
+    assert!(last.exists(), "испорченную копию убрали сами");
 }
 
 /// Работу записали в файл, а копию убрать не успели. Файл на медленном диске: пока он молчит, копию предлагают с оговоркой, а ответил — и предлагать нечего.

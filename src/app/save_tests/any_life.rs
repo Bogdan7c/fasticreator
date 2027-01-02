@@ -377,6 +377,7 @@ impl Life {
         let turn = self.app.controller.project_turn();
         self.follow_consents();
         let disk = self.found();
+        self.ledger.sees_copies(self.line, &disk);
         let mut verdict = Ok(());
         if turn != self.turn {
             verdict = self.follow_the_project(&disk);
@@ -450,6 +451,10 @@ impl Life {
             .find(|found| !found.is_copy && found.work == self.open);
         if let Some(file) = file {
             self.is_saved_in(&file.path.clone());
+            return;
+        }
+        if self.ledger.is_nothing(&self.open) {
+            // Пустой проект, каким его завёл запуск. Найденная рядом такая же пустая копия — не его.
             return;
         }
         if found
@@ -563,6 +568,11 @@ impl Life {
 
     /// Окно закрыто: работа, с которой оно ушло, цела или отпущена. Человек запускает редактор снова.
     fn begins_again(&mut self) {
+        if self.other.as_ref().is_some_and(|other| other.line == self.line) {
+            // Одну и ту же копию открыли в двух окнах, и работа пошла в две стороны. Чья из них последняя, по линии не сказать: спросить вправе о любой.
+            self.ledger.may_be_asked_again(self.line);
+            self.ledger.may_be_asked_about(&self.open);
+        }
         // Вместе с программой кончаются и те её потоки, которые ещё ждали диска.
         self.copies.dies();
         self.places.wait_for_late_copies();
@@ -622,13 +632,19 @@ impl Life {
             self.ledger.may_be_asked_again(held);
         }
         let lies = |file: &Path| self.work_at(file);
-        if let Err(why) = self.ledger.check_offered(&works, held, lies) {
+        let saved: Vec<_> = {
+            let files = self.found().into_iter();
+            let lasting = files.filter(|found| !found.is_copy && !is_in_memory(&found.path));
+            lasting.map(|found| found.work).collect()
+        };
+        if let Err(why) = self.ledger.check_offered(&works, held, &saved, lies) {
             self.fails(&format!("{why}\nпредложили {offered:?}"), &self.found());
         }
         if self.dice.roll(3) > 0 {
             self.app.answer_copy_question(CopyAnswer::Open);
             let now = (self.app.save.opening().is_some(), &offered);
-            self.told.push(format!("  открывает найденную копию {now:?}"));
+            self.told
+                .push(format!("  открывает найденную копию {now:?}"));
         }
     }
 

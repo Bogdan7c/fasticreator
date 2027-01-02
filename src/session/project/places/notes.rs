@@ -11,6 +11,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Всё ли в записке разобралось. Испорченная отметка читается как «о работе ничего не известно», и такая записка молча не касалась бы никого.
+pub(super) trait Whole {
+    fn is_whole(&self) -> bool;
+}
+
 /// Записки одного вида из одной папки.
 #[derive(Debug)]
 pub(super) struct Notes<Note> {
@@ -56,7 +61,7 @@ impl<Note> Notes<Note> {
 }
 
 /// Читает записки, имена которых кончаются на `ending`. Папки нет — нет и записок, а не прочлась сама папка — она же и названа среди того, чего диск не отдал.
-pub(super) fn notes_in<Note: DeserializeOwned>(folder: &Path, ending: &str) -> Notes<Note> {
+pub(super) fn notes_in<Note: DeserializeOwned + Whole>(folder: &Path, ending: &str) -> Notes<Note> {
     let mut notes = Notes::default();
     let entries = match disk::read_dir(folder) {
         Ok(entries) => entries,
@@ -76,8 +81,8 @@ pub(super) fn notes_in<Note: DeserializeOwned>(folder: &Path, ending: &str) -> N
         }
         match disk::read(&path) {
             Ok(bytes) => match serde_json::from_slice(&bytes) {
-                Ok(note) => notes.known.push((path, note)),
-                Err(_) => notes.damaged.push(path),
+                Ok(note) if Note::is_whole(&note) => notes.known.push((path, note)),
+                Ok(_) | Err(_) => notes.damaged.push(path),
             },
             // Её только что убрали.
             Err(error) if error.kind() == ErrorKind::NotFound => {}

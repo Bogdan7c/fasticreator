@@ -6,7 +6,7 @@
 //! Записка ничего не обещает, она только говорит, куда посмотреть: лежит ли там работа, решает сам файл. Уходит записка, когда копий той же работы не осталось.
 use super::{
     PLACES_ANSWER_WITHIN, SafePlaces,
-    notes::{Notes, notes_in, write_note},
+    notes::{Notes, Whole, notes_in, write_note},
 };
 use crate::{
     project_file::{FilePrint, WorkMarks},
@@ -25,6 +25,12 @@ pub(super) struct Destination {
     /// Работа, которую туда записывают, вместе со всем, от чего она пошла.
     about: WorkMarks,
     pub file: PathBuf,
+}
+
+impl Whole for Destination {
+    fn is_whole(&self) -> bool {
+        self.about.own().is_some()
+    }
 }
 
 impl Destination {

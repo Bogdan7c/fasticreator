@@ -7,7 +7,7 @@
 //! Питание здесь выключают честно: чего не просили сбросить на диск, того на нём и нет. Имя, под которое файл переехал, живёт в папке, и пока её не сбросили, после обрыва там прежнее.
 use document::disk::{
     Op, Touch,
-    watched::{Watched, Watches, watch},
+    watched::{Watched, Watches, errand, watch},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -73,8 +73,12 @@ struct State {
     /// Сколько полей было в файле, который читали.
     fields: BTreeMap<Place, usize>,
     has_met: bool,
-    /// Что сделали с этим же файлом сразу после.
-    came_next: Option<Op>,
+    /// Каким по счёту было обращение, которое сломали.
+    met_at: usize,
+    /// Что и за чем делало каждое дело.
+    done: BTreeMap<u64, Vec<Done>>,
+    touches: usize,
+    came_too_late: bool,
     /// Программы больше нет: диска она уже не тронет.
     is_over: bool,
     /// Что вернётся после обрыва питания: имя и то, что под ним лежало.
@@ -83,6 +87,14 @@ struct State {
     left_by_others: Vec<Vec<u8>>,
     /// Записанное, но не сброшенное: после обрыва под этим именем пусто.
     unsynced: BTreeSet<PathBuf>,
+}
+
+/// Обращение, которое уже было.
+#[derive(Debug)]
+struct Done {
+    number: usize,
+    op: Op,
+    file: String,
 }
 
 /// Одна жизнь программы, в которой сломают одно обращение к диску или ни одного.
@@ -149,11 +161,34 @@ impl Trial {
         self.state().has_met
     }
 
-    /// Вмешались уже после последней сверки: следующим делом с этим файлом было удаление, или оно само. Закрыть такую щель нечем: удалить «если всё по-прежнему» системы не умеют.
+    /// Вмешались уже после последней сверки: файл проекта прочли, взглянули на саму копию и тут же её убрали. Закрыть такую щель нечем: удалить «если всё по-прежнему» системы не умеют.
+    /// Было между ними что-нибудь ещё — это не щель, а ошибка.
     pub fn came_too_late(&self) -> bool {
-        let at = self.plan.as_ref().map(|plan| plan.at.op);
-        let last = self.state().came_next.filter(|_| at != Some(Op::Remove));
-        last.or(at) == Some(Op::Remove)
+        self.state().came_too_late
+    }
+
+    /// Запоминает обращение. Убирают копию — смотрит, не поздно ли вмешались.
+    fn follow(&self, state: &mut State, op: Op, file: &str) {
+        state.touches += 1;
+        let number = state.touches;
+        let film = self.name_of(&self.film.0);
+        let met_at = state.has_met.then_some(state.met_at);
+        let done = state.done.entry(errand()).or_default();
+        if op == Op::Remove && file.ends_with(".fcreator") {
+            let before = done.iter().rev();
+            let mut before = before.skip_while(|done| done.op == Op::Look && done.file == file);
+            let last_look = before
+                .by_ref()
+                .take_while(|done| done.file == film)
+                .find(|done| done.op == Op::Read);
+            state.came_too_late |=
+                last_look.is_some_and(|look| met_at.is_some_and(|met_at| met_at > look.number));
+        }
+        done.push(Done {
+            number,
+            op,
+            file: file.to_owned(),
+        });
     }
 
     /// Что лежало на диске сразу после чужой руки: этому пропадать уже не с чего.
@@ -238,14 +273,15 @@ impl Watches for Trial {
             remember(&mut state, touch);
             return Ok(());
         };
+        if plan.at == place {
+            state.has_met = true;
+            state.met_at = state.touches + 1;
+        }
+        self.follow(&mut state, touch.op, &place.file);
         if plan.at != place {
-            if state.has_met && plan.at.file == place.file {
-                state.came_next.get_or_insert(touch.op);
-            }
             remember(&mut state, touch);
             return Ok(());
         }
-        state.has_met = true;
         match plan.fault {
             Fault::Refused => return Err(io::Error::from_raw_os_error(EIO)),
             Fault::KilledBefore => {

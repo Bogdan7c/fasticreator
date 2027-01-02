@@ -99,10 +99,11 @@ fn opening_their_version_keeps_ours_even_without_edits() {
     fs::write(&path, foreign(5)).unwrap();
     save(&mut app);
     app.answer_file_question(FileChoice::OpenTheirs);
-    app.wait_for_opening();
+    app.pump_until("чужая версия открыта", |app| {
+        app.document().markers().len() == 5
+    });
     app.controller.home().wait_until_tidy();
     app.pump_save();
-    assert_eq!(app.document().markers().len(), 5);
     let kept = places.untold(&[path]);
     assert_eq!(kept.len(), 1, "своя версия пропала");
     assert_eq!(markers_in(&kept[0]), 2);

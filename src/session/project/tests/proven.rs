@@ -6,7 +6,7 @@ use std::{fs, sync::Mutex};
 const THEIRS: &[u8] = b"an older version from the cloud";
 
 /// Портит в файле один знак первой же отметки. Остальное в нём цело.
-fn spoil_the_first_mark(file: &Path) {
+pub(super) fn spoil_the_first_mark(file: &Path) {
     let text = fs::read_to_string(file).unwrap();
     let opening = "\"opening\":\"";
     let at = text.replace(": ", ":").find(opening);

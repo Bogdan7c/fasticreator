@@ -6,7 +6,7 @@
 //! Папка — свой маленький файл в личном месте, как и ответ. Уходит он, когда копий в ней точно нет. Диск не ответил, вынут или на его месте пусто — это ещё не «нет».
 use super::{
     Lifetime, PLACES_ANSWER_WITHIN, SafePlaces,
-    notes::{Notes, notes_in, write_note},
+    notes::{Notes, Whole, notes_in, write_note},
 };
 use crate::{project_file::FilePrint, session::project::within, terminal::say};
 use document::disk;
@@ -14,6 +14,13 @@ use std::path::{Path, PathBuf};
 
 /// Чем кончаются имена записей о папках.
 const FOLDER: &str = ".folder";
+
+/// Папка названа целиком или не названа вовсе.
+impl Whole for PathBuf {
+    fn is_whole(&self) -> bool {
+        true
+    }
+}
 
 fn name_of(folder: &Path) -> String {
     let print = FilePrint::of(folder.as_os_str().as_encoded_bytes());
@@ -81,6 +88,11 @@ impl SafePlaces {
             let is_noted = disk::exists(place.folder.join(name_of(folder))).unwrap_or(false);
             is_noted && (!must_last || lasts(place.lifetime()))
         })
+    }
+
+    #[cfg(test)]
+    pub fn will_find(&self, copy: &Path) -> bool {
+        self.finds_again(copy)
     }
 
     /// Копий в этой папке точно нет: она просмотрена вся. `is_empty` смотрит на неё ещё раз, когда записи уже не стало: пока её убирали, копия могла и лечь.

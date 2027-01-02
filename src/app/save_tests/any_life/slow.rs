@@ -54,6 +54,10 @@ pub(super) fn edits_while_saving(life: &mut Life) {
             life.ledger.may_be_asked_again(life.line);
         }
     }
+    if matches!(kept, Some(Err(_))) {
+        // Надёжного места не нашлось, а в ненадёжное она лечь могла: найдут её — спросят, не найдут — об этом сказано.
+        life.ledger.may_be_asked_about(&life.open);
+    }
     life.follow_the_file();
     if life.dice.roll(2) == 0 {
         life.told.push("  и редактор убили".to_owned());

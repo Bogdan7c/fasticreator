@@ -228,6 +228,10 @@ impl Survivor {
         Self(copy.to_owned(), fs::read(copy).unwrap())
     }
 
+    pub(super) fn path(&self) -> &Path {
+        &self.0
+    }
+
     pub(super) fn is_still_there(&self) {
         fs::write(&self.0, &self.1).unwrap();
     }

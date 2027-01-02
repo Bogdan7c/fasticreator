@@ -10,7 +10,7 @@ use super::Step;
 use super::{
     Kind, LOST, LeftCopy, Lost, Place, SafePlaces,
     answers::{Answer, answers_in},
-    asked_files::{any_file, ask},
+    asked_files::{Reads, any_file, ask, ask_to_the_end},
     destinations::{Destination, destinations_in},
     folders::folders_in,
     old_note,
@@ -68,7 +68,7 @@ pub struct Offered {
 pub struct Doubt {
     /// Файлы, в которых эта работа, возможно, уже лежит: они молчат или не читаются.
     pub files: Vec<PathBuf>,
-    /// Записка из личной папки не прочлась: возможно, от этой работы уже отказались или записали её в другое место.
+    /// Записка из личной папки или отметки самой копии не прочлись: возможно, от этой работы уже отказались или записали её в другое место.
     pub has_unread_note: bool,
 }
 
@@ -152,6 +152,8 @@ enum News {
     /// Осматривают ещё одно место: о папке, где оставили копию, узнают только из личной.
     Begins(PathBuf),
     Copy(Found),
+    /// Копию дочитали до конца.
+    Reads(PathBuf, Reads),
     /// Файл `file` ответил, есть ли в нём работа копии.
     Said {
         copy: PathBuf,
@@ -187,13 +189,30 @@ struct Found {
     is_held: bool,
     /// Лежит ли она там, где её положили.
     is_at_home: bool,
+    /// Цела ли она до конца. По одному началу прежних копий не прячут: за ним бывает и испорченное, а целой осталась бы как раз прежняя.
+    inside: Inside,
+    /// Отметки её не разобрались: что с этой работой стало потом, неизвестно.
+    is_unmarked: bool,
     /// Файлы, которых о ней спросили. `None` — ещё молчит.
     asked: BTreeMap<PathBuf, Option<FileSays>>,
+}
+
+/// Дочитали ли копию до конца. Она бывает велика, поэтому читают её, только когда без этого не решить.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Inside {
+    NotAsked,
+    Asked,
+    Whole,
 }
 
 impl Found {
     /// Есть ли вся её работа и в `other`. Лежит в обеих одно и то же — лишняя та, что старше.
     fn is_spare_beside(&self, other: &Self) -> bool {
+        (other.inside == Inside::Whole || other.is_held) && self.would_be_spare_beside(other)
+    }
+
+    /// То же, если верить её началу.
+    fn would_be_spare_beside(&self, other: &Self) -> bool {
         other.work.cover_all(&self.work)
             && (!self.work.cover_all(&other.work) || self.rank() < other.rank())
     }
@@ -225,7 +244,7 @@ impl Found {
             kept_at: self.written_at,
             doubt: Doubt {
                 files: unsure.map(|(file, _)| file.clone()).collect(),
-                has_unread_note,
+                has_unread_note: has_unread_note || self.is_unmarked,
             },
         }
     }
@@ -330,7 +349,9 @@ impl Search {
 
     /// Ответили ли все: и места, и файлы, от которых зависит, о чём спрашивать.
     pub fn is_over(&self) -> bool {
-        self.silent.is_empty() && !self.found.iter().any(Found::waits_for_files)
+        let is_read = |found: &Found| found.inside == Inside::Asked;
+        let waits = |found: &Found| found.waits_for_files() || is_read(found);
+        self.silent.is_empty() && !self.found.iter().any(waits)
     }
 
     /// Сколько мест молчит до сих пор.
@@ -371,6 +392,22 @@ impl Search {
             News::Copy(found) => {
                 self.found.push(found);
                 self.ask_files_about(self.found.len() - 1);
+                self.read_those_that_hide_others();
+            }
+            News::Reads(copy, Reads::Whole) => {
+                let all = self.found.iter_mut();
+                all.filter(|found| found.copy.path == copy)
+                    .for_each(|found| found.inside = Inside::Whole);
+            }
+            News::Reads(copy, reads) => {
+                self.found.retain(|found| found.copy.path != copy);
+                if reads == Reads::NotWhole {
+                    say(format_args!(
+                        "{} was not read to the end: the former copy is offered",
+                        copy.display()
+                    ));
+                    self.unread.push(copy);
+                }
             }
             News::Said { copy, file, says } => {
                 for found in self
@@ -398,6 +435,26 @@ impl Search {
                 if looked == Looked::CutShort {
                     self.unread.push(folder);
                 }
+            }
+        }
+    }
+
+    /// Дочитывает до конца те копии, из-за которых промолчали бы о других.
+    fn read_those_that_hide_others(&mut self) {
+        let hides = |own: &Found| {
+            let mut others = self.found.iter();
+            others.any(|other| other.copy.path != own.copy.path && other.would_be_spare_beside(own))
+        };
+        let is_needed = |own: &Found| own.inside == Inside::NotAsked && !own.is_held && hides(own);
+        let needed: Vec<_> = self.found.iter().map(is_needed).collect();
+        for (found, is_needed) in self.found.iter_mut().zip(needed) {
+            if is_needed {
+                found.inside = Inside::Asked;
+                let (tells, copy) = (self.tells.clone(), found.copy.path.clone());
+                ask_to_the_end(copy.clone(), move |reads| {
+                    tells.tell(News::Reads(copy, reads));
+                    (tells.wake)();
+                });
             }
         }
     }
@@ -579,6 +636,8 @@ impl Place {
         };
         let mark = known.work.own()?;
         Some(Found {
+            inside: Inside::NotAsked,
+            is_unmarked: known.is_unmarked,
             written_at,
             // Та, что открыта в соседнем окне, уже нашла человека. А в той, которую держит живое окно, лежит работа, с которой в нём сидят прямо сейчас.
             is_held: self.skips_open() && is_open(&path),

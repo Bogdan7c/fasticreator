@@ -254,6 +254,8 @@ pub(super) struct Identity {
     pub former: Option<PathBuf>,
     /// Вся работа, которая в ней есть. Собственное место у неё есть всегда.
     pub work: WorkMarks,
+    /// Отметки её не разобрались, и место работы названо по содержимому. Сохраняли её где-нибудь или отказались от неё, уже не узнать.
+    pub is_unmarked: bool,
     /// Ответ, который прежняя сборка записала рядом с копией.
     pub former_answer: Option<FormerAnswer>,
 }
@@ -289,17 +291,19 @@ impl Contents {
         if let Some(label) = head.label() {
             let is_here = label.is_at(&real_place(path));
             let former = label.clone().into_former();
-            let work = match head.marks.own() {
-                Some(_) => head.marks,
-                // Копия, а отметки её не разобрались. Сама работа при этом может быть и цела.
-                None => match work_by_its_content(path) {
-                    Some(work) => work,
-                    None => return Self::Unknown,
-                },
+            let is_unmarked = head.marks.own().is_none();
+            // Копия, а отметки её не разобрались. Сама работа при этом может быть и цела.
+            let work = match is_unmarked {
+                false => Some(head.marks),
+                true => work_by_its_content(path),
+            };
+            let Some(work) = work else {
+                return Self::Unknown;
             };
             let known = Identity {
                 former,
                 work,
+                is_unmarked,
                 former_answer: None,
             };
             return match is_here {
@@ -346,6 +350,7 @@ impl From<OldNote> for Identity {
             },
             former: note.former,
             work: note.marks,
+            is_unmarked: false,
         }
     }
 }
