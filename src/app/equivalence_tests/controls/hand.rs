@@ -39,8 +39,6 @@ const OUTLINE: Vec2 = Vec2::new(80.0, 40.0);
 /// Сколько памяти стека у одной руки.
 const STACK: usize = 32 << 20;
 
-pub(super) static ONLY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-
 #[derive(Clone, Debug)]
 pub(super) struct Step {
     pub(super) control: Control,
@@ -86,17 +84,12 @@ struct Ready {
 ///
 /// `proven` — имена, которые уже довели до ядра нажатиями с начала до конца: ради них на одно и то же по многу раз не жмут.
 pub(super) fn press_everything(demo: &Demo, hands: usize, proven: BTreeSet<String>) -> Found {
-    let states = states::all(demo, &around::files());
-    press_states(demo, hands, states, proven)
-}
-
-fn press_states(demo: &Demo, hands: usize, states: Vec<State>, proven: BTreeSet<String>) -> Found {
     let files = around::files();
+    let states = states::all(demo, &files);
     let found = Mutex::new(Found {
         reached: proven,
         ..Found::default()
     });
-    let started_at = std::time::Instant::now();
     let left = Mutex::new(VecDeque::from_iter(&states));
     std::thread::scope(|scope| {
         let work = || {
@@ -113,26 +106,28 @@ fn press_states(demo: &Demo, hands: usize, states: Vec<State>, proven: BTreeSet<
             hand.join().expect("рука обхода");
         }
     });
-    eprintln!("первый заход: {:?}", started_at.elapsed());
     again::try_again((demo, &files), &states, hands, &found);
-    eprintln!("и второй: {:?}", started_at.elapsed());
-    eprintln!(
-        "SPENT controls, back, open, press, walk {:?}",
-        super::screen::SPENT
-    );
     let mut found = found.into_inner().unwrap();
     found.forget_what_was_reached();
     found
 }
 
-/// То же, но только в названных состояниях: так смотрят на одно управление, не ожидая целого обхода.
-pub(super) fn press_in(demo: &Demo, hands: usize, names: &[String]) -> Found {
-    let mut states = states::all(demo, &around::files());
-    states.retain(|state| names.iter().any(|name| state.name.contains(name)));
-    for state in &states {
-        println!("STATE {}", state.name);
-    }
-    press_states(demo, hands, states, BTreeSet::new())
+/// Тот же обход, но одного состояния и одного управления: что на нём ловят правила, видно за секунды.
+pub(super) fn press_one(demo: &Demo, state: &str, label: &str) -> Found {
+    let files = around::files();
+    let states = states::all(demo, &files);
+    let state = states.iter().find(|own| own.name.contains(state));
+    let state = state.expect("состояние обхода");
+    let found = Mutex::new(Found::default());
+    std::thread::scope(|scope| {
+        let hand = started(scope, || {
+            let mut explorer = Explorer::new(demo, &files, &found);
+            explorer.label = Some(label);
+            explorer.level(state, &[], None);
+        });
+        hand.join().expect("рука обхода");
+    });
+    found.into_inner().unwrap()
 }
 
 /// Поток с запасом стека: окно неоптимизированной сборки рисуется глубоко, а обход ещё и заходит в меню внутри меню.
@@ -153,11 +148,34 @@ pub(super) fn survive(found: &Mutex<Found>, place: &str, walk: impl FnOnce()) {
     }
 }
 
+/// Состояние окна и нажатое в нём по дороге.
+#[derive(PartialEq)]
+struct Spot {
+    state: String,
+    way: Vec<(ControlKey, usize, PointerButton)>,
+}
+
+impl Spot {
+    fn of(state: &State, way: &[Step]) -> Self {
+        let way = way
+            .iter()
+            .map(|own| (own.control.key(), own.nth, own.button));
+        Self {
+            state: state.name.clone(),
+            way: way.collect(),
+        }
+    }
+}
+
 pub(super) struct Explorer<'a> {
     demo: &'a Project,
     files: &'a Arc<TempDir>,
     found: &'a Mutex<Found>,
     ready: Option<Ready>,
+    /// Где окно стоит сейчас, если с тех пор в нём ничего не изменилось: вести его туда же второй раз незачем.
+    stands: Option<Spot>,
+    /// Нажимают только на управления с этой подписью и на то, что они откроют.
+    label: Option<&'a str>,
     /// Сколько нажатий довели до дела.
     deeds: usize,
 }
@@ -187,13 +205,15 @@ impl<'a> Explorer<'a> {
             files,
             found,
             ready: None,
+            stands: None,
+            label: None,
             deeds: 0,
         }
     }
 
     /// Нажимает на всё, до чего доходит рука, и заходит в то, что при этом открылось. `only` — в открывшемся нажимают лишь на новое.
     fn level(&mut self, state: &State, way: &[Step], only: Option<&HashSet<ControlKey>>) {
-        let here = controls(self.at(state, way));
+        let here = controls(self.stand(state, way));
         {
             let mut found = self.found.lock().unwrap();
             found.see(&here);
@@ -204,11 +224,7 @@ impl<'a> Explorer<'a> {
             if only.is_some_and(|only| !only.contains(&control.key())) {
                 continue;
             }
-            if way.is_empty()
-                && ONLY
-                    .get()
-                    .is_some_and(|label| !control.label.contains(label))
-            {
+            if way.is_empty() && self.label.is_some_and(|own| control.label != own) {
                 continue;
             }
             let like = here[..index].iter();
@@ -233,7 +249,7 @@ impl<'a> Explorer<'a> {
                 News::Nothing => continue,
             };
             let step = |button| step_on(&place, button);
-            self.at(state, way);
+            self.stand(state, way);
             // Меню по правой кнопке есть у немногих: где его не нашлось, в других состояниях его уже не ищут. Не открылось — окно осталось как было, и возвращать его в
             // начало незачем.
             let has_no_menu = self
@@ -246,9 +262,7 @@ impl<'a> Explorer<'a> {
                 true => Outcome::Nothing,
                 false => self.press(state, way, step(PointerButton::Secondary)),
             };
-            if !matches!(menu, Outcome::Nothing) {
-                self.at(state, way);
-            }
+            self.stand(state, way);
             let opened = self.press(state, way, step(PointerButton::Primary));
             for outcome in [menu, opened] {
                 if let Outcome::Opened(step, new) = outcome {
@@ -340,24 +354,16 @@ impl<'a> Explorer<'a> {
 
     /// Нажимает в окне, которое уже стоит в конце пути.
     fn press(&mut self, state: &State, way: &[Step], step: Step) -> Outcome {
+        let stood = self.stands.take();
         let window = &mut self.ready.as_mut().expect("окно в конце пути").window;
         let Some(control) = reached_by(window, &step) else {
             let mut found = self.found.lock().unwrap();
+            // Не дотянулись — и попыткой это не считают: достанут в другом состоянии.
+            let record = found.record(&step.place);
+            record.times = record.times.saturating_sub(1);
             found.miss(step.place.kind, Unpressed::Covered, &state.name);
             return Outcome::Nothing;
         };
-        let _spent = super::screen::timer(3);
-        if std::env::var_os("FASTI_LABEL").is_some() {
-            static START: std::sync::LazyLock<std::time::Instant> =
-                std::sync::LazyLock::new(std::time::Instant::now);
-            println!(
-                "AT {} {} {:?} {}",
-                START.elapsed().as_millis(),
-                way.len(),
-                step.button,
-                step.control.told()
-            );
-        }
         let before = controls(window);
         let chosen = chosen_clips(window);
         let proof = press(window, &control, step.button);
@@ -386,6 +392,7 @@ impl<'a> Explorer<'a> {
                 let mut found = self.found.lock().unwrap();
                 found.without_menu.insert(step.place.kind.clone());
             }
+            self.stands = stood;
             Outcome::Nothing
         };
         if step.button == PointerButton::Primary || !proof.is_empty() {
@@ -430,23 +437,31 @@ impl<'a> Explorer<'a> {
 
     /// Окно, которое уже стоит в конце пути.
     pub(super) fn window(&mut self) -> &mut Window {
+        self.stands = None;
         &mut self.ready.as_mut().expect("окно в конце пути").window
     }
 
     /// Дальше будет другое состояние: прежнее окно ему не годится.
     pub(super) fn leave(&mut self) {
         self.ready = None;
+        self.stands = None;
     }
 
-    /// Окно в конце пути. Прежнее возвращают в начало, а не вышло — открывают новое.
+    /// Окно в конце пути. Что с ним сделают дальше, обход уже не узнает.
     pub(super) fn at(&mut self, state: &State, way: &[Step]) -> &mut Window {
+        self.stand(state, way);
+        self.window()
+    }
+
+    /// Приводит окно в конец пути. Прежнее возвращают в начало, а не вышло — открывают новое.
+    fn stand(&mut self, state: &State, way: &[Step]) -> &mut Window {
+        let spot = Spot::of(state, way);
+        if self.stands.as_ref() == Some(&spot) {
+            return &mut self.ready.as_mut().expect("окно в конце пути").window;
+        }
         let (demo, files) = (self.demo, self.files);
-        let kept = self.ready.take().and_then(|own| {
-            let _spent = super::screen::timer(1);
-            own.back(state)
-        });
+        let kept = self.ready.take().and_then(|own| own.back(state));
         let ready = kept.unwrap_or_else(|| {
-            let _spent = super::screen::timer(2);
             let mut window = state.open(demo, files);
             let project = window.app().document().clone();
             state.enter(&mut window);
@@ -460,8 +475,8 @@ impl<'a> Explorer<'a> {
             }
         });
         let window = &mut self.ready.insert(ready).window;
-        let _spent = super::screen::timer(4);
         walk(window, way);
+        self.stands = Some(spot);
         window
     }
 }
@@ -471,11 +486,7 @@ impl Ready {
     fn back(mut self, state: &State) -> Option<Self> {
         // Заказанное ещё в пути и легло бы уже в следующий проект. А закрытое окно не рисует ничего.
         let is_closed = controls(&self.window).is_empty();
-        let trace = std::env::var_os("FASTI_LABEL").is_some();
         if is_closed || !self.window.app().asked_works.is_empty() {
-            if trace {
-                println!("AT lost: closed {is_closed} or works");
-            }
             return None;
         }
         // Рука убрана с окна: под мышью у клипов и плиток видно лишнее. Окошко поверх всего закрывают, как закрыл бы человек.
@@ -494,9 +505,6 @@ impl Ready {
         let is_other = has_history || !controller.document().is_same(&self.project);
         if is_other {
             if !state.returns() {
-                if trace {
-                    println!("AT lost: no return");
-                }
                 return None;
             }
             replace(&mut self.window, &self.project);
@@ -510,14 +518,6 @@ impl Ready {
             self.window.settle();
         }
         let now = controls(&self.window);
-        if trace && now != self.controls {
-            let other = now.iter().zip(&self.controls).find(|(a, b)| a != b);
-            println!(
-                "AT lost: {is_other} {} {} {other:?}",
-                now.len(),
-                self.controls.len()
-            );
-        }
         (now == self.controls).then_some(self)
     }
 }

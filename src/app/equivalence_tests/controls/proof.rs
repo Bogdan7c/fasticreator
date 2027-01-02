@@ -257,14 +257,16 @@ fn astray_settings(made: &[&Made], control: &Control) -> Option<String> {
     (!is_own).then(|| format!("стоит на {named:?}, а сменило {:?}", changed.words))
 }
 
-/// Ближним кругом ручка называет саму себя, словом языка: «radius». Тогда это слово обязано быть и в просьбе.
+/// Ближним кругом ручка называет саму себя, словом языка: «radius». Тогда это слово обязано быть и в просьбе. В `key.set` перед ним бывает раздел: «shape.radius».
 fn other_knob(made: &[&Made], control: &Control) -> Option<String> {
     let [knob] = control.about.first()?.as_slice() else {
         return None;
     };
     let is_mark =
         [UNDER_PLAYHEAD, ONE_OF_THEM, WHO_CAN].contains(&knob.as_str()) || knob.contains(':');
-    let is_named = made.iter().any(|own| own.words.contains(knob));
+    let is_it =
+        |word: &String| word == knob || word.rsplit_once('.').is_some_and(|(_, own)| own == knob);
+    let is_named = made.iter().any(|own| own.words.iter().any(is_it));
     (!is_mark && !made.is_empty() && !is_named).then(|| {
         let told: Vec<_> = made.iter().map(|own| (&own.name, &own.words)).collect();
         format!("это «{knob}», а в просьбе такого нет: {told:?}")
@@ -441,7 +443,9 @@ mod tests {
         let knob = Control::imagined(&[EFFECT], &[&["radius"], &["effect:2"]]);
         let turned = |name| proof(vec![made(EFFECT, &["effect:2", name], Verdict::Done)], 1);
         assert_eq!(turned("radius").astray(&knob), None);
+        assert_eq!(turned("blur.radius").astray(&knob), None, "с разделом");
         assert!(turned("strength").astray(&knob).is_some(), "соседняя ручка");
+        assert!(turned("outer_radius").astray(&knob).is_some(), "похожая");
     }
 
     #[test]

@@ -384,6 +384,7 @@ pub struct EditorApp {
     /// Дверь для чужих программ и их просьбы, которые может исполнить только окно.
     door: DoorDesk,
     errands: Arc<Errands>,
+    controls: window_desk::ControlDesk,
     /// Что окно рассказывает о себе чужим программам.
     window_teller: window_desk::WindowTeller,
     is_put_away: bool,
@@ -757,6 +758,7 @@ impl EditorApp {
         Ok(Self {
             door,
             errands,
+            controls: window_desk::ControlDesk::default(),
             window_teller,
             screen_teller,
             keeper: None,
@@ -1269,6 +1271,7 @@ impl EditorApp {
         self.show_door_question(ui);
         self.show_variant_questions(ui);
         self.show_drop_hint(ui);
+        self.show_asked_controls(ui.ctx());
         // Правки панелей уже в документе: видно, куда увела ручку рука.
         self.follow_recording(ui.ctx());
         // После панелей закрываем жест, который никто не подтвердил: объект мог исчезнуть из кадра.

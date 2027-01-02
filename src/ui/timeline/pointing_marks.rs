@@ -8,7 +8,8 @@ use crate::{
     timeline::{layout::TimelineFrame, view::TimelineView},
 };
 use egui::{
-    Align2, FontId, Painter, Pos2, Rangef, Rect, Shape, Stroke, Ui, Vec2,
+    Align2, Context, FontId, Id, LayerId, Order, Painter, Pos2, Rangef, Rect, Shape, Stroke, Ui,
+    Vec2,
     text::{LayoutJob, TextWrapping},
 };
 
@@ -105,6 +106,34 @@ pub(super) fn over_span(
         name,
         config,
     );
+}
+
+/// Управление самого окна: рамка поверх всего, а ярлык под ней или над ней, чтобы не закрыть само управление. Щелчок достаётся управлению.
+pub(in crate::ui) fn around_control(
+    context: &Context,
+    control: Rect,
+    name: &str,
+    config: &AppConfig,
+) {
+    let layout = &config.layout.pointing;
+    let layer = LayerId::new(Order::Tooltip, Id::new("pointed-control"));
+    let painter = context.layer_painter(layer);
+    let edge = control.expand(layout.line);
+    dashed(
+        &painter,
+        edge,
+        Stroke::new(layout.line, config.theme.accent),
+        layout.dash,
+    );
+    let has_room_below = edge.bottom() + layout.tag <= painter.clip_rect().bottom();
+    let (at, corner) = match has_room_below {
+        true => (edge.left_bottom(), Align2::LEFT_TOP),
+        false => (edge.left_top(), Align2::LEFT_BOTTOM),
+    };
+    // У правого края ярлык не должен уехать за окно.
+    let most = painter.clip_rect().right() - layout.tag_width;
+    let at = Pos2::new(at.x.min(most.max(painter.clip_rect().left())), at.y);
+    tag(&painter, at, corner, name, config);
 }
 
 /// Имя программы на акценте. `at` — угол, к которому ярлык прижат.

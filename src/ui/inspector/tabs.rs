@@ -9,7 +9,7 @@ use crate::model::effects::EffectTarget;
 use crate::model::physics::{MatterKind, Physics};
 use crate::model::project::Clip;
 use crate::ui::anchor;
-use crate::widgets::segmented::segmented;
+use crate::widgets::{deed, segmented::segmented};
 use egui::{Context, Margin, ScrollArea, Ui};
 
 /// Поля содержимого от краёв панели.
@@ -121,6 +121,14 @@ pub(super) fn shown(context: &Context, selection: &InspectorSelection<'_>) -> In
 /// Вкладка общая для всех клипов: сменив выделение, пользователь остаётся на ней.
 fn memory_key() -> egui::Id {
     egui::Id::new("inspector-tab")
+}
+
+/// Открывает вкладку, как её открыл бы щелчок. У клипа такой нет — останется та, что есть.
+pub(super) fn open(context: &Context, section: &str) {
+    let mut tabs = InspectorTab::ALL.into_iter();
+    if let Some(tab) = tabs.find(|tab| deed::section_word(tab.label()) == section) {
+        context.data_mut(|memory| memory.insert_temp(memory_key(), tab));
+    }
 }
 
 fn remembered(context: &Context) -> InspectorTab {

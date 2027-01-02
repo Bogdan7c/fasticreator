@@ -64,6 +64,7 @@ impl EditorApp {
         self.door.follow(&settings.door, &settings.clients);
         self.lend_card();
         self.follow_pointing();
+        self.bring_control(context);
         if has_person_acted(context) {
             // Просьбы подождут кадр: сначала то, что человек нажал, глядя на прежний.
             context.request_repaint();
@@ -75,6 +76,10 @@ impl EditorApp {
                     let done = self.change_project(next, leaving, context);
                     self.tell_window(context);
                     done
+                }
+                Wish::Find(finding) => {
+                    self.look_for_control(*finding, answer, context);
+                    continue;
                 }
                 Wish::Window { wish, by } => {
                     if let WindowWish::Record(_) = *wish {

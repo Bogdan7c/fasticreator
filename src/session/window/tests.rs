@@ -192,7 +192,7 @@ fn a_service_has_no_window() {
     for action in described::actions() {
         assert_eq!(reason(Actions::why_absent(&NoWindow, &action.id)), absent);
     }
-    for query in [STATE, VOICE] {
+    for query in [STATE, VOICE, CONTROLS] {
         assert_eq!(reason(Readings::why_absent(&NoWindow, query)), absent);
     }
     assert!(Actions::why_absent(&NoWindow, "window.dance").is_none());

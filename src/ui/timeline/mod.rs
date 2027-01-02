@@ -46,7 +46,7 @@ mod scrollbar;
 // Маленькое поле имени маркера: переименование и удаление у его линии.
 mod marker_editor;
 mod path_bar;
-mod pointing_marks;
+pub(in crate::ui) mod pointing_marks;
 // Приём переноса материала из библиотеки: предпросмотр и команда вставки.
 mod drop_creative;
 mod effect_layer;

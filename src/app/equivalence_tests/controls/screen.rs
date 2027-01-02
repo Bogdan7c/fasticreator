@@ -119,29 +119,8 @@ const fn is_quiet(role: Role) -> bool {
     )
 }
 
-pub(super) static SPENT: [(std::sync::atomic::AtomicU64, std::sync::atomic::AtomicU64); 6] = [const {
-    (
-        std::sync::atomic::AtomicU64::new(0),
-        std::sync::atomic::AtomicU64::new(0),
-    )
-}; 6];
-pub(super) struct Timer(pub(super) usize, pub(super) std::time::Instant);
-impl Drop for Timer {
-    fn drop(&mut self) {
-        use std::sync::atomic::Ordering::Relaxed;
-        SPENT[self.0].0.fetch_add(1, Relaxed);
-        SPENT[self.0]
-            .1
-            .fetch_add(self.1.elapsed().as_micros() as u64, Relaxed);
-    }
-}
-pub(super) fn timer(what: usize) -> Timer {
-    Timer(what, std::time::Instant::now())
-}
-
 /// Управления в порядке дерева.
 pub(super) fn controls(window: &Window) -> Vec<Control> {
-    let _spent = timer(0);
     let mut found = Vec::new();
     gather(window.harness.root(), &mut found);
     let context = &window.harness.ctx;

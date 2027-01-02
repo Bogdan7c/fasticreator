@@ -1,11 +1,12 @@
 //! Ещё один заход к тому, что обещало имя и само ни до чего не довело. Щелчком из исходного положения доказать можно не всё: выбранное уже выбрано, сбрасывать нечего,
 //! а клип двигают, а не щёлкают. Рука поступает как человек: сначала трогает соседнее управление того же дела, потом тянет, потом щёлкает дважды.
 use super::{
-    found::{Empty, Found, Kind, Place, Rank},
+    found::{Empty, Found, Kind, Place, Rank, listed},
     hand::{
         Explorer, Step, drag, is_dragged, kind_of, press, reach, reached_by, started, survive,
         type_in, walk,
     },
+    listed::Listed,
     proof::Before,
     screen::{Control, appeared, controls},
     states::State,
@@ -77,7 +78,11 @@ pub(super) fn try_again(
     hands: usize,
     found: &Mutex<Found>,
 ) {
-    let left = Mutex::new(unproven(found));
+    let explained = [
+        Listed::of(include_str!("self_unproven.txt")),
+        Listed::of(include_str!("second_unproven.txt")),
+    ];
+    let left = Mutex::new(unproven(found, &explained));
     each_hand(hands, || {
         let next = || left.lock().unwrap().pop_front();
         while let Some(own) = next() {
@@ -125,13 +130,14 @@ fn state_of<'a>(states: &'a [State], place: &Empty) -> &'a State {
     own.expect("состояние обхода")
 }
 
-/// Управления, которые не доказали ничего из обещанного.
-fn unproven(found: &Mutex<Found>) -> VecDeque<Left> {
+/// Управления, которые не доказали ничего из обещанного. Ради тех, о ком уже сказано почему, заново по всем состояниям не ходят.
+fn unproven(found: &Mutex<Found>, explained: &[Listed]) -> VecDeque<Left> {
     let mut found = found.lock().unwrap();
     let mut left: BTreeMap<Kind, Vec<Empty>> = BTreeMap::new();
     for own in std::mem::take(&mut found.empty) {
         let kind = own.step.place.kind.clone();
-        if !found.record(&own.step.place).proves_any_of(&kind.1) {
+        let is_explained = explained.iter().any(|list| list.has(&listed(&kind)));
+        if !is_explained && !found.record(&own.step.place).proves_any_of(&kind.1) {
             left.entry(kind).or_default().push(own);
         }
     }
@@ -298,9 +304,6 @@ impl Explorer<'_> {
             }
         };
         let has_proven = proof.proven().any(|name| control.deeds.contains(name));
-        if std::env::var_os("FASTI_LABEL").is_some() {
-            println!("TRIED {way:?} {} -> {:?}", control.label, proof.made);
-        }
         let is_dragged = matches!(way, Way::Pull(_)) || is_dragged(&control);
         let pressed = (control, is_dragged);
         self.note((state, &place.way), place.step.clone(), pressed, proof);
@@ -339,8 +342,5 @@ fn touches(window: &mut Window, here: &[Control], index: usize) -> bool {
     };
     let now = controls(window);
     let proof = press(window, &neighbor, PointerButton::Primary);
-    if std::env::var_os("FASTI_LABEL").is_some() {
-        println!("TRIED touch {} -> {:?}", neighbor.label, proof.made);
-    }
     proof.proven().next().is_some() || controls(window) != now
 }

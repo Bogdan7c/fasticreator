@@ -198,109 +198,12 @@ fn what_stays_in_the_window_is_named() {
     let unnamed = silent.iter().filter(|(own, _)| !known.has(own));
     let unnamed =
         unnamed.map(|(own, met)| format!("ни до чего не довело и не названо: {own} ({met})"));
-    let stale = known.idle(silent.keys());
+    // Нажатое в этот раз могло и довести до дела: лишняя строка та, у которой нет самого управления.
+    let pressed: BTreeSet<String> = FOUND.pressed.iter().map(found::Pressed::shown).collect();
+    let stale = known.idle(pressed.iter());
     let stale = stale
         .iter()
         .map(|own| format!("такого управления уже нет: {own}"));
     let wrong: Vec<String> = unnamed.chain(stale).collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-}
-
-#[test]
-fn zz_dump() {
-    use std::fmt::Write as _;
-    let mut out = String::new();
-    let f = &*FOUND;
-    let started = std::time::Instant::now();
-    for (kind, own) in &f.known {
-        let missing: Vec<_> = kind.1.iter().filter(|n| !own.proven.contains(*n)).collect();
-        if !missing.is_empty() {
-            let any = own.proves_any_of(&kind.1);
-            write!(out, "{}", if any { "PART_" } else { "NONE_" }).unwrap();
-            writeln!(
-                out,
-                "OWN\t{}\t{:?}\tpressed {} proven {:?}",
-                kind.0, missing, own.times, own.proven
-            )
-            .unwrap();
-        }
-    }
-    for (kind, own) in &f.second {
-        writeln!(
-            out,
-            "SECOND\t{}\t{:?}\tpressed {} proven {:?}",
-            kind.0, kind.1, own.times, own.proven
-        )
-        .unwrap();
-    }
-    for own in &f.pressed {
-        for why in own.proof.refused() {
-            writeln!(out, "REFUSED\t{}\t{}\t{}", own.shown(), own.met(), why).unwrap();
-        }
-        if let Some(why) = own.proof.doubled(own.is_dragged) {
-            writeln!(out, "DOUBLED\t{}\t{}\t{}", own.shown(), own.met(), why).unwrap();
-        }
-        if let Some(why) = own.proof.astray(&own.control) {
-            writeln!(out, "ASTRAY\t{}\t{}\t{}", own.shown(), own.met(), why).unwrap();
-        }
-        for made in &own.proof.made {
-            if matches!(made.end, proof::Verdict::Waits) {
-                writeln!(out, "WAITS\t{}\t{}\t{}", own.shown(), own.met(), made.name).unwrap();
-            }
-        }
-    }
-    for (kind, met) in &f.twins {
-        writeln!(out, "TWIN\t{}\t{:?}\t{met}", kind.0, kind.1).unwrap();
-    }
-    for (kind, (why, met)) in &f.out_of_reach {
-        writeln!(out, "OUT\t{}\t{:?}\t{why:?} {met}", kind.0, kind.1).unwrap();
-    }
-    for (list, count) in &f.skipped_rows {
-        writeln!(out, "ROWS\t{list}\t{count}").unwrap();
-    }
-    for deep in &f.too_deep {
-        writeln!(out, "DEEP\t{deep}").unwrap();
-    }
-    for (chord, own) in keys::press_every_chord(&Demo::new(), HANDS) {
-        writeln!(out, "KEY\t{chord}\t{own:?}").unwrap();
-    }
-    writeln!(out, "TIME keys {:?}", started.elapsed()).unwrap();
-    std::fs::write(std::env::var("FASTI_DUMP").unwrap(), out).unwrap();
-}
-
-#[test]
-fn zz_some() {
-    let names = std::env::var("FASTI_STATES").unwrap();
-    let names: Vec<String> = names.split(';').map(str::to_owned).collect();
-    let label = std::env::var("FASTI_LABEL").unwrap();
-    let _ = hand::ONLY.set(label.clone());
-    let found = hand::press_in(&Demo::new(), HANDS, &names);
-    for (kind, met) in &found.twins {
-        println!("TWIN {kind:?} {met}");
-    }
-    for (kind, own) in found.known.iter().chain(&found.second).chain(&found.rows) {
-        if kind.0.contains(&label) {
-            println!("KNOWN {kind:?} {own:?}");
-        }
-    }
-    for (kind, own) in &found.out_of_reach {
-        if kind.0.contains(&label) {
-            println!("OUT {kind:?} {own:?}");
-        }
-    }
-    for own in &found.pressed {
-        if own.control.label.contains(&label) || own.way.iter().any(|way| way.contains(&label)) {
-            println!(
-                "PRESSED {} / {} {:?} -> {:?}",
-                own.met(),
-                own.shown(),
-                own.control.place,
-                own.proof
-                    .made
-                    .iter()
-                    .map(|m| (&m.name, &m.end))
-                    .collect::<Vec<_>>()
-            );
-        }
-    }
 }

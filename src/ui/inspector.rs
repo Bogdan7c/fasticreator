@@ -272,6 +272,11 @@ fn page(state: &UiState, project: &Project) -> InspectorPage {
 }
 
 /// Нарисовать инспектор для всего актуального selection, не выдавая панели изменяемый документ.
+/// Открывает вкладку по её слову: `video`.
+pub fn open_tab(context: &egui::Context, section: &str) {
+    tabs::open(context, section);
+}
+
 pub fn show(
     ui: &mut Ui,
     state: &UiState,

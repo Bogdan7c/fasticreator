@@ -59,6 +59,11 @@ impl Record {
     }
 }
 
+/// Управление и его имена — как их пишут в списках.
+pub(super) fn listed((told, names): &Kind) -> String {
+    format!("{told} [{}]", names.join(" "))
+}
+
 /// Почему на увиденное не нажали.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Unpressed {
@@ -85,7 +90,7 @@ pub(super) enum Rank {
 }
 
 /// Столько других состояний помнят об одном управлении.
-const LATER: usize = 8;
+const LATER: usize = 40;
 
 /// Что узнали все руки вместе.
 #[derive(Debug, Default)]
@@ -104,6 +109,8 @@ pub(super) struct Found {
     pub(super) later: BTreeMap<Kind, Vec<Empty>>,
     /// Имена, которые видели на управлениях. Нажимают не на все: строки одного длинного списка ведут к одному.
     pub(super) seen: BTreeSet<String>,
+    /// Всё увиденное, с числами в подписи и без них: строка списка об управлении, которого больше нет, лишняя.
+    pub(super) met: BTreeSet<Kind>,
     /// В каких панелях стоят управления каждого имени.
     pub(super) panels: BTreeMap<String, BTreeSet<String>>,
     pub(super) pressed: Vec<Pressed>,
@@ -150,6 +157,9 @@ impl Found {
         let names = shown.iter().flat_map(|own| &own.deeds);
         self.seen.extend(names.cloned());
         for own in shown {
+            for told in [own.told(), own.plain()] {
+                self.met.insert((told, own.deeds.clone()));
+            }
             let Some(panel) = &own.panel else { continue };
             for name in &own.deeds {
                 let panels = self.panels.entry(name.clone()).or_default();
@@ -179,14 +189,15 @@ impl Found {
     /// Оставляет среди недоступного только то, чего не достали нигде. Выключенное подписано с причиной после точки, и без неё это уже знакомое управление.
     pub(super) fn forget_what_was_reached(&mut self) {
         let Self {
-            known,
+            pressed,
             out_of_reach,
             ..
         } = self;
+        let pressed: BTreeSet<&Kind> = pressed.iter().map(|own| &own.step.place.kind).collect();
         out_of_reach.retain(|(told, names), _| {
             let own = told.split(". ").next().unwrap_or_default();
             let whole = (format!("{own}»"), names.clone());
-            let is_known = |kind: &Kind| known.contains_key(kind);
+            let is_known = |kind: &Kind| pressed.contains(kind);
             !is_known(&(told.clone(), names.clone())) && !is_known(&whole)
         });
     }

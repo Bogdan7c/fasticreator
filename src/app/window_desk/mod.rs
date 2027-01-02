@@ -11,8 +11,10 @@
 //! | `wishes` | Дорога просьбы: тот ли проект, свободен ли человек и там ли он, где его видели |
 //! | `playing` | Пустить показ и встать на время: проверяют всё заранее и кончают той же функцией, что рука |
 //! | `recording` | Запись голоса по просьбе: на виду у человека, и обрывает её он |
+//! | `controls` | Где стоит управление, которым делают действие, и подсветка того, на которое указали |
 //! | `pointing` | Указать на что-то: подсветка, подпись и то, что человек делает, нажав на неё |
 mod busy;
+mod controls;
 mod named;
 mod playing;
 mod pointing;
@@ -21,6 +23,9 @@ mod recording;
 mod sight;
 mod wishes;
 
+pub(super) use controls::ControlDesk;
+#[cfg(test)]
+pub(super) use controls::PANELS_OF_DEEDS;
 pub(super) use recording::AskedVoice;
 pub(super) use wishes::has_person_acted;
 

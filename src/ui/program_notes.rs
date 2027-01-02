@@ -1,6 +1,6 @@
 //! Подпись о том, что сделала чужая программа: на что указала или какое место открыла. Стоит в служебной полосе внизу окна: кадра
 //! и дорожек не закрывает и под руку не попадает.
-use super::strip_button::strip_button;
+use super::{strip_button::strip_button, timeline::pointing_marks::around_control};
 use crate::{
     config::AppConfig,
     state::pointing::{Note, NoteWish, Pointed, PointingBoard},
@@ -11,7 +11,7 @@ use crate::{
         icons::IconKind,
     },
 };
-use egui::{FontId, Label, RichText, Sense, TextFormat, Ui, Vec2, text::LayoutJob};
+use egui::{Context, FontId, Label, Rect, RichText, Sense, TextFormat, Ui, Vec2, text::LayoutJob};
 
 const GAP: f32 = 8.0;
 const DOT: f32 = 3.5;
@@ -89,4 +89,9 @@ fn words(note: &Note, waiting: usize, config: &AppConfig) -> LayoutJob {
         line.append(&format!(" · {waiting} more"), 0.0, quiet);
     }
     line
+}
+
+/// Обводит управление, на которое указала программа.
+pub fn outline(context: &Context, control: Rect, name: &str, config: &AppConfig) {
+    around_control(context, control, name, config);
 }

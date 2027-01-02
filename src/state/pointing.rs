@@ -10,7 +10,7 @@ use crate::{
     },
     state::{client_view::Seat, key_desk::KeyframeSelection, speech_selection::WordSpan},
 };
-use protocol::ConnectorId;
+use protocol::{ConnectorId, window::FindControls};
 
 /// На что указала программа.
 #[derive(Debug, Clone, PartialEq)]
@@ -24,6 +24,12 @@ pub enum Pointed {
     /// Слова и отрезок, где они звучат.
     Words(WordSpan, TimeRange),
     Span(TimeRange),
+    /// Управление самого окна. `owner` — клип, о котором оно, если назван.
+    Control {
+        wanted: FindControls,
+        object: Option<DocumentObject>,
+        owner: Option<ClipId>,
+    },
     /// Само место: ветка, монтаж, вид, формат кадра.
     Place,
 }
@@ -33,15 +39,16 @@ impl Pointed {
     pub const fn clip(&self) -> Option<ClipId> {
         match self {
             Self::Object { owner, .. } => *owner,
+            // Обведено само управление, а не клип.
             Self::Key(key) => Some(key.clip),
-            Self::Words(..) | Self::Span(_) | Self::Place => None,
+            Self::Words(..) | Self::Span(_) | Self::Control { .. } | Self::Place => None,
         }
     }
 
     pub const fn span(&self) -> Option<TimeRange> {
         match self {
             Self::Words(_, span) | Self::Span(span) => Some(*span),
-            Self::Object { .. } | Self::Key(_) | Self::Place => None,
+            Self::Object { .. } | Self::Key(_) | Self::Control { .. } | Self::Place => None,
         }
     }
 
@@ -73,6 +80,16 @@ pub struct Note {
     pub title: String,
     /// Зачем, словами самой программы.
     pub why: Option<String>,
+}
+
+/// Управление, которое обводят в открытом месте.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ControlNote {
+    /// Номер подписи.
+    pub number: u64,
+    pub wanted: FindControls,
+    /// Имя того, кто указал.
+    pub by: String,
 }
 
 /// Чего хочет человек, глядя на подпись.
@@ -144,6 +161,29 @@ impl PointingBoard {
         };
         let notes = self.notes.iter().filter(is_here);
         notes.map(|note| (&note.what, note.name.as_str()))
+    }
+
+    /// Управление, на которое указали последним. Обведено оно одно: рамки двух рядом стоящих кнопок слились бы.
+    pub fn control(&self) -> Option<ControlNote> {
+        let here = self.here?;
+        let notes = self.notes.iter().rev();
+        let mut notes = notes.filter(|note| here.sees_montage_of(note.seat));
+        notes.find_map(|note| match &note.what {
+            Pointed::Control { wanted, .. } => Some(ControlNote {
+                number: note.number,
+                wanted: wanted.clone(),
+                by: note.name.clone(),
+            }),
+            _ => None,
+        })
+    }
+
+    /// Уточняет, на что указано.
+    pub fn rename(&mut self, number: u64, title: String) {
+        let mut notes = self.notes.iter_mut();
+        if let Some(note) = notes.find(|note| note.number == number) {
+            note.title = title;
+        }
     }
 
     /// Кто указывает на этот клип или на что-нибудь на нём, и ключ, если указали на ключ.

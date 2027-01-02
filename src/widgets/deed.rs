@@ -131,9 +131,14 @@ pub fn word(name: &str) -> String {
     name.replace(is_mark, "_")
 }
 
+/// Строят ли дерево в этом кадре.
+pub fn is_tree_built(context: &egui::Context) -> bool {
+    Mark::now(context).is_some()
+}
+
 /// Слушает ли кто-нибудь дерево. Без слушателя собирать длинный перечень тех, о ком управление, незачем.
 pub fn is_heard(ui: &Ui) -> bool {
-    Mark::now(ui.ctx()).is_some()
+    is_tree_built(ui.ctx())
 }
 
 /// Рисует то, что всё вместе доводит до `names`: и сами управления, и меню, которые они открыли.
@@ -185,11 +190,16 @@ pub fn in_panel<Drawn>(
 }
 
 fn panel_word(panel: &str, section: Option<&str>) -> String {
-    let section = section.map(|own| word(&own.to_lowercase()));
+    let section = section.map(section_word);
     match section {
         Some(section) => format!("{PANEL}{panel}/{section}"),
         None => format!("{PANEL}{panel}"),
     }
+}
+
+/// Вкладка или страница одним словом: «Render cache» — `render_cache`.
+pub fn section_word(label: &str) -> String {
+    word(&label.to_lowercase())
 }
 
 /// Так начинается круг, который называет не предмет, а панель, где управление стоит.
@@ -224,14 +234,12 @@ impl Onward {
 }
 
 /// Имена из `author_id` узла.
-#[cfg(test)]
 pub fn named(author: &str) -> Vec<String> {
     let names = parse(Some(author)).names.unwrap_or_default();
     names.split_whitespace().map(str::to_owned).collect()
 }
 
 /// О ком управление, из `author_id` узла: круги от ближнего к дальнему.
-#[cfg(test)]
 pub fn circles(author: &str) -> Vec<Vec<String>> {
     let circles = parse(Some(author)).about.split(BETWEEN);
     let circles = circles.filter(|circle| !circle.is_empty() && !circle.starts_with(PANEL));
@@ -242,7 +250,6 @@ pub fn circles(author: &str) -> Vec<Vec<String>> {
 }
 
 /// В какой панели стоит управление, из `author_id` узла: `inspector/color`.
-#[cfg(test)]
 pub fn panel(author: &str) -> Option<&str> {
     let mut circles = parse(Some(author)).about.split(BETWEEN);
     circles.find_map(|circle| circle.strip_prefix(PANEL))

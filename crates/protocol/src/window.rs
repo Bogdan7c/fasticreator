@@ -4,6 +4,10 @@
 //! не о кнопках и панелях: новая раскладка их не меняет.
 //!
 //! Время пишут как везде: «1.5s» или точной дробью секунды «1001/30000s», считая от начала открытого монтажа.
+mod controls;
+
+pub use controls::{ControlKind, FindControls, FoundControls, HiddenControls, ShownControl};
+
 use crate::{ObjectId, Place, Refusal};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -277,6 +281,8 @@ pub enum PointTarget {
     /// Слова, которые звучат в этом отрезке хотя бы частью.
     Words(TimeSpan),
     Span(TimeSpan),
+    /// Управление, которым это делают в самом окне: окно подсветит его, а закрытую панель откроет человек, кнопкой Show.
+    Control(FindControls),
     /// Само место из `place`: ветка, монтаж, вид, формат кадра.
     Place,
     /// Погасить свою подсветку.

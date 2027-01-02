@@ -1,28 +1,39 @@
 //! Что обязано доказать каждое управление само: довести до своего имени, о том, на чём стоит, один раз и не отказом. Чужая кнопка с тем же именем за него не отвечает.
 //!
-//! Исключения лежат в списках рядом, каждое с причиной. Лишняя строка роняет проверку так же, как недостающая: список короче жизни не бывает.
+//! Исключения лежат в списках рядом, каждое с причиной. Строка об управлении, которого больше нет, роняет проверку так же, как недостающая.
 use super::{
-    FOUND, HANDS, by_intents, by_other_checks,
-    found::{Kind, Pressed, Record, Unpressed},
-    keys,
+    FOUND, HANDS, by_intents, by_other_checks, doing_names,
+    found::{Kind, Pressed, Record, Unpressed, listed},
+    hand, keys,
     listed::Listed,
 };
+use crate::app::window_desk;
 use operations::demo::Demo;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Управление и его имена — как их пишут в списках.
-fn told((told, names): &Kind) -> String {
-    format!("{told} [{}]", names.join(" "))
-}
-
-/// Сверяет найденное со списком исключений. `found` — что не так и где встретилось.
-fn compare(found: BTreeMap<String, String>, excused: &Listed, stale: &str) {
+/// Сверяет найденное со списком исключений. `found` — что не так и где встретилось, `all` — всё, о ком этот список вообще говорит.
+///
+/// Строка списка бывает верна не во всяком состоянии окна, а до какого из них рука дойдёт первой, решает случай. Поэтому лишняя она, когда нет самого управления, а не когда в этот раз
+/// обошлось.
+fn compare(found: BTreeMap<String, String>, excused: &Listed, all: &BTreeSet<String>) {
     let new = found.iter().filter(|(own, _)| !excused.has(own));
     let new = new.map(|(own, met)| format!("{own}\t{met}"));
-    let gone = excused.idle(found.keys());
-    let gone = gone.iter().map(|own| format!("{stale}: {own}"));
+    let gone = excused.idle(all.iter());
+    let gone = gone.iter().map(|own| format!("такого уже нет: {own}"));
     let wrong: Vec<String> = new.chain(gone).collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Все управления с их именами.
+fn everyone() -> BTreeSet<String> {
+    let rows = FOUND.known.keys().chain(FOUND.second.keys());
+    let kinds = rows.chain(FOUND.out_of_reach.keys()).chain(&FOUND.met);
+    kinds.map(listed).collect()
+}
+
+/// Все нажатые, как их зовут в списках о нажатиях.
+fn everyone_pressed() -> BTreeSet<String> {
+    FOUND.pressed.iter().map(Pressed::shown).collect()
 }
 
 /// Не доказавшие ничего из обещанного, и где на них нажимали.
@@ -37,20 +48,20 @@ fn silent_ones(records: &BTreeMap<Kind, Record>) -> BTreeMap<String, String> {
         let met: BTreeSet<String> = pressed.map(Pressed::met).collect();
         met.into_iter().collect::<Vec<_>>().join("; ")
     };
-    silent.map(|(kind, _)| (told(kind), met(kind))).collect()
+    silent.map(|(kind, _)| (listed(kind), met(kind))).collect()
 }
 
 #[test]
 fn a_control_proves_itself() {
     let excused = Listed::of(include_str!("self_unproven.txt"));
-    compare(silent_ones(&FOUND.known), &excused, "доказало само");
+    compare(silent_ones(&FOUND.known), &excused, &everyone());
 }
 
 /// Вторая дорожка, второй эффект, вторая строка: их кнопки доводят до дела так же, и о себе, а не о первой.
 #[test]
 fn the_second_of_the_same_is_no_worse() {
     let excused = Listed::of(include_str!("second_unproven.txt"));
-    compare(silent_ones(&FOUND.second), &excused, "доказало само");
+    compare(silent_ones(&FOUND.second), &excused, &everyone());
     let proven = FOUND.second.values().filter(|own| !own.proven.is_empty());
     assert!(proven.count() > 10, "вторых почти не нажимали");
 }
@@ -60,16 +71,17 @@ fn the_second_of_the_same_is_no_worse() {
 fn a_spare_name_is_proven_by_a_control_alike() {
     let elsewhere: BTreeSet<String> = by_intents().into_iter().chain(by_other_checks()).collect();
     let excused = Listed::of(include_str!("spare_unproven.txt"));
-    let mut spare = BTreeMap::new();
+    let (mut spare, mut all) = (BTreeMap::new(), BTreeSet::new());
     for (told, names) in FOUND.known.keys() {
         for name in names {
+            let key = format!("{name} у [{}]", names.join(" "));
             if !FOUND.proves_together(names, name) && !elsewhere.contains(name) {
-                let key = format!("{name} у [{}]", names.join(" "));
-                spare.entry(key).or_insert_with(|| told.clone());
+                spare.entry(key.clone()).or_insert_with(|| told.clone());
             }
+            all.insert(key);
         }
     }
-    compare(spare, &excused, "уже доказано");
+    compare(spare, &excused, &all);
 }
 
 /// Отказ — не исполнение: он ничего не доказывает, и человеку о нём говорят.
@@ -83,7 +95,7 @@ fn a_refusal_is_told() {
     compare(
         refused,
         &Listed::of(include_str!("quiet_refusals.txt")),
-        "больше не молчит",
+        &everyone_pressed(),
     );
 }
 
@@ -108,16 +120,32 @@ fn a_press_is_about_what_the_control_stands_on() {
         Some((own.shown(), format!("{}: {why}", own.met())))
     });
     let excused = Listed::of(include_str!("other_subject.txt"));
-    compare(astray.collect(), &excused, "сделано о своём");
+    compare(astray.collect(), &excused, &everyone_pressed());
+}
+
+/// Тот же обход одной кнопки у двух дорожек: за секунды видно, что чужой адрес он ловит. Поломку сюда вносит `cargo xtask selftest`: целый обход ради неё шёл бы полчаса.
+#[test]
+fn the_same_button_of_another_track_takes_its_own() {
+    let found = hand::press_one(&Demo::new(), "клип «Лид»", "Lock / unlock track");
+    let locks = found.pressed.iter();
+    let locks = locks.filter(|own| own.control.deeds == ["track.set_locked"]);
+    let locks: Vec<&Pressed> = locks.collect();
+    assert!(locks.len() > 1, "кнопка есть у каждой дорожки");
+    for own in locks {
+        let proof = &own.proof;
+        assert_eq!(proof.astray(&own.control), None, "{}", own.met());
+        assert_eq!(proof.doubled(own.is_dragged), None, "{}", own.met());
+        assert_eq!(proof.proven().count(), 1, "{}", own.met());
+    }
 }
 
 /// Два управления с одной подписью и одним делом на одном экране: о ком каждое, не узнать ни чтецу экрана, ни программе.
 #[test]
 fn the_same_controls_tell_whose_they_are() {
     let twins = FOUND.twins.iter();
-    let twins = twins.map(|(kind, met)| (told(kind), met.clone()));
+    let twins = twins.map(|(kind, met)| (listed(kind), met.clone()));
     let excused = Listed::of(include_str!("twins.txt"));
-    compare(twins.collect(), &excused, "больше не путаются");
+    compare(twins.collect(), &excused, &everyone());
 }
 
 /// Увидели и не нажали: выключено во всех состояниях обхода или закрыто другим.
@@ -129,10 +157,10 @@ fn what_was_never_reached_is_named() {
             Unpressed::Disabled => "выключено",
             Unpressed::Covered => "закрыто",
         };
-        (told(kind), format!("{why}: {met}"))
+        (listed(kind), format!("{why}: {met}"))
     });
     let excused = Listed::of(include_str!("out_of_reach.txt"));
-    compare(missed.collect(), &excused, "до него дотянулись");
+    compare(missed.collect(), &excused, &everyone());
 }
 
 /// Строк длинных списков, до которых обход не дошёл. Ведут они туда же, куда и первые, поэтому их не нажимают, но сколько их, сказано. Больше становится с каждым новым
@@ -170,17 +198,35 @@ fn a_chord_does_what_its_action_names() {
             wrong.insert(told, format!("отказы: {:?}", own.refused));
         }
     }
-    compare(wrong, &excused, "сочетание исполнилось");
+    let all = keys::chords().map(|chord| keys::told(&chord)).collect();
+    compare(wrong, &excused, &all);
 }
 
+/// Таблица «в какой панели бывает управление» отвечает человеку и программе, где искать. Каждую строку подтверждает окно: новая панель без строки роняет проверку, и новое имя без
+/// строки — тоже. Не увидел обход только тех управлений, до которых рука доходит в других проверках.
 #[test]
-fn zz_places() {
-    for (name, panels) in &FOUND.panels {
-        let panels: Vec<&str> = panels.iter().map(String::as_str).collect();
-        println!("PLACE\t{name}\t{}", panels.join(" "));
-    }
-    let named: BTreeSet<&String> = FOUND.panels.keys().collect();
-    for name in FOUND.seen.iter().filter(|name| !named.contains(name)) {
-        println!("PLACE\t{name}\t?");
-    }
+fn the_panels_of_every_deed_are_known() {
+    let told: BTreeMap<String, BTreeSet<String>> = window_desk::PANELS_OF_DEEDS
+        .lines()
+        .filter_map(|row| row.split_once('\t'))
+        .map(|(name, panels)| {
+            let panels = panels.split(' ').map(str::to_owned);
+            (name.to_owned(), panels.collect())
+        })
+        .collect();
+    let elsewhere: BTreeSet<String> = by_intents().into_iter().chain(by_other_checks()).collect();
+    let absent = Listed::of(include_str!("no_control.txt"));
+    let names: BTreeSet<String> = told.keys().chain(FOUND.panels.keys()).cloned().collect();
+    let names: BTreeSet<String> = names.into_iter().chain(doing_names()).collect();
+    let wrong = names.into_iter().filter_map(|name| {
+        let (told, seen) = (told.get(&name), FOUND.panels.get(&name));
+        let is_right = match (told, seen) {
+            (told, Some(_)) => told == seen,
+            (Some(_), None) => elsewhere.contains(&name),
+            (None, None) => absent.has(&name),
+        };
+        (!is_right).then(|| format!("{name}: в таблице {told:?}, а на экране {seen:?}"))
+    });
+    let wrong: Vec<String> = wrong.collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

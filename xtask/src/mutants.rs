@@ -305,6 +305,21 @@ const MUTANTS: &[Mutant] = &[
             name: "ports::tests::diagnostics::records_need_a_deeper_right_than_numbers",
         },
     },
+    Mutant {
+        title: "кнопка второй дорожки запирает первую: имя дела верное, а адрес чужой",
+        needs: Needs::App,
+        changes: &[Change::Rename(
+            "src/ui/timeline/track_header.rs",
+            "    let mut request = |state: TrackState| {\n        let track = track.id();\n",
+            "    let mut request = |state: TrackState| {\n        static FIRST: std::sync::OnceLock<crate::model::ids::TrackId> =\n            \
+             std::sync::OnceLock::new();\n        let track = *FIRST.get_or_init(|| track.id());\n",
+        )],
+        caught: Caught::Test {
+            package: "fasticreator",
+            target: &["--bin", "fasticreator"],
+            name: "app::equivalence_tests::controls::rules::the_same_button_of_another_track_takes_its_own",
+        },
+    },
 ];
 
 /// Где собирать копию: рядом с обычной сборкой, чтобы зависимости не компилировались каждый раз заново.

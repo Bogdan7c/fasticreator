@@ -34,10 +34,9 @@ AREAS = (
 ).split()
 
 TEXT_FIELDS = "name inputs output availability refusals events rights background diagnostics".split()
-REQUIRED = ["id", "kind", "history", "code", "adapters", "tests", "bypass", "commands", "state", *TEXT_FIELDS]
+REQUIRED = ["id", "kind", "history", "code", "adapters", "tests", "bypass", "commands", "names", *TEXT_FIELDS]
 KINDS = {"command", "query", "session", "job"}
 HISTORY = {"none", "one_entry", "gesture", "?"}
-STATES = {"todo", "done"}
 ADAPTERS = {"window", "js", "cli"}
 # Подключённая программа. Называют его только у действий вне документа: команды документа доступны ей все.
 OPTIONAL_ADAPTERS = {"client"}
@@ -49,16 +48,16 @@ LINE_NUMBER = re.compile(r"\.rs:\d")
 PROGRAM = ROOT / "docs/core/program.json"
 PROGRAM_KINDS = ("actions", "jobs", "readings", "resources")
 
-# Строки `done`, у которых проверки ещё нет. Список только убывает: новая такая строка краснеет, а получившую проверку
-# отсюда убирают.
-DONE_WITHOUT_TEST = frozenset("""
-    clip.mask.coverage.show clip.mask.object.pick.begin clip.pins.tool.begin diagnostics.launch.fixture
-    diagnostics.folder.show motion.formula.name.bind playback.go_to_ends playback.range.go_to_edge
-    settings.edit.frame_snap.set settings.preview.original_check.set settings.smooth_motion.set settings.detail.set
-    settings.noise.set settings.storage.folder.reset settings.proxies.options.set settings.clients.set speech.gaps.seek
-    table.rows.picture.locate timeline.selection.all timeline.selection.at_point timeline.tool.exclusivity
-    window.help.shortcuts window.properties.empty
-""".split())
+# Остальные имена, которыми программа просит: операции и чтения языка правок, дела самого ядра и слова протокола.
+LANGUAGE = ROOT / "docs/core/language.json"
+PROTOCOL = ROOT / "docs/core/protocol.json"
+PROTOCOL_WORDS = frozenset(
+    "capabilities availability situation undo redo gesture subscribe acquire release fetch".split()
+)
+# Имена, у которых управления в окне нет, и почему. Список сверяет с самим окном обход управлений.
+WITHOUT_CONTROL = ROOT / "src/app/equivalence_tests/controls/no_control.txt"
+# Мелочи самого окна: ядро их не обязано знать, и объяснять отсутствие имени у каждой незачем.
+OWN_OF_WINDOW = "window"
 DEFINITION = r"\b(?:fn|struct|enum|trait|const|static|type|mod|macro_rules!)\s+{}\b"
 
 # Настройки описаны там же, где поля: их имена проверка берёт прямо оттуда, и у каждой обязана быть строка инвентаря.
@@ -193,7 +192,7 @@ def check_shape(report: Report, area: str, row: dict) -> bool:
     for field in TEXT_FIELDS:
         if not isinstance(row[field], str) or not row[field].strip():
             report.add(ident, f"поле {field} пустое: неизвестное помечается «?»")
-    for field, allowed in (("kind", KINDS), ("history", HISTORY), ("state", STATES)):
+    for field, allowed in (("kind", KINDS), ("history", HISTORY)):
         if row[field] not in allowed:
             report.add(ident, f"{field}={row[field]!r}, допустимо: {', '.join(sorted(allowed))}")
     adapters = row["adapters"]
@@ -203,7 +202,7 @@ def check_shape(report: Report, area: str, row: dict) -> bool:
     if bypass is not None:
         if set(bypass) != {"class", "where", "what"} or bypass["class"] not in BYPASS_CLASSES:
             report.add(ident, "bypass — null или class из списка, where и what")
-    for field in ("code", "tests", "commands"):
+    for field in ("code", "tests", "commands", "names"):
         if not isinstance(row[field], list):
             report.add(ident, f"{field} должно быть списком")
             return False
@@ -372,32 +371,60 @@ def check(rows: list[tuple[str, dict]], report: Report) -> None:
     for command in sorted(expected - mentioned):
         report.add(command, "вариант есть в коде, но ни одна строка инвентаря его не называет")
     check_settings(report, whole)
-    check_program(report, whole)
+    check_names(report, whole)
     check_proven(report, whole)
 
 
-def check_program(report: Report, rows: list[dict]) -> None:
-    """Каждое действие, работу, чтение и ресурс программы называет хотя бы одна строка: новое без строки не проходит."""
-    described = json.loads(PROGRAM.read_text(encoding="utf-8"))
-    told = "\n".join(json.dumps(row, ensure_ascii=False) for row in rows)
-    for name in (own["id"] for kind in PROGRAM_KINDS for own in described[kind]):
-        # Имя целиком: `cache.clear` не считается названным внутри `cache.clear_all` или `voice.cache.clear`.
-        if not re.search(rf"(?<![\w.]){re.escape(name)}(?!\.?\w)", told):
-            report.add(name, f"программа это умеет ({PROGRAM.name}), а ни одна строка инвентаря не называет")
+def known_names() -> tuple[set[str], set[str]]:
+    """Все имена, которыми программа просит и читает, и отдельно — те, что что-то делают."""
+    program = json.loads(PROGRAM.read_text(encoding="utf-8"))
+    language = json.loads(LANGUAGE.read_text(encoding="utf-8"))
+    protocol = json.loads(PROTOCOL.read_text(encoding="utf-8"))
+    deeds = set(language["commands"]["operations"])
+    deeds |= {own["id"] for kind in ("actions", "jobs") for own in program[kind]}
+    reads = set(language["readings"]["queries"])
+    reads |= {own["id"] for kind in ("readings", "resources") for own in program[kind]}
+    kernel = {own["id"] for own in protocol["actions"]}
+    return deeds | reads | kernel | PROTOCOL_WORDS, deeds
+
+
+def check_names(report: Report, rows: list[dict]) -> None:
+    """Имена строки есть в языке, у каждого имени языка есть строка, а окно не спорит со своими привязками."""
+    known, deeds = known_names()
+    lines = WITHOUT_CONTROL.read_text(encoding="utf-8").splitlines()
+    without_control = {line.partition("\t")[0] for line in lines}
+    mentioned: set[str] = set()
+    for row in rows:
+        ident, names = row["id"], row["names"]
+        mentioned.update(names)
+        for name in names:
+            if name not in known:
+                report.add(ident, f"имени {name} в языке нет")
+        is_own = ident.partition(".")[0] == OWN_OF_WINDOW
+        if not names and not is_own and not row.get("notes"):
+            report.add(ident, "ни имени, ни причины: чем это просит программа, скажите в names или объясните в notes")
+        # У настроек имя одно на всех, и по нему не видно, есть ли управление у этой: их сверяет `check_settings`.
+        shown = [name for name in names if name in deeds and name not in without_control]
+        if row["kind"] == "command" and shown and not row["adapters"]["window"] and not row.get("settings"):
+            report.add(ident, f"adapters.window: false, а управление в окне есть: {', '.join(shown)}")
+    for name in sorted(known - PROTOCOL_WORDS - mentioned):
+        report.add(name, "программа это умеет, а ни одна строка инвентаря в names его не называет")
 
 
 def check_proven(report: Report, rows: list[dict]) -> None:
-    """Сделанное названо вместе с проверкой."""
-    bare = {row["id"] for row in rows if row["state"] == "done" and not row["tests"]}
-    for ident in sorted(bare - DONE_WITHOUT_TEST):
-        report.add(ident, "строка done, а проверка не названа")
-    for ident in sorted(DONE_WITHOUT_TEST - bare):
-        report.add(ident, "уберите из DONE_WITHOUT_TEST: проверка уже названа или строки такой нет")
+    """Строка без своей проверки держится на общих, по именам, а без имён называет причину."""
+    for row in rows:
+        ident, why = row["id"], row.get("untested")
+        needs_reason = not row["tests"] and not row["names"]
+        if needs_reason and not why:
+            report.add(ident, "ни проверки, ни имени, ни причины: скажите в untested, почему проверки нет")
+        if why is not None and not needs_reason:
+            report.add(ident, "untested лишнее: есть своя проверка или имя, которое сверяют общие")
 
 
 def summary(rows: list[tuple[str, dict]]) -> str:
     """Таблица по областям: её же проверка сверяет с текстом в coverage.md."""
-    head = "| Область | Строк | command | query | session | job | С обходом | Без теста | JS | CLI |"
+    head = "| Область | Строк | command | query | session | job | С обходом | Без своего теста | Без имени | JS | CLI |"
     lines = [head, "|" + " --- |" * (head.count("|") - 1)]
 
     def counts(title: str, chosen: list[dict]) -> str:
@@ -411,6 +438,7 @@ def summary(rows: list[tuple[str, dict]]) -> str:
             kinds["job"],
             sum(1 for row in chosen if row["bypass"]),
             sum(1 for row in chosen if not row["tests"]),
+            sum(1 for row in chosen if not row["names"]),
             sum(1 for row in chosen if row["adapters"]["js"]),
             sum(1 for row in chosen if row["adapters"]["cli"]),
         ]
