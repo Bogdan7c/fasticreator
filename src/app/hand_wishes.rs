@@ -10,6 +10,9 @@ impl EditorApp {
     /// Отдаёт исполнителям всё, что приняли панели этого кадра. Порядок вызовов неважен: это разные инструменты, и за кадр человек жмёт один.
     pub(super) fn send_off_hand_wishes(&mut self, context: &Context) {
         self.send_compare_wish();
+        // Брошенное могли убрать или отменить этим же кадром: его поиск останавливают здесь, а не при следующем обходе работ. Раньше всего прочего: брошенному этим кадром клип ещё только
+        // встаёт в документ, и «пропавшим» его счесть нельзя.
+        self.stop_undone_drops();
         self.place_released_cargo();
         self.search_drawn_box();
         self.follow_curve_requests();
@@ -20,8 +23,10 @@ impl EditorApp {
         if self.state.mask_tool.search.is_choosing() {
             self.search_under_hand(context);
         }
-        if self.state.mask_tool.fixing.has_done() {
+        if self.state.mask_tool.fixing.has_wishes() {
             self.follow_object_fixes();
         }
+        // Настройки могли закрыть этим кадром, а что мешает готовить впрок, насосу сказано до панелей: без повторного слова копии ждали бы, пока окно развернут.
+        self.tell_obstacles();
     }
 }

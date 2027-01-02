@@ -9,6 +9,7 @@ mod speech;
 mod waves;
 
 pub use hearing::{Hearing, hear_out, listen_to};
+pub use roles::{Occupation, TrackRoles};
 pub use waves::FILES_KEPT;
 
 use super::plan::{MontagePlan, PlaybackPlan, track::PlaybackClip};

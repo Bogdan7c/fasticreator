@@ -16,12 +16,12 @@ mod lasting;
 
 use super::service::crashed;
 use early::{Early, Ripeness, UNTIL_A_RING, WaitingRoom};
-use kernel::{Link, PlacedOrder, Placing, Session, StopFlag, Waker, reasons};
+use kernel::{Link, PlacedOrder, Placing, Remembered, Session, StopFlag, Waker, reasons};
 use lasting::{Asked, Lasting, Verdict};
 pub use lasting::{Former, Pursuit};
 use protocol::{Action, InputVersions, JobId, JobState, Refusal, RefusalCode, Value};
 use std::sync::{
-    Arc, Condvar, Mutex, MutexGuard, PoisonError,
+    Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError,
     atomic::{AtomicUsize, Ordering},
 };
 
@@ -35,6 +35,8 @@ struct Terms {
     after: Option<Ticket>,
     /// Заменит она только то, что заменила бы первая из повторяемых: [`Placing::only_over`].
     over: Option<Vec<InputVersions>>,
+    /// Просьба, которую эта повторяет или продолжает. Её работа уже кончилась, и до тех пор, пока эту не составят, помнить о ней больше некому.
+    former: Option<Ticket>,
 }
 
 /// Просьба окна: ещё составляется, принята или отклонена. Копия — о той же просьбе.
@@ -56,6 +58,8 @@ struct Own {
     unwanted: Mutex<Vec<usize>>,
     /// Просьба решилась: будит тех, кто её ждёт.
     decided: Condvar,
+    /// Что о ней запомнили, когда приняли. Вместе с этим живёт и то, что служба помнит ради повтора: билет есть — повторить ещё могут.
+    remembered: OnceLock<Remembered>,
 }
 
 #[derive(Debug)]
@@ -114,6 +118,7 @@ impl Ticket {
             fate,
             unwanted: Mutex::default(),
             decided,
+            remembered: OnceLock::new(),
         }))
     }
 
@@ -388,6 +393,10 @@ impl Scribe {
             Ok(placing) => placing,
             Err(refusal) => return in_hands.end(Err(refusal)),
         };
+        if let Some(own) = placing.remembered() {
+            // Просьба у билета одна, и второй раз сюда с ним не приходят.
+            in_hands.ticket.0.remembered.get_or_init(|| own);
+        }
         let (session, link) = (self.session.clone(), self.link);
         #[cfg(test)]
         let held = self.held.clone();
@@ -395,7 +404,11 @@ impl Scribe {
         let thread = thread.spawn(move || {
             #[cfg(test)]
             held.pass();
-            let Terms { after, over } = terms;
+            let Terms {
+                after,
+                over,
+                former,
+            } = terms;
             let first = after.map(|first| first.placed()).transpose();
             let placed = first.and_then(|first| {
                 let jobs = first.into_iter().flat_map(PlacedOrder::jobs);
@@ -405,6 +418,8 @@ impl Scribe {
                     None => placing.place(),
                 }
             });
+            // Служба уже нашла прежнюю просьбу или отказала: дальше её помнит эта.
+            drop(former);
             let ticket = in_hands.ticket.clone();
             in_hands.end(placed);
             ticket.stop_unwanted(&session, link);
@@ -461,7 +476,7 @@ impl Clerk {
         };
         let in_hands = scribe.take_up();
         let ticket = in_hands.ticket.clone();
-        let (first, mut next) = (first.clone(), Some(next));
+        let (former, first, mut next) = (first.clone(), first.clone(), Some(next));
         let when = move |scribe: &Scribe| match first.state(&scribe.session, scribe.link) {
             JobState::Done { result } => {
                 let told = result.unwrap_or_default();
@@ -473,8 +488,8 @@ impl Clerk {
             state if state.is_over() => Ripeness::Never(dependency_failed(first.job())),
             _ => Ripeness::NotYet(UNTIL_A_RING),
         };
-        self.early
-            .take(Early::new(in_hands, project, Box::new(when)));
+        let early = Early::new(in_hands, project, Box::new(when));
+        self.early.take(early.following(former));
         ticket
     }
 

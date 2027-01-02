@@ -250,12 +250,13 @@ impl Deed<'_> {
                 }
             }
             Step::AddFolder(folder) if place == Some(folder) => {
-                // У ступени строка «Files» сама говорит: читать и писать. Без ступени папку получают только включённые права.
-                if self.before.is_step_card() {
-                    2
-                } else {
-                    let lost = self.lost.get(words::title(right)).copied();
-                    row_offers(right).max(lost.unwrap_or(0))
+                let lost = self.lost.get(words::title(right)).copied();
+                match lost {
+                    // Запомненный при уборке последней папки ответ сильнее ступени: карточка читается ею лишь потому, что строк о файлах не осталось.
+                    Some(lost) => row_offers(right).max(lost),
+                    // У ступени строка «Files» сама говорит: читать и писать. Без ступени папку получают только включённые права.
+                    None if self.before.is_step_card() => 2,
+                    None => row_offers(right),
                 }
             }
             Step::Wear(_) if listed => role_says(self.view, self.role_meant.as_deref(), right),

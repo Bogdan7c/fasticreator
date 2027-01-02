@@ -246,6 +246,29 @@ impl<'a> Effective<'a> {
         rows.iter().any(|row| row.grant.decision == Decision::Allow)
     }
 
+    /// Открывает ли право хоть что-нибудь в этой папке или спросит об этом. Строки те же и в том же порядке, что и для просьбы: вопрос или запрет обо всей папке прячет от неё всё ниже.
+    pub fn opens_in(&self, right: Right, folder: &RealPath, unix_seconds: u64) -> bool {
+        for row in self.rows(right, unix_seconds) {
+            // `None` — строка говорит обо всех местах.
+            let places = match row.entry.map(|own| &own.folders) {
+                Some(Folders::Inside(places)) => Some(&places.known),
+                _ => None,
+            };
+            let covers_all =
+                places.is_none_or(|known| known.iter().any(|own| folder.is_inside(&own.0)));
+            if row.grant.decision == Decision::Deny {
+                if covers_all || row.entry.is_some_and(Entry::closes_the_rest) {
+                    return false;
+                }
+            } else if covers_all
+                || places.is_some_and(|known| known.iter().any(|own| own.0.is_inside(folder)))
+            {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Ответ об одном праве целиком.
     pub fn ruling(&self, right: Right, unix_seconds: u64, spent: &Spending) -> Ruling {
         let rows = self.rows(right, unix_seconds);

@@ -205,11 +205,13 @@ impl World {
             | Step::MakeRole => {
                 lost.clear();
             }
-            // Первый уровень ступени записывает все выдачи разом.
-            Step::Switch(_) | Step::Export(_) | Step::Works(_) if before.is_step_card() => {
+            Step::AddFolder(_) => lost.clear(),
+            // Файл потерял саму память об уборке: помнить больше нечего ни у кого из тех, кого задела потеря.
+            Step::ByHand(Loss::Memory) => lost.clear(),
+            Step::ByHand(Loss::OldVersion) => {
+                self.lost.clear();
                 lost.clear();
             }
-            Step::AddFolder(_) => lost.clear(),
             Step::RemoveFolder(_) if before.is_step_card() => lost.clear(),
             Step::RemoveFolder(_) if is_empty => {
                 for right in [Right::ReadFiles, Right::WriteFiles] {
@@ -361,6 +363,43 @@ fn number(name: &str) -> Option<u64> {
             .parse()
             .unwrap_or_else(|_| panic!("{name} не число: {written}")),
     )
+}
+
+/// Цепочки, на которых страница однажды дала больше сказанного: случайные жизни выпадают на них редко, а повторять их надо всегда.
+#[test]
+fn a_chain_once_found_stays_mended() {
+    use Folder::{A, B};
+    use page::Choice::{Ask, No};
+    use steps::Term;
+    let chains: [&[Step]; 2] = [
+        // «Спрашивать» — убрали папку — сменили срок — дали другую папку: вопрос не превращается в разрешение.
+        &[
+            Step::Level(Level::Edit),
+            Step::AddFolder(A),
+            Step::Answer(Right::WriteFiles, Ask),
+            Step::RemoveFolder(A),
+            Step::Works(Term::Day),
+            Step::AddFolder(B),
+        ],
+        // В файле не стало строки о записи: вернувшаяся папка открывает запись только в себе, а не и в той, что осталась.
+        &[
+            Step::AddFolder(A),
+            Step::ByHand(Loss::Grant),
+            Step::AddFolder(B),
+            Step::Answer(Right::ReadFiles, No),
+            Step::RemoveFolder(A),
+            Step::AddFolder(A),
+        ],
+    ];
+    for chain in chains {
+        let mut world = World::new();
+        for step in chain {
+            let findings = world
+                .step(*step)
+                .unwrap_or_else(|| panic!("{step:?} не сделать"));
+            assert!(findings.is_empty(), "{step:?}: {findings:#?}");
+        }
+    }
 }
 
 #[test]

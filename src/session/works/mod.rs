@@ -46,6 +46,7 @@ mod recipe;
 mod row;
 mod service;
 pub(super) mod standing;
+mod target;
 #[cfg(test)]
 mod tests;
 pub(super) mod tools;
@@ -80,6 +81,7 @@ use row::{Row, without_hands};
 use service::{Service, crashed, limit};
 use standing::Standing;
 use std::sync::{Arc, Mutex, PoisonError};
+use target::Kept;
 use tools::Memory;
 
 /// Есть ли кому работать.
@@ -122,6 +124,8 @@ impl WorksPort {
 struct Accepted {
     settings: Chosen,
     number: RequestNumber,
+    /// Держат и его: пока эту запись помнит заказчик, служба помнит просьбу.
+    kept: Kept,
 }
 
 impl Actions for WorksPort {
@@ -164,6 +168,7 @@ impl Actions for WorksPort {
         Some(Arc::new(Accepted {
             settings: self.settings.now(),
             number: RequestNumber::next(),
+            kept: Kept::default(),
         }))
     }
 
@@ -171,9 +176,19 @@ impl Actions for WorksPort {
         let accepted = asked.remembered.as_ref();
         let accepted = accepted.and_then(|own| own.downcast_ref::<Accepted>());
         // Без этого просьба пришла бы мимо ядра, а такой дороги нет.
-        let Accepted { settings, number } = accepted.ok_or_else(crashed)?;
-        let models = self.tools.models.known().catalogue();
-        let asking = Asking::new((asked, *number), models, settings);
+        let Accepted {
+            settings,
+            number,
+            kept,
+        } = accepted.ok_or_else(crashed)?;
+        let asking = Asking {
+            asked,
+            models: self.tools.models.known().catalogue(),
+            settings,
+            memory: &self.memory,
+            number: *number,
+            kept,
+        };
         let service = self.service(action)?;
         let mut acted = service.order(input, &asking)?;
         let limit = |order: &mut JobOrder| limit(service, &self.staff.silence, order);

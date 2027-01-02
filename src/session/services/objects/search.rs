@@ -6,8 +6,8 @@
 //! Заодно можно повести за предметом титр, маску или конец линии: [`SearchInput::attach`]. Не станет его к концу поиска — предмет всё равно останется, ведь путь
 //! ждали не ради одной привязки. А кто бросил клип на лицо и передумал, тому и путь не нужен: это говорит [`Attach::completes`].
 use super::{
-    firsts::{First, Firsts, Stood},
-    footage::{Footage, Part, Witnessed, file_changed, out_of_range, print_of},
+    firsts::{First, Firsts, Stood, Tied},
+    footage::{Film, Footage, Part, Witnessed, file_changed, out_of_range, print_of},
     known_paths::{OwnPath, Seeker},
     networks::{Called, NetworkInput},
     path,
@@ -37,6 +37,7 @@ use crate::{
         underway::{Underway, left},
     },
 };
+use document::file_stamp::ContentMark;
 use kernel::{Reading, ReadingAsked, WhileInHand, reasons};
 use media_engine::error::EngineError;
 use operations::{
@@ -53,10 +54,7 @@ use protocol::{ActsOn, HistoryEffect, OperationId, Refusal, RefusalCode, Right, 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, json};
-use std::{
-    path::PathBuf,
-    sync::{Arc, Mutex, PoisonError},
-};
+use std::sync::{Arc, Mutex, PoisonError};
 
 pub const SEARCH: &str = "tracking.object.search";
 
@@ -152,7 +150,7 @@ pub struct SearchInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     shown_on: Option<Ref<ClipId>>,
     /// Ключ прежней просьбы, operation, которую эта повторяет или продолжает: пока ту исполняли, монтаж поменялся. Ищут уже по нынешнему, но в том же ролике и ради целого клипа:
-    /// переехал ролик — ищут, стал другим — ответ `media.file_changed`, разрезали клип из `attach` — `tracking.clip_cut`.
+    /// переехал ролик — ищут, стал другим — ответ `media.file_changed`, разрезали клип из `attach` — `tracking.clip_cut`, привязали его к другому — `job.target_changed`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     repeats: Option<OperationId>,
 }
@@ -267,7 +265,7 @@ pub fn found(told: &Value) -> Option<FoundObject> {
 
 pub struct SearchErrand {
     sought: Sought,
-    file: PathBuf,
+    film: Film,
     profile: Option<color::Profile>,
     surface: Option<Corners>,
     subject: Subject,
@@ -278,8 +276,8 @@ pub struct SearchErrand {
     place: Place,
     variant: VariantId,
     first: Arc<First>,
-    /// За чем ехал ведомый в миг просьбы: [`tie_of`]. `None` — вести некого.
-    tied: Option<u64>,
+    /// За чем ведомый ехал, когда об этом деле попросили впервые: искать могли и по итогу другой просьбы. `None` — вести некого.
+    tied: Option<Tied>,
     /// Правка, к которой найденное допишут: отменятся они вместе.
     joins: Option<PriorEdit>,
     shown_on: Option<ClipId>,
@@ -309,7 +307,9 @@ impl Craft for Search {
                 VALUE_OUT_OF_RANGE,
                 FOLLOW_REJECTED,
                 reasons::TRACKING_CLIP_CUT,
+                reasons::JOB_TARGET_CHANGED,
                 reasons::MEDIA_FILE_MISSING,
+                reasons::MEDIA_FILE_UNREADABLE,
                 reasons::MEDIA_FILE_CHANGED,
                 reasons::MODEL_UNKNOWN,
                 reasons::TRACKING_MODEL_ABSENT,
@@ -383,13 +383,15 @@ impl Craft for Search {
         let first = first.unwrap_or_else(|| {
             let uncut = followed.and_then(|own| Uncut::of(&seen, own.who.clip()));
             let stood = followed.and_then(|own| seen.clip(own.who.clip()));
-            let first = First::about(footage.file.clone(), uncut);
+            let tied = followed.and_then(|own| Tied::of(&frozen.document, own.who));
+            let first = First::about(&footage.film, uncut).leading(tied);
             Arc::new(first.standing(stood.map(Stood::of)))
         });
         if only_for.is_some() {
             first.check_uncut(&frozen.document)?;
         }
-        self.0.remember(asked, &first);
+        self.0.remember(asking, &first);
+        let tied = followed.and_then(|own| first.tied_or_now(&frozen.document, own.who));
         let completes = followed.and_then(|own| own.completes);
         let errand = SearchErrand {
             sought: Sought {
@@ -398,7 +400,7 @@ impl Craft for Search {
                 outline,
                 span,
             },
-            file: footage.file,
+            film: footage.film,
             profile: footage.profile,
             surface,
             subject: input.subject,
@@ -410,7 +412,7 @@ impl Craft for Search {
             shown_on,
             joins: completes.filter(|edit| first.may_join(*edit)),
             first,
-            tied: followed.and_then(|own| tie_of(&frozen.document, own.who)),
+            tied,
         };
         Ok(Ordered::about(frozen, errand))
     }
@@ -439,12 +441,12 @@ impl Craft for Search {
 
     /// Привязка ведомого: найденный путь заменит её своей. Привязали его тем временем к другому — это сделано позже, и трогать нельзя. Ведомого убрали — и затирать нечего: предмет всё равно нужен.
     fn replaces(&self, errand: &SearchErrand, document: &Project, _: &Knowledge) -> Vec<Replaced> {
-        let own = errand.followed.zip(errand.tied);
-        let own = own.map(|(own, tied)| {
-            let now = tie_of(document, own.who).unwrap_or(tied);
-            Replaced::of("follow", &now)
-        });
-        own.into_iter().collect()
+        let tied = errand.tied.map(|own| own.now_in(document));
+        tied.map(Tied::replaced).into_iter().collect()
+    }
+
+    fn replaced_at_first(&self, errand: &SearchErrand) -> Option<Vec<Replaced>> {
+        Some(errand.tied.map(Tied::replaced).into_iter().collect())
     }
 
     /// Место того, что бросили на поверхность. Не тронули — ляжет на неё, а сдвинули, пока искали, — останется, где поставили.
@@ -460,13 +462,13 @@ impl Craft for Search {
         let tools = underway.tools();
         let sought = errand.sought;
         // Раньше сетей: чужой ролик узнают сразу, а не через минуту загрузки.
-        let file = Witnessed::before(&errand.file, sought.source);
-        errand.first.check_footage(&errand.file, sought.source)?;
+        let file = errand.film.witnessed();
+        let made_from = errand.first.check_footage(&errand.film)?;
         let called = errand.network.as_ref();
         let recognition = called.map(|own| own.recognition(tools)).transpose()?;
         let order = order_for(
             &sought,
-            errand.file.clone(),
+            errand.film.file.clone(),
             errand.profile,
             recognition.flatten(),
         );
@@ -487,7 +489,7 @@ impl Craft for Search {
         if own_path.path().is_none() {
             return Err(seeking.failed(&EngineError::NothingToTrack));
         }
-        Ok(Made::edit(errand.edit(own_path, file)))
+        Ok(Made::edit(errand.edit(own_path, file, made_from)))
     }
 
     fn readings(&self) -> Vec<Telling> {
@@ -506,7 +508,7 @@ impl Craft for Search {
 
 impl SearchErrand {
     /// Предмет и привязка — одна правка. Путь отпускают вместе с нею: пока человек ведёт рукой, итог ждёт, а найденное должно быть видно.
-    fn edit(&self, own_path: OwnPath, file: Witnessed) -> Edit {
+    fn edit(&self, own_path: OwnPath, file: Witnessed, made_from: ContentMark) -> Edit {
         let (sought, surface, followed) = (self.sought, self.surface, self.followed);
         let (subject, name) = (self.subject, self.name.clone());
         let shown_on = self.shown_on;
@@ -558,7 +560,7 @@ impl SearchErrand {
                     }),
                     path,
                     checked: Vec::new(),
-                    made_from: None,
+                    made_from: Some(made_from),
                     shown_on,
                 });
                 let edit = TrackingEdit::Add {
@@ -601,19 +603,6 @@ fn is_here(document: &Project, follower: Follower) -> bool {
         Follower::Clip(_) | Follower::LineEnd { .. } | Follower::Frame(_) => true,
         Follower::Mask { mask, .. } => clip.mask(mask).is_some(),
     })
-}
-
-/// За чем он едет сейчас. `None` — его самого больше нет.
-fn tie_of(document: &Project, follower: Follower) -> Option<u64> {
-    let mut clips = document.clips_everywhere();
-    let clip = clips.find(|clip| clip.id() == follower.clip())?;
-    let told = match follower {
-        Follower::Clip(_) => format!("{:?}", clip.follow()),
-        Follower::Mask { mask, .. } => format!("{:?}", clip.mask(mask)?.follow()),
-        Follower::LineEnd { end, .. } => format!("{:?}", clip.shape()?.tie(end)),
-        Follower::Frame(_) => format!("{:?}", clip.steadiness().map(|own| own.mode())),
-    };
-    Some(print_of(&told))
 }
 
 /// То же во всех монтажах сразу: входы сверяют по документу, какой он лежит, а не каким его видно с чьего-то места.

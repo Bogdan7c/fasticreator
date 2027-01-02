@@ -301,7 +301,7 @@ fn export_by<Picture: PictureTrack>(
         let mut muxer = Muxer::create(&unfinished.way_in(), settings.container, &settings.path)?;
         let picture = open_picture(&mut muxer)?;
         write_file(source, &mut story, muxer, picture, cancel, watch)?;
-        unfinished.publish_when(|| watch.may_place() && !cancel.load(Ordering::Acquire))
+        unfinished.publish_when(|| watch.may_place(), cancel)
     });
     story.end(&outcome);
     outcome

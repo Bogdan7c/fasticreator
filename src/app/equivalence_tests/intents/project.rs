@@ -128,6 +128,7 @@ pub(super) const ACCEPT: Intent = Intent {
     hand: |window, _| {
         window.click("File");
         window.click("New Variant…");
+        window.catch_up();
         window
             .harness
             .get_by_label("Variant name")
@@ -147,7 +148,6 @@ pub(super) const ACCEPT: Intent = Intent {
             window.harness.query_by_label("Take 2 changes").is_some()
         });
         window.click("Take 2 changes");
-        window.settle();
     },
     program: |speaker, start| {
         let made = speaker.act("variant.make", json!({ "name": "Bright" }))?;
@@ -175,11 +175,12 @@ const SCRUB: Intent = Intent {
         window.press(Modifiers::CTRL, Key::Comma);
         window.settle();
         window.click("Playback");
+        window.catch_up();
         window
             .harness
             .get_by_role_and_label(Role::CheckBox, "Pause while scrubbing")
             .click();
-        window.settle();
+        window.deliver();
     },
     program: |speaker, _| {
         let values = json!({ "values": { "playback.pause_on_scrub": false } });

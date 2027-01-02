@@ -261,3 +261,66 @@ fn a_chosen_step_resets_what_was_switched_on_beside_it() {
         assert_eq!(view(window).access, Some(chosen), "{level:?}");
     }
 }
+
+/// Сроку и тумблерам под ступенью файлы не названы: ответ «спрашивать», запомненный при уборке папки, их переживает, и следующая папка открывается с ним, а не безусловно.
+#[test]
+fn a_remembered_ask_survives_a_change_that_does_not_name_files() {
+    for change in [change_term, switch_models] {
+        let mut kept = Kept::with_a_card();
+        let connector = kept.connector.clone();
+        kept.answer_one(Right::WriteFiles, "Ask");
+        let shots = kept.home.file("shots");
+        std::fs::create_dir(&shots).unwrap();
+        let window = kept.window();
+        window.settle();
+        line_of(window, "Add folder…");
+        press(window, "Remove");
+        assert_eq!(writing(window), []);
+        change(window);
+        window.app().open_folder_to(&connector, &shots);
+        window.settle();
+        let shots = vec![shots.display().to_string()];
+        assert_eq!(writing(window), [(Decision::Ask, shots)]);
+    }
+}
+
+fn change_term(window: &mut Window) {
+    line_of(window, "Works");
+    let works = window.harness.get_by_value("Until I turn it off").rect();
+    press_at(window, works.center());
+    press(window, "1 hour");
+    assert!(view(window).connector.until.is_some());
+}
+
+fn switch_models(window: &mut Window) {
+    flip(window, words::DOWNLOAD_MODELS);
+    assert!(view(window).access.unwrap().models.is_yes());
+}
+
+/// Строки о файлах называют только первую папку (так пишут и руками): подпись «off» стоит у второй, а не у обеих и не ни у одной.
+#[test]
+fn each_folder_says_for_itself_whether_it_is_off() {
+    let mut kept = Kept::with_a_card();
+    let connector = kept.connector.clone();
+    let shots = kept.home.file("shots");
+    std::fs::create_dir(&shots).unwrap();
+    let window = kept.window();
+    window.app().open_folder_to(&connector, &shots);
+    window.settle();
+    let folders = view(window).connector.folders;
+    assert_eq!(folders.len(), 2);
+    let file = kept.home.file("connectors.json");
+    let mut listed: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    for grant in listed["connectors"][0]["grants"].as_array_mut().unwrap() {
+        if grant["scope"]["folders"].is_array() {
+            grant["scope"]["folders"] = serde_json::json!([folders[0]]);
+        }
+    }
+    std::fs::write(&file, serde_json::to_vec(&listed).unwrap()).unwrap();
+
+    let (_home, window) = kept.reopened();
+    let middle = |label: &str| window.harness.get_by_label(label).rect().center().y;
+    // Подпись одна, и стоит она в строке второй папки или переносом под ней: строка первой вся выше.
+    assert!(middle(words::FOLDER_OFF) > middle(&folders[1]) - 4.0);
+}

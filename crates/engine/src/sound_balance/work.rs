@@ -3,13 +3,13 @@
 //!
 //! Ничего не применяет: отдаёт [`Settings`], из которых выходят обычные команды монтажа. Громкость меряется настоящим
 //! сведением, тем же, что играет плеер и пишет экспорт.
-use super::{Settings, Watch};
-use crate::automation::{Hearing, SoundAutomation, VOICE_LUFS, hear_out};
+use super::{Reach, Reached, Settings, Watch};
+use crate::automation::{Hearing, Occupation, SoundAutomation, VOICE_LUFS, hear_out};
 use crate::editor::{EditorCommand, Rehearsal};
 use crate::effect_permits::EffectPermits;
 use crate::model::ids::{MediaId, TrackId};
 use crate::model::knowledge::Knowledge;
-use crate::model::project::{Place, Project, TrackKind, TrackState};
+use crate::model::project::{Place, Project, TrackState};
 use crate::model::sound_care::SoundRole;
 use crate::model::sound_mix::Volume;
 use crate::plan::PlaybackPlan;
@@ -153,19 +153,18 @@ impl<'a> Draft<'a> {
         ))
     }
 
+    /// Всё, что можно прослушать, уже прослушали: больше о дорожках не узнать.
+    fn reached(&self) -> Result<Reached, EngineError> {
+        let automation = self.automation()?;
+        let occupied = |track| Occupation::Known(automation.role(track));
+        Ok(Reached::by(&self.order.document, occupied))
+    }
+
     /// Голоса звучат ровно. Ползунок, который уже двигали рукой, остаётся как есть.
     fn even_voices(&mut self) -> Result<(), EngineError> {
-        let automation = self.automation()?;
-        let tracks = self.order.document.tracks().iter();
-        let voices = tracks.filter(|track| {
-            automation.role(track.id()) == Some(SoundRole::Voice) && !track.locked()
-        });
-        let clips: Vec<_> = voices
-            .flat_map(|track| track.clips())
-            .filter(|clip| clip.has_own_voice() && !clip.voice_care().is_even_needed())
-            .map(|clip| clip.id())
-            .collect();
-        self.settings.make_even(clips);
+        let voices = self.reached()?.voices.into_iter();
+        let even = voices.filter(|(_, reach)| *reach == Reach::Sets);
+        self.settings.make_even(even.map(|(clip, _)| clip));
         self.try_out();
         Ok(())
     }
@@ -173,21 +172,12 @@ impl<'a> Draft<'a> {
     /// Ставит громкость дорожек с голосом и музыкой. Звуки не трогает: удар и шорох и должны
     /// различаться по громкости.
     fn place_tracks(&mut self, watch: &Watch<'_>) -> Result<(), EngineError> {
-        let automation = self.automation()?;
         let timeline = self.timeline()?;
-        let heard = |track: TrackId| {
-            let mut tracks = timeline.audio_tracks.iter();
-            tracks.any(|known| known.id == track.value() && known.gain > 0.0)
-        };
-        let tracks = self.order.document.tracks().iter();
-        let placed: Vec<(TrackId, SoundRole)> = tracks
-            .filter(|track| track.kind() == TrackKind::Audio && heard(track.id()))
-            .filter_map(|track| Some((track.id(), automation.role(track.id())?)))
-            .filter(|(_, role)| *role != SoundRole::Effects)
+        let placed = self.reached()?.tracks.into_iter();
+        let placed = placed.filter(|own| own.volume == Reach::Sets);
+        let placed: Vec<(TrackId, SoundRole)> = placed
+            .filter_map(|own| Some((own.track, own.role?)))
             .collect();
-        let is_spoken = placed.iter().any(|(_, role)| *role == SoundRole::Voice);
-        // Без голоса музыке не под чем лежать: хватит громкости всего ролика.
-        let placed = if is_spoken { placed } else { Vec::new() };
         watch.expect(placed.len() + FITTINGS);
         for group in placed.chunks(TRACKS_AT_ONCE) {
             for ((track, role), loudness) in group.iter().zip(measure(&timeline, group, watch)) {

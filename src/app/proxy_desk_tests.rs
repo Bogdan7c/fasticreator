@@ -232,6 +232,26 @@ fn by_hand_waits_for_the_owner_and_never_means_never() {
     assert_eq!(bench.maker().started.len(), 2);
 }
 
+/// Настройки закрыли и тут же свернули окно: насос узнаёт об этом тем же кадром, и копию делают без единого кадра.
+#[test]
+fn settings_closed_just_before_minimizing_let_the_copies_be_made() {
+    let by_hand = |settings: &mut ProxySettings| settings.files = ProxyChoice::ByHand;
+    let mut bench = Bench::with("proxies-minimized", by_hand);
+    bench.wait();
+    bench.window.app().state.settings.open();
+    bench.window.settle();
+    let clip = bench.clip.clone();
+    bench.set(|settings| settings.set_wish(&clip, ProxyWish::Always));
+    bench.wait();
+    assert_eq!(bench.last(), None, "пока настраивают, не берутся");
+    bench.window.minimizes_to_wait();
+    bench.window.press_at_once(egui::Key::Escape);
+    assert!(!bench.window.app().state.settings.is_open());
+    bench
+        .window
+        .wait_while_minimized("замера", |app| app.fake_cache_maker.state().is_busy);
+}
+
 #[test]
 fn a_failed_copy_is_not_repeated_until_it_is_written_differently() {
     let mut bench = Bench::new("proxies-failed");

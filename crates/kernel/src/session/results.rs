@@ -102,6 +102,8 @@ pub struct JobEdit<'a> {
     pub inputs: &'a InputsNow<'a>,
     /// Собирает пакет. Зовут не один раз, поэтому собирать его надо по документу, который лежит в пакете.
     pub commands: &'a dyn Fn(&mut Batch) -> Result<(), NotMade>,
+    /// Последний взгляд на мир вокруг проекта: то ли ещё на диске, что служба читала. Зовут, когда пакет уже готов, и на каждой попытке: пока правку готовили заново, файл успевают и подменить.
+    pub last_look: &'a dyn Fn() -> Result<(), Refusal>,
 }
 
 impl JobEdit<'_> {
@@ -380,6 +382,7 @@ impl Session {
             }
             *left -= 1;
             let release = self.prepare_result(&begun, edit)?;
+            shielded(edit.last_look)??;
             let step = self.within(|inside, now| {
                 inside.release_result(run, &begun, (release, edit.manner()), now)
             })?;
