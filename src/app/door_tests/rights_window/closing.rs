@@ -1,9 +1,11 @@
 //! Щёлкнули и закрыли, а список не записался: окно не уходит молча. Надписи названы здесь словами, как их читает человек.
 use super::*;
+use crate::app::{asleep::Calls, close::Closing};
 use std::{
     fs::{File, Permissions},
     os::unix::fs::PermissionsExt,
     path::PathBuf,
+    time::Duration,
 };
 
 /// Окно с раскрытой карточкой программы; настройки и список коннекторов — в своей папке.
@@ -47,6 +49,22 @@ impl Opened {
     }
 }
 
+/// Настоящий щелчок, после которого записи не ждут.
+fn press_and_do_not_wait(window: &mut Window, label: &str) {
+    let place = window.harness.get_by_label(label).rect().center();
+    window.harness.event(egui::Event::PointerMoved(place));
+    window.harness.step();
+    for pressed in [true, false] {
+        window.harness.event(egui::Event::PointerButton {
+            pos: place,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        window.harness.step();
+    }
+}
+
 /// «Export: No» не записалось: закрытие спрашивает, «Stay» оставляет окно, «Close Anyway» закрывает.
 #[test]
 fn a_taking_that_was_not_written_is_asked_about_before_closing() {
@@ -78,18 +96,7 @@ fn closing_waits_for_the_write_and_then_goes() {
     let lock = File::options().write(true).open(lock).unwrap();
     lock.lock().unwrap();
     let window = &mut opened.bench.window;
-    let place = window.harness.get_by_label("No").rect().center();
-    window.harness.event(egui::Event::PointerMoved(place));
-    window.harness.step();
-    for pressed in [true, false] {
-        window.harness.event(egui::Event::PointerButton {
-            pos: place,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::NONE,
-        });
-        window.harness.step();
-    }
+    press_and_do_not_wait(window, "No");
     let _asked = window.app().close_is_asked();
     window.harness.step();
     assert!(!opened.is_closed(), "запись ещё не кончилась");
@@ -98,4 +105,29 @@ fn closing_waits_for_the_write_and_then_goes() {
     window.settle();
     window.settle();
     assert!(opened.is_closed(), "записано, а окно стоит");
+}
+
+/// Свёрнутому окну кадров не дают. Записи, которая затянулась, ждут свой срок и спрашивают; записалась раньше — закрывают сами.
+#[test]
+fn closing_without_frames_ends_by_itself() {
+    for (held_for, ends) in [
+        (Duration::from_millis(300), Closing::Done),
+        (Duration::from_secs(10), Closing::PersonDecides),
+    ] {
+        let mut opened = Opened::new();
+        let calls = Calls::to(opened.bench.window.app());
+        let lock = opened.settings().join("connectors.lock");
+        let lock = File::options().write(true).open(lock).unwrap();
+        lock.lock().unwrap();
+        press_and_do_not_wait(&mut opened.bench.window, "No");
+        let holder = std::thread::spawn(move || {
+            std::thread::sleep(held_for.min(Duration::from_secs(4)));
+            drop(lock);
+        });
+        let app = opened.bench.window.app();
+        assert_eq!(app.close_is_asked(), Closing::Underway);
+        let closing = calls.close_until(app, |closing| closing != Closing::Underway);
+        assert_eq!(closing, ends);
+        holder.join().unwrap();
+    }
 }
