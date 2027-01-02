@@ -3,7 +3,10 @@ use super::*;
 use crate::app::close::CloseState;
 use crate::saving::Autosaving;
 use crate::state::player::TransportAction;
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{
+    Mutex,
+    mpsc::{self, Receiver, Sender},
+};
 
 pub(super) fn wait_for_close(
     context: &Context,

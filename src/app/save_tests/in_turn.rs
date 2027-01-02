@@ -121,7 +121,10 @@ fn a_waiting_save_does_not_cover_a_foreign_file() {
 /// сохранён.
 #[test]
 fn a_slow_save_is_told_about_once_and_still_done() {
-    let (folder, own) = (TempDir::new("in-turn-slow"), TempDir::new("in-turn-slow-own"));
+    let (folder, own) = (
+        TempDir::new("in-turn-slow"),
+        TempDir::new("in-turn-slow-own"),
+    );
     let path = folder.file("film.fcreator");
     let disk = SilentDisk::default();
     let mut app = app_with_files(None, Some(path.clone()), Box::new(disk.clone()));

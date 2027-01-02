@@ -8,7 +8,7 @@ use crate::{
     app::{Farewell, UnsavedAnswer},
     preferences::{UnsavedWorkSettings, touched::Touched},
     saving::SafetyCopies,
-    session::project::{Lifetime, SafePlaces, Step, slow_file::SlowFile},
+    session::project::{Left, Lifetime, SafePlaces, Step, slow_file::SlowFile},
     ui::{confirm::CopyAnswer, notices, settings::SettingsAction},
 };
 use std::{

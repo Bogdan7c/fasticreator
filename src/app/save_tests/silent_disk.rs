@@ -272,7 +272,9 @@ fn a_program_saves_past_a_silent_write() {
         });
         session.handle(link, RequestId(1), request)
     });
-    until(&mut app, "программе ответили", |_| saving.is_finished());
+    until(&mut app, "программе ответили", |_| {
+        saving.is_finished()
+    });
     let answer = saving.join().unwrap();
     assert!(matches!(answer, ServerMessage::Done { .. }), "{answer:?}");
     assert_eq!(markers_in(&path), 3);
@@ -306,7 +308,9 @@ fn a_program_hears_that_the_disk_is_silent() {
     disk.wait_until_hung();
     edit_document(&mut app, 3.0);
     app.apply_file_choice(FileMenuChoice::Save);
-    until(&mut app, "программе ответили", |_| saving.is_finished());
+    until(&mut app, "программе ответили", |_| {
+        saving.is_finished()
+    });
     let answer = saving.join().unwrap();
     let ServerMessage::Refused { refusal, .. } = &answer else {
         panic!("{answer:?}");
